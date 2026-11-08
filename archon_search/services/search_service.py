@@ -21,7 +21,7 @@ import logging
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Final, NamedTuple
+from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from archon_search._types import ExcludedCollection, SearchResult
 from archon_search.config import resolve_active_model
@@ -51,10 +51,10 @@ from archon_search.services.search_command import (
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import is_valid_collection_name
-from archon_search.telemetry.entry import FilterFlags, TelemetryEntry
+from archon_search.telemetry.entry import EndpointKind, FilterFlags, TelemetryEntry
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Sequence
 
     from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
@@ -82,8 +82,11 @@ logger = logging.getLogger(__name__)
 # keeps running and populates the cache for later requests; this bound never cancels it or touches its registration.
 _EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS = EMBEDDER_WARMUP_WAIT_SECONDS
 
-# The telemetry label and the stage-timings ``endpoint`` of every search (a multi-path success is labelled ``search_multi``).
-_ENDPOINT: Final = "search"
+# The telemetry label and the stage-timings ``endpoint`` of ``search`` (a multi-path success is labelled ``search_multi``).
+# The steps ``search`` shares with other searches take the label as a parameter; this constant only names ``search``'s own.
+_ENDPOINT: Final = EndpointKind.search
+# The labels a single-collection success may be recorded under: all ``TelemetryEntry.from_search_tool_result`` accepts.
+type _SearchLabel = Literal[EndpointKind.search, EndpointKind.search_with_context]
 _MILLISECONDS_PER_SECOND = 1000.0
 
 
@@ -188,11 +191,22 @@ class SearchService:
     ) -> SearchOutcome:
         try:
             meta = await self._lookup_collection(collection, namespace)
-            outcome = await self._search_with_stage_timings(command, collection, namespace, meta)
+            outcome = await self._run_with_stage_timings(
+                _ENDPOINT, collection, _map_failures(self._search_collection(command, collection, namespace, meta))
+            )
         except ServiceError as error:
-            self._report_failure(error, _single_target(collection), _elapsed_ms(request_start))
+            self._report_failure(_ENDPOINT, error, _single_target(collection), _elapsed_ms(request_start))
             raise
-        self._record_success(command, collection, outcome, _elapsed_ms(request_start))
+        self._record_success(
+            _ENDPOINT,
+            collection,
+            filters=command.filters,
+            results=[hit.result for hit in outcome.results],
+            include_metadata=outcome.include_metadata,
+            rag_fusion_applied=outcome.rag_fusion_applied,
+            rag_fusion_queries_used=outcome.rag_fusion_queries_used,
+            latency_ms=_elapsed_ms(request_start),
+        )
         return outcome
 
     async def _search_multi(
@@ -201,29 +215,29 @@ class SearchService:
         try:
             outcome = await _map_failures(self._search_collections(command, collections, namespace))
         except ServiceError as error:
-            self._report_failure(error, _multi_target(collections), _elapsed_ms(request_start))
+            self._report_failure(_ENDPOINT, error, _multi_target(collections), _elapsed_ms(request_start))
             raise
         self._record_multi_success(collections, outcome, _elapsed_ms(request_start))
         return outcome
 
-    async def _search_with_stage_timings(
-        self, command: SearchCommand, collection: str, namespace: str, meta: CollectionMeta
-    ) -> SearchOutcome:
-        """Run the search stages, logging their timings (flag permitting) on success and on every ``Exception`` branch."""
+    async def _run_with_stage_timings[T](self, endpoint: EndpointKind, collection: str, run: Awaitable[T]) -> T:
+        """Await *run* (the search stages), logging their timings (flag permitting) on success and on every ``Exception``."""
         with ExitStack() as stack:
             recorder = (
                 stack.enter_context(bind_stage_recorder()) if self._config.observability.stage_timings_enabled else None
             )
             stages_start = time.perf_counter()
             try:
-                outcome = await _map_failures(self._search_collection(command, collection, namespace, meta))
+                result = await run
             except Exception:
-                _log_stage_timings(recorder, stages_start, collection)
+                _log_stage_timings(recorder, stages_start, endpoint, collection)
                 raise
-            _log_stage_timings(recorder, stages_start, collection)
-            return outcome
+            _log_stage_timings(recorder, stages_start, endpoint, collection)
+            return result
 
-    def _report_failure(self, error: ServiceError, target: _FailureTarget, latency_ms: float) -> None:
+    def _report_failure(
+        self, endpoint: EndpointKind, error: ServiceError, target: _FailureTarget, latency_ms: float
+    ) -> None:
         """Log *error* where its cause is in hand and enqueue its error entry when the kind is recorded."""
         cause = error.__cause__
         kind = error.kind
@@ -245,7 +259,7 @@ class SearchService:
             return
         self._enqueue(
             lambda: TelemetryEntry.from_error(
-                endpoint=_ENDPOINT,
+                endpoint=endpoint,
                 status=recorded.status,
                 error_kind=recorded.error_kind,
                 latency_ms=latency_ms,
@@ -254,21 +268,30 @@ class SearchService:
         )
 
     def _record_success(
-        self, command: SearchCommand, collection: str, outcome: SearchOutcome, latency_ms: float
+        self,
+        endpoint: _SearchLabel,
+        collection: str,
+        *,
+        filters: SearchFilters | None,
+        results: Sequence[SearchResult],
+        include_metadata: bool,
+        rag_fusion_applied: bool,
+        rag_fusion_queries_used: int,
+        latency_ms: float,
     ) -> None:
         def build() -> TelemetryEntry:
-            flags = FilterFlags.from_search_filters(command.filters) if command.filters is not None else FilterFlags()
-            if outcome.include_metadata and not flags.include_metadata:
+            flags = FilterFlags.from_search_filters(filters) if filters is not None else FilterFlags()
+            if include_metadata and not flags.include_metadata:
                 flags = flags.model_copy(update={"include_metadata": True})
             return TelemetryEntry.from_search_tool_result(
-                endpoint=_ENDPOINT,
+                endpoint=endpoint,
                 collection=collection,
-                result_doc_ids=[hit.result.doc_id for hit in outcome.results],
+                result_doc_ids=[result.doc_id for result in results],
                 latency_ms=latency_ms,
                 filter_flags=flags,
                 correlation_id=_correlation_id.get(),
-                rag_fusion_applied=outcome.rag_fusion_applied,
-                rag_fusion_queries_used=outcome.rag_fusion_queries_used,
+                rag_fusion_applied=rag_fusion_applied,
+                rag_fusion_queries_used=rag_fusion_queries_used,
                 doc_id_hasher=self._doc_id_hasher,
             )
 
@@ -320,14 +343,13 @@ class SearchService:
         self, command: SearchCommand, collection: str, namespace: str, meta: CollectionMeta
     ) -> SearchOutcome:
         pipeline = self._pipeline
-        selected = await self._select_embedder(meta)
-        embedder = selected.embedder
-        # Outside the budget by design (S184): a cold model build must not consume the search budget.  Both legs are bounded
-        # and degrade instead of parking the connection: the reranker to the fused ranking (S288), the embedder to the FTS
-        # leg alone (S290).  A failed warm-up attempt is not latched: the next call retries it (S283).
-        warmup = await warmup_for_search(pipeline, embedder)
-        fts_only = warmup.fts_only or selected.cold
-        hyde_outcome = await self._resolve_hyde(command, embedder, fts_only=fts_only)
+        prepared = await self._prepare_embedding(
+            meta,
+            command.query,
+            hyde=command.hyde,
+            rag_fusion=command.rag_fusion,
+            graph_mode=command.graph_mode,
+        )
         # ``run_within_budget``, not a bare ``asyncio.wait_for``: since 3.11 ``asyncio.TimeoutError`` is the builtin
         # ``TimeoutError`` (an ``OSError``), so a socket ETIMEDOUT raised inside the store would be mapped to a timeout.
         result = await run_within_budget(
@@ -335,26 +357,28 @@ class SearchService:
                 command.query,
                 collection,
                 namespace=namespace,
-                embedder=embedder,
+                embedder=prepared.embedder,
                 filters=command.filters,
-                query_vector=hyde_outcome.vector,
+                query_vector=prepared.hyde.vector,
                 rag_fusion=command.rag_fusion,
                 rag_fusion_generator=self._rag_fusion_generator,
                 rag_fusion_config=self._config.rag_fusion,
                 graph_mode=command.graph_mode,
                 scope_filter=command.scope_filter,
-                rerank=warmup.rerank,
-                fts_only=fts_only,
-                **_top_k_kwargs(command),
+                rerank=prepared.rerank,
+                fts_only=prepared.fts_only,
+                **_top_k_kwargs(command.top_k),
             ),
             timeout=_SEARCH_TIMEOUT_SECONDS,
         )
         return _build_outcome(
-            command,
             result,
-            embedding_model=selected.model,
-            hyde_applied=hyde_outcome.applied,
-            hyde_warning=hyde_outcome.expansion_warning,
+            acl_context=command.acl_context,
+            filters=command.filters,
+            wants_metadata=command.wants_metadata,
+            embedding_model=prepared.model,
+            hyde_applied=prepared.hyde.applied,
+            hyde_warning=prepared.hyde.expansion_warning,
         )
 
     async def _search_collections(self, command: SearchCommand, collections: tuple[str, ...], namespace: str) -> SearchOutcome:
@@ -362,7 +386,14 @@ class SearchService:
         # The fan-out embeds with the pipeline's global embedder and excludes every collection pinned to another model, so
         # the warm-up and HyDE use it too.  ``fts_only`` is whatever the warm-up says: the service never re-derives it.
         warmup = await warmup_for_search(pipeline)
-        hyde_outcome = await self._resolve_hyde(command, pipeline.global_embedder, fts_only=warmup.fts_only)
+        hyde_outcome = await self._resolve_hyde(
+            command.query,
+            pipeline.global_embedder,
+            hyde=command.hyde,
+            rag_fusion=command.rag_fusion,
+            graph_mode=command.graph_mode,
+            fts_only=warmup.fts_only,
+        )
         # Same overall budget as the single path: ``search_many``'s own fan-out timeout bounds the per-collection legs only.
         result = await run_within_budget(
             pipeline.search_many(
@@ -378,19 +409,54 @@ class SearchService:
                 scope_filter=command.scope_filter,
                 rerank=warmup.rerank,
                 fts_only=warmup.fts_only,
-                **_top_k_kwargs(command),
+                **_top_k_kwargs(command.top_k),
             ),
             timeout=_SEARCH_TIMEOUT_SECONDS,
         )
         return _build_outcome(
-            command,
             result,
+            acl_context=command.acl_context,
+            filters=command.filters,
+            wants_metadata=command.wants_metadata,
             embedding_model=self._config.embedding_model,
             hyde_applied=hyde_outcome.applied,
             hyde_warning=hyde_outcome.expansion_warning,
         )
 
-    async def _resolve_hyde(self, command: SearchCommand, embedder: Embedder, *, fts_only: bool) -> HyDEOutcome:
+    async def _prepare_embedding(
+        self, meta: CollectionMeta, query: str, *, hyde: bool, rag_fusion: bool, graph_mode: str | None
+    ) -> _PreparedEmbedding:
+        """Select the collection's embedder, warm the models and resolve HyDE: all a search needs before its budget starts.
+
+        Outside the budget by design (S184): a cold model build must not consume the search budget.  Both legs are bounded
+        and degrade instead of parking the connection: the reranker to the fused ranking (S288), the embedder to the FTS
+        leg alone (S290).  A failed warm-up attempt is not latched: the next call retries it (S283).
+        """
+        selected = await self._select_embedder(meta)
+        embedder = selected.embedder
+        warmup = await warmup_for_search(self._pipeline, embedder)
+        fts_only = warmup.fts_only or selected.cold
+        hyde_outcome = await self._resolve_hyde(
+            query, embedder, hyde=hyde, rag_fusion=rag_fusion, graph_mode=graph_mode, fts_only=fts_only
+        )
+        return _PreparedEmbedding(
+            embedder=embedder,
+            model=selected.model,
+            rerank=warmup.rerank,
+            fts_only=fts_only,
+            hyde=hyde_outcome,
+        )
+
+    async def _resolve_hyde(
+        self,
+        query: str,
+        embedder: Embedder,
+        *,
+        hyde: bool,
+        rag_fusion: bool,
+        graph_mode: str | None,
+        fts_only: bool,
+    ) -> HyDEOutcome:
         """Resolve the request's HyDE vector with *embedder*, the one the search embeds with.
 
         Resolved only once that embedder is known, so the hypothesis lands in the searched vector space.  An FTS-only search
@@ -398,11 +464,11 @@ class SearchService:
         retryable and mapped by the caller); any other failure is ``hyde_failed``.
         """
         request_hyde = RequestHyDE.for_request(
-            command.query,
-            requested=command.hyde,
-            rag_fusion=command.rag_fusion,
+            query,
+            requested=hyde,
+            rag_fusion=rag_fusion,
             rag_fusion_enabled=self._config.rag_fusion.enabled,
-            graph_mode=command.graph_mode,
+            graph_mode=graph_mode,
             generator=self._hyde_generator,
             config=self._config.hyde,
             timeout=_SEARCH_TIMEOUT_SECONDS,
@@ -467,6 +533,16 @@ class _SelectedEmbedder(NamedTuple):
     cold: bool
 
 
+class _PreparedEmbedding(NamedTuple):
+    """What a search holds before its budget starts: the embedder and its model, the degrade flags and the HyDE outcome."""
+
+    embedder: Embedder
+    model: str
+    rerank: bool
+    fts_only: bool
+    hyde: HyDEOutcome
+
+
 class _FailureTarget(NamedTuple):
     """What a failure log names: the ``extra`` fields of a timeout and the text of a metadata-store failure."""
 
@@ -488,7 +564,7 @@ def _multi_target(collections: tuple[str, ...]) -> _FailureTarget:
     )
 
 
-async def _map_failures(run: Awaitable[SearchOutcome]) -> SearchOutcome:
+async def _map_failures[T](run: Awaitable[T]) -> T:
     """Await *run*, turning every exception it raises into the one :class:`ServiceError` that describes it."""
     try:
         return await run
@@ -511,16 +587,16 @@ async def _map_failures(run: Awaitable[SearchOutcome]) -> SearchOutcome:
         raise ServiceError(ServiceErrorKind.INTERNAL) from exc
 
 
-def _top_k_kwargs(command: SearchCommand) -> dict[str, int]:
-    """The pipeline's ``top_k`` keyword when the command carries one, else nothing: the pipeline is never given ``top_k=None``."""
-    return {} if command.top_k is None else {"top_k": command.top_k}
+def _top_k_kwargs(top_k: int | None) -> dict[str, int]:
+    """The pipeline's ``top_k`` keyword when one was given, else nothing: the pipeline is never given ``top_k=None``."""
+    return {} if top_k is None else {"top_k": top_k}
 
 
 def _elapsed_ms(start: float) -> float:
     return (time.monotonic() - start) * _MILLISECONDS_PER_SECOND
 
 
-def _log_stage_timings(recorder: StageRecorder | None, started: float, collection: str) -> None:
+def _log_stage_timings(recorder: StageRecorder | None, started: float, endpoint: EndpointKind, collection: str) -> None:
     if recorder is None:
         return
     recorder.record_total(started)
@@ -529,7 +605,7 @@ def _log_stage_timings(recorder: StageRecorder | None, started: float, collectio
         extra={
             "event_type": "stage_timings",
             "correlation_id": _correlation_id.get(),
-            "endpoint": _ENDPOINT,
+            "endpoint": endpoint.value,
             "collection": collection,
             "stage_timings_ms": recorder.stage_timings_ms,
         },
@@ -559,16 +635,18 @@ def _build_acl_gate(hit: SearchResult) -> AclGate:
 
 
 def _build_outcome(
-    command: SearchCommand,
     result: SearchPipelineResult,
     *,
+    acl_context: bool,
+    filters: SearchFilters | None,
+    wants_metadata: bool,
     embedding_model: str,
     hyde_applied: bool,
     hyde_warning: str | None,
 ) -> SearchOutcome:
     return SearchOutcome(
         results=tuple(
-            SearchHit(result=hit, acl_gate=_build_acl_gate(hit) if command.acl_context else None)
+            SearchHit(result=hit, acl_gate=_build_acl_gate(hit) if acl_context else None)
             for hit in result.results
         ),
         acl_filtered=result.acl_filtered,
@@ -581,7 +659,7 @@ def _build_outcome(
         graph_expansion_applied=result.graph_expansion_applied,
         expansion_used=hyde_applied or result.rag_fusion_applied or result.graph_expansion_applied,
         expansion_warning=hyde_warning or result.rag_fusion_warning,
-        applied_filters=command.filters,
+        applied_filters=filters,
         ppr_entities_matched=result.ppr_entities_matched,
-        include_metadata=command.wants_metadata,
+        include_metadata=wants_metadata,
     )
