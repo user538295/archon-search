@@ -8,9 +8,94 @@
 
 ## Changelog
 
+### [next release] — MCP `search_with_context`: a timeout and the failures `metadata_store_error`, `embedder_not_ready` and `hyde_failed` are recorded in telemetry, and stage timings are logged on every failure inside the search stages (2026-11-08)
+
+**Surface**: the telemetry entries and the `stage timings` log lines of the MCP `search_with_context` tool (the shared `SearchService` records both; the REST `POST /search-with-context` route, which the CLI command calls, records the same way). No response field changes.
+
+**What changed:**
+
+- **Before**: the tool enqueued a telemetry entry for a success and, in its catch-all, for an internal failure; a not-ready embedder was never recorded, and there was no search timeout to record. The stage timings were logged only when the search succeeded.
+- **New**: the service records one entry per call under the endpoint label `search_with_context`: a success (the hit doc ids only, never a neighbour id), a `timeout` (status `timeout`), and every internal failure as status `internal_error`: `embedder_not_ready`, `metadata_store_error`, `hyde_failed` and the unexpected ones. Validation failures and `not_found` are not recorded. A failure inside the search stages (the embedder wait, HyDE, the search, the neighbour fetch) logs its stage timings when `[observability].stage_timings_enabled` is on, as a success does; a failure before them (a validation error, an unknown collection, a failed metadata lookup) has no stage log.
+- **Unchanged**: the query is never recorded or logged; the wire `code` of a HyDE failure stays `internal_error` with the text `search failed`.
+
+**Migration**: none for clients. Operators reading telemetry or log dashboards for `search_with_context` see timeout calls (status `timeout`) and further failed calls (status `internal_error`, which does not tell `embedder_not_ready`, `metadata_store_error` and `hyde_failed` apart) that were absent or counted differently, and stage-timing lines for failed calls.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `search_with_context` is bounded: the embedder and cross-encoder waits are 0.5 s each, the whole search has a 30 s budget that answers `timeout`, and HyDE is skipped while the embedder is cold (2026-11-08)
+
+**Surface**: the MCP `search_with_context` tool on `/mcp`; its `code`, `hyde_applied`, result set and ordering on a cold start, and its latency ceiling. The REST route and the CLI command share the behaviour.
+
+**What changed:**
+
+- **Before**: the tool waited on the embedder cache without a bound of its own (up to the cache's 120 s) and on a cold cross-encoder for its whole build, had no search budget (a slow search or neighbour fetch held the call), and embedded HyDE on a cold embedder, waiting for the build.
+- **New, embedder**: the wait for the collection's embedder is bounded by the 0.5 s `EMBEDDER_WARMUP_WAIT_SECONDS` that `search` uses. When it expires the call answers from the FTS leg alone (a different result set and ordering from a warm call, and `hyde_applied`, `rag_fusion_applied` and `expansion_used` `false` even when requested); the load keeps running and fills the cache. Because the 0.5 s bound pre-empts the cache's 120 s wait, a slow load no longer answers `embedder_not_ready`.
+- **New, cross-encoder**: the wait for a cold cross-encoder is bounded by the 0.5 s `RERANKER_WARMUP_WAIT_SECONDS`; when it expires the call answers the fused vector and FTS ranking without reranking, so scores and order differ from a reranked call.
+- **New, budget**: one 30 s budget (`SEARCH_TIMEOUT_SECONDS`) covers the search and the whole neighbour fetch. When it elapses the call answers `{"error": "search timed out", "code": "timeout"}` and nothing partial. The warm-up and the HyDE step run before the budget starts, so a call can take up to the HyDE cap plus 30 s; a client read timeout near 30 s can still expire first.
+- **New, HyDE**: a `hyde=true` call is skipped (`hyde_applied: false`, no error) while the embedder is cold. The 2026-10-17 entry "HyDE on MCP `explain` and REST `POST /explain` ..." said the tool embedded HyDE on a cold embedder; that is superseded for `search_with_context`.
+- **Unchanged**: `explain` keeps its unbounded cache wait and has no search budget.
+
+**Migration**: a client that expects an answer within a few seconds after a restart gets one (degraded). Treat `code: "timeout"` as retryable; treat a `hyde_applied: false` or a reordered result on the first calls after a restart as the cold-start degrade, not as a fault. A client that retried `embedder_not_ready` on this tool needs no change; the code is still mapped.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `search_with_context` runs the service's input checks in a fixed order, strips a padded query and collection, rejects a blank one as `validation_error`, and answers an unknown collection `collection not found` (2026-11-08)
+
+**Surface**: the `error` text and `code` of failed MCP `search_with_context` calls, and the query text a padded call searches with.
+
+**What changed:**
+
+- **Order**: an unauthenticated call is refused first; then the filter arguments (`invalid search filters`), then `collection` (missing or blank), the query (blank), `top_k` below 1, `top_k` above `[search].top_k_max`, `context_window` outside `[0, [search].context_window_max]`, and the `scope_filter` syntax; the first failure wins. Then the collection lookup. It was `graph_mode`, `scope_filter`, `context_window`, then the filters, so a call with several faults can answer another code or text than before.
+- **Blank and padded**: a blank query is `validation_error` `query must not be empty`, a blank `collection` is `validation_error` `collection must not be empty`; the query and the collection name are stripped before use (a query of `"  term  "` searches `term`; it used to search the padded text, and a padded name was an unknown collection).
+- **Unknown collection**: an unknown or invalid collection name answers `{"error": "collection not found", "code": "not_found"}`; an unknown name used to carry the name in the text (`collection 'x' not found`), and an invalid name, which the store refuses with a `ValueError`, used to answer the catch-all `internal_error` / `search failed`.
+- **Metadata store**: a failed metadata lookup answers `metadata_store_error` with the service's fixed metadata-store-unavailable text (the one `search` answers); it was the catch-all `internal_error` / `search failed`.
+- **Unchanged**: the `context_window` text, the `invalid_scope_filter` texts and the `validation_error` text for filters.
+
+**Migration**: match on `code`, not on the `error` text; the text of `not_found` no longer names the collection. Retry `metadata_store_error` with back-off; do not retry `not_found` or `validation_error`.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `search_with_context` has no default collection and no `graph_mode`: `collection` is required, and a stale `graph_mode` gets FastMCP's own argument error (2026-11-08)
+
+**Surface**: the MCP `search_with_context` tool's input schema and the calls that omit `collection` or send `graph_mode`.
+
+**What changed:**
+
+- **`collection`**: required in effect, with no default. A call without it (or with a blank one) answers `{"error": "collection must not be empty", "code": "validation_error"}` before any lookup. It used to search the server's default collection. The published schema still lists the argument as optional and nullable (`str | None`); the requirement is enforced by the service, so a schema-driven client does not see it.
+- **`graph_mode`**: removed from the tool's signature and published schema. A stale client that still sends it is refused by FastMCP's own argument validation (an error of the tool call, not an `{error, code}` dict from the tool); the `graph_mode_not_supported` code no longer exists. For graph retrieval use `search`.
+- **Unchanged**: `search` and `explain` keep their `graph_mode`.
+
+**Migration**: name the collection in every `search_with_context` call; drop `graph_mode` from it and call `search` when graph retrieval is wanted. A client that matched on `graph_mode_not_supported` must handle the argument error instead.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `search_with_context` is a thin adapter over `SearchService`: it takes `top_k`, `acl_context` and REST's response fields (2026-11-08)
+
+**Surface**: the MCP `search_with_context` tool's input and response schema.
+
+**What changed:**
+
+- **New arguments**: `top_k` (optional integer, the number of hits: omitted or `null` keeps `[database].top_k_return`; below 1 and above `[search].top_k_max` are `validation_error`, with the texts of `search`) and `acl_context` (boolean, default `false`).
+- **New response fields**, so the field set equals REST `POST /search-with-context`: `acl_filtered`, `embedding_model` (the collection's active model), `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted` and `applied_filters` (the filters as parsed, `null` when none were sent). `acl_filtered` describes the hits only: neighbours dropped by the ACL are not reported. Each hit's `result` also gains `acl_gate`, `null` unless `acl_context=true`; neighbours carry none. The strict response (`extra="forbid"`) used to carry only `results`, `hyde_applied`, `expansion_used` and `expansion_warning`.
+- **Unchanged**: `context_window` keeps its `[0, [search].context_window_max]` bound and `validation_error`; `metadata` is blanked on hits and neighbours unless `include_metadata` or the filters' own flag is set.
+
+**Migration**: a client with a closed schema for the response adds the new fields; pass `top_k` for a hit count other than the server's and `acl_context=true` to read `acl_gate`. The REST route `POST /search-with-context` and the CLI `archon-search search-with-context` answer the same values.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — RAG Fusion failures set `expansion_warning` (`"RAG Fusion timed out"` or `"RAG Fusion expansion failed"`); it was `null` (2026-11-04)
 
-**Surface**: REST `POST /search` and `POST /explain`, MCP `search`, `search_with_context` and `explain`, and the CLI `archon-search search` (`SearchService` answers `search`, the pipeline answers `explain` and `search_with_context`; both use the same pipeline code, so they change together); `RAGFusionGenerator.generate_variants` in `archon_search/rag_fusion.py`. **Behaviour only: no response field was added, removed or retyped, so `GET /openapi.json` needs no regeneration.**
+**Surface**: REST `POST /search` and `POST /explain`, MCP `search`, `search_with_context` and `explain`, and the CLI `archon-search search` (`SearchService` answers `search` (**and, since 2026-11-08, `search_with_context`**), the pipeline answers `explain` and, until then, `search_with_context`; both use the same pipeline code, so they change together); `RAGFusionGenerator.generate_variants` in `archon_search/rag_fusion.py`. **Behaviour only: no response field was added, removed or retyped, so `GET /openapi.json` needs no regeneration.**
 
 **What changed:**
 
@@ -52,7 +137,7 @@
 - **New argument**: `top_k`, an optional integer. Omitted (or `null`), the count is `[database].top_k_return` as before. Set, it is the number of results on the single-collection and on the multi-collection path: exactly `top_k` when enough candidates survive the pipeline's per-collection trim and its ACL, glob and wildcard-scope filters, fewer otherwise (pinned by `test_top_k_exact_n_on_rest_and_mcp_single_and_multi_path`).
 - **Candidates**: a set `top_k` raises the candidate pool to at least `top_k`, and on the multi-collection path every collection's trim to at least `top_k`, so a large `top_k` can reach candidates the default count never retrieves. `graph_mode="global"` ranks community representatives, at most `[graph].max_global_candidates` per collection.
 - **Bounds**: a value below 1 answers `validation_error` with `top_k must be at least 1` (the text is pinned in `tests/services/test_search_command.py`); a value above `[search].top_k_max` answers `validation_error` with `top_k <n> exceeds operator-configured maximum of <max>`, REST's text (pinned by `test_top_k_below_one_or_above_the_maximum_is_rejected_on_rest_and_mcp`). A `top_k` that makes the search exceed its time budget answers the usual `timeout` error.
-- **Unchanged**: `search_with_context` takes no `top_k`; `explain` keeps its own `top_k` (default 5).
+- **Unchanged**: `explain` keeps its own `top_k` (default 5). **Superseded for `search_with_context` (2026-11-08)**: the tool now takes `top_k` too; see the entry "MCP `search_with_context` is a thin adapter over `SearchService`: it takes `top_k`, `acl_context` and REST's response fields" above.
 
 **Migration**: nothing to change for a client that does not send `top_k`. An agent that needs a count other than the server's sets it; the description of the tool says so. A client that keeps a fixed copy of the tool's input schema must add the argument.
 
@@ -158,7 +243,7 @@
 
 ### [next release] — MCP `search` has no default collection: `collection` or `collections` is required (2026-11-03)
 
-**Surface**: the MCP `search` tool on `/mcp`. Agents and scripts that call it with neither `collection` nor `collections`. `search_with_context`, `explain` and the other tools keep their default-collection fallback.
+**Surface**: the MCP `search` tool on `/mcp`. Agents and scripts that call it with neither `collection` nor `collections`. `explain` and the other tools keep their default-collection fallback. **Superseded for `search_with_context` (2026-11-08)**: it has no default collection either; see the entry "MCP `search_with_context` has no default collection and no `graph_mode`" above.
 
 **What changed:**
 
@@ -209,7 +294,7 @@
 
 - **Order**: the filter arguments are validated first (`invalid search filters`; it used to be the last check, so a call with an invalid filter and another fault now answers `invalid search filters`), then the tool checks, in this order, the collection and query fields, a `top_k` below 1, `graph_mode` against its valid values, the collection selection (both, neither, an empty list, a blank name), the fan-out limit, a `top_k` above `[search].top_k_max`, the `scope_filter` syntax, `scope_filter` together with `graph_mode`, `ppr` with `collections`, and last whether `[graph]` is enabled. The first failure wins. It used to check `graph_mode` against the switch before the `scope_filter` rules, so a call that broke both answered `graph_disabled` and now answers the `scope_filter` code (pinned by `test_mcp_search_check_order_matches_rests`).
 - **Texts** (the codes are unchanged): a `graph_mode` on a server with `[graph]` off, `graph_mode requires [graph] enabled=true`, becomes `graph_mode requires [graph] enabled=true in server config` (`graph_disabled`). `scope_filter` with `graph_mode`, `scope_filter is not supported with graph_mode; use scope_filter without graph_mode or use graph_mode without scope_filter`, becomes `scope_filter is not supported with graph_mode` (`scope_filter_graph_mode_incompatible`). A blank name in `collections`, `collection names must not be whitespace`, becomes `collection names must not be empty or whitespace` (`validation_error`).
-- **Unchanged**: `search_with_context` and `explain` keep their own checks and the old texts.
+- **Unchanged**: `explain` keeps its own checks and the old texts. **Superseded for `search_with_context` (2026-11-08)**: it now runs the service's checks (a blank query or collection is `validation_error`, a padded query and collection name are stripped); see the entry "MCP `search_with_context` runs the service's input checks in a fixed order" above.
 
 **Migration**: match on `code`, not on the `error` text. A client that matched one of the three old strings must follow the new text.
 
@@ -219,13 +304,13 @@
 
 ### [next release] — MCP `search` on one collection waits at most 0.5 s for the collection's embedder and answers from the FTS leg alone when it is not ready (2026-11-03)
 
-**Surface**: the MCP `search` tool with a single `collection`, when the collection's embedder is still loading (typically right after a restart). `search_with_context` and `explain` are not changed; the multi-collection path already used the global embedder under the S290 bound.
+**Surface**: the MCP `search` tool with a single `collection`, when the collection's embedder is still loading (typically right after a restart). `explain` is not changed; the multi-collection path already used the global embedder under the S290 bound. **Superseded for `search_with_context` (2026-11-08)**: it takes the same bound; see the entry "MCP `search_with_context` is bounded" above.
 
 **What changed:**
 
 - **Before**: the tool waited for the embedder cache with no bound of its own, up to the cache's 120 s dedup wait, and the call blocked for as long.
-- **New**: the cache handoff is bounded by the same 0.5 s `EMBEDDER_WARMUP_WAIT_SECONDS` that the S290 warm-up introduced and S299 reused for REST. When it expires the call answers from the FTS leg alone (the S290 degraded result: a different result set and ordering, and `hyde_applied`, `rag_fusion_applied`, `graph_expansion_applied` and `expansion_used` `false` even when requested). The load keeps running and fills the cache for later calls, and the server logs a WARNING (the degrade is pinned by `test_mcp_search_cold_embedder_degrades_to_fts_only`). The tool still maps an `EmbedderNotReadyError` that the cache raises inside the bound to `embedder_not_ready`, but the cache raises it only after its own 120 s wait behind another caller's load, which the 0.5 s bound always pre-empts: with the shipped cache a single-collection `search` call answers the degraded result for a slow load, never `embedder_not_ready`. `search_with_context` and `explain`, which wait on the cache without this bound, can still answer it.
-- **Reconciled with the S286/S288, S290 and S299 entries**: the S299 entry described REST only and said the MCP tools kept the cache-level wait; that is now true of `search_with_context` and `explain` only. The S290 entry (the cold embedder degrades REST, MCP and the shim to the FTS leg) and the S286/S288 entry (the cold cross-encoder degrade) are unchanged; this entry extends the S299 bound to the MCP `search` single path, and a later entry covers the shim.
+- **New**: the cache handoff is bounded by the same 0.5 s `EMBEDDER_WARMUP_WAIT_SECONDS` that the S290 warm-up introduced and S299 reused for REST. When it expires the call answers from the FTS leg alone (the S290 degraded result: a different result set and ordering, and `hyde_applied`, `rag_fusion_applied`, `graph_expansion_applied` and `expansion_used` `false` even when requested). The load keeps running and fills the cache for later calls, and the server logs a WARNING (the degrade is pinned by `test_mcp_search_cold_embedder_degrades_to_fts_only`). The tool still maps an `EmbedderNotReadyError` that the cache raises inside the bound to `embedder_not_ready`, but the cache raises it only after its own 120 s wait behind another caller's load, which the 0.5 s bound always pre-empts: with the shipped cache a single-collection `search` call answers the degraded result for a slow load, never `embedder_not_ready`. `explain`, which waits on the cache without this bound, can still answer it. **Superseded for `search_with_context` (2026-11-08)**: it waits at most 0.5 s too and never answers `embedder_not_ready` for a slow load; see the entry "MCP `search_with_context` is bounded" above.
+- **Reconciled with the S286/S288, S290 and S299 entries**: the S299 entry described REST only and said the MCP tools kept the cache-level wait; that is now true of `search_with_context` and `explain` only. The S290 entry (the cold embedder degrades REST, MCP and the shim to the FTS leg) and the S286/S288 entry (the cold cross-encoder degrade) are unchanged; this entry extends the S299 bound to the MCP `search` single path, and a later entry covers the shim. **Since 2026-11-08** the "`search_with_context` and `explain` only" statement above holds for `explain` only: `search_with_context` takes the bound too.
 
 **Migration**: as for the S290 and S299 entries: gate traffic on `GET /ready` returning 200 if a degraded answer is not acceptable, and read `hyde_applied`, `rag_fusion_applied`, `graph_expansion_applied` and `expansion_used` as a report of what ran.
 
@@ -239,7 +324,7 @@
 
 **What changed:**
 
-- **New response fields**, so the field set equals REST's `SearchResponse`: `embedding_model` (the collection's active model on the single path, the configured model on the multi-collection path), `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted` and `applied_filters` (the filters as parsed, `null` when the call sent none). A result of `search` also gains `acl_gate`, `null` unless asked for. `search_with_context` and `explain` are unchanged.
+- **New response fields**, so the field set equals REST's `SearchResponse`: `embedding_model` (the collection's active model on the single path, the configured model on the multi-collection path), `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted` and `applied_filters` (the filters as parsed, `null` when the call sent none). A result of `search` also gains `acl_gate`, `null` unless asked for. `explain` is unchanged. **Superseded for `search_with_context` (2026-11-08)**: its response gains the same fields and an `acl_gate` per hit behind its own `acl_context` argument; see the entry "MCP `search_with_context` is a thin adapter over `SearchService`: it takes `top_k`, `acl_context` and REST's response fields" above.
 - **New argument**: `acl_context` (boolean, default `false`). With `acl_context=true` each result carries `acl_gate`, its ACL provenance envelope, in REST's shape; without it `acl_gate` is `null` (pinned by `test_mcp_search_response_carries_rests_fields_and_per_result_acl_gate`).
 - **Tool description**: it now lists `ppr` among the `graph_mode` values and says that `collection` or `collections` is required.
 
@@ -330,7 +415,7 @@
 
 ### [next release] — an abandoned search is cancelled: REST `POST /search` and `POST /explain` and the MCP `search`, `search_with_context` and `explain` tools stop when the client closes the connection, with new INFO lines `client disconnected from ...: cancelling ...` and `Description sample ... cut to N of M excerpts` (2026-11-01)
 
-**Surface**: REST `POST /search` and `POST /explain` (exactly those two paths); MCP `tools/call` of `search`, `search_with_context` and `explain` on `/mcp` (the stateful, session-id protocol); the server log and anything that counts or alerts on its lines; the quota and the child processes of the providers HyDE, RAG Fusion and graph expansion call (`claude_cli` runs a real `claude` child). No request or response shape changes.
+**Surface**: REST `POST /search` and `POST /explain` (exactly those two paths; **since 2026-11-08** `POST /search-with-context` is watched too, and "both routes" below reads "every watched route"); MCP `tools/call` of `search`, `search_with_context` and `explain` on `/mcp` (the stateful, session-id protocol); the server log and anything that counts or alerts on its lines; the quota and the child processes of the providers HyDE, RAG Fusion and graph expansion call (`claude_cli` runs a real `claude` child). No request or response shape changes.
 
 **What changed:**
 
@@ -1115,9 +1200,9 @@ On a refused value, `wizard` (before any download or config write, `--dry-run` t
 
 ### [next release] — HyDE on MCP `explain` and REST `POST /explain` embeds with the explained collection's model and is bounded by the search budget; MCP auto-routing no longer routes on the HyDE vector (2026-10-17)
 
-**Surface**: MCP tool `explain` and REST `POST /explain` → `hyde_applied`, the results of a `hyde=true` call, and (MCP) `routing` of a collectionless (auto-routed) `hyde=true` call; MCP `search_with_context` → `hyde_applied` of a slow-LLM `hyde=true` call.
+**Surface**: MCP tool `explain` and REST `POST /explain` → `hyde_applied`, the results of a `hyde=true` call, and (MCP) `routing` of a collectionless (auto-routed) `hyde=true` call; MCP `search_with_context` → `hyde_applied` of a slow-LLM `hyde=true` call. **Annotated (2026-11-08)**: the `search_with_context` parts of this entry and its "not skipped while the serving embedder is still cold" sentence no longer hold; see the entry "MCP `search_with_context` is bounded" above.
 
-**What changed:** Behaviour only, no schema change. On MCP `explain` the HyDE vector used to be embedded with the global model and then discarded whenever the explained collection was not served by the pipeline's own global embedder instance — which, with the embedder cache every shipped server runs, was every call — so `hyde_applied` came back `false` and the trace was the plain-query one. On REST `POST /explain` the global-model vector was used even for a collection pinned to another model, so it searched the wrong vector space (or failed on a dimension mismatch). On both, the hypothesis is now embedded with the explained collection's model (the global model on a `collections` fan-out, which excludes collections on another model) and used, so `hyde_applied` is `true` whenever HyDE produced a vector and the results reflect it; HyDE is also resolved only after the collection is found, so an unknown collection no longer triggers the LLM call. A collectionless MCP call now routes on the plain query embedding (as REST `POST /explain` always has) instead of the HyDE vector, so `routing.candidates` scores and the chosen collection can differ from before. HyDE on both `explain` surfaces and on MCP `search_with_context` is now bounded by HyDE's own ~30 s cap (S582; these surfaces have no search budget) and skipped (`hyde_applied: false`) when the LLM does not answer within it. It is not skipped while the serving embedder is still cold: these surfaces have no FTS-only degrade, so their retrieval embeds on that model regardless and the build is waited on once.
+**What changed:** Behaviour only, no schema change. On MCP `explain` the HyDE vector used to be embedded with the global model and then discarded whenever the explained collection was not served by the pipeline's own global embedder instance — which, with the embedder cache every shipped server runs, was every call — so `hyde_applied` came back `false` and the trace was the plain-query one. On REST `POST /explain` the global-model vector was used even for a collection pinned to another model, so it searched the wrong vector space (or failed on a dimension mismatch). On both, the hypothesis is now embedded with the explained collection's model (the global model on a `collections` fan-out, which excludes collections on another model) and used, so `hyde_applied` is `true` whenever HyDE produced a vector and the results reflect it; HyDE is also resolved only after the collection is found, so an unknown collection no longer triggers the LLM call. A collectionless MCP call now routes on the plain query embedding (as REST `POST /explain` always has) instead of the HyDE vector, so `routing.candidates` scores and the chosen collection can differ from before. HyDE on both `explain` surfaces and on MCP `search_with_context` is now bounded by HyDE's own ~30 s cap (S582; these surfaces have no search budget) and skipped (`hyde_applied: false`) when the LLM does not answer within it. It is not skipped while the serving embedder is still cold: these surfaces have no FTS-only degrade, so their retrieval embeds on that model regardless and the build is waited on once. **Superseded for `search_with_context` (2026-11-08)**: it now skips HyDE (`hyde_applied: false`) while the collection's embedder is cold, because it answers from the FTS leg alone, and the 30 s search budget bounds the search itself; `explain` is as described here.
 
 **Migration**: none required for clients that read `hyde_applied`; clients that compared `hyde=true` `explain` traces with plain ones must expect them to differ now, and an auto-routed MCP `hyde=true` call to pick the collection a plain call picks.
 
@@ -1186,7 +1271,7 @@ Exit `1` on connection, auth, or HTTP errors is unchanged for all three.
 
 **Surface**: the MCP tool `search_with_context` → its `context_window` argument; the new config key `[search].context_window_max`; `GET /status` → `search` (`SearchStatusDetail`).
 
-**The tool's input schema keeps `context_window` as `int`, default `1`, with no `minimum` / `maximum`; only its `description` now states the `[0, [search].context_window_max]` bound. In `GET /openapi.json`, `SearchStatusDetail` gains the required integer `context_window_max` (additive; the tool itself has no REST counterpart).**
+**The tool's input schema keeps `context_window` as `int`, default `1`, with no `minimum` / `maximum`; only its `description` now states the `[0, [search].context_window_max]` bound. In `GET /openapi.json`, `SearchStatusDetail` gains the required integer `context_window_max` (additive; the tool itself has no REST counterpart).** **Annotated (2026-11-08)**: REST now has `POST /search-with-context`; its `context_window` takes the same `[0, [search].context_window_max]` bound from the same service, answering `422` outside it.
 
 **What changed:**
 
@@ -1492,7 +1577,7 @@ This replaces the previous behaviour, which was strictly worse: the request bloc
 
 **What changed:** the route's own bound on `embedder_cache.get_or_load()` (`_EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS`) drops from 30s to `server/_search_budget.EMBEDDER_WARMUP_WAIT_SECONDS` = 0.5s, and expiring it no longer raises `EmbedderNotReadyError`. The request now runs `fts_only=True` and answers `200`, exactly as the S290 warm-up stage one step later already did — so the whole cold path is under one policy. Note this bound never covered an ONNX build: `make_embedder` returns a lazy backend, so what it covers is the cache handoff (a saturated `asyncio.to_thread` executor, or this request parked as a deduplicated waiter behind another caller's in-flight load). The load is shielded and keeps running, so it still populates the cache for later requests.
 
-**Consequences for clients:** a request that previously got `503` + `Retry-After: 30` after 30s of waiting now gets a `200` in ~0.5s carrying the S290 degraded response — FTS-only ordering, `rag_fusion_applied` / `graph_expansion_applied` / `hyde_applied` `false`; see the S290 entry below for the full list. A `503` with `code: "embedder_not_ready"` on `/search` then meant only a genuinely wedged load (past the cache's 120s dedup wait); since 2026-11-03 the search service's 0.5s bound always pre-empts that 120s wait, so a search no longer answers it for a slow load. No other surface changed by this entry: `/explain`, the MCP tools, the `/v1` shim and the job tasks kept the 120s cache-level bound and their existing `embedder_not_ready` mapping. Since 2026-11-03 the MCP `search` tool on a single collection takes this 0.5s bound too (see the entry on its embedder wait above), and so does the OpenAI-compatible shim on a single collection (see the entry on the shim's embedder wait above); `search_with_context`, `explain` and the job tasks are as described here.
+**Consequences for clients:** a request that previously got `503` + `Retry-After: 30` after 30s of waiting now gets a `200` in ~0.5s carrying the S290 degraded response — FTS-only ordering, `rag_fusion_applied` / `graph_expansion_applied` / `hyde_applied` `false`; see the S290 entry below for the full list. A `503` with `code: "embedder_not_ready"` on `/search` then meant only a genuinely wedged load (past the cache's 120s dedup wait); since 2026-11-03 the search service's 0.5s bound always pre-empts that 120s wait, so a search no longer answers it for a slow load. No other surface changed by this entry: `/explain`, the MCP tools, the `/v1` shim and the job tasks kept the 120s cache-level bound and their existing `embedder_not_ready` mapping. Since 2026-11-03 the MCP `search` tool on a single collection takes this 0.5s bound too (see the entry on its embedder wait above), and so does the OpenAI-compatible shim on a single collection (see the entry on the shim's embedder wait above); `explain` and the job tasks are as described here; `search_with_context` took the 0.5s bound on 2026-11-08 (see the entry "MCP `search_with_context` is bounded" above).
 
 **Migration:** clients that treated a cold-start `/search` `503` as "retry shortly" need no change — they simply stop seeing it. Clients that relied on that `503` to detect a cold server must gate on `GET /ready` returning `200` (S279) instead, and should handle the degraded `200` per the S290 entry below.
 
@@ -1869,7 +1954,7 @@ Also new: `POST /search` now bounds its own wait on `embedder_cache.get_or_load(
 
 5. **MCP `search` tool gains `graph_mode: str | null = null`** — additive optional parameter. Existing callers are unaffected.
 
-6. **MCP `search_with_context` returns `{error, code: "graph_mode_not_supported"}` when `graph_mode` is non-null** — guard behaviour; callers that do not pass `graph_mode` are unaffected.
+6. **MCP `search_with_context` returns `{error, code: "graph_mode_not_supported"}` when `graph_mode` is non-null** — guard behaviour; callers that do not pass `graph_mode` are unaffected. **Superseded (2026-11-08)**: the tool has no `graph_mode` argument at all and the `graph_mode_not_supported` code is gone; see the entry "MCP `search_with_context` has no default collection and no `graph_mode`" above.
 
 **Migration**: no action required for tolerant JSON consumers or existing deployments without `[graph] enabled = true`. To opt in: install `archon-search[graph]`, set `[graph] enabled = true` in TOML, and re-ingest collections. Strict-schema validators should add `graph_mode: "naive" | null` to `SearchRequest`, `graph_expansion_applied: bool` to `SearchResponse`, and `graph: GraphStatusDetail | null` to `StatusResponse` type stubs; regenerate from `GET /openapi.json`.
 
@@ -2145,7 +2230,7 @@ All five tools previously returned raw `dataclasses.asdict()` payloads. They now
 **Surface**: MCP tools `search`, `search_with_context`, and `explain`.
 
 **Additive fields** (backward-compatible for tolerant consumers; breaking for strict schema validators):
-- `search` and `search_with_context` return dicts gain `rag_fusion_applied: bool` (default `false`), `rag_fusion_queries_used: int` (default `0`), and `rag_fusion_attempted: bool` (default `false`). **Correction (2026-11-03)**: this was never true of the MCP responses at the time: the strict `McpSearchResponse` and `SearchWithContextResponse` carried none of these fields (only telemetry did). The `search` tool gained all three, with `embedding_model` and `applied_filters`, only with the 2026-11-03 entry "MCP `search` response carries REST's fields and a per-result `acl_gate` behind the new `acl_context` argument" above. `search_with_context` still returns only `results`, `hyde_applied`, `expansion_used` and `expansion_warning`; it takes the `rag_fusion` parameter but does not report these fields.
+- `search` and `search_with_context` return dicts gain `rag_fusion_applied: bool` (default `false`), `rag_fusion_queries_used: int` (default `0`), and `rag_fusion_attempted: bool` (default `false`). **Correction (2026-11-03)**: this was never true of the MCP responses at the time: the strict `McpSearchResponse` and `SearchWithContextResponse` carried none of these fields (only telemetry did). The `search` tool gained all three, with `embedding_model` and `applied_filters`, only with the 2026-11-03 entry "MCP `search` response carries REST's fields and a per-result `acl_gate` behind the new `acl_context` argument" above. `search_with_context` still returns only `results`, `hyde_applied`, `expansion_used` and `expansion_warning`; it takes the `rag_fusion` parameter but does not report these fields. **Superseded (2026-11-08)**: `search_with_context` now reports all three, with `embedding_model`, `acl_filtered` and `applied_filters`; see the entry "MCP `search_with_context` is a thin adapter over `SearchService`: it takes `top_k`, `acl_context` and REST's response fields" above.
 - `explain` return dict gains `rag_fusion_applied: bool` (default `false`), `rag_fusion_queries_used: int` (default `0`), `rag_fusion_attempted: bool` (default `false`), `rag_fusion_failure_reason: str | null` (default `null`), and `rag_fusion_sub_queries: list[{variant_index, result_count, top_doc_ids}] | null` (default `null`).
 - `search`, `search_with_context`, and `explain` tools each gain a new `rag_fusion: bool = false` parameter.
 
@@ -2388,7 +2473,7 @@ This is a **new optional field**; it does not appear on any other endpoint or MC
 A1 is the **last** untyped MCP shape break before C7 wraps responses in Pydantic models.
 
 **REST — additive (non-breaking)**:
-- `/search` result items gain the same six keys. Tolerant JSON consumers see new fields appear; strict-schema consumers (e.g., generated clients pinned to the older OpenAPI snapshot) must regenerate. (There is no `/search/context` REST endpoint; the equivalent capability is the MCP `search_with_context` tool, listed separately in the MCP section above.)
+- `/search` result items gain the same six keys. Tolerant JSON consumers see new fields appear; strict-schema consumers (e.g., generated clients pinned to the older OpenAPI snapshot) must regenerate. (There was no `/search/context` REST endpoint when this was written; **since 2026-11-08** `POST /search-with-context` is the REST counterpart of the MCP `search_with_context` tool, which is listed separately in the MCP section above.)
 
 **New 503 contract on `/ingest` and `/collections` (A5c)**:
 - During an active reindex of the same collection, the store may raise `StoreBusyError` after a 30s lock-acquisition timeout. HTTP `POST /ingest` and `POST /collections` now return HTTP 503 with `Retry-After: 30` and `{"error": "store_busy", ...}` synchronously; ingest into a different collection succeeds normally. MCP `ingest_file` and `ingest_directory` surface `StoreBusyError` synchronously as `McpErrorResponse(code="store_busy")`. (A5c closes A1's deferred 503 surface.)
