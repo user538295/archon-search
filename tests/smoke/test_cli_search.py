@@ -23,11 +23,11 @@ _CLI_RUN_TIMEOUT_S = 120
 _QUERY = "hybrid retrieval"
 _COLLECTION = "smoke"
 _ESCAPE_CHARACTER = "\x1b"
-# One human result line: ``<rank>.  <score>  <collection>  <source path>  <excerpt>`` (cli/search.py ``_result_line``).
+# One human result line: ``<rank>.  <score>  <collection>  <source path>  <excerpt>`` (cli/_helpers.py ``_result_line``).
 _RESULT_LINE = re.compile(
     r"^(?P<rank>\d+)\.  (?P<score>-?\d+\.\d{4})  (?P<collection>\S+)  (?P<path>.+?)  (?P<excerpt>\S.*)$"
 )
-# The CLI-local excerpt cut (``_EXCERPT_MAX_CHARS`` in cli/search.py).
+# The CLI-local excerpt cut (``_EXCERPT_MAX_CHARS`` in cli/_helpers.py).
 _EXCERPT_MAX_CHARS = 200
 _USAGE_EXIT_CODE = 2
 _ERROR_EXIT_CODE = 1

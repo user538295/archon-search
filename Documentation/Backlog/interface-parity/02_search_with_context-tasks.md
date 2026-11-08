@@ -216,7 +216,7 @@ flowchart LR
 
 ### Phase 3 · Search with context from the terminal *(an operator runs `archon-search search-with-context` and reads each hit with its neighbours)*
 
-- [ ] **FE-1** — Move the request and render helpers private to `cli/search.py` into `cli/_helpers.py` (`_EXCERPT_MAX_CHARS`, `_BARE_401_MESSAGE`, `_UNEXPLAINED_ERROR_MESSAGE`, `_retry_after_note`, `_error_message`, `_is_list_of_objects`, `_is_printable_score`, `_excerpt`, `_result_line`, `_echo_notes`, `_given`; `_shape_problem` and the `httpx.post` call stay in `search.py`); in `tests/cli/test_search_fe3.py` replace the module import at ≈15 with an import of `_helpers` and re-point the read at ≈78 to `_helpers._EXCERPT_MAX_CHARS`; fix the comments in `tests/smoke/test_cli_search.py` ≈26 and ≈30 and the `_clean` docstring #frontend-role
+- [x] **FE-1** — Move the request and render helpers private to `cli/search.py` into `cli/_helpers.py` (`_EXCERPT_MAX_CHARS`, `_BARE_401_MESSAGE`, `_UNEXPLAINED_ERROR_MESSAGE`, `_retry_after_note`, `_error_message`, `_is_list_of_objects`, `_is_printable_score`, `_excerpt`, `_result_line`, `_echo_notes`, `_given`; `_shape_problem` and the `httpx.post` call stay in `search.py`); in `tests/cli/test_search_fe3.py` replace the module import at ≈15 with an import of `_helpers` and re-point the read at ≈78 to `_helpers._EXCERPT_MAX_CHARS`; fix the comments in `tests/smoke/test_cli_search.py` ≈26 and ≈30 and the `_clean` docstring #frontend-role
     - Presentation · 3.0h
     - needs K1 · completes C8, S40
     - Tests

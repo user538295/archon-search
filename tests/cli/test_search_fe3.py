@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 import pytest
 from click.testing import CliRunner
 
-from archon_search.cli import search as search_mod
+from archon_search.cli import _helpers
 from archon_search.cli.main import main
 from archon_search.cli.search import search
 from archon_search.constants import CLI_SEARCH_REQUEST_TIMEOUT_SECONDS
@@ -75,7 +75,7 @@ def test_search_prints_enough_score_digits_to_tell_close_rrf_scores_apart() -> N
 
 
 def test_search_collapses_whitespace_and_cuts_the_excerpt_at_the_constant() -> None:
-    limit = search_mod._EXCERPT_MAX_CHARS
+    limit = _helpers._EXCERPT_MAX_CHARS
     text = "word\n\n  spaced\t" + "x" * (limit * 2)
     collapsed = "word spaced " + "x" * (limit * 2)
 

@@ -9,57 +9,20 @@ import httpx
 from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
     _clean,
+    _echo_notes,
+    _error_message,
+    _given,
+    _is_list_of_objects,
+    _is_printable_score,
     _json_payload,
     _resolve_api_key,
-    _response_message,
+    _result_line,
     _send_or_exit,
 )
 from archon_search.constants import (
     CLI_SEARCH_REQUEST_TIMEOUT_SECONDS,
     VALID_GRAPH_MODES,
 )
-
-# Longest excerpt, in characters, printed per result line (after whitespace is collapsed).
-_EXCERPT_MAX_CHARS = 200
-
-
-# What a bare 401 (the API-key middleware answers it with no body) and any other body-less error say.
-_BARE_401_MESSAGE = (
-    "the server rejected the API key. Check --api-key, ARCHON_SEARCH_API_KEY or the key file."
-)
-_UNEXPLAINED_ERROR_MESSAGE = "the server answered {status} without an error message."
-
-
-def _retry_after_note(resp: httpx.Response) -> str:
-    """``" (retry after Ns)"`` for a ``Retry-After`` of whole seconds, else ``""`` (never echoes the raw header)."""
-    seconds = resp.headers.get("Retry-After", "").strip()
-    return f" (retry after {seconds}s)" if seconds.isascii() and seconds.isdigit() else ""
-
-
-def _error_message(resp: httpx.Response) -> str:
-    """The ``Error: ...`` line for a non-200 answer: the server's detail (any REST shape), cleaned of controls."""
-    empty_text = (
-        _BARE_401_MESSAGE
-        if resp.status_code == 401
-        else _UNEXPLAINED_ERROR_MESSAGE.format(status=resp.status_code)
-    )
-    message = _response_message(resp, empty_text=empty_text)
-    return f"Error: {message.strip()}{_retry_after_note(resp)}"
-
-
-def _is_list_of_objects(value: object) -> bool:
-    return isinstance(value, list) and all(isinstance(item, dict) for item in value)
-
-
-def _is_printable_score(score: object) -> bool:
-    """True for a JSON number ``f"{score:.4f}"`` can format (an int too large for a float cannot)."""
-    if isinstance(score, bool) or not isinstance(score, (int, float)):
-        return False
-    try:
-        float(score)
-    except OverflowError:
-        return False
-    return True
 
 
 def _shape_problem(payload: dict) -> str | None:
@@ -77,39 +40,6 @@ def _shape_problem(payload: dict) -> str | None:
     if not _is_list_of_objects([] if excluded is None else excluded):
         return "excluded_collections is not a list of objects"
     return None
-
-
-def _excerpt(text: str) -> str:
-    """*text* on one line: controls cleaned, whitespace collapsed, cut at ``_EXCERPT_MAX_CHARS``."""
-    return " ".join(_clean(text).split())[:_EXCERPT_MAX_CHARS]
-
-
-def _result_line(rank: int, result: dict) -> str:
-    score = result.get("score", 0.0)
-    fields = (
-        f"{rank}.",
-        f"{score:.4f}",
-        _clean(str(result.get("collection", ""))),
-        _clean(str(result.get("source_path", ""))),
-        _excerpt(str(result.get("text", ""))),
-    )
-    return "  ".join(fields)
-
-
-def _echo_notes(payload: dict) -> None:
-    """Write one note on stderr for a step that did not run and one per skipped collection."""
-    warning = payload.get("expansion_warning")
-    if warning:
-        click.echo(f"Note: {_clean(str(warning))}", err=True)
-    for excluded in payload.get("excluded_collections") or []:
-        name = _clean(str(excluded.get("name", "")))
-        reason = _clean(str(excluded.get("reason", "")))
-        click.echo(f"Note: collection '{name}' skipped: {reason}", err=True)
-
-
-def _given(**options: object) -> dict[str, object]:
-    """The options the caller gave: a value of ``None`` means "not given" and is left out of the request body."""
-    return {name: value for name, value in options.items() if value is not None}
 
 
 @click.command("search")
