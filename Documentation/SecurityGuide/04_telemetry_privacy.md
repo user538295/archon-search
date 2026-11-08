@@ -1,8 +1,8 @@
 **Purpose**: Describe the privacy guarantees, residual risks, and controls of `archon-search` telemetry.
 **Audience**: Security engineers, privacy reviewers, operators evaluating whether to enable telemetry.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-05-20
+**Last reviewed**: 2026-11-08
+**Next review**: 2027-11-08
 
 # Telemetry Privacy
 
@@ -52,7 +52,7 @@ The invariant is enforced structurally at the factory level AND by a dedicated t
 | --- | --- |
 | `query_id` (UUID4 hex, generated per call) | The query string |
 | ISO-8601 UTC timestamp | Client IP, headers, bearer token |
-| Endpoint kind (`search`, `search_with_context`, `route`) | Request body |
+| Endpoint kind (`search`, `search_multi`, `search_with_context`, `route`, `explain`) | Request body |
 | `latency_ms` | Stack traces or exception messages (only `ErrorKind` enum) |
 | `status` (`ok`, `validation_error`, `timeout`, `internal_error`) | User identity beyond the resolved namespace (and even that is not logged today) |
 | `collection` (search) or `collections` list (route) | Chunk text |

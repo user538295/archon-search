@@ -67,7 +67,7 @@ flowchart LR
 `RequestContextMiddleware` (`archon_search/server/middleware_context.py`) runs on every HTTP request. It reads the inbound `X-Request-ID` header (or the header name configured via `[observability].request_id_header`), validates it against the regex `^[A-Za-z0-9._-]{1,128}$`, and either accepts the caller-supplied value or mints a fresh `uuid4().hex`. The resolved ID is:
 
 - Written back as the `X-Request-ID` response header on **every** response (including `/health`, `401`, and `422`).
-- Stored in the `correlation_id` ContextVar (`archon_search/observability.py`), which is read by structured-log emit sites in `/search`, `/route`, `/explain`, and the MCP `search`, `search_with_context`, `explain`, `ingest_file`, and `ingest_directory` tools.
+- Stored in the `correlation_id` ContextVar (`archon_search/observability.py`), which is read by structured-log emit sites in `/search`, `/search-with-context`, `/route`, `/explain`, and the MCP `search`, `search_with_context`, `explain`, `ingest_file`, and `ingest_directory` tools.
 - Recorded on each `TelemetryEntry` (when telemetry is enabled) via the `correlation_id` field.
 
 Clients that want to correlate their log lines with server-side log lines should send a stable `X-Request-ID` (one per logical request). Clients that do not supply one will still receive a server-minted ID in the response they can use for retroactive correlation.

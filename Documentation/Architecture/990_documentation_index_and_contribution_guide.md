@@ -50,7 +50,7 @@ End-user / operator documentation. Audience is medior-technical operators runnin
 | [`UserManual/40_running_the_server.md`](../UserManual/40_running_the_server.md) | `start`/`stop`/`status`/`serve`, bind address, exposed endpoints, uniform Bearer auth. |
 | [`UserManual/50_ingestion_and_collections.md`](../UserManual/50_ingestion_and_collections.md) | `ingest`/`sync`/`collection` CLI and REST; pinned collections, the watcher, and reindex triggers. |
 | [`UserManual/55_chunk_metadata_and_enrichment.md`](../UserManual/55_chunk_metadata_and_enrichment.md) | Core schema vs auto-enrichment chunk fields, where each comes from, how they surface, and how to backfill. |
-| [`UserManual/60_searching.md`](../UserManual/60_searching.md) | Query the index over REST, MCP and the `archon-search search` CLI: `POST /search`, `POST /route`, hybrid pipeline behavior. |
+| [`UserManual/60_searching.md`](../UserManual/60_searching.md) | Query the index over REST, MCP and the `archon-search search` / `search-with-context` CLI: `POST /search`, `POST /search-with-context`, `POST /route`, hybrid pipeline behavior. |
 | [`UserManual/65_graph_search.md`](../UserManual/65_graph_search.md) | GraphRAG: entity graph, the four `graph_mode` paths, synonym resolution, and the browser graph viewer. |
 | [`UserManual/70_code_graph_and_impact.md`](../UserManual/70_code_graph_and_impact.md) | Index a code corpus into a typed def/ref graph and run "what breaks if I change X?" impact analysis. |
 | [`UserManual/80_explain_and_debugging.md`](../UserManual/80_explain_and_debugging.md) | `POST /explain`: per-stage retrieval provenance to debug and tune routing, reranking, and scoring. |

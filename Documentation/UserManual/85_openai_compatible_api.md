@@ -1,7 +1,7 @@
 **Purpose**: Point OpenAI-native tools (Cursor, Continue.dev, LangChain, LlamaIndex) at `archon-search` by changing one base URL and model name.
 **Audience**: End users / developers
 **Status**: Stable
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # OpenAI-compatible API
 
@@ -138,7 +138,7 @@ Set `stream: true` to receive Server-Sent Events. **Note: one SSE frame per retr
 
 ## Query expansion providers (G10 note)
 
-The shim never applies HyDE or RAG Fusion. It sends no `hyde` or `rag_fusion` flag and the request itself carries no such toggle, so enabling `[hyde]` or `[rag_fusion]` in config changes nothing for `/v1/chat/completions` (the flags exist on `POST /search`, the MCP `search` tool and `archon-search search`). See [Searching](60_searching.md) and [Configuration](30_configuration.md) for the providers and keys those surfaces use.
+The shim never applies HyDE or RAG Fusion. It sends no `hyde` or `rag_fusion` flag and the request itself carries no such toggle, so enabling `[hyde]` or `[rag_fusion]` in config changes nothing for `/v1/chat/completions` (the flags exist on `POST /search` and `POST /search-with-context`, the MCP `search` and `search_with_context` tools, and `archon-search search` and `search-with-context`). See [Searching](60_searching.md) and [Configuration](30_configuration.md) for the providers and keys those surfaces use.
 
 ## Full field reference
 

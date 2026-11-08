@@ -150,8 +150,8 @@ multilingual = false
 # validation_timeout_seconds = 60.0
 
 # Number of results returned per query (top-K return set), when the request gives no top_k.
-# A request's top_k (POST /search, the MCP search tool, `archon-search search --top-k`) overrides it, up to
-# [search].top_k_max. It is also the OpenAI shim's result count unless [openai_shim].top_k is set.
+# A request's top_k (POST /search and POST /search-with-context, the MCP search and search_with_context tools,
+# `archon-search search --top-k` and `search-with-context --top-k`) overrides it, up to [search].top_k_max. It is also the OpenAI shim's result count unless [openai_shim].top_k is set.
 # Set via `archon-search wizard --top-k N` (valid wizard range: 1–100).
 # top_k_return = 5
 

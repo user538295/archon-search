@@ -1,7 +1,7 @@
 **Purpose**: Guide for TTL (Time-To-Live) expiry and per-chunk scoping.
 **Audience**: Operators and developers running archon-search with session memory or multi-agent corpora.
 **Status**: Stable
-**Last reviewed**: 2026-07-29
+**Last reviewed**: 2026-11-08
 
 # TTL and Scoping
 
@@ -136,7 +136,7 @@ curl -s -X POST http://localhost:8765/ingest \
 
 ### Searching with a scope filter
 
-`scope_filter` is a `POST /search` (and `/explain`) parameter. Two forms are valid: an exact scope, or a single trailing-`*` wildcard with a non-empty prefix. Exact scopes are pushed into the SQL predicate; trailing-`*` wildcards are post-filtered Python-side on the top-k set.
+`scope_filter` is a `POST /search`, `POST /search-with-context` and `POST /explain` parameter. Two forms are valid: an exact scope, or a single trailing-`*` wildcard with a non-empty prefix. Exact scopes are pushed into the SQL predicate; trailing-`*` wildcards are post-filtered Python-side on the top-k set.
 
 ```bash
 # Exact match: only chunks with exactly "user:alice" in scopes

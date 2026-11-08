@@ -1,7 +1,7 @@
 **Purpose**: Explain how `archon-search` resolves API keys, how to obtain or override the default key, and how per-namespace keys work for client integrations.
 **Audience**: Engineers wiring up an HTTP or MCP client to a running `archon-search` instance.
 **Status**: Draft
-**Last reviewed**: 2026-05-20 / **Next review**: 2027-05-20
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Authentication
 
@@ -12,7 +12,7 @@
 1. **One header, every request.** Both REST and MCP read the same `Authorization: Bearer <token>` header. There is no cookie and no per-tool token. The one query-string credential is the short-lived graph-viewer `view_token` (`VIEW_TOKEN_QUERY_PARAM`), accepted only on a `GET` of one collection's graph viewer page or its data when no `Authorization` header is sent; it is never an admin credential.
 2. **The default key is lowercase hex.** The key file and the env var must contain a lowercase hex string of at least `MIN_API_KEY_LENGTH` (32) characters. The validator is `^[0-9a-f]+$` applied via `fullmatch` (`key_manager.py::_HEX_RE`, used by `_validate_key`). Anything else is logged and rejected.
 3. **Constant-time comparison within the namespace map.** Tokens are compared with `secrets.compare_digest` against every entry in the namespace map without an early exit (`middleware_auth.py`, the loop intentionally omits `break` — see the `# no break` comment on the `resolved_namespace = ns` assignment). The fallback to the default key is then short-circuited via `and`, so the timing guarantee is uniform *across the namespace map* but is not strictly indistinguishable between "matched in map" and "fell through to default-key check".
-4. **The token resolves a namespace.** On success, the middleware writes the namespace name to `request.state.namespace`. Every handler filters by that value; cross-namespace access surfaces as `404`. (`routes_collections.py`, `routes_jobs.py` and `routes_search.py` each look the resource up by the caller's namespace and answer `404` when it is not visible; `services/authz.py` adds the separate `admin` capability, which `server/authz.py` maps to `403`).
+4. **The token resolves a namespace.** On success, the middleware writes the namespace name to `request.state.namespace`. Every handler filters by that value; cross-namespace access surfaces as `404`. (`routes_collections.py`, `routes_jobs.py`, `routes_search.py` and `routes_search_with_context.py` each look the resource up by the caller's namespace and answer `404` when it is not visible; `services/authz.py` adds the separate `admin` capability, which `server/authz.py` maps to `403`).
 5. **Failures are uniform.** `401` with `WWW-Authenticate: Bearer` and no body — same response for missing header, wrong scheme, or unknown token.
 
 ## Where the default key lives
@@ -98,7 +98,7 @@ Each entry maps a token (at least 32 characters of printable ASCII without white
 Consequences for clients:
 
 - **A client picks a namespace by picking a key.** There is no `?namespace=` parameter. The token *is* the tenant identity.
-- **Collections and jobs are namespace-scoped server-side.** `GET /collections/`, `GET /jobs/{id}`, and `POST /search` only see resources that belong to the caller's namespace. Cross-namespace access returns `404`.
+- **Collections and jobs are namespace-scoped server-side.** `GET /collections/`, `GET /jobs/{id}`, `POST /search` and `POST /search-with-context` only see resources that belong to the caller's namespace. Cross-namespace access returns `404`.
 - **Namespace names are validated.** `_validate_namespace` (`archon_search/constants.py`) restricts them to `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and additionally rejects the reserved name `"deny-all"`, a trailing `_` and `__` (`_validate_segment_safe`); an invalid `[namespaces]` value fails config load with `ConfigError` (`config.py`, the `[namespaces]` branch of `_apply_toml`). Treat namespace names as opaque from the client side.
 
 If you need to support multiple teams with one process, give each team a distinct token from the `[namespaces]` map. Do not share the default `~/.archon-search/.search.env` key between tenants — that key always resolves to `default`.
