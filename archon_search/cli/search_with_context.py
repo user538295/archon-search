@@ -23,6 +23,7 @@ from archon_search.cli._helpers import (
 from archon_search.constants import CLI_SEARCH_REQUEST_TIMEOUT_SECONDS
 
 _NEIGHBOUR_INDENT = "    "
+_NEIGHBOUR_SIDES = (("before", "context_before"), ("after", "context_after"))
 
 
 def _shape_problem(payload: dict) -> str | None:
@@ -184,7 +185,7 @@ def search_with_context(
         click.echo("No results found.")
     for rank, item in enumerate(results, start=1):
         click.echo(_result_line(rank, item["result"]))
-        for marker, side in (("before", "context_before"), ("after", "context_after")):
+        for marker, side in _NEIGHBOUR_SIDES:
             for neighbour in item[side]:
                 click.echo(f"{_NEIGHBOUR_INDENT}{marker}: {_excerpt(str(neighbour.get('text', '')))}")
     _echo_notes(payload)

@@ -304,7 +304,7 @@ flowchart LR
         - #unit_test — `test_registry_s2_row_names_the_service_method_and_three_live_identifiers_with_no_pending_waiver` — `test_parity_passes_on_live_surfaces` passes with a pending waiver, so the row gets its own check (S42)
         - #unit_test — (existing) `test_adapters_import_no_forbidden_module_in_scope` in `tests/test_adapter_thinness.py` — the real route and tool bodies pass the grown scan list (S44)
         - #integration_test — (existing) `test_parity_passes_on_live_surfaces` — all three interfaces live and claimed (S42)
-- [ ] **T-2** — e2e + manual: the same query through REST, `fastmcp.Client` and the CLI `--json` against a real server on the shared `swc_collection`, the CLI once in human mode; terminal and agent checks; keep the smoke-suite guard in step #tester-role
+- [x] **T-2** — e2e + manual: the same query through REST, `fastmcp.Client` and the CLI `--json` against a real server on the shared `swc_collection`, the CLI once in human mode; terminal and agent checks; keep the smoke-suite guard in step #tester-role
     - — · 5.0h
     - needs BE-11, FE-4, T-1 · completes S1, S48, S51
     - Tests
@@ -404,8 +404,8 @@ Found by the review; none changes a contract. Applied to the plan on 2026-11-08 
 Filled during the work, checked by T-5.
 
 - S47 latency (T-1): `POST /search` at `top_k_max` = 0.43 s (steady, 3 runs 0.426-0.428 s; first run 0.47 s; 100 hits); `POST /search-with-context` at `top_k_max` and `context_window_max` = 0.565 s (4 runs 0.564-0.566 s; 100 hits, each with neighbour lists); neighbour cost = 0.14 s; chunk count = 120 (3 documents of 80 paragraphs, about 40 chunks each, on a local real server with default `top_k_max` 100 and `context_window_max` 10); `context` stage = 114-124 ms (logged `stage_timings` under `search_with_context`; the rest is embed 6-9, vector 2, fts 1.5, fuse 0.3, rerank 411-420 ms). Far under the 30 s budget.
-- S51 terminal readability and `--json | jq` (T-2): TBD
-- S51 real MCP agent (T-2): TBD
+- S51 terminal readability and `--json | jq` (T-2): performed by the implementing agent (an AI), NOT a human at a terminal — a human should re-confirm. Ran `archon-search search-with-context "retrieval pipeline stage" --collection smoke_swc --top-k 3` in a real pseudo-terminal (python `pty`) against a live `archon-search serve` on the 120-chunk `swc_collection` corpus: exit 0, no escape codes, each hit printed as a ranked line (`1.  3.4085  smoke_swc  <path>  <excerpt>`) followed by an indented `    before: <excerpt>` and `    after: <excerpt>` line; the three hits read clearly as hit-then-neighbours. `--json` (stderr empty) piped through `jq` (rc 0) listed per hit `source_path`, chunk id, `context_before|length` = 1 and `context_after|length` = 1 (default window 1). Observation, not a defect: with excerpts cut at 200 characters, neighbour lines are cut at the same 200-character excerpt length as the hit excerpt, so the indent and the `before:`/`after:` words are the only visual separator.
+- S51 real MCP agent (T-2): performed by the implementing agent via `fastmcp.Client` against the live server, NOT an external LLM-driven agent — a human should re-confirm with a real agent. Built the call only from the published `list_tools` entry for `search_with_context` (description plus input schema: `query` required, the description says `collection` is required, `top_k`, `context_window`, filters): `{"query": "retrieval pipeline stage", "collection": "smoke_swc", "top_k": 2, "context_window": 1}`. The answer had no `code` key, 2 hits, each with `context_before` and `context_after` lists of 1 neighbour, as the description states (`top_k` hits, neighbours per side); the neighbour texts differed from the hit texts, so the new response is usable for context.
 - S49 `BREAKING.md` and index rows review (T-3): TBD
 - S50 docs review (T-4): TBD
 - Full-suite wall-clock (T-5): TBD
