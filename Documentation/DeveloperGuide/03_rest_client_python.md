@@ -1,7 +1,7 @@
 **Purpose**: Show concrete, copy-paste-correct `httpx` calls against the `archon-search` REST surface, with verified request and response shapes.
 **Audience**: Python engineers integrating `archon-search` from another process.
 **Status**: Draft
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-05-20
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # REST Client — Python (`httpx`)
 
@@ -186,7 +186,19 @@ for hit in payload["results"]:
 - Meta lookup failure → `503 {"detail": "service unavailable: metadata store could not be reached", "code": "metadata_store_error"}`.
 - Unexpected failure mid-search → HTTP 500 with a **plain-text** body `Internal Server Error` (Content-Type `text/plain`), answered by the route as a `PlainTextResponse` when the search service reports an unexpected failure. Do NOT call `response.json()` on the 500 body — it is not JSON and `requests`/`httpx` will raise `JSONDecodeError`. Use `response.text` or branch on `response.status_code` before parsing. A failed HyDE generation is the exception: it answers HTTP 500 with the JSON body `{"detail": "search failed"}`. Pipeline timeout → HTTP 504 with `{"detail": "Search timed out"}` (JSON, safe to parse). HTTP 200 with `results=[]` means no matches found on a healthy pipeline.
 
-There is no REST `/search/with_context` endpoint. That capability is exposed only as the MCP tool `search_with_context` (`archon_search/server/mcp.py`). If you need it from REST today, ingest the document and issue follow-up `/search` calls; or use the MCP transport.
+`POST /search-with-context` searches exactly one `collection` (required, no default) and returns each hit with the chunks next to it. Its body is `collection`, `query`, `context_window` (default `1`, neighbour chunks on each side of a hit, from `0` to `[search].context_window_max`, default `10`) and the same optional `top_k`, `filters`, `hyde`, `rag_fusion`, `scope_filter`, `acl_context` and `include_metadata` as `/search`, but no `collections` and no `graph_mode`: the body forbids unknown keys, so a stale `graph_mode` or `collections` is a `422`. A `context_window` outside its range is a `422` with a string `detail` (`context_window must be in [0, <max>]; got <n>`). The error statuses are the `POST /search` ones (`400`, `404`, `422`, `503`, `504`, a JSON `500` for a failed HyDE generation and the plain-text `500` `Internal Server Error` for a pipeline failure), and a search that overruns its ~30 s budget, neighbour fetch included, is `504` `{"detail": "Search timed out"}`. See [Searching → `POST /search-with-context`](../UserManual/60_searching.md#rest-post-search-with-context) for the full contract.
+
+```python
+r = client.post("/search-with-context", json={
+    "collection": "code-archon-search",
+    "query": "how is the API key bootstrapped",
+    "context_window": 1,
+})
+r.raise_for_status()
+for item in r.json()["results"]:
+    before, after = item["context_before"], item["context_after"]
+    print(f"{item['result']['score']:.3f}  {item['result']['source_path']}  (+{len(before)} / +{len(after)} neighbours)")
+```
 
 ## Routing across collections
 

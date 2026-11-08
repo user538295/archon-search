@@ -1,8 +1,8 @@
 **Purpose**: Document the threat model, authentication, ACL semantics, and privacy guarantees of `archon-search`.
 **Audience**: Operators and security reviewers of a local `archon-search` deployment.
 **Status**: Draft
-**Last reviewed**: 2026-10-17
-**Next review**: 2026-11-27
+**Last reviewed**: 2026-11-08
+**Next review**: 2027-02-08
 
 # Security and Privacy Architecture
 
@@ -127,7 +127,7 @@ Added via `migrate_acl_provenance` — an idempotent `IN_PLACE add_columns` migr
 
 ### `acl_gate` — per-result ACL audit object (g15)
 
-`POST /search` accepts `acl_context: bool = false`. When `false`, the `acl_gate` key is still serialized on every result, as `null` (OpenAPI lists it as optional only because it defaults to `null`). Neither MCP tool (`search`, `search_with_context`) has an `acl_context` input or an `acl_gate` result field. When `acl_context` is `true`, every REST result carries an `acl_gate: AclGateSchema` object:
+`POST /search` and `POST /search-with-context` accept `acl_context: bool = false`, as do the MCP tools `search` and `search_with_context` and the CLI `--acl-context` flag. When `false`, the `acl_gate` key is still serialized on every result (every hit's `result` for the search-with-context surfaces), as `null` (OpenAPI lists it as optional only because it defaults to `null`). When `acl_context` is `true`, every result carries an `acl_gate: AclGateSchema` object; the neighbour chunks of `search_with_context` (`context_before` / `context_after`) never carry one:
 
 | Field | Type | Meaning |
 |-------|------|---------|
@@ -136,7 +136,7 @@ Added via `migrate_acl_provenance` — an idempotent `IN_PLACE add_columns` migr
 | `sidecar_path` | `str \| null` | Relative path to the `.acl` sidecar (when `source="sidecar"`) |
 | `warnings` | `list[str]` | Non-empty for any fail-open case; always a list, never `null` on the wire |
 
-`POST /explain` always populates `acl_gate` on every `ExplainResult` (no flag required). `ExplainNearMiss` does not carry `acl_gate` — near-misses are ranking rejects, not ACL rejects.
+`POST /explain` and the MCP `explain` tool always populate `acl_gate` on every `ExplainResult` (no flag required). `ExplainNearMiss` does not carry `acl_gate` — near-misses are ranking rejects, not ACL rejects.
 
 **Security note**: `allowed_principals` exposes the full allow-list to any authenticated caller with `acl_context=true`. This intentionally leaks cross-tenant principal names in multi-tenant deployments. Accepted trade-off; no privilege gate exists in the current auth model.
 

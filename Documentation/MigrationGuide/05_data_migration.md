@@ -1,8 +1,8 @@
 **Purpose**: Describe the on-disk layout under `~/.archon-search/`, what survives an upgrade unchanged, and how to force a reindex when a future release requires one.
 **Audience**: Operators planning an upgrade; maintainers introducing changes that affect persistence.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-05-20
+**Last reviewed**: 2026-11-08
+**Next review**: 2027-11-08
 
 # Data Migration
 
@@ -126,7 +126,7 @@ The `default` namespace may also import an old file that sits directly in `<data
 
 ## Telemetry data across upgrades
 
-If `[telemetry].enabled = true`, `~/.archon-search/search-logs/*.jsonl` accumulates one JSON line per `/search` and `/route` call #Unverified — call-site coverage of `telemetry/writer.py` (e.g. whether `search_with_context` or MCP variants also emit entries) was not traced exhaustively. Across an upgrade:
+If `[telemetry].enabled = true`, `~/.archon-search/search-logs/*.jsonl` accumulates one JSON line per `/route` call and per search: `SearchService.search` and `SearchService.search_with_context` (`archon_search/services/search_service.py`) record every success, timeout and internal failure on REST and MCP (the CLI goes through REST), labelled `search`, `search_multi` or `search_with_context` in the entry's `endpoint`; a validation error or `not_found` records nothing. Across an upgrade:
 
 - The file format is structurally stable (`archon_search/telemetry/entry.py`).
 - The "no raw query" invariant is structural: `entry.py` factory methods do not accept a `query` argument. A future upgrade will **not** silently start writing raw query strings; that would be a `BREAKING.md`-class change to the privacy contract.

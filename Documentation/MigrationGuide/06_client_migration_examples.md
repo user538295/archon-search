@@ -1,8 +1,8 @@
 **Purpose**: Concrete before/after diffs for client code affected by the queued `[next release]` entries in `BREAKING.md` — MCP `search` response shape (NR-1), REST `/search` and CLI `top_k` (NR-2), MCP `search` `top_k` (NR-84), the OpenAI shim's result count (NR-85) and the 2026-10-25 security and operations batch (NR-43 … NR-46): keys and admin scope, graph view tokens, ingest paths and limits, export and import.
 **Audience**: Developers maintaining REST or MCP client integrations against `archon-search`.
 **Status**: Draft
-**Last reviewed**: 2026-11-03
-**Next review**: 2027-05-20
+**Last reviewed**: 2026-11-08
+**Next review**: 2027-11-08
 
 # Client Migration Examples
 
@@ -142,7 +142,9 @@ A client that sent a `top_k` the server ignored now gets that many results. Remo
 
 ### MCP client
 
-MCP `search` accepts `top_k` too (NR-84): an optional integer, omitted or `null` for the server's `[database].top_k_return`. A value below 1 answers `validation_error` with `top_k must be at least 1` and a value above `[search].top_k_max` answers `validation_error` with REST's text `top_k <n> exceeds operator-configured maximum of <max>`. `search_with_context` takes no `top_k`.
+MCP `search` accepts `top_k` too (NR-84): an optional integer, omitted or `null` for the server's `[database].top_k_return`. A value below 1 answers `validation_error` with `top_k must be at least 1` and a value above `[search].top_k_max` answers `validation_error` with REST's text `top_k <n> exceeds operator-configured maximum of <max>`. `search_with_context` takes `top_k` too, with the same two `validation_error` texts as `search` (`top_k must be at least 1` and the `exceeds operator-configured maximum` text).
+
+`search_with_context` (NR-87 to NR-89) has no `graph_mode` argument any more: a client that still sends one gets FastMCP's own argument error, not `graph_mode_not_supported`, so drop the argument and use `search` for graph search. It also requires a single `collection` and has no default collection.
 
 ### OpenAI shim
 
