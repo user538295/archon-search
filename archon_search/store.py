@@ -3384,8 +3384,8 @@ class SearchStore:
         ``IN`` predicate of that size.
 
         Each record carries the stored ``acl``, ``scopes`` and ACL provenance
-        (``decode_row_acl_fields``) for internal consumers; the MCP wire schema
-        ``ContextChunkSchema`` (``server/mcp_schemas.py``) exposes only ``acl``.
+        (``decode_row_acl_fields``) for internal consumers; the neighbour wire schema
+        ``ContextChunkSchema`` (``server/schemas.py``) exposes only ``acl``.
 
         Raises:
             RuntimeError: if the store is not connected.

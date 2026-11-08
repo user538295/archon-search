@@ -26,7 +26,8 @@ from archon_search.description_write import check_description_text
 from archon_search.services.service_error import GRAPH_COMMUNITIES_NOT_BUILT_CODE
 
 if TYPE_CHECKING:
-    from archon_search.services.search_service import AclGate
+    from archon_search._types import ChunkRecord, SearchResult
+    from archon_search.services.search_service import AclGate, SearchHit
 
 # Inclusive valid range for TTL seconds — shared by IngestRequest and PatchCollectionBody.
 _TTL_MIN: int = 1
@@ -982,6 +983,88 @@ class AclGateSchema(BaseModel):
     def from_gate(cls, gate: AclGate | None) -> AclGateSchema | None:
         """The wire form of a service hit's gate: ``None`` when the search did not ask for ``acl_context``."""
         return None if gate is None else cls(**asdict(gate))
+
+
+class SearchResultSchema(BaseModel):
+    doc_id: str
+    chunk_id: str
+    text: str
+    score: float
+    source_path: str
+    file_type: str = ""
+    language: str = ""
+    indexed_at: str = ""
+    updated_at: str = ""
+    ingested_by: str = "cli"
+    metadata: dict[str, str] = Field(default_factory=dict)
+    acl: list[str] | None = None
+    collection: str = ""
+    reranker_score: float | None = None
+    acl_gate: AclGateSchema | None = None
+
+    @classmethod
+    def from_result(cls, r: SearchResult) -> SearchResultSchema:
+        return cls(
+            doc_id=r.doc_id,
+            chunk_id=r.chunk_id,
+            text=r.text,
+            score=r.score,
+            source_path=r.source_path,
+            file_type=r.file_type,
+            language=r.language,
+            indexed_at=r.indexed_at,
+            updated_at=r.updated_at,
+            ingested_by=r.ingested_by,
+            metadata=r.metadata,
+            acl=r.acl,
+            collection=r.collection,
+            reranker_score=r.reranker_score,
+        )
+
+    @classmethod
+    def from_hit(cls, hit: SearchHit) -> SearchResultSchema:
+        """Render a service hit: the ``acl_gate`` is the one the service built (present only when ``acl_context`` was set)."""
+        schema = cls.from_result(hit.result)
+        schema.acl_gate = AclGateSchema.from_gate(hit.acl_gate)
+        return schema
+
+
+class ContextChunkSchema(BaseModel):
+    """One neighbouring chunk (``context_before`` / ``context_after``) of a search-with-context result.
+
+    Transient fields (``vector``, ``start_offset``, ``end_offset``,
+    ``custom_score``) are excluded.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    doc_id: str
+    chunk_id: str
+    text: str
+    source_path: str
+    indexed_at: str
+    file_type: str = ""
+    language: str = ""
+    metadata: dict[str, str] = {}
+    ingested_by: str = "cli"
+    updated_at: str = ""
+    acl: list[str] | None = None
+
+    @classmethod
+    def from_result(cls, chunk: ChunkRecord) -> ContextChunkSchema:
+        return cls(
+            doc_id=chunk.doc_id,
+            chunk_id=chunk.chunk_id,
+            text=chunk.text,
+            source_path=chunk.source_path,
+            indexed_at=chunk.indexed_at,
+            file_type=chunk.file_type,
+            language=chunk.language,
+            metadata=chunk.metadata,
+            ingested_by=chunk.ingested_by,
+            updated_at=chunk.updated_at,
+            acl=chunk.acl,
+        )
 
 
 class _HasMetadata(Protocol):

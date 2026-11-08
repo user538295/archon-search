@@ -275,7 +275,7 @@ def test_excluded_collection_schema_extra_forbid():
 
 
 def test_context_chunk_schema_fields():
-    from archon_search.server.mcp_schemas import ContextChunkSchema
+    from archon_search.server.schemas import ContextChunkSchema
 
     expected = {
         "doc_id",
@@ -302,7 +302,7 @@ def test_context_chunk_schema_fields():
 
 
 def test_context_chunk_schema_from_result_excludes_transient():
-    from archon_search.server.mcp_schemas import ContextChunkSchema
+    from archon_search.server.schemas import ContextChunkSchema
 
     chunk = ChunkRecord(
         doc_id="d1",
@@ -331,7 +331,7 @@ def test_context_chunk_schema_from_result_excludes_transient():
 
 
 def test_context_chunk_schema_extra_forbid():
-    from archon_search.server.mcp_schemas import ContextChunkSchema
+    from archon_search.server.schemas import ContextChunkSchema
 
     with pytest.raises(ValidationError):
         ContextChunkSchema.model_validate(

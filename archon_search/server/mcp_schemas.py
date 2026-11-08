@@ -22,11 +22,10 @@ from archon_search.collection_meta import (
     visible_description_status,
 )
 from archon_search.filters import SearchFilters
-from archon_search.server.schemas import AclGateSchema
+from archon_search.server.schemas import AclGateSchema, ContextChunkSchema
 
 if TYPE_CHECKING:
     from archon_search._types import (
-        ChunkRecord,
         DocumentInfo,
         IngestResult,
         SearchResult,
@@ -126,44 +125,6 @@ class McpSearchResponse(BaseModel):
 # ---------------------------------------------------------------------------
 # Context search schemas
 # ---------------------------------------------------------------------------
-
-
-class ContextChunkSchema(BaseModel):
-    """One context chunk returned by ``search_with_context``.
-
-    Transient fields (``vector``, ``start_offset``, ``end_offset``,
-    ``custom_score``) are excluded.
-    """
-
-    model_config = ConfigDict(extra="forbid")
-
-    doc_id: str
-    chunk_id: str
-    text: str
-    source_path: str
-    indexed_at: str
-    file_type: str = ""
-    language: str = ""
-    metadata: dict[str, str] = {}
-    ingested_by: str = "cli"
-    updated_at: str = ""
-    acl: list[str] | None = None
-
-    @classmethod
-    def from_result(cls, chunk: ChunkRecord) -> ContextChunkSchema:
-        return cls(
-            doc_id=chunk.doc_id,
-            chunk_id=chunk.chunk_id,
-            text=chunk.text,
-            source_path=chunk.source_path,
-            indexed_at=chunk.indexed_at,
-            file_type=chunk.file_type,
-            language=chunk.language,
-            metadata=chunk.metadata,
-            ingested_by=chunk.ingested_by,
-            updated_at=chunk.updated_at,
-            acl=chunk.acl,
-        )
 
 
 class SearchWithContextItemSchema(BaseModel):

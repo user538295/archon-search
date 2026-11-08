@@ -5,7 +5,7 @@ Ticket S391 (``Documentation/Backlog/S391-no_doc_pairs_reranker_score_with_mcp.m
 Wire truth (derived from code, never hardcoded):
 
 * ``McpSearchResultSchema`` (``server/mcp_schemas.py``) and the REST ``SearchResultSchema``
-  (``server/routes_search.py``) both carry ``reranker_score: float | None`` — added by S343. The
+  (``server/schemas.py``) both carry ``reranker_score: float | None`` — added by S343. The
   API reference documented the REST field; the MCP developer guide and the user manual did not.
   The REST schema is the MCP one plus ``acl_gate``; ``search_with_context`` items wrap an
   ``McpSearchResultSchema``.
@@ -45,7 +45,8 @@ from archon_search.server.mcp_schemas import (
     McpSearchResultSchema,
     SearchWithContextItemSchema,
 )
-from archon_search.server.routes_search import SearchRequest, SearchResultSchema
+from archon_search.server.routes_search import SearchRequest
+from archon_search.server.schemas import SearchResultSchema
 from archon_search.services.search_budget import (
     RERANKER_WARMUP_WAIT_SECONDS,
     warmup_for_search,

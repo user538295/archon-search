@@ -253,7 +253,7 @@ async def test_mcp_search_with_context_excludes_transient_chunk_fields(
     """
     from pydantic import ValidationError
 
-    from archon_search.server.mcp_schemas import ContextChunkSchema
+    from archon_search.server.schemas import ContextChunkSchema
 
     # Write a document large enough (>4000 chars) to guarantee at least 8 chunks
     # at the default chunk_size=512 with overlap. This ensures that search results

@@ -111,7 +111,6 @@ from archon_search.server.mcp_schemas import (
     CollectionDetailSchema,
     CollectionListItemSchema,
     CollectionMetaMcpSchema,
-    ContextChunkSchema,
     DeleteDocumentSchema,
     DocumentInfoSchema,
     ExcludedCollectionMcpSchema,
@@ -131,7 +130,11 @@ from archon_search.server.routes_explain import (
     RoutingExplain,
 )
 from archon_search.server.routes_export import is_ingesting_cancel_leftover
-from archon_search.server.schemas import AclGateSchema, blank_unrequested_metadata
+from archon_search.server.schemas import (
+    AclGateSchema,
+    ContextChunkSchema,
+    blank_unrequested_metadata,
+)
 from archon_search.services.authz import (
     FORBIDDEN_CODE,
     AuthIdentity,

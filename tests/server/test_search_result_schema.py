@@ -10,9 +10,10 @@ import json
 
 import pytest
 
-from archon_search._types import SearchResult
+from archon_search._types import ChunkRecord, SearchResult
 from archon_search.filters import SearchFilters
-from archon_search.server.routes_search import SearchResponse, SearchResultSchema
+from archon_search.server.routes_search import SearchResponse
+from archon_search.server.schemas import ContextChunkSchema, SearchResultSchema
 
 
 def test_search_result_schema_contains_every_search_result_field() -> None:
@@ -127,3 +128,19 @@ def test_search_result_schema_serializes_new_fields_to_json() -> None:
     assert payload["ingested_by"] == "cli"
     assert payload["metadata"] == {"a": "b"}
     assert payload["acl"] == ["team-a"]
+
+
+def test_neighbour_schema_exposes_the_acl_list_and_no_vector_scopes_or_offsets() -> None:
+    """The promoted neighbour schema keeps MCP's field set; the ``acl`` list is present, which anchors the absences."""
+    assert set(ContextChunkSchema.model_fields) == {
+        "doc_id", "chunk_id", "text", "source_path", "indexed_at", "file_type", "language",
+        "metadata", "ingested_by", "updated_at", "acl",
+    }
+    chunk = ChunkRecord(
+        doc_id="d1", chunk_id="d1-000000", text="t", vector=[0.1], source_path="/p", indexed_at="2024-01-01T00:00:00.000000Z",
+        acl=["team-a"], scopes=["s1"], start_offset=1, end_offset=2,
+    )
+    payload = ContextChunkSchema.from_result(chunk).model_dump()
+    assert payload["acl"] == ["team-a"]
+    for absent in ("vector", "scopes", "start_offset", "end_offset", "custom_score"):
+        assert absent not in payload

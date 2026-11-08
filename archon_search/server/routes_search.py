@@ -7,7 +7,6 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, PlainTextResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from archon_search._types import SearchResult
 from archon_search.constants import (
     TOP_K_MIN,
     GraphMode,
@@ -15,10 +14,10 @@ from archon_search.constants import (
 from archon_search.filters import SearchFilters
 from archon_search.server.authz import caller_identity
 from archon_search.server.schemas import (
-    AclGateSchema,
     CodedErrorDetail,
     ErrorDetail,
     ExcludedCollectionSchema,
+    SearchResultSchema,
     blank_unrequested_metadata,
     route_422_response,
 )
@@ -29,7 +28,7 @@ from archon_search.services.search_command import (
     normalize_query,
     select_collections,
 )
-from archon_search.services.search_service import SearchHit, SearchOutcome
+from archon_search.services.search_service import SearchOutcome
 from archon_search.services.service_error import (
     INVALID_SCOPE_FILTER_CODE,
     ServiceError,
@@ -85,50 +84,6 @@ class SearchRequest(BaseModel):
         selected = _call_normaliser(select_collections, self.collection, self.collections)
         self.collections = None if selected is None else list(selected)
         return self
-
-
-class SearchResultSchema(BaseModel):
-    doc_id: str
-    chunk_id: str
-    text: str
-    score: float
-    source_path: str
-    file_type: str = ""
-    language: str = ""
-    indexed_at: str = ""
-    updated_at: str = ""
-    ingested_by: str = "cli"
-    metadata: dict[str, str] = Field(default_factory=dict)
-    acl: list[str] | None = None
-    collection: str = ""
-    reranker_score: float | None = None
-    acl_gate: AclGateSchema | None = None
-
-    @classmethod
-    def from_result(cls, r: SearchResult) -> SearchResultSchema:
-        return cls(
-            doc_id=r.doc_id,
-            chunk_id=r.chunk_id,
-            text=r.text,
-            score=r.score,
-            source_path=r.source_path,
-            file_type=r.file_type,
-            language=r.language,
-            indexed_at=r.indexed_at,
-            updated_at=r.updated_at,
-            ingested_by=r.ingested_by,
-            metadata=r.metadata,
-            acl=r.acl,
-            collection=r.collection,
-            reranker_score=r.reranker_score,
-        )
-
-    @classmethod
-    def from_hit(cls, hit: SearchHit) -> SearchResultSchema:
-        """Render a service hit: the ``acl_gate`` is the one the service built (present only when ``acl_context`` was set)."""
-        schema = cls.from_result(hit.result)
-        schema.acl_gate = AclGateSchema.from_gate(hit.acl_gate)
-        return schema
 
 
 class SearchResponse(BaseModel):

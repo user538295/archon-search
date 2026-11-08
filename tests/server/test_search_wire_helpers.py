@@ -5,8 +5,11 @@ import pytest
 
 from archon_search._types import SearchResult
 from archon_search.server.mcp_schemas import McpSearchToolResultSchema
-from archon_search.server.routes_search import SearchResultSchema
-from archon_search.server.schemas import AclGateSchema, blank_unrequested_metadata
+from archon_search.server.schemas import (
+    AclGateSchema,
+    SearchResultSchema,
+    blank_unrequested_metadata,
+)
 from archon_search.services.search_service import AclGate
 
 _METADATA = {"author": "ada", "topic": "search"}

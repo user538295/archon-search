@@ -265,7 +265,7 @@ def test_response_rendering_failure_is_a_plain_500_after_the_service_recorded_th
     exactly one entry exists, the success the service recorded.
     """
     from archon_search._types import SearchResult
-    from archon_search.server.routes_search import SearchResultSchema
+    from archon_search.server.schemas import SearchResultSchema
 
     writer_mock = _make_mock_writer()
     pipeline_mock = MagicMock()
