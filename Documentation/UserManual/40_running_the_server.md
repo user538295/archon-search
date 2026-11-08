@@ -1,7 +1,7 @@
 **Purpose**: Start, stop, and check the `archon-search` server, and reach its endpoints.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-07-29 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Running the server
 
@@ -65,7 +65,7 @@ Auth is `Bearer` on all routes except the two probes. This is a compact map — 
 | Liveness / readiness | `GET /health`, `GET /ready` | none |
 | FastAPI docs | `GET /openapi.json`; `GET /docs` and `GET /redoc` only when `[server].docs_enabled = true` (default `false`) | bearer; none for all three when `docs_enabled = true` |
 | Status | `GET /status`, `GET /indexing-state` | bearer |
-| Search / route / explain | `POST /search`, `POST /route`, `POST /explain` | bearer |
+| Search / search with context / route / explain | `POST /search`, `POST /search-with-context`, `POST /route`, `POST /explain` | bearer |
 | Ingest / jobs | `POST /ingest` (202), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/resume`, `DELETE /jobs/{id}` | bearer |
 | Collections | `GET`/`POST` `/collections/`, `GET`/`DELETE`/`PATCH` `/collections/{name}`, `PUT`/`DELETE` `/collections/{name}/description`, `POST` `/collections/{name}/describe`, `.../documents`, `.../expiring`, `.../reindex`, `.../reindex-metadata`, `.../migrate`, `.../migrations/pending`, `.../export`, `.../import` | bearer |
 | Sync / backup / maintenance | `POST /sync`, `POST /backup/trigger`, `POST /maintenance/trigger` | bearer |

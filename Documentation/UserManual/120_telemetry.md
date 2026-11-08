@@ -1,7 +1,7 @@
 **Purpose**: Enable, inspect, and reason about local query telemetry.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Telemetry
 
@@ -33,7 +33,7 @@ Restart the server. Instrumented call sites append one JSON line per call to `<l
 The entries:
 
 - `search` and `search_multi` — recorded by `SearchService` (`archon_search/services/search_service.py`), the one implementation behind every search interface: REST `POST /search`, the MCP `search` tool and the OpenAI shim's `POST /v1/chat/completions` (`archon-search search` goes through REST). A successful single-collection search writes one `search` entry (the collection and the result document ids); a successful `collections` search, and the shim's `archon-search` model, write one `search_multi` entry (the requested names, `fanout_count`, `excluded_count` and `result_count`, no document ids). A timeout writes a `search` entry with status `timeout` and error kind `timeout`; a failed metadata lookup, an embedder that is not ready, a failed HyDE generation and any unexpected failure write a `search` entry with status `internal_error` and error kind `other`. A request refused before the search (an invalid parameter, an unknown collection, a graph-mode error) writes nothing. The shim's own failed collection-list lookup is logged, not recorded.
-- `search_with_context` — instrumented in the **MCP tool wrapper** (`archon_search/server/mcp.py`).
+- `search_with_context` — recorded by `SearchService.search_with_context` (`archon_search/services/search_service.py`), under its own label, on every interface: REST `POST /search-with-context`, the MCP `search_with_context` tool (`archon-search search-with-context` goes through REST). A success writes one entry (the collection and the hit document ids, never neighbour ids); a timeout writes status `timeout` with error kind `timeout`; a failed metadata lookup, an embedder that is not ready, a failed HyDE generation and any other unexpected failure write an `internal_error` entry. Validation failures, a collection that is not found and an invalid `scope_filter` write nothing.
 - `explain` — the **REST** endpoint (`archon_search/server/routes_explain.py`) writes an `ok` entry for a single collection and for `collections` (with `collection` set to the empty string); the MCP `explain` tool (`archon_search/server/mcp.py`) writes an `ok` entry for a single collection only, and none for a successful multi-collection call. Both write an `internal_error` entry on an unexpected failure.
 - `route` — instrumented in the **REST** endpoint (`archon_search/server/routes_route.py`).
 

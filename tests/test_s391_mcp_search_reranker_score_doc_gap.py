@@ -8,13 +8,14 @@ Wire truth (derived from code, never hardcoded):
   (``server/schemas.py``) both carry ``reranker_score: float | None`` — added by S343. The
   API reference documented the REST field; the MCP developer guide and the user manual did not.
   The REST schema is the MCP one plus ``acl_gate``; ``search_with_context`` items wrap an
-  ``McpSearchResultSchema``.
-* The registered ``search_with_context`` tool does not run the bounded ``warmup_for_search``, so it
-  waits for a cold cross-encoder (``search`` delegates to the search service instead).
+  ``McpSearchToolResultSchema`` (an ``McpSearchResultSchema`` that also carries ``acl_gate``).
+* Both registered tools delegate to ``SearchService`` (``search`` and ``search_with_context``), which runs the
+  bounded ``warmup_for_search`` before the search budget, so a still-cold cross-encoder is skipped after the same
+  wait on both tools.
 * The input schemas the real ``FastMCP`` app advertises (``tools/list``) carry no ``rerank``
   property on ``search`` / ``search_with_context``, only on ``explain``; REST ``SearchRequest`` has
   no ``rerank`` field either.
-* The ``search`` tool's cold-reranker wait is ``RERANKER_WARMUP_WAIT_SECONDS``
+* The cold-reranker wait of both tools is ``RERANKER_WARMUP_WAIT_SECONDS``
   (``services/search_budget.py``).
 
 Doc contract:
@@ -24,10 +25,9 @@ Doc contract:
   the ``acl`` and ``collection`` fields", REST's ``SearchResultSchema.from_result`` "omits" ``acl``
   — must not return. Tool counts are guarded by ``test_mcp_tool_count_docs.py``.
 * ``UserManual/60_searching.md`` "## MCP tools" documents ``reranker_score`` with each of its
-  ``null`` cases (no reranker ran; the ``search`` tool's still-cold cross-encoder, stated with the
-  code's wait; an empty ``[database].reranker_model`` on both tools), states ``search_with_context`` waits for a
-  cold cross-encoder instead, and states ``search`` takes no ``rerank`` input, pointing to the
-  ``explain`` tool. Scoped to that section so the reranker exceptions in the doc's Principles
+  ``null`` cases (no reranker ran; a still-cold cross-encoder on both tools, stated with the
+  code's wait; an empty ``[database].reranker_model`` on both tools), never says ``search_with_context`` waits for
+  a cold cross-encoder, and states ``search`` takes no ``rerank`` input, pointing to the ``explain`` tool. Scoped to that section so the reranker exceptions in the doc's Principles
   cannot satisfy it.
 * ``UserManual/60_searching.md`` REST ``POST /search`` "Each result includes" field list names
   exactly the ``SearchResultSchema`` fields.
@@ -52,6 +52,7 @@ from archon_search.services.search_budget import (
     RERANKER_WARMUP_WAIT_SECONDS,
     warmup_for_search,
 )
+from archon_search.services.search_service import SearchService
 from tests._mcp_tools import input_properties, registered_tools
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -72,6 +73,7 @@ _SEARCH_ROW = "| `search` |"
 _REST_SCHEMA_CODE = "`SearchResultSchema`"
 _EXPLAIN_NO_RERANK = "rerank=false"
 _SAME_FIELDS = "same fields"
+_SERVICE_CALL = "service.search_with_context("
 _WARMUP_HELPER = warmup_for_search.__name__
 # The pre-S391 wordings of REST/MCP per-result parity — both wrong, REST carries `acl` and `collection`.
 _BASELINE_REST_DROPS = "drops the `acl` and `collection` fields"
@@ -88,7 +90,7 @@ _CROSS_ENCODER = re.compile(r"\bcross-encoder\b")
 # "still cold" — a bare ``cold|warm`` also matched "warms up" and the "cold-start" link text.
 _STILL_COLD = re.compile(r"\bstill cold\b")
 _EMPTY = re.compile(r"\bempty\b")
-# Positive wording only: "never waits" / "does not wait" must not satisfy it.
+# The pre-parity claim that must not return: a bare "waits for a cold cross-encoder" (the swc tool now has the bound).
 _WAITS_FOR_COLD = re.compile(r"(?<!never )\bwaits for a cold cross-encoder\b")
 _NO_RERANK_INPUT = re.compile(r"\b(?:takes|accepts) no `rerank` input\b")
 _BOTH_TOOLS = re.compile(r"\bboth tools\b", re.IGNORECASE)
@@ -163,8 +165,11 @@ def test_searching_mcp_section_documents_reranker_score_null_semantics(
     assert swc_result is McpSearchToolResultSchema, "wire-truth drift: search_with_context item result schema changed"
     assert _RERANKER_SCORE in McpSearchToolResultSchema.model_fields, "wire-truth drift: swc result lost reranker_score"
     assert _RERANK_PARAM not in base_tools[_SWC_TOOL], "wire-truth drift: search_with_context takes rerank"
-    assert _WARMUP_HELPER not in _tool_source(tools[_SWC_TOOL]), (
-        "wire-truth drift: search_with_context now bounds its warm-up, so it no longer waits for a cold cross-encoder"
+    assert _SERVICE_CALL in _tool_source(tools[_SWC_TOOL]), (
+        "wire-truth drift: search_with_context no longer delegates to SearchService, which owns the bounded warm-up"
+    )
+    assert _WARMUP_HELPER in inspect.getsource(SearchService._prepare_embedding), (
+        "wire-truth drift: SearchService no longer runs the bounded warm-up before search_with_context searches"
     )
 
     sentences = _sentences(_section(_SEARCHING.read_text(encoding="utf-8"), _MCP_SECTION))
@@ -180,11 +185,9 @@ def test_searching_mcp_section_documents_reranker_score_null_semantics(
     wait = f"{RERANKER_WARMUP_WAIT_SECONDS:g} s"
     cold = [s for s in sentences if _STILL_COLD.search(s) and _CROSS_ENCODER.search(s)]
     assert cold, "60_searching.md MCP tools section must cover the still-cold cross-encoder case"
-    assert any(
-        wait in s and _NO_RERANKER.search(s) and _code(_SEARCH_TOOL) in s
-        and _code(_SWC_TOOL) not in s and not _BOTH_TOOLS.search(s)
-        for s in cold
-    ), f"the still-cold case must say no reranker runs on the `search` tool alone after the {wait} wait"
+    assert any(wait in s and _NO_RERANKER.search(s) and _BOTH_TOOLS.search(s) for s in cold), (
+        f"the still-cold case must say no reranker runs, on both tools, after the {wait} wait"
+    )
 
     empty_model = [s for s in sentences if _RERANKER_MODEL_KEY in s and _EMPTY.search(s)]
     assert empty_model, f"60_searching.md MCP tools section must cover an empty {_RERANKER_MODEL_KEY}"
@@ -192,8 +195,8 @@ def test_searching_mcp_section_documents_reranker_score_null_semantics(
         f"the empty {_RERANKER_MODEL_KEY} case must say no reranker runs, on both tools"
     )
 
-    assert any(_code(_SWC_TOOL) in s and _WAITS_FOR_COLD.search(s) for s in sentences), (
-        "60_searching.md MCP tools section must say search_with_context waits for a cold cross-encoder"
+    assert not any(_WAITS_FOR_COLD.search(s) for s in sentences), (
+        "60_searching.md MCP tools section again says a tool waits for a cold cross-encoder"
     )
 
 

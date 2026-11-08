@@ -1,16 +1,16 @@
 **Purpose**: Query the index over REST, MCP and the CLI.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-10-12
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Searching
 
 ## Principles
 
 1. **Hybrid search by default.** Every `/search` query runs dense vector + FTS retrieval, then a cross-encoder reranker (`archon_search/pipeline.py:SearchPipeline.search`). Three exceptions: the reranker is skipped when `[database].reranker_model` is empty, or when the cross-encoder is still cold after the request's bounded warm-up wait; the vector leg is dropped when the query embedder is still cold (both cold cases: `services/search_budget.py:warmup_for_search`). On one `collection` the vector leg is dropped the same way when the collection's own embedder is not available within 0.5 s (`services/search_service.py:SearchService._select_embedder`); that load keeps running and serves later requests.
-2. **The collection is part of the request.** `POST /search` requires either a `collection` or a `collections[]` list — the server does not auto-pick, and the MCP `search` tool has no default collection either. Use `POST /route` to discover which collections to query.
-3. **`top_k` sets the result count.** On REST `POST /search`, the MCP `search` tool and `archon-search search --top-k`, `top_k` is the number of results: an integer from `1` to `[search].top_k_max` (default 100). Omitted or `null`, the count is `[database].top_k_return` (default 5). It is exactly `top_k` when enough candidates survive the per-collection trim and the ACL, glob and wildcard-scope filters, fewer otherwise. The OpenAI shim ignores a request `top_k`: its count is the optional `[openai_shim].top_k` key (see [`85_openai_compatible_api.md`](./85_openai_compatible_api.md)). See [`/BREAKING.md`](../../BREAKING.md).
-4. **Every search interface runs one implementation.** REST `/search`, the MCP `search` tool and the OpenAI shim call the same `SearchService` (`archon_search/services/search_service.py`), and `archon-search search` is an HTTP client of REST `/search`. The surfaces still differ in places — see [Difference vs REST](../DeveloperGuide/05_mcp_integration.md#difference-vs-rest). Choose REST for HTTP clients, MCP for MCP-native clients, the CLI for a terminal.
+2. **The collection is part of the request.** `POST /search` requires either a `collection` or a `collections[]` list — the server does not auto-pick, and the MCP `search` tool has no default collection either. `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context` take exactly one required `collection`. Use `POST /route` to discover which collections to query.
+3. **`top_k` sets the result count.** On REST `POST /search`, the MCP `search` tool and `archon-search search --top-k`, and equally on REST `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context --top-k`, `top_k` is the number of results (hits, each with its neighbours on the context routes): an integer from `1` to `[search].top_k_max` (default 100). Omitted or `null`, the count is `[database].top_k_return` (default 5). It is exactly `top_k` when enough candidates survive the per-collection trim and the ACL, glob and wildcard-scope filters, fewer otherwise. The OpenAI shim ignores a request `top_k`: its count is the optional `[openai_shim].top_k` key (see [`85_openai_compatible_api.md`](./85_openai_compatible_api.md)). See [`/BREAKING.md`](../../BREAKING.md).
+4. **Every search interface runs one implementation.** REST `/search` and `/search-with-context`, the MCP `search` and `search_with_context` tools and the OpenAI shim call the same `SearchService` (`archon_search/services/search_service.py`: `search` and `search_with_context`, which share the collection lookup, embedder selection, warm-up, HyDE resolution, search budget and error mapping), and `archon-search search` and `archon-search search-with-context` are HTTP clients of the matching REST route. The surfaces still differ in places — see [Difference vs REST](../DeveloperGuide/05_mcp_integration.md#difference-vs-rest). Choose REST for HTTP clients, MCP for MCP-native clients, the CLI for a terminal.
 
 For graph-aware retrieval (`graph_mode`), the `/explain` provenance trace, and the OpenAI-compatible shim, this guide gives only pointers — those topics moved to their own files (see [Related documents](#related-documents)).
 
@@ -97,6 +97,52 @@ Status codes:
 
 A typical workflow is: call `/route`, then call `/search` once per name in `pinned_names + routable_names` (or pass them all as `collections[]` for a single fan-out call).
 
+## REST `POST /search-with-context`
+
+Search one collection and get each hit together with the chunks next to it in the same document (`archon_search/server/routes_search_with_context.py`). It runs `SearchService.search_with_context`, the same code as the MCP `search_with_context` tool and `archon-search search-with-context`, so the three interfaces return the same hits, neighbours and error kinds (the wire text differs per transport: REST `504` says `Search timed out`, MCP `search timed out`). Bearer auth, as for `POST /search`.
+
+```json
+{
+  "collection": "docs",
+  "query": "how does the router work?",
+  "top_k": 5,
+  "context_window": 2
+}
+```
+
+The request model refuses unknown keys: a stale `graph_mode` or `collections` field is a `422` ("Extra inputs are not permitted") and nothing is searched. Fields:
+
+| Field | Type | Notes |
+| --- | --- | --- |
+| `collection` | `string` | Required, one collection, non-empty after strip. There is no default collection. |
+| `query` | `string` | Required, non-empty after strip. |
+| `context_window` | `int` | Neighbour chunks on each side of a hit. Default `1`; must be in `[0, [search].context_window_max]` (default 10), else `422` with `{"detail": "context_window must be in [0, <max>]; got <n>"}`. `0` returns empty neighbour lists. |
+| `top_k` | `int \| null` | Number of hits, as on `POST /search`: `>= 1` and at most `[search].top_k_max`; omitted or `null` means `[database].top_k_return`. |
+| `filters` | `object \| null` | `SearchFilters` — see [Filtering results](#filtering-results-a2--c2). |
+| `hyde`, `rag_fusion` | `bool` | [HyDE](#hyde-query-expansion-c4) and [RAG Fusion](#rag-fusion-multi-query-recall-c5). There is no `graph_mode`: use `POST /search` for graph retrieval. |
+| `scope_filter` | `string \| null` | Exact scope tag or one trailing-`*` prefix, applied to the hits only. |
+| `acl_context` | `bool` | Fill `acl_gate` on each hit's `result` (a neighbour has none) — see [Permission-aware snippets](#permission-aware-snippets-acl_context--g15). |
+| `include_metadata` | `bool` | OR-ed with `filters.include_metadata`; either one `true` returns the stored `metadata` on hits and neighbours, else it is `{}`. |
+
+Response (`SearchWithContextResponse`): `results[]`, `acl_filtered`, `embedding_model`, `hyde_applied`, `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted`, `expansion_used`, `expansion_warning` and `applied_filters`. Each `results[]` item is `{"result": …, "context_before": […], "context_after": […]}`: `result` has the fields of a `POST /search` result and each neighbour is the `ContextChunkSchema` of [`search_with_context` neighbours](#search_with_context-neighbours), which also explains how neighbours are selected.
+
+Status codes:
+
+- `200` — success (empty `results` means the search ran but matched nothing).
+- `400` — invalid `scope_filter` (`{"detail": {"code": "invalid_scope_filter", "message": …}}`).
+- `404` — collection not found in the caller's namespace (`{"detail": "collection not found"}`).
+- `422` — a missing or blank `collection` or `query`, an unknown key, `top_k` below 1 (the standard validation list) or above `[search].top_k_max`, or `context_window` outside its range.
+- `503` — the collection-metadata lookup failed (`code: metadata_store_error`, no `Retry-After`), or the collection's embedder load did not finish within the cache's own 120 s wait (`code: embedder_not_ready`, `Retry-After: 30`; a defensive mapping, as on `POST /search`, because the search stops waiting for the embedder after 0.5 s and degrades to the FTS leg).
+- `500` — a failed HyDE generation (a JSON `detail`), or a pipeline failure (the plain-text body `Internal Server Error`).
+- `504` — the search and the whole neighbour fetch together overran the ~30 s budget (`{"detail": "Search timed out"}`); nothing partial is returned. Like `POST /search`, the timer starts after the bounded model warm-up (`0.5 s` per model) and after HyDE (its own ~30 s cap), and a still-cold model degrades the request (no reranking, FTS only; HyDE is skipped on a cold embedder) instead of causing this.
+
+```bash
+curl -s -X POST http://127.0.0.1:8765/search-with-context \
+  -H "Authorization: Bearer $ARCHON_SEARCH_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"collection":"docs","query":"router centroid pre-ranking","context_window":1}'
+```
+
 ## MCP tools
 
 `archon_search/server/mcp.py` registers the search surface behind the same Bearer middleware as REST. The two search tools:
@@ -104,34 +150,34 @@ A typical workflow is: call `/route`, then call `/search` once per name in `pinn
 | Tool | Key inputs | Output |
 | --- | --- | --- |
 | `search` | `query`, `collection?` / `collections?` (exactly one of the two), `top_k?`, filter params (`file_type`, `source_path_prefix`, `source_path_glob`, `indexed_after`, `indexed_before`, `language`, `include_metadata`), `hyde`, `rag_fusion`, `graph_mode`, `scope_filter`, `acl_context` | REST's `SearchResponse` field set: `{"results":[…], "acl_filtered":bool, "excluded_collections":[…], "embedding_model":str, "hyde_applied":bool, "rag_fusion_applied":bool, "rag_fusion_queries_used":int, "rag_fusion_attempted":bool, "expansion_used":bool, "expansion_warning":str\|null, "graph_expansion_applied":bool, "applied_filters":{…}\|null, "ppr_entities_matched":int\|null}`; every result has an `acl_gate` key (`null` unless `acl_context`) |
-| `search_with_context` | `query`, `collection?`, `context_window=1` (neighbour chunks on each side of a hit; must be in `[0, [search].context_window_max]` (default 10), else `code="validation_error"`), same filter/expansion params — but **`graph_mode` is rejected unconditionally** (`code="graph_mode_not_supported"`; use `search` for graph modes) | `{"results":[{"result":{…}, "context_before":[…], "context_after":[…]}], "hyde_applied":bool, "expansion_used":bool, "expansion_warning":str\|null}` — neighbour shape and selection in [`search_with_context` neighbours](#search_with_context-neighbours) |
+| `search_with_context` | `query`, `collection` (required, no default), `context_window=1` (neighbour chunks on each side of a hit; must be in `[0, [search].context_window_max]` (default 10), else `code="validation_error"`), `top_k?`, filter params (`file_type`, `source_path_prefix`, `source_path_glob`, `indexed_after`, `indexed_before`, `language`, `include_metadata`), `hyde`, `rag_fusion`, `scope_filter`, `acl_context` — one collection only, and no `graph_mode`: the argument was removed, a client that still sends it gets FastMCP's own argument error (use `search` for graph modes or several collections) | `{"results":[{"result":{…}, "context_before":[…], "context_after":[…]}], "acl_filtered":bool, "embedding_model":str, "hyde_applied":bool, "rag_fusion_applied":bool, "rag_fusion_queries_used":int, "rag_fusion_attempted":bool, "expansion_used":bool, "expansion_warning":str\|null, "applied_filters":{…}\|null}`; each `result` has an `acl_gate` key (`null` unless `acl_context`), a neighbour has none — neighbour shape and selection in [`search_with_context` neighbours](#search_with_context-neighbours) |
 
 Per-result `reranker_score`, on each `search` result and on the `result` object of each `search_with_context` item:
 
 - `reranker_score` is the cross-encoder score, and `score` then equals it.
 - `reranker_score` is `null`, and `score` is the fused RRF score, when no reranker ran for the request.
-- On the `search` tool, no reranker runs while the cross-encoder is still cold after the bounded 0.5 s warm-up wait.
+- On both tools, no reranker runs while the cross-encoder is still cold after the bounded 0.5 s warm-up wait.
 - On both tools, no reranker runs when `[database].reranker_model` is empty.
-- `search_with_context` has no warm-up bound — it waits for a cold cross-encoder instead.
-- The cold case normally ends once the background model build finishes. A reranker model that cannot load at all (a bad model name, a full disk) is retried on every request, so every `search` result keeps `reranker_score: null` until the cause is fixed, while any `search_with_context` call that has candidates to rerank returns `{"error": "search failed", "code": "internal_error"}` instead of results (the cause is in the server log).
+- The cold case normally ends once the background model build finishes. A reranker model that cannot load at all (a bad model name, a full disk) is retried on every request, so every result of either tool keeps `reranker_score: null` until the cause is fixed (the cause is in the server log).
 - Operator runbook: [cold-start symptoms](../OperatorGuide/90_incident_runbook.md#search-returns-http-500--503--504) and [a model that fails to load](../OperatorGuide/90_incident_runbook.md#provider--model-validation-failing-ready-status).
-- The `search` tool takes no `rerank` input — reranking runs whenever a warm cross-encoder is available. To compare the ranking with and without it, call the `explain` tool with `rerank=false` on a single collection (it rejects `rerank=false` across several `collections`); see [`80_explain_and_debugging.md`](./80_explain_and_debugging.md).
+- The `search` tool takes no `rerank` input (nor does `search_with_context`) — reranking runs whenever a warm cross-encoder is available. To compare the ranking with and without it, call the `explain` tool with `rerank=false` on a single collection (it rejects `rerank=false` across several `collections`); see [`80_explain_and_debugging.md`](./80_explain_and_debugging.md).
 
-On `search`, give exactly one of `collection` or `collections`: the tool has no default collection. A call with neither is `{"error": "supply either collection or collections", "code": "validation_error"}`, a call with both is `supply either collection or collections, not both`. `search_with_context` still falls back, when `collection` is omitted, to the `default_collection` injected at app construction.
+On `search`, give exactly one of `collection` or `collections`: the tool has no default collection. A call with neither is `{"error": "supply either collection or collections", "code": "validation_error"}`, a call with both is `supply either collection or collections, not both`. On `search_with_context`, `collection` is required and has no default either: a call without it, or with a blank one, is `{"error": "collection must not be empty", "code": "validation_error"}` (a blank `query` is `query must not be empty`).
 
 What else the `search` tool shares with REST (both run `SearchService`):
 
-- `top_k` — an integer, omitted means `[database].top_k_return`. A value below 1 is `validation_error` with `top_k must be at least 1`; a value above `[search].top_k_max` is `validation_error` with `top_k <n> exceeds operator-configured maximum of <max>`. `search_with_context` takes no `top_k`.
-- `acl_context` — `true` fills each result's `acl_gate` (see [Permission-aware snippets](#permission-aware-snippets-acl_context--g15)); the default `false` leaves it `null`. `search_with_context` takes no `acl_context`.
+- `top_k` — an integer, omitted means `[database].top_k_return`. A value below 1 is `validation_error` with `top_k must be at least 1`; a value above `[search].top_k_max` is `validation_error` with `top_k <n> exceeds operator-configured maximum of <max>`. `search_with_context` takes the same `top_k`, with the same two errors.
+- `acl_context` — `true` fills each result's `acl_gate` (see [Permission-aware snippets](#permission-aware-snippets-acl_context--g15)); the default `false` leaves it `null`. `search_with_context` takes `acl_context` too and fills `acl_gate` on each hit's `result`; a neighbour never carries one.
 - Response — the filters are flat parameters rather than a nested `filters` object, and `applied_filters` echoes them as the parsed, normalised `SearchFilters` (`null` when the call sent none). `embedding_model` is the collection's active model on one `collection` and the configured model on `collections`. `metadata` is `{}` on every result unless `include_metadata` is set.
-- One collection and a cold embedder — the wait for the collection's embedder is bounded at 0.5 s. When it expires the call answers from the FTS leg alone, and `hyde_applied`, `rag_fusion_applied`, `graph_expansion_applied` and `expansion_used` are `false` even when requested.
-- Errors — `{"error": <fixed text>, "code": <code>}`, from the same table as REST: `validation_error` (also for a `top_k`, `collections` or `collection` problem, and for `graph_mode="ppr"` with `collections`), `invalid_graph_mode`, `graph_disabled`, `scope_filter_graph_mode_incompatible`, `invalid_scope_filter`, `graph_communities_not_built`, `not_found` (`collection not found`, also for a name that is not a valid collection name), `metadata_store_error` and `embedder_not_ready` (retryable), `timeout` (`search timed out`) and `internal_error` (`search failed`, also for a failed HyDE generation).
+- One collection and a cold embedder — on `search` and `search_with_context` alike, the wait for the collection's embedder is bounded at 0.5 s. When it expires the call answers from the FTS leg alone, and `hyde_applied`, `rag_fusion_applied`, `graph_expansion_applied` (`search` only) and `expansion_used` are `false` even when requested.
+- Budget — `search_with_context` runs the search and the whole neighbour fetch under one ~30 s budget, started after the warm-up and HyDE like on `search`; on expiry the answer is `timeout` and nothing partial is returned. A `hyde=true` call can take ~60 s before it (≈30 s HyDE cap + 30 s budget).
+- Errors — `{"error": <fixed text>, "code": <code>}`, from the same table as REST: `validation_error` (also for a `top_k`, `collections` or `collection` problem, and for `graph_mode="ppr"` with `collections`), `invalid_graph_mode`, `graph_disabled`, `scope_filter_graph_mode_incompatible`, `invalid_scope_filter`, `graph_communities_not_built`, `not_found` (`collection not found`, also for a name that is not a valid collection name), `metadata_store_error` and `embedder_not_ready` (retryable), `timeout` (`search timed out`) and `internal_error` (`search failed`, also for a failed HyDE generation). `search_with_context` answers from the same table; the graph codes and the `collections` problems cannot occur on it, and `context_window` outside `[0, [search].context_window_max]` is `validation_error` with `context_window must be in [0, <max>]; got <n>`. Filter and argument-type errors come first (REST: the request model; MCP: the argument parser and the filter builder). The service then checks in this order and the first failure wins: `collection`, `query`, `top_k` below 1, `top_k` above the maximum, `context_window`, then the `scope_filter` syntax.
 
 For MCP client setup and worked SDK examples, see [`../DeveloperGuide/05_mcp_integration.md`](../DeveloperGuide/05_mcp_integration.md). The endpoint is `POST /mcp` (streamable HTTP transport), mounted on the REST port when `[mcp].enabled = true` (default).
 
 ### `search_with_context` neighbours
 
-Each `search_with_context` item is `{"result": …, "context_before": […], "context_after": […]}`: `result` has the same shape as a `search` result, and each neighbour in the two lists is a `ContextChunkSchema` (`server/mcp_schemas.py`) with exactly these fields:
+Each `search_with_context` item is `{"result": …, "context_before": […], "context_after": […]}`: `result` has the same shape as a `search` result, and each neighbour in the two lists is a `ContextChunkSchema` (`server/schemas.py`, shared by REST and MCP) with exactly these fields:
 
 | Field | Type | Notes |
 | --- | --- | --- |
@@ -155,12 +201,12 @@ How neighbours are selected (`SearchPipeline.search_with_context` in `pipeline.p
 - **Clamped at the document edges.** The window stops at index 0 at the start of the document, and indices past the last chunk match nothing, so a hit near either edge gets fewer neighbours, not an error.
 - **Ordering.** `context_before` holds the lower indices and `context_after` the higher ones, each in ascending chunk order (document order): the nearest surviving chunk before the hit is the *last* entry of `context_before`, and the nearest after it is the *first* entry of `context_after`.
 - **ACL only.** Neighbours are ACL-filtered against the caller's namespace, and a denied neighbour is dropped silently (no flag). The search filters and `scope_filter` are not re-applied to neighbours.
-- **`context_window` is bounded.** It must be in `[0, [search].context_window_max]` (default 10); outside that range the tool returns `code="validation_error"` before searching. `0` returns empty lists, and so does a hit whose `chunk_id` has no numeric suffix.
+- **`context_window` is bounded.** It must be in `[0, [search].context_window_max]` (default 10); outside that range the call is refused before searching (MCP `code="validation_error"`, REST `422`). `0` returns empty lists, and so does a hit whose `chunk_id` has no numeric suffix.
 - **No de-duplication.** Each hit fetches its own neighbours, so the windows of nearby hits can overlap, and a neighbour can also appear as another hit.
 
 ## Filtering results (A2 + C2)
 
-`POST /search` accepts an optional `filters` object (`SearchFilters`, `archon_search/filters.py`); the `search` / `search_with_context` MCP tools take the same fields as flat parameters instead (see [MCP tools](#mcp-tools)):
+`POST /search` and `POST /search-with-context` accept an optional `filters` object (`SearchFilters`, `archon_search/filters.py`); the `search` / `search_with_context` MCP tools take the same fields as flat parameters instead (see [MCP tools](#mcp-tools)):
 
 ```json
 {
@@ -192,7 +238,7 @@ Invalid combinations (e.g. `indexed_after > indexed_before`, an empty `file_type
 - `null` when no `filters` field was sent.
 - Values are normalised — `file_type: ".md"` becomes `"md"`.
 - Present on both single-collection and multi-collection responses.
-- Present on REST and on the MCP `search` tool, and printed by `archon-search search --json`; `search_with_context` has none.
+- Present on REST and on the MCP `search` tool, and printed by `archon-search search --json`; `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context --json` echo it too.
 
 ### Language filter (C2)
 
@@ -272,7 +318,7 @@ Set the provider's API key (if any) in the server environment before `archon-sea
 
 ### Usage
 
-Pass `hyde: true` on any `/search` or `/explain` request:
+Pass `hyde: true` on any `/search`, `/search-with-context` or `/explain` request:
 
 ```bash
 curl -s -X POST http://127.0.0.1:8765/search \
@@ -290,7 +336,7 @@ The response sets `hyde_applied: true` when HyDE was used, or `false` on fallbac
 
 ### Fallback behaviour
 
-A provider-side HyDE failure never degrades availability. It falls back without an error (`hyde_applied: false`, `expansion_warning: "HyDE expansion failed"`) when: `[hyde] enabled = false`; the required API key is absent (WARNING logged once); the provider call times out (`timeout_seconds`) or errors (the server logs one WARNING per process, without the query or the hypothesis); the model's window has no room for the query (one WARNING per process, naming the window); or the per-process rate limit is exhausted. On every HyDE surface (REST `/search` and `/explain`, the MCP `search`, `search_with_context` and `explain` tools) the whole expansion is additionally capped at ~30 s (S582) — its own window, before the search budget starts, so a `/search` with `hyde=true` can take ~60 s before a `504` — and on `POST /search` and the MCP `search` tool it is skipped while the searched collection's embedding model is still loading, so a provider that accepts the connection but never answers can no longer hold the request open for the full `timeout_seconds` — it falls back the same way. Any `graph_mode` suppresses HyDE (no LLM call, `hyde_applied: false`, no warning): graph mode wins over HyDE, since most graph paths drop the hypothesis vector. The non-silent cases: `[hyde] enabled = true` with the provider package uninstalled makes the server refuse to start with a `ConfigError` naming the missing package (see `160_troubleshooting.md`); and an unexpected exception during HyDE generation outside the provider call (e.g. embedding the hypothesis) fails the request — REST `500` with `{"detail": "search failed"}` (`/explain`: `explain failed`), MCP `internal_error` with the same text (`search` / `search_with_context`: `search failed`, `explain`: `explain failed`) — with the cause in the server log. The rate limit is per-process: with N workers the effective call rate is up to `N × max_requests_per_minute`.
+A provider-side HyDE failure never degrades availability. It falls back without an error (`hyde_applied: false`, `expansion_warning: "HyDE expansion failed"`) when: `[hyde] enabled = false`; the required API key is absent (WARNING logged once); the provider call times out (`timeout_seconds`) or errors (the server logs one WARNING per process, without the query or the hypothesis); the model's window has no room for the query (one WARNING per process, naming the window); or the per-process rate limit is exhausted. On every HyDE surface (REST `/search`, `/search-with-context` and `/explain`, the MCP `search`, `search_with_context` and `explain` tools) the whole expansion is additionally capped at ~30 s (S582) — its own window, before the search budget starts, so a `/search` or `/search-with-context` with `hyde=true` can take ~60 s before a `504` — and on `POST /search`, `POST /search-with-context` and the MCP `search` and `search_with_context` tools it is skipped while the searched collection's embedding model is still loading, so a provider that accepts the connection but never answers can no longer hold the request open for the full `timeout_seconds` — it falls back the same way. Any `graph_mode` suppresses HyDE (no LLM call, `hyde_applied: false`, no warning): graph mode wins over HyDE, since most graph paths drop the hypothesis vector. The non-silent cases: `[hyde] enabled = true` with the provider package uninstalled makes the server refuse to start with a `ConfigError` naming the missing package (see `160_troubleshooting.md`); and an unexpected exception during HyDE generation outside the provider call (e.g. embedding the hypothesis) fails the request — REST `500` with `{"detail": "search failed"}` (`/explain`: `explain failed`), MCP `internal_error` with the same text (`search` / `search_with_context`: `search failed`, `explain`: `explain failed`) — with the cause in the server log. The rate limit is per-process: with N workers the effective call rate is up to `N × max_requests_per_minute`.
 
 ## RAG Fusion multi-query recall (C5)
 
@@ -318,7 +364,7 @@ A long query is sized to the model's window the same way as for HyDE (see [Long 
 
 ### Usage
 
-Pass `rag_fusion: true` on any `/search` or `/explain` request. The response adds:
+Pass `rag_fusion: true` on any `/search`, `/search-with-context` or `/explain` request. The response adds:
 
 | Field | Meaning |
 | --- | --- |
@@ -363,6 +409,37 @@ Output. Without `--json`, each result is one line on stdout, in rank order: `<ra
 
 Exit codes: `0` for a `200` answer the command can read, including an empty result and notes. `1` for every failure: any answer other than `200` (stderr: `Error: <the server's message>`, with ` (retry after Ns)` appended when the answer carries a whole-second `Retry-After`, such as the `503` with `Retry-After: 30` for an embedder that is not ready; a body-less `401` prints `Error: the server rejected the API key. Check --api-key, ARCHON_SEARCH_API_KEY or the key file.`, and any other body-less error prints `Error: the server answered <status> without an error message.`), a server that cannot be reached or does not answer, a `200` body the plain output cannot read (`Error: server returned unexpected response: …`; `--json` prints a JSON-object body as it is), and no API key found. `2` for a command-line usage error, such as a missing `QUERY` or `--collection`, or a `--top-k` that is not an integer. The request timeout is 65 seconds: twice the 30 s search budget plus a 5 s margin, because a HyDE expansion runs before, and outside, the search budget.
 
+## CLI `archon-search search-with-context`
+
+`archon-search search-with-context` is an HTTP client of REST `POST /search-with-context` (`archon_search/cli/search_with_context.py`): the server must be running, and the command sends one request and prints each hit with its neighbour chunks. Like `archon-search search`, it checks no range itself — the server validates `--top-k` and `--context-window` and the command prints the server's error text.
+
+```bash
+archon-search search-with-context "how does the router work?" --collection docs
+archon-search search-with-context "retry loop" --collection docs --context-window 2 --top-k 3 --file-type md
+archon-search search-with-context "retry loop" --collection docs --json | jq '.results[] | {hit: .result.source_path, before: (.context_before | length)}'
+```
+
+| Argument / option | Meaning |
+| --- | --- |
+| `QUERY` | Required. The query text. |
+| `--collection NAME` | Required: this command searches one collection and there is no multi-collection form (the option is not repeatable; a repeated one is not an error, the last value is used). |
+| `--context-window N` | Neighbour chunks on each side of a hit; sent only when given, else the server's default of `1`. The server answers `422` for a value outside `[0, [search].context_window_max]`. |
+| `--top-k N` | Number of hits (see principle 3); sent only when given. |
+| `--file-type`, `--source-path-prefix`, `--source-path-glob`, `--indexed-after`, `--indexed-before`, `--language` | The fields of [Filtering results](#filtering-results-a2--c2), sent as `filters` only when at least one is given. |
+| `--include-metadata` | Ask for the stored `metadata` of hits and neighbours; only `--json` shows it. |
+| `--hyde`, `--rag-fusion` | Flags: [HyDE](#hyde-query-expansion-c4) and [RAG Fusion](#rag-fusion-multi-query-recall-c5). |
+| `--scope-filter VALUE` | Exact tag or one trailing `*` prefix. |
+| `--acl-context` | Fill each hit's `acl_gate`; only `--json` shows it. |
+| `--json` | Print the full response instead of the text lines. |
+| `--api-url URL` | Server base URL; default `http://localhost:8765`. |
+| `--api-key KEY` | API key; falls back to `ARCHON_SEARCH_API_KEY`, then the key file. |
+
+There is no `--graph-mode` (use `archon-search search`) and no `--collections` form.
+
+Output. Without `--json`, each hit is one line on stdout in rank order, formatted exactly like a `search` line (`<rank>.`, the score with four decimals, the collection, the source path and the chunk text, separated by two spaces, the text collapsed to one line and cut at 200 characters), followed by its neighbours, each on its own line indented by four spaces and marked `before:` or `after:` with the neighbour's text cut the same way. The `before:` lines come first, in document order, then the `after:` lines. An empty result prints `No results found.`, and a note goes to stderr for an `expansion_warning` as for `search`. With `--json`, stdout holds the complete response (every field above, neighbours included), indented and with sorted keys, so it pipes into `jq`.
+
+Exit codes and error output are those of `archon-search search` (see its exit codes above): `0` for a `200` answer the command can read, `1` for any other answer, an unreachable server, or a `200` body the plain output cannot read, with `Error: <the server's message>` on stderr.
+
 ## Permission-aware snippets (`acl_context` → G15)
 
 Set `acl_context: true` on REST `POST /search` to populate an `acl_gate` object on every result — useful for a client that renders "who can see this" alongside each snippet:
@@ -383,7 +460,7 @@ Each `acl_gate` (`AclGateSchema`) carries:
 | `sidecar_path` | Path of the `.acl` sidecar, when `source="sidecar"` (also set when that sidecar was unusable, in which case the chunk is deny-all — see `warnings`). |
 | `warnings` | Structured warnings raised while resolving the ACL (malformed value, oversized sidecar, …). |
 
-When `acl_context` is `false` (the default), the `acl_gate` key is still present on every result, with the value `null` (`GET /openapi.json` lists the field as optional only because it defaults to `null`). `POST /explain` always populates `acl_gate` on its results regardless of this flag. `acl_context` is accepted by REST `POST /search`, by the MCP `search` tool (every result keeps an `acl_gate` key, `null` unless the flag is set) and by `archon-search search --acl-context` (shown by `--json`); the MCP `search_with_context` tool takes no `acl_context` input, and its results carry no `acl_gate` key. ACL enforcement itself — how principals gate visibility, sidecar format, the `acl_filtered` response flag — lives in [`../SecurityGuide/03_authorization_and_acl.md`](../SecurityGuide/03_authorization_and_acl.md).
+When `acl_context` is `false` (the default), the `acl_gate` key is still present on every result, with the value `null` (`GET /openapi.json` lists the field as optional only because it defaults to `null`). `POST /explain` always populates `acl_gate` on its results regardless of this flag. `acl_context` is accepted by REST `POST /search`, by the MCP `search` tool (every result keeps an `acl_gate` key, `null` unless the flag is set) and by `archon-search search --acl-context` (shown by `--json`). `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context --acl-context` take it too: it fills `acl_gate` on each hit's `result` (`null` unless the flag is set), and a neighbour carries no `acl_gate`. ACL enforcement itself — how principals gate visibility, sidecar format, the `acl_filtered` response flag — lives in [`../SecurityGuide/03_authorization_and_acl.md`](../SecurityGuide/03_authorization_and_acl.md).
 
 ## Related documents
 

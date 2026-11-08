@@ -1,7 +1,7 @@
 **Purpose**: Explain what metadata every chunk carries, where it comes from, how you see it, and how you use it.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-10-20 / **Next review**: 2027-10-20
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Chunk metadata and enrichment
 
@@ -9,7 +9,7 @@ Every chunk archon-search stores carries metadata beyond its text. Some fields a
 
 ## Core schema fields (every chunk)
 
-Wired end-to-end at ingest (parser → chunker → store) and returned on the top level of every search result. Verified against `archon_search/store.py:_schema()` and `archon_search/server/routes_search.py:SearchResultSchema`.
+Wired end-to-end at ingest (parser → chunker → store) and returned on the top level of every search result. Verified against `archon_search/store.py:_schema()` and `archon_search/server/schemas.py:SearchResultSchema`.
 
 | Field | Meaning | Source |
 |---|---|---|
@@ -109,7 +109,7 @@ Each result then carries `source_path`, `file_type`, `language`, `indexed_at`, `
 
 ### Via MCP
 
-The MCP `search` and `search_with_context` tools return the same core fields (MCP wraps the same pipeline). `list_documents`, `get_collection_meta`, and `get_collections_meta` expose per-document / per-collection metadata for browsing a corpus without running a query. See [MCP integration](../DeveloperGuide/05_mcp_integration.md).
+The MCP `search` and `search_with_context` tools return the same core fields (both run `SearchService`); `search_with_context` and `POST /search-with-context` return `metadata` on the hit and on every neighbour when `include_metadata` is set, and `{}` otherwise. `list_documents`, `get_collection_meta`, and `get_collections_meta` expose per-document / per-collection metadata for browsing a corpus without running a query. See [MCP integration](../DeveloperGuide/05_mcp_integration.md).
 
 ## How you USE metadata
 

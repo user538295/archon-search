@@ -1,7 +1,7 @@
 **Purpose**: Enable and use the GraphRAG subsystem — entity graph, the four `graph_mode` search paths, synonym resolution, and the browser graph viewer.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Graph search (GraphRAG)
 
@@ -74,7 +74,7 @@ All three are sanitized constants in `archon_search/graph_extractor.py`; none of
 
 ## The four `graph_mode` values
 
-`graph_mode` is a field on `POST /search`, an input of the MCP `search` tool and the `--graph-mode` option of `archon-search search`. Valid values are the literal set `"naive"`, `"local"`, `"global"`, `"ppr"`, or `null` (off) — verified in `archon_search/server/routes_search.py:SearchRequest` and `archon_search/constants.py:VALID_GRAPH_MODES`. The MCP `search_with_context` tool rejects any non-null `graph_mode` — use `search` for graph modes.
+`graph_mode` is a field on `POST /search`, an input of the MCP `search` tool and the `--graph-mode` option of `archon-search search`. Valid values are the literal set `"naive"`, `"local"`, `"global"`, `"ppr"`, or `null` (off) — verified in `archon_search/server/routes_search.py:SearchRequest` and `archon_search/constants.py:VALID_GRAPH_MODES`. `search_with_context` (REST `POST /search-with-context`, the MCP tool and `archon-search search-with-context`) has no `graph_mode` argument: REST refuses the key with a `422`, and an MCP client that still sends it gets FastMCP's own argument error — use `search` for graph modes.
 
 | Mode | What it does | When to use it | Prerequisite |
 |---|---|---|---|

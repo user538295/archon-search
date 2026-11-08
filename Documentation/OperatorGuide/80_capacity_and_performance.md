@@ -1,8 +1,8 @@
 **Purpose**: Document the practical capacity envelope of a single-process `archon-search` deployment and the cost surfaces that bend that envelope.
 **Audience**: SREs and sysadmins sizing or scaling `archon-search` on a single host.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-07-29
+**Last reviewed**: 2026-11-08
+**Next review**: 2027-11-08
 
 # Capacity and Performance
 
@@ -28,9 +28,9 @@ Practical implication: a single host comfortably serves one to a few interactive
 
 ## Cost surfaces by operation
 
-### Search (`POST /search`, `POST /route`)
+### Search (`POST /search`, `POST /search-with-context`, `POST /route`)
 
-Path: namespace check → router (per-request metadata) → vector search + FTS → RRF fuse → cross-encoder rerank → optional context expansion.
+Path: namespace check → router (per-request metadata) → vector search + FTS → RRF fuse → cross-encoder rerank → neighbour fetch (`POST /search-with-context` only).
 
 | Stage | Cost driver | Order of magnitude |
 | --- | --- | --- |
@@ -52,7 +52,7 @@ HyDE and RAG Fusion add a synchronous LLM call to the query path before retrieva
 | Knob (`[hyde]` / `[rag_fusion]`) | Default | Effect |
 | --- | --- | --- |
 | `max_requests_per_minute` | 60 | Client-side rate limit on LLM calls; excess requests fall back to plain search. |
-| `timeout_seconds` | 10.0 | Per-call deadline; on timeout the query proceeds without the LLM augmentation. Accepted unclamped, so HyDE is additionally capped at ~30 s (S582) on every surface that runs it — REST `/search` and `/explain`, MCP `search`, `search_with_context` and `explain` — so a value above it cannot park the HyDE call. That cap is HyDE's own window, spent before the search budget starts: on REST `/search` and MCP `search` a `hyde=true` request can take ~60 s (≈30 s HyDE + 30 s search) before its `504`. |
+| `timeout_seconds` | 10.0 | Per-call deadline; on timeout the query proceeds without the LLM augmentation. Accepted unclamped, so HyDE is additionally capped at ~30 s (S582) on every surface that runs it — REST `/search`, `/search-with-context` and `/explain`, MCP `search`, `search_with_context` and `explain` — so a value above it cannot park the HyDE call. That cap is HyDE's own window, spent before the search budget starts: on REST `/search` and `/search-with-context` and on MCP `search` and `search_with_context` a `hyde=true` request can take ~60 s (≈30 s HyDE + 30 s search) before its `504`. |
 | `[rag_fusion] num_queries` | 2 | Query variants generated (1–5); each variant adds a fan-out leg. |
 
 Cost is one LLM round-trip per search (plus provider latency), gated by the rate limit. On `ollama` the query is first counted against the model window (a token-estimate count in a worker thread) and on `llama_cpp` through llama-server's `/apply-template` and `/tokenize` (the template is counted once per client, two requests, then cached; a query short enough to need no count costs no request, any other at most ten `/tokenize` requests); a cloud provider pays nothing extra. See [Sizing a model prompt to the window](../Architecture/210_performance_and_scalability.md#sizing-a-model-prompt-to-the-window). Provider is `anthropic` by default (also `ollama` / `openai` / `llama_cpp` / `claude_cli`). See [`../UserManual/60_searching.md`](../UserManual/60_searching.md) for usage and provider setup.
@@ -172,7 +172,7 @@ All knobs live in `archon-search.toml`; `archon-search.toml.example` is the cano
 - `chunk_size` (512 tokens). Smaller chunks raise chunk count linearly; larger chunks hurt rerank precision.
 - `top_k_retrieve` / `top_k_return` (15 / 5). Linear effect on reranker latency.
 - `top_k_max` (100). Hard cap on a per-request `top_k`.
-- `context_window_max` (10). Cap on MCP `search_with_context`'s `context_window`; each hit fetches up to `2 * context_window` neighbour chunks (no upper limit; raise with care).
+- `context_window_max` (10). Cap on `search_with_context`'s `context_window` on REST, MCP and the CLI; each hit fetches up to `2 * context_window` neighbour chunks, one store call per hit, so a request costs up to `top_k` calls (at most `[search].top_k_max`, default 100). There is no upper limit on `context_window_max` itself, so raise it with care. The whole search plus neighbour fetch runs under the ~30 s search budget, and a request that overruns it fails with nothing partial (REST `504` `Search timed out`, MCP `code="timeout"`).
 - `embedder_cache_size` (3). Number of **non-default** embedder models held in the LRU cache; the default `embedding_model` is pinned and sits outside the slots. Raise only for genuine multi-model workloads. With `eager_load_embedders = true` keep it at least the number of distinct non-default models warm-up covers: the LRU evicts the rest right after they warm, so their first search pays the load again (startup logs `eager_load_embedders: N distinct models exceed embedder_cache_size`, where `N` counts every distinct model warm-up covers, the pinned default included, and the line appears only when the non-default models alone outnumber the slots). Eviction alone does not fail warm-up (S632); only a timed-out warm-up's `still cold:` list — a state probe — can name a model evicted from a full cache.
 - `eager_load_embedders` (false). Model weights are loaded at startup on **every** deployment — the default `embedding_model` and the reranker cross-encoder always; setting this true additionally warms every distinct per-collection model — removing the first-query latency spike. Warm-up runs as a background task, so it does not delay the port binding; queries that arrive before it finishes wait only a short bounded time for the build, then run degraded (FTS-only while the embedder is cold, unreranked while the cross-encoder is). Because startup no longer waits for it, poll `GET /ready` for completion. It answers `503` with `checks.models: "pending"` until the task finishes or hits the terminal ceiling of 600 s, which sets the warm-up result to failed. A failed warm-up reports `checks.models: "fail"` at once; when it left the default embedder or a configured reranker unloaded `/ready` stays `503` while a background retry (5 s doubling to 300 s) reloads them and clears the gate on its own, and when only a per-collection model is cold `/ready` is `200` and search degrades as above. The log carries the same signal: `model warm-up complete (N embedding models + reranker)` at INFO only when every covered model loaded, otherwise `model warm-up failed: <models>` at WARNING (`model warm-up failed: timed out after 600.0s`, suffixed `; still cold: <models>`), and `model warm-up recovered: the default models are warm` when the retry succeeds. After a successful warm-up, `checks.models` stays `"pending"` until the background model validation also finishes (bounded as listed under [`validation_timeout_seconds`](../UserManual/30_configuration.md#database)). Within the 600 s budget the default embedder and then the reranker are warmed **first**, the preloaded embedders after them (S279), so a timeout during that preload leaves only embedders — not the reranker — to be built lazily on the first search. See [`20_monitoring_and_alerts.md`](20_monitoring_and_alerts.md) for the full `/ready` rule.
 - `centroid_recompute_threshold` (10 000). Chunk-count trigger for a full centroid re-read on the paths that still recompute.

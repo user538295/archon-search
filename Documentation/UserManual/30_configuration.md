@@ -1,7 +1,7 @@
 **Purpose**: Configure `archon-search` via `archon-search.toml` and environment variables.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
 
 # Configuration
 
@@ -86,7 +86,7 @@ Multi-collection fan-out execution bounds, the top-k ceiling, and the context-wi
 | `fanout_leg_trim` | `40` | Per-leg candidate pool kept by local RRF score before the global merge (≥1). When a request gives a `top_k`, the trim is `max(fanout_leg_trim, top_k)`, so a large `top_k` is not cut short before the merge. |
 | `fanout_timeout_seconds` | `30.0` | Whole-fan-out timeout; exceeding it returns HTTP 504 (>0). |
 | `top_k_max` | `100` | Operator ceiling on `top_k` (>0): REST `POST /search` and `POST /explain` (`422`), the MCP `search` and `explain` tools (`validation_error`) and `archon-search search` (the server's `422`). It also bounds the OpenAI shim's `[openai_shim].top_k` key: a larger value fails config load. |
-| `context_window_max` | `10` | Operator ceiling on `context_window` (neighbour chunks per side of a hit) accepted by the MCP `search_with_context` tool; a larger value returns `code="validation_error"` (integer ≥1, so the tool's default window of `1` stays valid). No upper limit, like `top_k_max`: each hit fetches up to `2 * context_window_max` neighbour chunks in one query, so raise it with care. |
+| `context_window_max` | `10` | Operator ceiling on `context_window` (neighbour chunks per side of a hit) accepted by `search_with_context` on every interface (REST `POST /search-with-context`, the MCP tool and `archon-search search-with-context`); a value outside `[0, context_window_max]` is refused (`422` on REST, `code="validation_error"` on MCP) with `context_window must be in [0, <max>]; got <n>` (integer ≥1, so the default window of `1` stays valid). No upper limit, like `top_k_max`: each hit fetches up to `2 * context_window_max` neighbour chunks in one query, so raise it with care. |
 
 ### `[routing]`
 
@@ -170,7 +170,7 @@ Full key lifecycle and rotation are in [`../SecurityGuide/02_authentication_and_
 
 ### `[hyde]` and `[rag_fusion]`
 
-Optional LLM-backed recall boosters, both **disabled by default**. They share the same provider/model/rate-limit shape; RAG Fusion adds `num_queries`. Enable a request-side booster via the `hyde` / `rag_fusion` flags on `POST /search`, the MCP `search` tool, or `archon-search search --hyde` / `--rag-fusion`. The OpenAI shim sends neither flag, so it never applies them.
+Optional LLM-backed recall boosters, both **disabled by default**. They share the same provider/model/rate-limit shape; RAG Fusion adds `num_queries`. Enable a request-side booster via the `hyde` / `rag_fusion` flags on `POST /search` or `POST /search-with-context`, the MCP `search` or `search_with_context` tool, or `archon-search search` / `archon-search search-with-context` with `--hyde` / `--rag-fusion`. The OpenAI shim sends neither flag, so it never applies them.
 
 | Key | Default | Meaning |
 | --- | --- | --- |
