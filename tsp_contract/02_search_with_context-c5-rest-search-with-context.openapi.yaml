@@ -111,7 +111,7 @@ components:
           type: string
         message:
           type: string
-    ContextChunk:
+    ContextChunkSchema:
       type: object
       required:
         - doc_id
@@ -188,7 +188,7 @@ components:
         include_metadata:
           type: boolean
           default: false
-    SearchResultItem:
+    SearchResultSchema:
       type: object
       required:
         - doc_id
@@ -252,15 +252,15 @@ components:
         - context_after
       properties:
         result:
-          $ref: '#/components/schemas/SearchResultItem'
+          $ref: '#/components/schemas/SearchResultSchema'
         context_before:
           type: array
           items:
-            $ref: '#/components/schemas/ContextChunk'
+            $ref: '#/components/schemas/ContextChunkSchema'
         context_after:
           type: array
           items:
-            $ref: '#/components/schemas/ContextChunk'
+            $ref: '#/components/schemas/ContextChunkSchema'
     SearchWithContextRequest:
       type: object
       required:

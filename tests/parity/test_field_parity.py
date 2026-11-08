@@ -2,7 +2,7 @@
 
 ``field_parity.py`` holds the check (:func:`verify_request`, :func:`verify_response`) and the collectors that read the live
 schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. The contract is
-``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``02_search_with_context-c10-field-parity.tsp``
+``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
 (search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.

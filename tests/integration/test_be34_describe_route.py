@@ -70,9 +70,14 @@ def _wait_for(condition: Callable[[], bool], what: str) -> None:
         time.sleep(_POLL_SECONDS)
 
 
-def _await_window_resolution(client: TestClient) -> None:
-    task = client.app.state._llm_window_task
-    _wait_for(task.done, "the context window resolution")
+def _await_startup_provider_calls(client: TestClient) -> None:
+    """Block until the context window lookup and the description reachability probe have ended, so no startup request is
+    still connecting when a test leaves its ``FakeModelServer`` block (an unclosed socket, reported as an unraisable warning)."""
+    state = client.app.state
+    _wait_for(state._llm_window_task.done, "the context window resolution")
+    probe = state._description_probe_task
+    if probe is not None:
+        _wait_for(probe.done, "the description reachability probe")
 
 
 def _ingest_corpus(client: TestClient, tmp_path: Path, api_key: str) -> None:
@@ -106,7 +111,7 @@ def booted(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Callable
 
         def _boot(toml: str, *, ingest: bool = True, **kwargs: object) -> tuple[TestClient, str]:
             client, _config, api_key = stack.enter_context(make_real_app(tmp_path, monkeypatch, toml_content=toml, **kwargs))
-            _await_window_resolution(client)
+            _await_startup_provider_calls(client)
             if ingest:
                 _ingest_corpus(client, tmp_path, api_key)
                 if client.app.state.description_lifecycle is not None:
@@ -223,7 +228,7 @@ def test_foreign_namespace_describe_is_not_found(tmp_path: Path, monkeypatch: py
     with FakeModelServer(reply_text=_FIRST_REPLY) as server, make_real_app(
         tmp_path, monkeypatch, toml_content=_toml(server.base_url), namespaces={foreign_key: _FOREIGN_NAMESPACE}
     ) as (client, _config, owner_key):
-        _await_window_resolution(client)
+        _await_startup_provider_calls(client)
         _ingest_corpus(client, tmp_path, owner_key)
         _wait_for(lambda: _idle(client), "the ingest's generation to settle")
 
@@ -254,7 +259,7 @@ def test_shutdown_during_a_running_describe_ends_the_job_failed_with_the_shuttin
     ``DONE``, not left RUNNING); the model is called once for the job and never again."""
     with FakeModelServer(reply_text=_FIRST_REPLY) as server:
         with make_real_app(tmp_path, monkeypatch, toml_content=_toml(server.base_url)) as (client, _config, api_key):
-            _await_window_resolution(client)
+            _await_startup_provider_calls(client)
             _ingest_corpus(client, tmp_path, api_key)
             _wait_for(lambda: _idle(client), "the ingest's generation to settle")
             chats_before = len(server.requests_to("/api/chat"))
@@ -348,7 +353,7 @@ def test_non_admin_owner_key_can_describe_its_collection(tmp_path: Path, monkeyp
     with FakeModelServer(reply_text=_FIRST_REPLY) as server, make_real_app(
         tmp_path, monkeypatch, toml_content=_toml(server.base_url), namespaces={owner_key: _FOREIGN_NAMESPACE}
     ) as (client, _config, _admin_key):
-        _await_window_resolution(client)
+        _await_startup_provider_calls(client)
         _ingest_corpus(client, tmp_path, owner_key)
         _wait_for(lambda: _idle(client), "the ingest's generation to settle")
 

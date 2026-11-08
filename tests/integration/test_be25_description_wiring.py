@@ -58,6 +58,7 @@ _PROMPT = "write a short passage"
 _TIMEOUT_SECONDS = 10.0
 _WAIT_SECONDS = 30.0
 _POLL_SECONDS = 0.01
+_PROVIDER_STARTUP_TASKS = ("_llm_window_task", "_description_probe_task")
 _DOCUMENT_REPEATS = 20
 _COMPOSITION_LOGGER = llm_composition.__name__
 
@@ -86,24 +87,29 @@ def _description_toml(
     return "\n".join(lines) + "\n"
 
 
-def _await_window_resolution(client: TestClient) -> None:
-    """Block until the lifespan's background window resolution has finished (it runs on the portal thread's loop)."""
-    task = client.app.state._llm_window_task
-    deadline = time.monotonic() + _WAIT_SECONDS
-    while not task.done():
-        if time.monotonic() > deadline:
-            raise TimeoutError(f"context windows were not resolved within {_WAIT_SECONDS}s")
-        time.sleep(_POLL_SECONDS)
+def _await_startup_provider_calls(client: TestClient) -> None:
+    """Block until the startup tasks that call a provider have ended (they run on the portal thread's loop).
+
+    A task still connecting when the test leaves its ``FakeModelServer`` block meets a closing listener. On macOS the reset
+    connection makes asyncio's transport constructor fail in ``setsockopt`` and leave a socket unclosed, which pytest reports
+    as an unraisable ``ResourceWarning`` in whichever later test the garbage collector runs in.
+    ``_description_probe_task`` is ``None`` while ``[description]`` is off.
+    """
+    state = client.app.state
+    for name in _PROVIDER_STARTUP_TASKS:
+        task = getattr(state, name)
+        if task is not None:
+            _wait_for(task.done, f"the {name} to end")
 
 
 @pytest.fixture
 def boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Boot]:
-    """Boot a real app on a TOML, wait for the window resolution, and close the app at the end of the test."""
+    """Boot a real app on a TOML, wait for its startup provider calls to end, and close the app at the end of the test."""
     with contextlib.ExitStack() as stack:
 
         def _boot(toml: str) -> tuple[TestClient, SearchConfig, str]:
             client, config, api_key = stack.enter_context(make_real_app(tmp_path, monkeypatch, toml_content=toml))
-            _await_window_resolution(client)
+            _await_startup_provider_calls(client)
             return client, config, api_key
 
         yield _boot

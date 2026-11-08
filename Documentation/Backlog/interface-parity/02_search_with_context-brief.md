@@ -33,7 +33,7 @@ The same query returns the same hits, the same neighbours, the same derived fiel
 - New REST `POST /search-with-context` with request and response schemas, the same error mapping table as `POST /search` (400, 404, 422, 500, 503 with `Retry-After`, 504).
 - New CLI command `search-with-context` in its own module, an HTTP client of the new route; shared request/render helpers move to `cli/_helpers.py` instead of being imported from `cli/search.py`.
 - MCP `search_with_context` rewritten as an adapter: `collection` required, `top_k` and `acl_context` added, `graph_mode` removed, response fields as above.
-- Deleting what the cutover makes obsolete: the MCP tool's own embedder, HyDE, budget and telemetry logic, the `_SEARCH_TIMEOUT_SECONDS` alias in `mcp.py`, and the context-window cap in the pipeline (a new source for `GET /status.search.context_window_max`).
+- Deleting what the cutover makes obsolete: the MCP tool's own embedder, HyDE, budget and telemetry logic, this tool's use of the `_SEARCH_TIMEOUT_SECONDS` alias in `mcp.py` (the alias definition stays until S3, because `explain` still uses it), and the context-window cap in the pipeline (a new source for `GET /status.search.context_window_max`).
 - Parity registry rows (service method set, REST and CLI waivers removed), field-level parity mapping for the new command, adapter-thinness test extended, OpenAPI snapshots, docs, `BREAKING.md`, a smoke run through the real server on all three interfaces.
 
 ## Out of Scope
@@ -63,19 +63,21 @@ The same query returns the same hits, the same neighbours, the same derived fiel
 - **`context_window` 0**: hits only, empty `context_before` and `context_after`. Above the cap: validation error naming the bound.
 - **Malformed `chunk_id`** (no numeric suffix): that hit gets empty context and a server warning, as today.
 - **Neighbour denied by ACL**: dropped silently; the hit stays.
-- **Telemetry**: success, timeout and internal error recorded for every interface (MCP records only success today); the structural no-raw-query invariant is untouched.
+- **Telemetry**: success, timeout and internal error recorded for every interface (MCP recorded only the success and the generic internal error before this slice); the structural no-raw-query invariant is untouched.
 - **MCP behaviour changes to list in `BREAKING.md`** (derived by comparing today's tool with the S1 service; confirm while writing the characterization tests): `collection` required; bounded embedder wait with keyword-only degrade; bounded cold cross-encoder; 30 s budget and a new `timeout` error; HyDE skipped on a cold embedder; `graph_mode` argument removed; metadata-store failure answers `metadata_store_error` (today `internal_error`); not-found text becomes `collection not found` and an invalid name becomes `not_found`; blank query or collection is a validation error; validation order follows `search`; new response fields and arguments.
 - Characterization tests that pin the old behaviour are rewritten, not re-pinned: `tests/test_s391_mcp_search_reranker_score_doc_gap.py`, `tests/test_mcp.py:590` (HyDE on a cold embedder), the `{module}._SEARCH_TIMEOUT_SECONDS` patch in `tests/integration/test_disconnect_cancels_provider_call_e2e.py`.
 
 ## Open Questions
 
-- How does FastMCP treat a client that still sends the removed `graph_mode` argument (ignored or a schema error)? Verify and document in the migration note.
-- Where does `GET /status.search.context_window_max` read the cap from once the pipeline no longer holds it, and does `SearchStatusDetail` or its snapshot change?
-- Neighbour fetch is one store call per hit (`pipeline.py` `search_with_context`): keep inside the service as is, or batch? Measure under the 30 s budget at `top_k_max`.
-- Which service layer owns the context-window validation (normaliser, like `top_k`) and its exact error text for REST 422.
-- Generalise `tests/parity/field_parity.py` (hard-coded to `search`) or add a second mapping.
-- Telemetry label plumbing: `_ENDPOINT = "search"` is hard-coded in `search_service.py`; parameterise it.
-- Whether `MCP search_with_context` may still build a service without `config` (it tolerates `config is None` today; `search` does not).
+None. The seven questions of the previous revision are answered in the team plan's *Resolved in this revision* block (plan Q1-Q7, in this order); the decisions are recorded here:
+
+- **FastMCP and a stale `graph_mode`:** rejected, with or without a value. FastMCP validates the arguments against the tool signature, which has no `**kwargs`, so the client gets FastMCP's own `Unexpected keyword argument` error; documented in the migration note (plan Q1).
+- **Source of `GET /status.search.context_window_max`:** the `[search]` config the status builder already receives, the same field the normaliser enforces. The wire shape does not change; the reworded `SearchStatusDetail` description is the only change to the status schema in the snapshots (plan Q2).
+- **Neighbour fetch:** kept as one store call per hit, inside the service; batching stays in Future Iterations and the smoke latency measurement only records the cost (plan Q3).
+- **Owner of the context-window validation:** the normaliser, beside the `top_k` maximum rule; REST answers `422 {"detail": text}` (plan Q4).
+- **Field-level parity:** the check is parametrised and a second mapping table is added for the new command (plan Q5).
+- **Telemetry label plumbing:** the hard-coded endpoint label becomes a parameter of the shared steps (plan Q6).
+- **MCP tool without `config`:** not tolerated; it answers the fixed `search failed` / `internal_error` and logs, as `search` does (plan Q7).
 
 ## Future Iterations
 

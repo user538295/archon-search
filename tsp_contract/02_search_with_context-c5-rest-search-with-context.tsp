@@ -4,6 +4,7 @@ import "@typespec/openapi";
 using Http;
 using OpenAPI;
 
+// Regenerate the .openapi.yaml beside this file with TypeSpec 1.17.0 from a folder whose package.json depends on @typespec/compiler, @typespec/http and @typespec/openapi3 (tsp_contract/ has none; the S2 compile ran in the former Backlog api-contracts/ folder): tsp compile <this file> --emit @typespec/openapi3 --option "@typespec/openapi3.output-file=02_search_with_context-c5-rest-search-with-context.openapi.yaml"
 // C5 — REST POST /search-with-context (client <-> server). The seam the CLI `search-with-context` command uses.
 // New route (roadmap D2). Adds a path to BOTH OpenAPI snapshots (tests/contract/openapi_snapshot.json and tests/server/openapi_snapshot.json), which must be regenerated together (the root openapi.json is gitignored and not a deliverable). The shared hit and neighbour schemas live in server/schemas.py, so the route imports nothing from routes_search.py (boundary rule 2); the route keeps its own error table, as the OpenAI shim does.
 // Error mapping is the one table of POST /search (01_search-c5-rest-search.tsp), produced from one ServiceError translation. The graph kinds of that table are unreachable here (no graph_mode).
@@ -56,7 +57,7 @@ model AclGate {
   warnings: string[];
 }
 
-model SearchResultItem {
+model SearchResultSchema {
   doc_id: string;
   chunk_id: string;
   text: string;
@@ -75,8 +76,8 @@ model SearchResultItem {
   acl_gate?: AclGate | null;
 }
 
-// A neighbour chunk. No score, collection, reranker_score or acl_gate; `acl` is the stored allowed-principals list. The same type as the MCP neighbour schema (promoted to server/schemas.py, `ContextChunkSchema` of mcp_schemas.py line 144), so both wire surfaces expose the same fields; `indexed_at` is required there, so it is required here.
-model ContextChunk {
+// A neighbour chunk. No score, collection, reranker_score or acl_gate; `acl` is the stored allowed-principals list. The same type as the MCP neighbour schema (`ContextChunkSchema` in server/schemas.py, promoted from mcp_schemas.py), so both wire surfaces expose the same fields; `indexed_at` is required there, so it is required here.
+model ContextChunkSchema {
   doc_id: string;
   chunk_id: string;
   text: string;
@@ -92,11 +93,11 @@ model ContextChunk {
 
 // One hit and its neighbours, nested as the MCP item is today (`result` plus the two lists); the CLI `--json` prints this body.
 model SearchWithContextItem {
-  result: SearchResultItem;
+  result: SearchResultSchema;
   // Same document, chunk index below the hit's, ascending. Empty for context_window 0, a hit whose chunk_id has no numeric suffix, or when all neighbours were denied by ACL (dropped silently).
-  context_before: ContextChunk[];
+  context_before: ContextChunkSchema[];
   // Chunk index above the hit's, ascending.
-  context_after: ContextChunk[];
+  context_after: ContextChunkSchema[];
 }
 
 // The response fields of `search` the brief lists. The multi-collection and graph fields (excluded_collections, graph_expansion_applied, ppr_entities_matched) are absent: single collection, no graph_mode, so they would be constant empty values. expansion_used = hyde_applied OR rag_fusion_applied.
