@@ -158,7 +158,7 @@ flowchart LR
         - #integration_test — `test_swc_cold_cross_encoder_answers_unreranked_within_the_bound` (S19)
         - #integration_test — `test_swc_stub_cache_raising_embedder_not_ready_answers_that_kind` — the real cache's 120 s wait is pre-empted by the 0.5 s bound, so a stub cache is the only way (S25)
         - #integration_test — `test_swc_search_plus_neighbour_fetch_beyond_the_budget_is_timeout_with_nothing_partial` — patched `_SEARCH_TIMEOUT_SECONDS`, one budget cancels both (S23)
-- [ ] **BE-5** — Wire HyDE and RAG Fusion into `search_with_context`: resolution outside the budget (the pipeline method takes `rag_fusion`, its generator and config, and a precomputed `query_vector`), HyDE skipped on a cold embedder, RAG Fusion winning over HyDE, `hyde_failed` for an unexpected failure #backend-role
+- [x] **BE-5** — Wire HyDE and RAG Fusion into `search_with_context`: resolution outside the budget (the pipeline method takes `rag_fusion`, its generator and config, and a precomputed `query_vector`), HyDE skipped on a cold embedder, RAG Fusion winning over HyDE, `hyde_failed` for an unexpected failure #backend-role
     - Use Cases · 3.5h
     - needs BE-4 · completes S20, S21, S22
     - Tests

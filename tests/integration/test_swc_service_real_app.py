@@ -18,6 +18,7 @@ from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.services import search_service as search_service_module
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.container import build_search_service_from_state
+from archon_search.services.request_hyde import HYDE_EXPANSION_FAILED_WARNING
 from archon_search.services.search_command import SearchWithContextCommand
 from archon_search.services.search_service import (
     SearchService,
@@ -28,6 +29,7 @@ from archon_search.services.service_error import (
     ServiceErrorKind,
 )
 from tests._cold_model_builds import install_cold_reranker_build
+from tests._hyde_stubs import stub_hyde_generator
 from tests.integration.conftest import ingest_file_via_path, make_real_app
 
 pytestmark = pytest.mark.integration
@@ -202,9 +204,9 @@ def test_swc_meta_lookup_failure_is_metadata_store_error(tmp_path: Path, monkeyp
         assert failure.__cause__ is boom
 
 
-def _stub_cache_service(client: Any, cache: Any) -> SearchService:
+def _stub_cache_service(client: Any, cache: Any, **generators: Any) -> SearchService:
     state = client.app.state
-    return SearchService(state.pipeline, state.config, embedder_cache=cache)
+    return SearchService(state.pipeline, state.config, embedder_cache=cache, **generators)
 
 
 def test_swc_cold_embedder_answers_keyword_only_and_still_returns_neighbours(
@@ -303,3 +305,37 @@ def test_swc_search_plus_neighbour_fetch_beyond_the_budget_is_timeout_with_nothi
         assert failure.kind is ServiceErrorKind.TIMEOUT
         assert fetch_started == [True]
         assert fetch_cancelled == [True]
+
+
+def test_swc_hyde_is_skipped_on_a_cold_embedder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S20: the generator is never called; the answer is keyword-only with ``hyde_applied`` false."""
+    monkeypatch.setattr(search_service_module, "_EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS", _COLD_LOAD_WAIT_SECONDS)
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+        release = asyncio.Event()
+        loads: list[asyncio.Future[Any]] = []
+
+        async def slow_load(_model: str) -> Any:
+            await release.wait()
+            return MagicMock()
+
+        cache = MagicMock()
+        cache.get_or_load = lambda model: loads.append(asyncio.ensure_future(slow_load(model))) or loads[-1]
+        generator = stub_hyde_generator(return_value=[0.1, 0.2])
+        client.app.state.config.hyde.enabled = True
+        service = _stub_cache_service(client, cache, hyde_generator=generator)
+
+        spy = AsyncMock(wraps=client.app.state.pipeline.search_with_context)
+        monkeypatch.setattr(client.app.state.pipeline, "search_with_context", spy)
+        try:
+            outcome = client.portal.call(service.search_with_context, _command(top_k=1, hyde=True), _CALLER)
+
+            assert outcome.results
+            assert outcome.hyde_applied is False
+            assert outcome.expansion_warning == HYDE_EXPANSION_FAILED_WARNING
+            assert spy.await_args.kwargs["fts_only"] is True
+            assert spy.await_args.kwargs["query_vector"] is None
+            generator.generate.assert_not_called()
+        finally:
+            client.portal.call(release.set)
+            client.portal.call(asyncio.sleep, 0)

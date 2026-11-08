@@ -22,6 +22,7 @@ from archon_search.pipeline import (
 )
 from archon_search.services import search_service as search_service_module
 from archon_search.services.authz import AuthIdentity
+from archon_search.services.request_hyde import HYDE_EXPANSION_FAILED_WARNING
 from archon_search.services.search_command import (
     SearchWithContextCommand,
     build_search_filters,
@@ -38,6 +39,7 @@ from archon_search.services.service_error import (
     ServiceError,
     ServiceErrorKind,
 )
+from tests._hyde_stubs import stub_hyde_generator
 
 _NAMESPACE = "tenant"
 _CALLER = AuthIdentity(namespace=_NAMESPACE, admin=False)
@@ -50,6 +52,8 @@ _EXCEPTION_TEXT = "lance error: vector dimension 384 != 768 at /var/data/store"
 _BAD_DATE = "not-a-date"
 _SHORT_BUDGET_SECONDS = 0.05
 _SLOW_SEARCH_SECONDS = 10
+_HYDE_VECTOR = [0.1, 0.2]
+_FUSION_QUERIES_USED = 3
 
 
 def _embedder(*, warm: bool = True) -> MagicMock:
@@ -294,3 +298,80 @@ async def test_swc_pipeline_receives_the_collection_embedder_and_the_degrade_fla
     assert call.args[3] == _NAMESPACE
     assert call.kwargs["embedder"] is embedder
     assert (call.kwargs["rerank"], call.kwargs["fts_only"], call.kwargs["top_k"]) == (True, False, 2)
+
+
+def _hyde_service(pipeline: MagicMock, generator: MagicMock | None, *, rag_fusion_generator: Any = None) -> SearchService:
+    config = _config()
+    config.hyde.enabled = True
+    config.rag_fusion.enabled = True
+    return SearchService(
+        pipeline, config, embedder_cache=_cache(), hyde_generator=generator, rag_fusion_generator=rag_fusion_generator
+    )
+
+
+async def test_swc_hyde_failure_falls_back_with_a_warning_and_an_unexpected_failure_is_hyde_failed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """S21: a generator that yields nothing degrades; an unexpected exception is ``hyde_failed``."""
+    pipeline = _pipeline()
+    degraded = await _hyde_service(pipeline, stub_hyde_generator(return_value=None)).search_with_context(
+        _command(hyde=True), _CALLER
+    )
+    failed_pipeline = _pipeline()
+    with caplog.at_level(logging.WARNING, logger=_SERVICE_LOGGER):
+        failure = await _failure(
+            _hyde_service(failed_pipeline, stub_hyde_generator(side_effect=RuntimeError(_EXCEPTION_TEXT))),
+            _command(hyde=True),
+        )
+
+    assert degraded.hyde_applied is False
+    assert degraded.expansion_warning == HYDE_EXPANSION_FAILED_WARNING
+    assert pipeline.search_with_context.await_args.kwargs["query_vector"] is None
+    assert failure.kind is ServiceErrorKind.HYDE_FAILED
+    assert failure.detail == SEARCH_FAILED_DETAIL
+    assert isinstance(failure.__cause__, RuntimeError)
+    failed_pipeline.search_with_context.assert_not_called()
+    (pipeline_failure,) = _events(caplog, "search_pipeline_failure")
+    assert pipeline_failure.levelno == logging.ERROR
+    assert pipeline_failure.exc_info is not None
+    assert _EXCEPTION_TEXT not in "".join(r.getMessage() for r in caplog.records)
+    assert _QUERY_TEXT not in "".join(r.getMessage() for r in caplog.records)
+
+
+async def test_swc_hyde_vector_is_resolved_before_the_pipeline_call_and_reported_applied() -> None:
+    generator = stub_hyde_generator(return_value=_HYDE_VECTOR)
+    pipeline = _pipeline()
+
+    outcome = await _hyde_service(pipeline, generator).search_with_context(_command(hyde=True), _CALLER)
+
+    assert pipeline.search_with_context.await_args.kwargs["query_vector"] == _HYDE_VECTOR
+    assert (outcome.hyde_applied, outcome.expansion_used) == (True, True)
+
+
+async def test_swc_rag_fusion_wins_over_hyde_and_reports_its_three_fields() -> None:
+    """S22: with or without ``hyde=true``, the HyDE generator is never called."""
+    generator = stub_hyde_generator(return_value=_HYDE_VECTOR)
+    fusion_generator = MagicMock()
+    pipeline = _pipeline(
+        result=_result(rag_fusion_applied=True, rag_fusion_queries_used=_FUSION_QUERIES_USED, rag_fusion_attempted=True)
+    )
+    service = _hyde_service(pipeline, generator, rag_fusion_generator=fusion_generator)
+
+    with_hyde = await service.search_with_context(_command(hyde=True, rag_fusion=True), _CALLER)
+    without_hyde = await service.search_with_context(_command(rag_fusion=True), _CALLER)
+
+    generator.generate.assert_not_called()
+    for call in pipeline.search_with_context.await_args_list:
+        assert call.kwargs["rag_fusion"] is True
+        assert call.kwargs["rag_fusion_generator"] is fusion_generator
+        assert call.kwargs["query_vector"] is None
+    assert pipeline.search_with_context.await_count == 2
+    for outcome in (with_hyde, without_hyde):
+        assert outcome.hyde_applied is False
+        assert outcome.expansion_warning is None
+        assert (outcome.rag_fusion_applied, outcome.rag_fusion_queries_used, outcome.rag_fusion_attempted) == (
+            True,
+            _FUSION_QUERIES_USED,
+            True,
+        )
+        assert outcome.expansion_used is True

@@ -152,7 +152,7 @@ class RequestHyDE:
         retrieval embeds on the same model regardless passes ``True``: the build is
         waited on once, by whichever embeds first.  HyDE's share of that wait is bounded
         by *timeout*; after a HyDE timeout, retrieval on a surface without its own
-        budget (``search_with_context``, both ``explain`` surfaces) waits out the rest of
+        budget (both ``explain`` surfaces) waits out the rest of
         the build unbounded.
 
         A request with no generator or a disabled ``[hyde]`` reports the standard warning
