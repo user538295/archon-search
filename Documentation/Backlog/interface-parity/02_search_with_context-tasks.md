@@ -329,7 +329,7 @@ flowchart LR
         - #integration_test — `test_status_reports_the_configured_context_window_max_from_config` — the rewritten `tests/integration/test_e0c_be4_search_status.py` ≈92-102 monkeypatches config, not `_context_window_max`; wire shape unchanged (C9)
         - #integration_test — `test_lowering_the_cap_rejects_the_old_window_on_rest_and_mcp_and_status_reports_the_new_value` — `make_real_app` with `toml_content` (S7)
         - #integration_test — (existing, file-level) the edited files above stay green after the cap leaves the pipeline
-- [ ] **BE-17** — Regenerate both OpenAPI snapshots together (`uv run pytest tests/server/test_openapi_snapshot.py --update-openapi-snapshot --no-cov`; the flag writes both files in one run) for the reworded `SearchStatusDetail` description, and check that the whole slice's diff against the snapshots from before the slice (BE-9 regenerated them once for the route) is only the `/search-with-context` path with its schemas and that description. Lands together with BE-16 #backend-role
+- [x] **BE-17** — Regenerate both OpenAPI snapshots together (`uv run pytest tests/server/test_openapi_snapshot.py --update-openapi-snapshot --no-cov`; the flag writes both files in one run) for the reworded `SearchStatusDetail` description, and check that the whole slice's diff against the snapshots from before the slice (BE-9 regenerated them once for the route) is only the `/search-with-context` path with its schemas and that description. Lands together with BE-16 #backend-role
     - Frameworks & Drivers · 1.5h
     - needs BE-16 · completes S41
     - Tests
