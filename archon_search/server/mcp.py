@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from contextlib import AsyncExitStack, ExitStack
 from datetime import UTC
+from itertools import chain
 from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypedDict
 
@@ -56,7 +57,6 @@ from archon_search.embedder_cache import (
     EmbedderCache,
     EmbedderNotReadyError,
 )
-from archon_search.filters import SearchFilters
 from archon_search.ingest_path_policy import ingest_path_policy
 from archon_search.jobs.export_archive import (
     ARCHIVE_NAMESPACE_MISMATCH_DETAIL,
@@ -101,7 +101,6 @@ from archon_search.pipeline import (
     GraphCommunitiesNotBuiltError,
     MetadataLookupError,
     SearchPipeline,
-    context_window_error,
 )
 from archon_search.progress import IndexingState, IndexingStatus
 from archon_search.router import MultiCollectionRouter
@@ -116,7 +115,6 @@ from archon_search.server.mcp_schemas import (
     ExcludedCollectionMcpSchema,
     IngestResultSchema,
     McpSearchResponse,
-    McpSearchResultSchema,
     McpSearchToolResultSchema,
     McpSearchWithContextItem,
     McpSearchWithContextResponse,
@@ -147,13 +145,16 @@ from archon_search.services.authz import (
 )
 from archon_search.services.container import build_search_service
 from archon_search.services.request_hyde import RequestHyDE
-from archon_search.services.search_command import SearchCommand, build_search_filters
+from archon_search.services.search_command import (
+    SearchCommand,
+    SearchWithContextCommand,
+    build_search_filters,
+)
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
     INVALID_SCOPE_FILTER_CODE,
-    INVALID_SEARCH_FILTERS_DETAIL,
     NOT_FOUND_CODE,
     SEARCH_FAILED_DETAIL,
     ServiceError,
@@ -168,7 +169,7 @@ from archon_search.store import (
     CollectionOwnershipError,
     StoreBusyError,
 )
-from archon_search.telemetry.entry import FilterFlags, TelemetryEntry
+from archon_search.telemetry.entry import TelemetryEntry
 from archon_search.telemetry.writer import TelemetryWriter
 from archon_search.types import JobStatus
 
@@ -180,7 +181,11 @@ if TYPE_CHECKING:
     from archon_search.hyde import HyDEGenerator
     from archon_search.jobs.store import JobStore
     from archon_search.rag_fusion import RAGFusionGenerator
-    from archon_search.services.search_service import SearchOutcome, SearchService
+    from archon_search.services.search_service import (
+        SearchOutcome,
+        SearchService,
+        SearchWithContextOutcome,
+    )
 
 logger = logging.getLogger(__name__)
 
@@ -217,7 +222,7 @@ _LanguageParamSearchWithContext = Annotated[
 
 # Context window parameter for the ``search_with_context`` tool.
 # Defined at module level so FastMCP can resolve the Annotated type inside closures.
-# No ge/le: the bound is enforced by _validate_context_window so out-of-range values
+# No ge/le: the bound is enforced by the service (the normaliser) so out-of-range values
 # return code="validation_error" rather than FastMCP's own argument error.
 _ContextWindowParam = Annotated[
     int,
@@ -326,16 +331,33 @@ def _render_search_outcome(outcome: SearchOutcome) -> dict[str, Any]:
     return response.model_dump(mode="json")
 
 
-def _validate_context_window(context_window: int, context_window_max: int) -> McpErrorResponse | None:
-    """Validate search_with_context's context_window; wraps the shared pipeline check into a McpErrorResponse.
-
-    Checked before the pipeline call, so MCP clients get code="validation_error"
-    instead of the catch-all internal_error for the ValueError the pipeline raises.
-    """
-    msg = context_window_error(context_window, context_window_max)
-    if msg is None:
-        return None
-    return McpErrorResponse(error=msg, code="validation_error")
+def _render_search_with_context_outcome(outcome: SearchWithContextOutcome) -> dict[str, Any]:
+    """Render the service outcome as the ``search_with_context`` response; ``metadata`` is blanked on hits and neighbours unless the ORed flag is set."""
+    items = [
+        McpSearchWithContextItem(
+            result=McpSearchToolResultSchema.from_search_result(hit.result, acl_gate=AclGateSchema.from_gate(hit.acl_gate)),
+            context_before=[ContextChunkSchema.from_result(chunk) for chunk in hit.context_before],
+            context_after=[ContextChunkSchema.from_result(chunk) for chunk in hit.context_after],
+        )
+        for hit in outcome.results
+    ]
+    blank_unrequested_metadata(
+        chain.from_iterable((item.result, *item.context_before, *item.context_after) for item in items),
+        outcome.include_metadata,
+    )
+    response = McpSearchWithContextResponse(
+        results=items,
+        acl_filtered=outcome.acl_filtered,
+        embedding_model=outcome.embedding_model,
+        hyde_applied=outcome.hyde_applied,
+        rag_fusion_applied=outcome.rag_fusion_applied,
+        rag_fusion_queries_used=outcome.rag_fusion_queries_used,
+        rag_fusion_attempted=outcome.rag_fusion_attempted,
+        expansion_used=outcome.expansion_used,
+        expansion_warning=outcome.expansion_warning,
+        applied_filters=outcome.applied_filters,
+    )
+    return response.model_dump(mode="json")
 
 
 def _validate_ttl_and_scopes(
@@ -498,8 +520,8 @@ def create_app(
 ) -> FastMCP:
     """Create a FastMCP app with 18 RAG tools + up to 4 optional key-management tools.
 
-    ``config`` is required by the ``search`` tool (without one it answers
-    ``search failed`` / ``internal_error`` and logs ``search_service_unavailable``)
+    ``config`` is required by the ``search`` and ``search_with_context`` tools (without one they answer
+    ``search failed`` / ``internal_error`` and log ``search_service_unavailable``)
     and by the collectionless ``explain`` routing path. Without a config,
     ``explain`` without a collection falls back to ``default_collection``;
     ``search`` has no default and requires ``collection`` or ``collections``.
@@ -537,9 +559,31 @@ def create_app(
         else ingest_path_policy(config) if config is not None else IngestPathPolicy()
     )
 
-    # Built on the first ``search`` call from this factory's arguments (not at app creation), so an app without a
-    # configuration still serves every other tool.
+    # Built on the first ``search`` or ``search_with_context`` call from this factory's arguments (not at app creation),
+    # so an app without a configuration still serves every other tool.
     search_service: SearchService | None = None
+
+    def _shared_search_service(tool: str) -> SearchService | None:
+        """The one service both search tools share; ``None`` (after an error log) when the app has no configuration."""
+        nonlocal search_service
+        if search_service is None:
+            if config is None:
+                logger.error(
+                    "%s is unavailable: the MCP app was built without a configuration",
+                    tool,
+                    extra={"event_type": "search_service_unavailable"},
+                )
+                return None
+            search_service = build_search_service(
+                pipeline,
+                config,
+                embedder_cache=embedder_cache,
+                hyde_generator=hyde_generator,
+                rag_fusion_generator=rag_fusion_generator,
+                telemetry_writer=writer,
+                doc_id_hasher=doc_id_hasher,
+            )
+        return search_service
 
     @app.tool()
     async def search(
@@ -587,25 +631,11 @@ def create_app(
 
         ``acl_context=true`` adds each result's ``acl_gate`` (its ACL provenance envelope).
         """
-        nonlocal search_service
         # Refused before the service and before any validation: a call without an authenticated identity is never served.
         identity = _get_request_identity()
-        if search_service is None:
-            if config is None:
-                logger.error(
-                    "search is unavailable: the MCP app was built without a configuration",
-                    extra={"event_type": "search_service_unavailable"},
-                )
-                return McpErrorResponse(error=SEARCH_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
-            search_service = build_search_service(
-                pipeline,
-                config,
-                embedder_cache=embedder_cache,
-                hyde_generator=hyde_generator,
-                rag_fusion_generator=rag_fusion_generator,
-                telemetry_writer=writer,
-                doc_id_hasher=doc_id_hasher,
-            )
+        service = _shared_search_service("search")
+        if service is None:
+            return McpErrorResponse(error=SEARCH_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
         try:
             command = SearchCommand(
                 query=query,
@@ -627,7 +657,7 @@ def create_app(
                 scope_filter=scope_filter,
                 acl_context=acl_context,
             )
-            outcome = await search_service.search(command, identity)
+            outcome = await service.search(command, identity)
         except ServiceError as error:
             # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
             return McpErrorResponse(error=error.detail, code=error.code)
@@ -643,6 +673,7 @@ def create_app(
         query: str,
         collection: str | None = None,
         context_window: _ContextWindowParam = DEFAULT_CONTEXT_WINDOW,
+        top_k: int | None = None,
         include_metadata: bool = False,
         file_type: str | None = None,
         source_path_prefix: str | None = None,
@@ -652,13 +683,22 @@ def create_app(
         language: _LanguageParamSearchWithContext = None,
         hyde: bool = False,
         rag_fusion: bool = False,
-        graph_mode: str | None = None,
         scope_filter: str | None = None,
+        acl_context: bool = False,
     ) -> dict[str, Any]:
-        """Search and return surrounding chunks for richer context.
+        """Search one collection and return each hit with its surrounding chunks for richer context.
 
-        Returns ``{"results": [...], "hyde_applied": bool, "expansion_used": bool,
-        "expansion_warning": str | null}``.
+        ``collection`` is required and has no default: a missing or blank value answers
+        ``code="validation_error"``. This tool searches a single collection; for graph retrieval
+        (``graph_mode``) or a multi-collection search use the ``search`` tool.
+
+        ``top_k`` is the number of hits (at least 1, at most the operator's ``[search].top_k_max``);
+        omitted, it is the server's configured ``[database].top_k_return``. Each hit carries its
+        ``context_before`` and ``context_after`` neighbours.
+
+        ``context_window`` is the number of neighbour chunks returned on each side of
+        a hit; it must be in ``[0, [search].context_window_max]`` (operator setting),
+        otherwise ``code="validation_error"``.
 
         ``scope_filter`` restricts results to chunks whose scope tags match:
         - Exact match: ``scope_filter="user:alice"`` returns only chunks tagged with
@@ -668,158 +708,44 @@ def create_app(
 
         Invalid forms (bare ``*``, leading ``*``, mid-string ``*``, multiple ``*``,
         or empty string) return ``code="invalid_scope_filter"``.
-        ``context_window`` is the number of neighbour chunks returned on each side of
-        a hit; it must be in ``[0, [search].context_window_max]`` (operator setting,
-        default 10), otherwise ``code="validation_error"``.
-        Note: ``graph_mode`` is not supported on this tool and is rejected unconditionally.
+
+        ``acl_context=true`` adds each hit's ``acl_gate`` (its ACL provenance envelope); neighbours carry none.
         """
-        # graph_mode on search_with_context is not supported; use the search tool instead.
-        if graph_mode is not None:
-            return McpErrorResponse(
-                error="graph_mode (naive, local, global, ppr) on search_with_context is not supported; use the search tool instead",
-                code="graph_mode_not_supported",
-            )
-
-        # scope_filter syntax validation
-        _swc_sf_err = _validate_scope_filter(scope_filter)
-        if _swc_sf_err is not None:
-            return _swc_sf_err
-
-        _swc_cw_err = _validate_context_window(context_window, pipeline.context_window_max)
-        if _swc_cw_err is not None:
-            return _swc_cw_err
-
-        _swc_ns = _get_request_namespace()
-        timings_enabled: bool = getattr(getattr(config, "observability", None), "stage_timings_enabled", False)
-        start = monotonic()
-
-        _swc_rf_config = getattr(config, "rag_fusion", None)
-        if _swc_rf_config is None:
-            from archon_search.config import RAGFusionConfig
-            _swc_rf_config = RAGFusionConfig()
-
+        # Refused before the service and before any validation: a call without an authenticated identity is never served.
+        identity = _get_request_identity()
+        service = _shared_search_service("search_with_context")
+        if service is None:
+            return McpErrorResponse(error=SEARCH_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
         try:
-            try:
-                filters = SearchFilters(
+            command = SearchWithContextCommand(
+                query=query,
+                collection=collection,
+                top_k=top_k,
+                context_window=context_window,
+                filters=build_search_filters(
                     file_type=file_type,
                     source_path_prefix=source_path_prefix,
                     source_path_glob=source_path_glob,
                     indexed_after=indexed_after,
                     indexed_before=indexed_before,
                     language=language,
-                    include_metadata=include_metadata,
-                )
-            except ValidationError:
-                return McpErrorResponse(error=INVALID_SEARCH_FILTERS_DETAIL, code="validation_error")
-            _swc_col = collection or default_collection
-            # Namespace gate: collection must exist in the caller's namespace.
-            _swc_meta = await pipeline.get_collection_meta(_swc_col, namespace=_swc_ns)
-            if _swc_meta is None:
-                return McpErrorResponse(error=f"collection {_swc_col!r} not found", code="not_found")
-            _swc_embedder = await _resolve_embedder(pipeline, embedder_cache, _swc_col, config, namespace=_swc_ns, meta=_swc_meta)
-            # Resolved only now that the collection's embedder is known, so the
-            # hypothesis lands in that collection's vector space. search_with_context
-            # has no FTS-only degrade: its retrieval embeds on this model however cold,
-            # so HyDE embeds too (embedder_warm=True) and the build is waited on once,
-            # by whichever embeds first — never skipped for nothing (C2-I-1).
-            swc_hyde = await RequestHyDE.for_request(
-                query,
-                requested=hyde,
+                ),
+                include_metadata=include_metadata,
+                hyde=hyde,
                 rag_fusion=rag_fusion,
-                rag_fusion_enabled=_swc_rf_config.enabled,
-                # graph_mode was rejected above, so only RAG Fusion can win here.
-                graph_mode=graph_mode,
-                generator=hyde_generator,
-                config=getattr(config, "hyde", None),
-                timeout=_SEARCH_TIMEOUT_SECONDS,
-            ).resolve(_swc_embedder, embedder_warm=True)
-            with ExitStack() as stack:
-                recorder = stack.enter_context(bind_stage_recorder()) if timings_enabled else None
-                t0 = time.perf_counter()
-                swc_result = await pipeline.search_with_context(
-                    query, _swc_col, context_window, namespace=_swc_ns, embedder=_swc_embedder, filters=filters,
-                    query_vector=swc_hyde.vector,
-                    rag_fusion=rag_fusion,
-                    rag_fusion_generator=rag_fusion_generator,
-                    rag_fusion_config=_swc_rf_config,
-                    scope_filter=scope_filter,
-                )
-                if recorder is not None:
-                    recorder.record_total(t0)
-                    logger.info(
-                        "stage timings",
-                        extra={
-                            "event_type": "stage_timings",
-                            "correlation_id": _correlation_id.get(),
-                            "endpoint": "search_with_context",
-                            "collection": _swc_col,
-                            "stage_timings_ms": recorder.stage_timings_ms,
-                        },
-                    )
-            _swc_pipeline_result = swc_result.pipeline_result
-            if writer is not None:
-                try:
-                    writer.enqueue(
-                        TelemetryEntry.from_search_tool_result(
-                            endpoint="search_with_context",
-                            collection=_swc_col,
-                            result_doc_ids=[r["result"].doc_id for r in swc_result.results],
-                            latency_ms=(monotonic() - start) * 1000.0,
-                            filter_flags=FilterFlags.from_search_filters(filters),
-                            correlation_id=_correlation_id.get(),
-                            rag_fusion_applied=_swc_pipeline_result.rag_fusion_applied,
-                            rag_fusion_queries_used=_swc_pipeline_result.rag_fusion_queries_used,
-                            doc_id_hasher=doc_id_hasher,
-                        )
-                    )
-                except Exception:
-                    logger.warning("telemetry: search_with_context entry enqueue failed", exc_info=True)
-            try:
-                items = []
-                for r in swc_result.results:
-                    result_schema = McpSearchResultSchema.from_result(r["result"])
-                    if not include_metadata:
-                        result_schema.metadata = {}
-                    context_before = []
-                    for c in r["context_before"]:
-                        chunk_schema = ContextChunkSchema.from_result(c)
-                        if not include_metadata:
-                            chunk_schema.metadata = {}
-                        context_before.append(chunk_schema)
-                    context_after = []
-                    for c in r["context_after"]:
-                        chunk_schema = ContextChunkSchema.from_result(c)
-                        if not include_metadata:
-                            chunk_schema.metadata = {}
-                        context_after.append(chunk_schema)
-                    items.append(
-                        McpSearchWithContextItem(
-                            result=result_schema,
-                            context_before=context_before,
-                            context_after=context_after,
-                        )
-                    )
-                _swc_expansion_warning = swc_hyde.expansion_warning or _swc_pipeline_result.rag_fusion_warning
-                _swc_graph_expansion_applied = _swc_pipeline_result.graph_expansion_applied
-                response = McpSearchWithContextResponse(
-                    results=items,
-                    hyde_applied=swc_hyde.applied,
-                    expansion_used=swc_hyde.applied or _swc_pipeline_result.rag_fusion_applied or _swc_graph_expansion_applied,
-                    expansion_warning=_swc_expansion_warning,
-                )
-                return response.model_dump(mode="json")
-            except ValidationError:
-                # The ValidationError text embeds the rejected values: log it, never send it.
-                logger.exception("search_with_context: response schema validation failed")
-                return McpErrorResponse(error=_INVALID_SEARCH_RESPONSE_DETAIL, code=_ERR_SCHEMA)
-        except EmbedderNotReadyError as exc:
-            # The model is still loading (or its load is wedged) — retryable.
-            logger.warning("search_with_context: embedder not ready — %s", exc)
-            return McpErrorResponse(error=EMBEDDER_NOT_READY_DETAIL, code=EMBEDDER_NOT_READY_CODE)
-        except Exception:
-            _enqueue_internal_error(writer, "search_with_context", start)
-            logger.exception("search_with_context failed")
-            return McpErrorResponse(error=SEARCH_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
+                scope_filter=scope_filter,
+                acl_context=acl_context,
+            )
+            outcome = await service.search_with_context(command, identity)
+        except ServiceError as error:
+            # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+            return McpErrorResponse(error=error.detail, code=error.code)
+        try:
+            return _render_search_with_context_outcome(outcome)
+        except ValidationError:
+            # The ValidationError text embeds the rejected values: log it, never send it.
+            logger.exception("search_with_context: response schema validation failed")
+            return McpErrorResponse(error=_INVALID_SEARCH_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
     @app.tool()
     async def explain(
