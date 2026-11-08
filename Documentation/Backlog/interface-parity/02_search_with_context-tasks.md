@@ -122,7 +122,7 @@ flowchart LR
         - #unit_test — `test_swc_normaliser_rejects_window_above_the_cap_or_below_zero_with_the_decided_text` — `context_window must be in [0, {max}]; got {n}` as a `VALIDATION` `ServiceError` (S6)
         - #unit_test — `test_swc_normaliser_rejects_missing_or_blank_collection_and_blank_query` — plain texts, no default collection (S14)
         - #unit_test — `test_swc_normaliser_validation_order_is_collection_query_top_k_window_scope` — first failing rule wins, `top_k` above the maximum before the window (S13, S15)
-- [ ] **BE-2** — `SearchPipeline.search_with_context` in `pipeline.py` gains `top_k`, `rerank` and `fts_only` and passes them to `search`; the neighbour loop and the `context` stage timing stay; the cap check and the method's docstring stay until BE-16 #backend-role
+- [x] **BE-2** — `SearchPipeline.search_with_context` in `pipeline.py` gains `top_k`, `rerank` and `fts_only` and passes them to `search`; the neighbour loop and the `context` stage timing stay; the cap check and the method's docstring stay until BE-16 #backend-role
     - Frameworks & Drivers · 3.5h
     - needs K1 · completes C3, S8, S9
     - Tests

@@ -389,6 +389,21 @@ async def test_store_fetch_adjacent_chunks_at_boundary_returns_partial(
 
 
 @pytest.mark.asyncio
+async def test_fetch_adjacent_chunks_for_the_last_chunk_returns_only_the_existing_neighbours(
+    connected_store: SearchStore, col_name: str
+) -> None:
+    """The centre is the last chunk of its document, window 2 → only the two chunks before it (idx 2, 3), none past the end."""
+    doc_id = _doc_id()
+    chunks = [_chunk(doc_id, i) for i in range(5)]
+    await connected_store.ensure_collection(col_name, _DIM)
+    await connected_store.ingest_chunks(col_name, chunks)
+
+    neighbors = await connected_store.fetch_adjacent_chunks(col_name, doc_id, 4, 2)
+
+    assert {c.chunk_id for c in neighbors} == {f"{doc_id}-000002", f"{doc_id}-000003"}
+
+
+@pytest.mark.asyncio
 async def test_store_fetch_adjacent_chunks_window_zero_returns_empty(
     connected_store: SearchStore, col_name: str
 ) -> None:

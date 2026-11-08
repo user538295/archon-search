@@ -3895,6 +3895,9 @@ class SearchPipeline:
         rag_fusion_generator: RAGFusionGenerator | None = None,
         rag_fusion_config: RAGFusionConfig | None = None,
         scope_filter: str | None = None,
+        top_k: int | None = None,
+        rerank: bool = True,
+        fts_only: bool = False,
     ) -> SearchWithContextResult:
         """Search with surrounding context chunks.
 
@@ -3922,6 +3925,7 @@ class SearchPipeline:
             rag_fusion=rag_fusion, rag_fusion_generator=rag_fusion_generator,
             rag_fusion_config=rag_fusion_config,
             scope_filter=scope_filter,
+            top_k=top_k, rerank=rerank, fts_only=fts_only,
         )
         output: list[dict[str, Any]] = []
 

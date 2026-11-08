@@ -7,6 +7,7 @@ tests/test_pipeline.py as part of C11 pipeline test split.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -182,33 +183,38 @@ async def test_search_with_context_records_context_stage(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_pipeline_search_with_context_malformed_chunk_id(tmp_path):
+async def test_pipeline_search_with_context_malformed_chunk_id(tmp_path, caplog):
     from archon_search.chunker import DocumentChunker
     from archon_search.parser import DocumentParser
     from archon_search.pipeline import SearchPipeline
 
-    malformed_candidate = ScoredSearchCandidate(
-        doc_id="a" * 64,
-        chunk_id="bad-chunk-id",
-        text="some text",
-        source_path="/some/path",
-        score_breakdown=SearchScoreBreakdown(
-            vector_rank=None, vector_score=None, vector_score_kind=None,
-            fts_rank=None, fts_score=None, fts_score_kind=None,
-            rrf_score=0.9, reranker_score=None,
-        ),
-        collection="test-collection",
+    def _scored(doc_id: str, chunk_id: str) -> ScoredSearchCandidate:
+        return ScoredSearchCandidate(
+            doc_id=doc_id,
+            chunk_id=chunk_id,
+            text="some text",
+            source_path="/some/path",
+            score_breakdown=SearchScoreBreakdown(
+                vector_rank=None, vector_score=None, vector_score_kind=None,
+                fts_rank=None, fts_score=None, fts_score_kind=None,
+                rrf_score=0.9, reranker_score=None,
+            ),
+            collection="test-collection",
+        )
+
+    good_doc_id = "b" * 64
+    neighbour = ChunkRecord(
+        doc_id=good_doc_id, chunk_id=f"{good_doc_id}-000004", text="neighbour", vector=[0.0],
+        source_path="/some/path", indexed_at="2024-01-01T00:00:00", acl=["default"],
     )
+    candidates = [_scored("a" * 64, "bad-chunk-id"), _scored(good_doc_id, f"{good_doc_id}-000005")]
 
-    class MockStore:
-        async def hybrid_search_with_trace(self, collection: str, vector: Any, query: str, *, candidate_depth: int, filters: Any = None, scope_filter: Any = None) -> list[ScoredSearchCandidate]:
-            return [malformed_candidate]
-
-        async def fetch_adjacent_chunks(self, *a: Any, **kw: Any) -> list[ChunkRecord]:
-            return []
+    store = MagicMock()
+    store.hybrid_search_with_trace = AsyncMock(return_value=candidates)
+    store.fetch_adjacent_chunks = AsyncMock(return_value=[neighbour])
 
     pipeline = SearchPipeline(
-        store=MockStore(),  # type: ignore[arg-type]
+        store=store,
         embedder=make_embedder(),
         reranker=make_reranker(),
         chunker=DocumentChunker(chunk_size=128),
@@ -221,14 +227,142 @@ async def test_pipeline_search_with_context_malformed_chunk_id(tmp_path):
     # Pre-warm embedder dim
     await pipeline._global_embedder.embed(["warmup"])
 
-    results = await pipeline.search_with_context("query", "test-collection", context_window=1, embedder=pipeline._global_embedder)
+    with caplog.at_level("WARNING", logger="archon_search.pipeline"):
+        results = await pipeline.search_with_context("query", "test-collection", context_window=1, embedder=pipeline._global_embedder)
 
     from archon_search.pipeline import SearchWithContextResult
     assert isinstance(results, SearchWithContextResult)
-    assert len(results.results) == 1
-    assert results.results[0]["result"].chunk_id == "bad-chunk-id"
-    assert results.results[0]["context_before"] == []
-    assert results.results[0]["context_after"] == []
+    assert len(results.results) == 2
+    by_chunk_id = {item["result"].chunk_id: item for item in results.results}
+    assert by_chunk_id["bad-chunk-id"]["context_before"] == []
+    assert by_chunk_id["bad-chunk-id"]["context_after"] == []
+    well_formed = by_chunk_id[f"{good_doc_id}-000005"]
+    assert [c.chunk_id for c in well_formed["context_before"]] == [f"{good_doc_id}-000004"]
+    assert well_formed["context_after"] == []
+    malformed_warnings = [
+        r for r in caplog.records
+        if r.levelname == "WARNING" and "Malformed chunk_id" in r.getMessage() and "bad-chunk-id" in r.getMessage()
+    ]
+    assert len(malformed_warnings) == 1
+    pipeline.store.fetch_adjacent_chunks.assert_awaited_once_with("test-collection", good_doc_id, 5, 1)
+
+
+class _NeverEmbedsBackend:
+    """Same model name as ``MockEmbedderBackend``; fails loudly if the query is embedded."""
+
+    model_name: str = "mock-embedder"
+    is_warm: bool = False
+
+    def encode(self, texts: list[str]) -> list[list[float]]:
+        raise AssertionError("fts_only=True must skip embedding entirely")
+
+
+class _NeverRerankBackend:
+    """Fails loudly if the cross-encoder runs despite ``rerank=False``."""
+
+    is_warm: bool = True
+
+    def predict(self, pairs: list[tuple[str, str]]) -> list[float]:
+        raise AssertionError("rerank=False must skip the cross-encoder entirely")
+
+
+_CORPUS_DOC_COUNT = 4
+_REPEATS_PER_DOC = 60
+_CORPUS_CHUNK_SIZE = 32
+_CORPUS_TOP_K_RETRIEVE = 10
+_CORPUS_TOP_K_RETURN = 5
+_REQUESTED_TOP_K = 2
+_QUERY = "searchable context content"
+
+
+async def _ingest_multi_chunk_docs(pipeline: Any, collection: str, tmp_path: Path) -> None:
+    for i in range(_CORPUS_DOC_COUNT):
+        doc = tmp_path / f"swc_{i}.md"
+        doc.write_text(f"# Doc {i}\n\n" + (f"{_QUERY}. " * _REPEATS_PER_DOC))
+        await pipeline.ingest_file(doc, collection, embedder=pipeline._global_embedder)
+
+
+def _make_small_chunk_pipeline(store: Any, *, reranker: Reranker | None = None) -> Any:
+    from archon_search.chunker import DocumentChunker
+    from archon_search.parser import DocumentParser
+    from archon_search.pipeline import SearchPipeline
+
+    return SearchPipeline(
+        store=store,
+        embedder=make_embedder(),
+        reranker=reranker if reranker is not None else make_reranker(),
+        chunker=DocumentChunker(chunk_size=_CORPUS_CHUNK_SIZE),
+        parser=DocumentParser(),
+        top_k_retrieve=_CORPUS_TOP_K_RETRIEVE,
+        top_k_return=_CORPUS_TOP_K_RETURN,
+    )
+
+
+@pytest.mark.asyncio
+async def test_search_with_context_returns_at_most_top_k_hits_each_with_its_neighbours(connected_store, col_name, tmp_path):
+    """A store holding more candidates than ``top_k`` yields exactly ``top_k`` hits, each with same-document neighbours."""
+    pipeline = _make_small_chunk_pipeline(connected_store)
+    await _ingest_multi_chunk_docs(pipeline, col_name, tmp_path)
+    baseline = await pipeline.search(_QUERY, col_name, embedder=pipeline._global_embedder)
+    assert len(baseline.results) > _REQUESTED_TOP_K, "the fixture must hold more candidates than top_k"
+
+    result = await pipeline.search_with_context(
+        _QUERY, col_name, context_window=1,
+        embedder=pipeline._global_embedder, top_k=_REQUESTED_TOP_K,
+    )
+
+    assert len(result.results) == _REQUESTED_TOP_K
+    for item in result.results:
+        neighbours = item["context_before"] + item["context_after"]
+        assert neighbours, "a multi-chunk document gives every hit at least one neighbour"
+        assert {c.doc_id for c in neighbours} == {item["result"].doc_id}
+
+
+@pytest.mark.asyncio
+async def test_search_with_context_fts_only_does_not_embed_the_query_and_still_returns_neighbours(connected_store, col_name, tmp_path):
+    pipeline = _make_small_chunk_pipeline(connected_store)
+    await _ingest_multi_chunk_docs(pipeline, col_name, tmp_path)
+
+    result = await pipeline.search_with_context(
+        _QUERY, col_name, context_window=1,
+        embedder=Embedder(_NeverEmbedsBackend()),  # type: ignore[arg-type]
+        fts_only=True,
+    )
+
+    assert result.results, "the keyword-only degrade must still return hits"
+    assert all(item["context_before"] or item["context_after"] for item in result.results)
+
+
+@pytest.mark.asyncio
+async def test_search_with_context_rerank_false_skips_the_cross_encoder(connected_store, col_name, tmp_path):
+    pipeline = _make_small_chunk_pipeline(connected_store, reranker=Reranker(_NeverRerankBackend()))  # type: ignore[arg-type]
+    await _ingest_multi_chunk_docs(pipeline, col_name, tmp_path)
+
+    result = await pipeline.search_with_context(
+        _QUERY, col_name, context_window=1,
+        embedder=pipeline._global_embedder, rerank=False,
+    )
+
+    assert result.results, "the unreranked answer must still return hits"
+    assert all(item["result"].reranker_score is None for item in result.results)
+
+
+@pytest.mark.asyncio
+async def test_search_with_context_passes_top_k_rerank_and_fts_only_to_search() -> None:
+    """The three per-request knobs reach ``search`` unchanged."""
+    from archon_search.pipeline import SearchPipelineResult
+
+    pipeline = make_pipeline(MagicMock())
+    search_result = SearchPipelineResult(results=[], acl_filtered=False)
+
+    with patch.object(pipeline, "search", new=AsyncMock(return_value=search_result)) as search_mock:
+        await pipeline.search_with_context(
+            "query", "test-col", embedder=pipeline._global_embedder,
+            top_k=_REQUESTED_TOP_K, rerank=False, fts_only=True,
+        )
+
+    kwargs = search_mock.call_args.kwargs
+    assert (kwargs["top_k"], kwargs["rerank"], kwargs["fts_only"]) == (_REQUESTED_TOP_K, False, True)
 
 
 @pytest.mark.asyncio
