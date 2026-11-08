@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9, brief Q3): every search command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search and search-with-context command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -8,6 +8,7 @@ protocol envelope and ignores a request ``top_k``), so no row maps it.
 The command carries two include-metadata flags: the top-level ``include_metadata`` reaches REST, MCP and the CLI, and
 ``filters.include_metadata`` reaches REST only (MCP and the CLI carry one flag each, which fills the top-level one).
 A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS``.
+The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set.
 """
 
 _ONE_INCLUDE_METADATA_FLAG = (
@@ -166,3 +167,158 @@ RESPONSE_FIELD_MAPPINGS = [
         "waiver_reason": _REQUEST_FLAG_NOT_ECHOED,
     },
 ]
+
+
+# ---------------------------------------------------------------------------
+# Search with context (plan C10): its own tables, same shape. No ``graph_mode`` and no ``collections`` row: neither exists
+# on any surface of this command, so no waiver is needed. ``collection`` is required and single; the CLI option is required.
+# ---------------------------------------------------------------------------
+
+_NEIGHBOUR_SERVICE_ONLY = (
+    "Service-internal value of a neighbour chunk: never leaves the server; REST and MCP carry the neighbour's "
+    "document, text and metadata fields and its acl list, and nothing else (C1, C5, C6)"
+)
+_SHOWN_AS_RESULT_ACL_GATE = (
+    "Raw stored ACL provenance: the responses show it only through results[].result.acl_gate (sanitised, present "
+    "when acl_context was requested)"
+)
+_NEIGHBOUR_ACL_PROVENANCE = (
+    "Raw stored ACL provenance of a neighbour: neighbours carry their acl list and no gate; the responses show "
+    "provenance only through a hit's results[].result.acl_gate (sanitised, present when acl_context was requested)"
+)
+
+_SWC_REQUEST_FIELDS = (
+    ("query", "query", "query", "query"),
+    ("collection", "collection", "collection", "--collection"),
+    ("top_k", "top_k", "top_k", "--top-k"),
+    ("context_window", "context_window", "context_window", "--context-window"),
+    ("filters.file_type", "filters.file_type", "file_type", "--file-type"),
+    ("filters.source_path_prefix", "filters.source_path_prefix", "source_path_prefix", "--source-path-prefix"),
+    ("filters.source_path_glob", "filters.source_path_glob", "source_path_glob", "--source-path-glob"),
+    ("filters.indexed_after", "filters.indexed_after", "indexed_after", "--indexed-after"),
+    ("filters.indexed_before", "filters.indexed_before", "indexed_before", "--indexed-before"),
+    ("filters.language", "filters.language", "language", "--language"),
+    ("include_metadata", "include_metadata", "include_metadata", "--include-metadata"),
+    ("hyde", "hyde", "hyde", "--hyde"),
+    ("rag_fusion", "rag_fusion", "rag_fusion", "--rag-fusion"),
+    ("scope_filter", "scope_filter", "scope_filter", "--scope-filter"),
+    ("acl_context", "acl_context", "acl_context", "--acl-context"),
+)
+
+SWC_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": command, "rest_field": rest, "mcp_param": mcp, "cli_option": cli}
+    for command, rest, mcp, cli in _SWC_REQUEST_FIELDS
+] + [
+    {
+        "command_field": "filters.include_metadata",
+        "rest_field": "filters.include_metadata",
+        "waived_surfaces": ["mcp", "cli"],
+        "waiver_reason": _ONE_INCLUDE_METADATA_FLAG,
+    },
+]
+
+# Hit leaves: the service's ``results[].result.*`` is REST's and MCP's ``results[].result.*``; the gate sits under ``result`` on
+# the wire (``results[].result.acl_gate.*``) and beside it in the service.
+_SWC_HIT_LEAVES = (
+    "doc_id",
+    "chunk_id",
+    "text",
+    "score",
+    "source_path",
+    "file_type",
+    "language",
+    "indexed_at",
+    "updated_at",
+    "ingested_by",
+    "metadata",
+    "acl",
+    "collection",
+    "reranker_score",
+)
+_SWC_ACL_GATE_LEAVES = ("allowed_principals", "source", "sidecar_path", "warnings")
+_SWC_DERIVED_FIELDS = (
+    "acl_filtered",
+    "embedding_model",
+    "hyde_applied",
+    "rag_fusion_applied",
+    "rag_fusion_queries_used",
+    "rag_fusion_attempted",
+    "expansion_used",
+    "expansion_warning",
+    "applied_filters.file_type",
+    "applied_filters.source_path_prefix",
+    "applied_filters.source_path_glob",
+    "applied_filters.indexed_after",
+    "applied_filters.indexed_before",
+    "applied_filters.language",
+    "applied_filters.include_metadata",
+)
+# Neighbour leaves the wire carries, and the service-only ones waived on REST and MCP with their reason.
+_SWC_NEIGHBOUR_LEAVES = (
+    "doc_id",
+    "chunk_id",
+    "text",
+    "source_path",
+    "indexed_at",
+    "file_type",
+    "language",
+    "metadata",
+    "ingested_by",
+    "updated_at",
+    "acl",
+)
+_SWC_NEIGHBOUR_WAIVED = (
+    ("vector", _NEIGHBOUR_SERVICE_ONLY),
+    ("scopes", _NEIGHBOUR_SERVICE_ONLY),
+    ("expires_at", _NEIGHBOUR_SERVICE_ONLY),
+    ("start_offset", _NEIGHBOUR_SERVICE_ONLY),
+    ("end_offset", _NEIGHBOUR_SERVICE_ONLY),
+    ("custom_score", _NEIGHBOUR_SERVICE_ONLY),
+    ("acl_source", _NEIGHBOUR_ACL_PROVENANCE),
+    ("acl_sidecar_path", _NEIGHBOUR_ACL_PROVENANCE),
+    ("acl_warning", _NEIGHBOUR_ACL_PROVENANCE),
+)
+_NEIGHBOUR_SIDES = ("context_before", "context_after")
+
+SWC_RESPONSE_FIELD_MAPPINGS = (
+    [
+        {
+            "result_field": f"results[].result.{leaf}",
+            "rest_field": f"results[].result.{leaf}",
+            "mcp_field": f"results[].result.{leaf}",
+        }
+        for leaf in _SWC_HIT_LEAVES
+    ]
+    + [
+        {"result_field": f"results[].result.{leaf}", "waived_surfaces": ["rest", "mcp"], "waiver_reason": _SHOWN_AS_RESULT_ACL_GATE}
+        for leaf in ("acl_source", "acl_sidecar_path", "acl_warning")
+    ]
+    + [
+        {
+            "result_field": f"results[].acl_gate.{leaf}",
+            "rest_field": f"results[].result.acl_gate.{leaf}",
+            "mcp_field": f"results[].result.acl_gate.{leaf}",
+        }
+        for leaf in _SWC_ACL_GATE_LEAVES
+    ]
+    + [
+        {
+            "result_field": f"results[].{side}[].{leaf}",
+            "rest_field": f"results[].{side}[].{leaf}",
+            "mcp_field": f"results[].{side}[].{leaf}",
+        }
+        for side in _NEIGHBOUR_SIDES
+        for leaf in _SWC_NEIGHBOUR_LEAVES
+    ]
+    + [
+        {
+            "result_field": f"results[].{side}[].{leaf}",
+            "waived_surfaces": ["rest", "mcp"],
+            "waiver_reason": reason,
+        }
+        for side in _NEIGHBOUR_SIDES
+        for leaf, reason in _SWC_NEIGHBOUR_WAIVED
+    ]
+    + [{"result_field": field, "rest_field": field, "mcp_field": field} for field in _SWC_DERIVED_FIELDS]
+    + [{"result_field": "include_metadata", "waived_surfaces": ["rest", "mcp"], "waiver_reason": _REQUEST_FLAG_NOT_ECHOED}]
+)

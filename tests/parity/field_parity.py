@@ -1,11 +1,13 @@
 """The field-level parity check (plan C9, brief Q3): the fields each interface carries, against an explicit mapping.
 
-:func:`verify_request` compares the search command's fields with the REST request model, the MCP tool's input schema and
-the Click command's parameters; :func:`verify_response` compares the service result's fields with the REST and MCP response
-models (the CLI's ``--json`` prints the REST body, so the CLI has no response surface). Both return the
+:func:`verify_request` compares a search flavour's command fields with the REST request model, the MCP tool's input schema
+and the Click command's parameters; :func:`verify_response` compares the service outcome's fields with the REST and MCP
+response models (the CLI's ``--json`` prints the REST body, so the CLI has no response surface). Both return the
 :class:`FieldParityFinding` list; an empty list means parity holds. The collectors (:func:`collect_request_fields`,
-:func:`collect_response_fields`) read the live schemas. The contract is
-``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``; the mapping data is ``field_registry.py``.
+:func:`collect_response_fields`) read the live schemas of one :class:`FieldParitySurfaces` set (``SEARCH_SURFACES``,
+``SEARCH_WITH_CONTEXT_SURFACES``). The contracts are
+``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` and
+``02_search_with_context-c10-field-parity.tsp``; the mapping data is ``field_registry.py``.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -45,15 +47,59 @@ from pydantic import BaseModel
 
 from archon_search.cli.main import main as cli_main
 from archon_search.key_manager import KeyStore
-from archon_search.server.mcp_schemas import McpSearchResponse
+from archon_search.server.mcp_schemas import (
+    McpSearchResponse,
+    McpSearchWithContextResponse,
+)
 from archon_search.server.routes_search import SearchRequest, SearchResponse
-from archon_search.services.search_command import SearchCommand
-from archon_search.services.search_service import SearchOutcome
+from archon_search.server.routes_search_with_context import (
+    SearchWithContextRequest,
+    SearchWithContextResponse,
+)
+from archon_search.services.search_command import (
+    SearchCommand,
+    SearchWithContextCommand,
+)
+from archon_search.services.search_service import (
+    SearchOutcome,
+    SearchWithContextOutcome,
+)
 from tests._mcp_tools import input_properties, registered_tools
 
 _SEQUENCE_PATH_MARK = "[]"
-_MCP_SEARCH_TOOL = "search"
-_CLI_SEARCH_COMMAND = "search"
+
+
+@dataclass(frozen=True)
+class FieldParitySurfaces:
+    """The live types and names of one search flavour: what each surface is read from."""
+
+    command: type
+    outcome: type
+    rest_request: type
+    rest_response: type
+    mcp_tool: str
+    mcp_response: type
+    cli_command: str
+
+
+SEARCH_SURFACES = FieldParitySurfaces(
+    command=SearchCommand,
+    outcome=SearchOutcome,
+    rest_request=SearchRequest,
+    rest_response=SearchResponse,
+    mcp_tool="search",
+    mcp_response=McpSearchResponse,
+    cli_command="search",
+)
+SEARCH_WITH_CONTEXT_SURFACES = FieldParitySurfaces(
+    command=SearchWithContextCommand,
+    outcome=SearchWithContextOutcome,
+    rest_request=SearchWithContextRequest,
+    rest_response=SearchWithContextResponse,
+    mcp_tool="search_with_context",
+    mcp_response=McpSearchWithContextResponse,
+    cli_command="search-with-context",
+)
 
 
 class Surface(StrEnum):
@@ -254,17 +300,17 @@ def leaf_names(model: type, prefix: str = "") -> frozenset[str]:
     return frozenset(names)
 
 
-def _mcp_search_params() -> frozenset[str]:
-    """The input properties the real FastMCP advertises for the ``search`` tool."""
-    tool = registered_tools(MagicMock(spec=KeyStore))[_MCP_SEARCH_TOOL]
+def _mcp_tool_params(tool_name: str) -> frozenset[str]:
+    """The input properties the real FastMCP advertises for one tool."""
+    tool = registered_tools(MagicMock(spec=KeyStore))[tool_name]
     return frozenset(input_properties(tool))
 
 
-def _cli_search_fields() -> frozenset[str]:
-    """The ``search`` command's options by their longest ``--`` flag, and its arguments by name."""
-    command = cli_main.get_command(click.Context(cli_main, info_name=cli_main.name), _CLI_SEARCH_COMMAND)
+def _cli_command_fields(command_name: str) -> frozenset[str]:
+    """One CLI command's options by their longest ``--`` flag, and its arguments by name."""
+    command = cli_main.get_command(click.Context(cli_main, info_name=cli_main.name), command_name)
     if command is None:
-        raise LookupError(f"the CLI has no {_CLI_SEARCH_COMMAND!r} command")
+        raise LookupError(f"the CLI has no {command_name!r} command")
     names = set()
     for parameter in command.params:
         if isinstance(parameter, click.Option):
@@ -274,20 +320,20 @@ def _cli_search_fields() -> frozenset[str]:
     return frozenset(names)
 
 
-def collect_request_fields() -> LiveFields:
+def collect_request_fields(surfaces: FieldParitySurfaces) -> LiveFields:
     """The live request fields: the command, REST's request model, the MCP tool's inputs and the Click parameters."""
     return {
-        Surface.COMMAND: leaf_names(SearchCommand),
-        Surface.REST: leaf_names(SearchRequest),
-        Surface.MCP: _mcp_search_params(),
-        Surface.CLI: _cli_search_fields(),
+        Surface.COMMAND: leaf_names(surfaces.command),
+        Surface.REST: leaf_names(surfaces.rest_request),
+        Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
+        Surface.CLI: _cli_command_fields(surfaces.cli_command),
     }
 
 
-def collect_response_fields() -> LiveFields:
-    """The live response fields: the service result, REST's ``SearchResponse`` and the MCP ``search`` response model."""
+def collect_response_fields(surfaces: FieldParitySurfaces) -> LiveFields:
+    """The live response fields: the service outcome, REST's response model and the MCP tool's response model."""
     return {
-        Surface.COMMAND: leaf_names(SearchOutcome),
-        Surface.REST: leaf_names(SearchResponse),
-        Surface.MCP: leaf_names(McpSearchResponse),
+        Surface.COMMAND: leaf_names(surfaces.outcome),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: leaf_names(surfaces.mcp_response),
     }

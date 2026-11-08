@@ -2,7 +2,8 @@
 
 ``field_parity.py`` holds the check (:func:`verify_request`, :func:`verify_response`) and the collectors that read the live
 schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. The contract is
-``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``. The unit tests here run against synthetic
+``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``02_search_with_context-c10-field-parity.tsp``
+(search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """
@@ -16,6 +17,8 @@ import pytest
 from pydantic import BaseModel, Field
 
 from tests.parity.field_parity import (
+    SEARCH_SURFACES,
+    SEARCH_WITH_CONTEXT_SURFACES,
     FieldParityFailure,
     FieldParityFinding,
     LiveFields,
@@ -29,6 +32,8 @@ from tests.parity.field_parity import (
 from tests.parity.field_registry import (
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
+    SWC_REQUEST_FIELD_MAPPINGS,
+    SWC_RESPONSE_FIELD_MAPPINGS,
     TRANSPORT_EXEMPTIONS,
 )
 
@@ -326,12 +331,12 @@ _LIVE_GROUP = pytest.mark.xdist_group("parity-live")  # one worker builds the li
 
 @pytest.fixture(scope="module")
 def live_request_fields() -> LiveFields:
-    return collect_request_fields()
+    return collect_request_fields(SEARCH_SURFACES)
 
 
 @pytest.fixture(scope="module")
 def live_response_fields() -> LiveFields:
-    return collect_response_fields()
+    return collect_response_fields(SEARCH_SURFACES)
 
 
 @_LIVE_GROUP
@@ -521,3 +526,174 @@ def test_the_one_cli_waiver_is_filters_include_metadata() -> None:
 
 def test_the_transport_exemptions_are_exactly_the_three_cli_options() -> None:
     assert TRANSPORT_EXEMPTIONS == {"cli_options": ["--json", "--api-url", "--api-key"]}
+
+
+# ---------------------------------------------------------------------------
+# Search with context (plan C10): the same checker over the second surface set, its own mapping tables
+# ---------------------------------------------------------------------------
+
+# Independent oracle: deliberately not imported from the import-free registry it checks.
+_NEIGHBOUR_SIDES = ("context_before", "context_after")
+_SWC_ACL_GATE_LEAVES = ("allowed_principals", "source", "sidecar_path", "warnings")
+# The service's neighbour (``ChunkRecord``) leaves no wire surface carries: internal values, and raw ACL provenance.
+_SWC_SERVICE_ONLY_NEIGHBOUR_LEAVES = (
+    "vector",
+    "scopes",
+    "expires_at",
+    "start_offset",
+    "end_offset",
+    "custom_score",
+    "acl_source",
+    "acl_sidecar_path",
+    "acl_warning",
+)
+
+
+@pytest.fixture(scope="module")
+def swc_live_request_fields() -> LiveFields:
+    return collect_request_fields(SEARCH_WITH_CONTEXT_SURFACES)
+
+
+@pytest.fixture(scope="module")
+def swc_live_response_fields() -> LiveFields:
+    return collect_response_fields(SEARCH_WITH_CONTEXT_SURFACES)
+
+
+def _mentions(rows: list[dict[str, Any]], name: str) -> list[dict[str, Any]]:
+    return [row for row in rows if any(isinstance(value, str) and value == name for value in row.values())]
+
+
+@_LIVE_GROUP
+def test_swc_every_command_field_maps_to_rest_mcp_and_cli_or_a_recorded_waiver(
+    swc_live_request_fields: LiveFields,
+) -> None:
+    """S43 and S31: nothing unmapped, and neither ``graph_mode`` nor ``collections`` exists or carries a waiver."""
+    assert verify_request(SWC_REQUEST_FIELD_MAPPINGS, swc_live_request_fields, TRANSPORT_EXEMPTIONS) == []
+    for removed in ("graph_mode", "collections"):
+        assert _mentions(SWC_REQUEST_FIELD_MAPPINGS, removed) == []
+        assert not any(removed in row.get("waiver_reason", "") for row in SWC_REQUEST_FIELD_MAPPINGS)
+        assert not any(removed in name for names in swc_live_request_fields.values() for name in names), removed
+    assert "context_window" in swc_live_request_fields[Surface.COMMAND]
+    assert _row(SWC_REQUEST_FIELD_MAPPINGS, "command_field", "context_window") == {
+        "command_field": "context_window",
+        "rest_field": "context_window",
+        "mcp_param": "context_window",
+        "cli_option": "--context-window",
+    }
+
+
+@_LIVE_GROUP
+def test_swc_response_paths_including_nested_neighbour_paths_map_across_rest_and_mcp(
+    swc_live_response_fields: LiveFields,
+) -> None:
+    """S43: hit paths, the ``acl_gate`` leaves under ``result`` and the neighbour paths map on REST and MCP."""
+    assert verify_response(SWC_RESPONSE_FIELD_MAPPINGS, swc_live_response_fields) == []
+    for surface in (Surface.REST, Surface.MCP):
+        names = swc_live_response_fields[surface]
+        for side in _NEIGHBOUR_SIDES:
+            assert f"results[].{side}[].chunk_id" in names, surface
+            assert f"results[].{side}[].acl" in names, surface
+        assert "results[].result.doc_id" in names, surface
+    for leaf in _SWC_ACL_GATE_LEAVES:
+        for surface in (Surface.REST, Surface.MCP):
+            assert f"results[].result.acl_gate.{leaf}" in swc_live_response_fields[surface], (surface, leaf)
+            assert f"results[].acl_gate.{leaf}" not in swc_live_response_fields[surface], (surface, leaf)
+        row = _row(SWC_RESPONSE_FIELD_MAPPINGS, "result_field", f"results[].acl_gate.{leaf}")
+        assert row["rest_field"] == row["mcp_field"] == f"results[].result.acl_gate.{leaf}"
+    for removed in ("excluded_collections[].name", "graph_expansion_applied", "ppr_entities_matched"):
+        assert _mentions(SWC_RESPONSE_FIELD_MAPPINGS, removed) == []
+
+
+@_LIVE_GROUP
+def test_swc_service_only_neighbour_fields_carry_waivers_with_a_reason(
+    swc_live_response_fields: LiveFields,
+) -> None:
+    """S43: the vector, scopes, expiry, offsets, custom score and ACL provenance of a neighbour are waived on REST and MCP."""
+    for side in _NEIGHBOUR_SIDES:
+        for leaf in _SWC_SERVICE_ONLY_NEIGHBOUR_LEAVES:
+            path = f"results[].{side}[].{leaf}"
+            row = _row(SWC_RESPONSE_FIELD_MAPPINGS, "result_field", path)
+            assert sorted(row["waived_surfaces"]) == ["mcp", "rest"], path
+            assert row["waiver_reason"].strip(), path
+            assert "rest_field" not in row and "mcp_field" not in row, path
+            assert path in swc_live_response_fields[Surface.COMMAND], path
+            assert path not in swc_live_response_fields[Surface.REST] | swc_live_response_fields[Surface.MCP], path
+
+
+@_LIVE_GROUP
+def test_field_parity_fails_on_an_unmapped_swc_field(
+    swc_live_request_fields: LiveFields, swc_live_response_fields: LiveFields
+) -> None:
+    """The negative control (S43): a new field on any swc surface, or a dropped neighbour row, is a finding."""
+    assert verify_request(
+        SWC_REQUEST_FIELD_MAPPINGS, _with(swc_live_request_fields, Surface.REST, "graph_mode"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_UNMAPPED, Surface.REST, "graph_mode")]
+    assert verify_request(
+        SWC_REQUEST_FIELD_MAPPINGS, _with(swc_live_request_fields, Surface.CLI, "--extra"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_UNMAPPED, Surface.CLI, "--extra")]
+    assert verify_response(
+        SWC_RESPONSE_FIELD_MAPPINGS,
+        _with(swc_live_response_fields, Surface.MCP, "results[].context_before[].keyword_only"),
+    ) == [FieldParityFinding(_UNMAPPED, Surface.MCP, "results[].context_before[].keyword_only")]
+    dropped = [row for row in SWC_RESPONSE_FIELD_MAPPINGS if row["result_field"] != "results[].context_after[].chunk_id"]
+    assert FieldParityFinding(_UNMAPPED, Surface.COMMAND, "results[].context_after[].chunk_id") in verify_response(
+        dropped, swc_live_response_fields
+    )
+
+
+@_LIVE_GROUP
+def test_swc_live_fields_are_the_command_leaves_flat_mcp_and_the_cli_options(
+    swc_live_request_fields: LiveFields,
+) -> None:
+    """The live shape the SWC mapping rests on: no ``collections``/``graph_mode``, nested REST filters, flat MCP, CLI transport options."""
+    assert swc_live_request_fields[Surface.COMMAND] == {
+        "query",
+        "collection",
+        "top_k",
+        "context_window",
+        "filters.file_type",
+        "filters.source_path_prefix",
+        "filters.source_path_glob",
+        "filters.indexed_after",
+        "filters.indexed_before",
+        "filters.language",
+        "filters.include_metadata",
+        "include_metadata",
+        "hyde",
+        "rag_fusion",
+        "scope_filter",
+        "acl_context",
+    }
+    rest = swc_live_request_fields[Surface.REST]
+    mcp = swc_live_request_fields[Surface.MCP]
+    cli = swc_live_request_fields[Surface.CLI]
+    assert "filters.file_type" in rest and "filters" not in rest
+    assert {"context_window", "file_type", "query"} <= mcp
+    assert not any(name.startswith("filters") for name in mcp)
+    assert {"query", "--collection", "--context-window", "--json", "--api-url", "--api-key"} <= cli
+    assert "--help" not in cli
+
+
+@_LIVE_GROUP
+def test_swc_transport_options_are_exempt_only_through_the_exemption_set(swc_live_request_fields: LiveFields) -> None:
+    """Without the exemption set the three CLI transport options are exactly the unmapped findings."""
+    findings = verify_request(SWC_REQUEST_FIELD_MAPPINGS, swc_live_request_fields, {})
+
+    assert sorted(finding.field for finding in findings) == sorted(TRANSPORT_EXEMPTIONS["cli_options"])
+    assert {finding.surface for finding in findings} == {Surface.CLI}
+    assert {finding.failure for finding in findings} == {_UNMAPPED}
+
+
+@_LIVE_GROUP
+def test_field_parity_fails_on_an_swc_field_missing_from_a_surface(
+    swc_live_request_fields: LiveFields, swc_live_response_fields: LiveFields
+) -> None:
+    """The mapping tables reach the missing-field failure: no ``--context-window``, no neighbour ``acl``."""
+    assert verify_request(
+        SWC_REQUEST_FIELD_MAPPINGS,
+        _without(swc_live_request_fields, Surface.CLI, "--context-window"),
+        TRANSPORT_EXEMPTIONS,
+    ) == [FieldParityFinding(_MISSING, Surface.CLI, "context_window")]
+    assert verify_response(
+        SWC_RESPONSE_FIELD_MAPPINGS, _without(swc_live_response_fields, Surface.REST, "results[].context_after[].acl")
+    ) == [FieldParityFinding(_MISSING, Surface.REST, "results[].context_after[].acl")]
