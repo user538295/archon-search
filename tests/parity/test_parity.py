@@ -575,3 +575,16 @@ def test_registry_has_the_descriptions_row_with_the_permanent_mcp_describe_waive
     assert waiver["kind"] == "permanent"
     assert "C8" in waiver["reason"]
     assert "ADR 19" in waiver["reason"]
+
+
+def test_registry_s2_row_names_the_service_method_and_three_live_identifiers_with_no_pending_waiver() -> None:
+    """S42: the S2 row claims the service method and the three live identifiers; no claim is waived, so no pending waiver remains."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S2 "))
+
+    assert row["service_method"] == "SearchService.search_with_context"
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "POST /search-with-context"),
+        ("mcp", "search_with_context"),
+        ("cli", "search-with-context"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]

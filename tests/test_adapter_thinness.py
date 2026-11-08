@@ -1,19 +1,20 @@
-"""Adapter-thinness scan (plan S56/S77, BE-30) and its unit tests.
+"""Adapter-thinness scan (plan S56/S77, BE-30; search with context S44) and its unit tests.
 
-After the service-layer slice the three Search adapters only convert transport input into a command and a result or
-error into a wire form. This scan keeps them there: none may reach for the validators, the request-scoped HyDE, the
-search budget or the telemetry entry factories, which ``SearchService`` owns (see :data:`FORBIDDEN_MODULES`).
+After the service-layer slice the Search adapters only convert transport input into a command and a result or
+error into a wire form; so do the search-with-context ones. This scan keeps them there: none may reach for the
+validators, the request-scoped HyDE, the search budget or the telemetry entry factories, which ``SearchService`` owns
+(see :data:`FORBIDDEN_MODULES`).
 
-The scope differs per adapter. ``routes_search.py`` and the OpenAI shim's ``routes_openai_shim.py`` are scanned
-whole-module: no import of a forbidden module anywhere in the file. ``mcp.py`` keeps those imports for
-``search_with_context`` and ``explain``, so only the ``search`` tool body is scanned: the names it uses that resolve to a
-forbidden module (and any forbidden import written inside it). The boundary allowlist of
+The scope differs per adapter. ``routes_search.py``, ``routes_search_with_context.py`` and the OpenAI shim's
+``routes_openai_shim.py`` are scanned whole-module: no import of a forbidden module anywhere in the file. ``mcp.py``
+keeps its forbidden imports for ``explain``, so only the ``search`` and ``search_with_context`` tool bodies are scanned: the
+names one uses that resolve to a forbidden module (and any forbidden import written inside it). The boundary allowlist of
 ``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
 
 Accepted blind spots (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a module, ``from pkg import *``,
 a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
 attribute of an allowed one (``services.container`` re-exporting it). A violation whose module reads ``helper X`` means the
-``search`` tool calls the function ``X``, which uses a forbidden module.
+scanned tool calls the function ``X``, which uses a forbidden module.
 """
 from __future__ import annotations
 
@@ -41,8 +42,9 @@ _SERVER = f"{_PKG}/server"
 _ROUTES_SEARCH = f"{_SERVER}/routes_search.py"
 _SHIM = f"{_SERVER}/routes_openai_shim.py"
 _MCP = f"{_SERVER}/mcp.py"
-_MCP_SEARCH_TOOL = "search"
-_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _SHIM)
+_ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
+_MCP_SCANNED_TOOLS = ("search", "search_with_context")
+_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _SHIM)
 
 
 class ThinnessViolation(NamedTuple):
@@ -206,17 +208,19 @@ def function_body_violations(source: str, file: str, function: str) -> set[Thinn
 
 
 def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
-    """The thinness violations of the three Search adapters under `root`; a missing adapter file raises."""
+    """The thinness violations of the Search and search-with-context adapters under `root`; a missing adapter file raises."""
     found: set[ThinnessViolation] = set()
     for file in _WHOLE_MODULE_ADAPTERS:
         found |= whole_module_violations((root / file).read_text(encoding="utf-8"), file)
-    found |= function_body_violations((root / _MCP).read_text(encoding="utf-8"), _MCP, _MCP_SEARCH_TOOL)
+    mcp_source = (root / _MCP).read_text(encoding="utf-8")
+    for tool in _MCP_SCANNED_TOOLS:
+        found |= function_body_violations(mcp_source, _MCP, tool)
     return found
 
 
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     root = Path(tempfile.mkdtemp(dir=tmp_path))
-    for relative in (_ROUTES_SEARCH, _SHIM, _MCP):
+    for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(files.get(relative, ""), encoding="utf-8")
@@ -237,14 +241,14 @@ def create_app():
 
     @app.tool()
     async def search_with_context(query):
+        return await service.search_with_context(query)
+
+    @app.tool()
+    async def explain(query):
         hyde = RequestHyDE()
         budget = SearchBudget()
         validate_top_k(1)
         return TelemetryEntry, hyde, budget
-
-    @app.tool()
-    async def explain(query):
-        return TelemetryEntry()
 """
 
 
@@ -262,6 +266,29 @@ def test_thinness_scan_fails_on_a_forbidden_import_in_a_scoped_body(tmp_path: Pa
 
 def test_thinness_scan_ignores_imports_used_by_other_mcp_tools(tmp_path: Path) -> None:
     assert scan_adapters(_make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})) == set()
+
+
+def test_thinness_scan_flags_a_forbidden_import_in_the_swc_route_and_the_swc_tool_body(tmp_path: Path) -> None:
+    route = "from archon_search.services.validators import validate_top_k\n"
+    tool = _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN.replace(
+        "return await service.search_with_context(query)", "return SearchBudget(), await service.search_with_context(query)"
+    )
+    found = scan_adapters(_make_tree(tmp_path, {_ROUTES_SEARCH_WITH_CONTEXT: route, _MCP: tool}))
+    assert found == {
+        ThinnessViolation(_ROUTES_SEARCH_WITH_CONTEXT, f"{_PKG}.services.validators", "module"),
+        ThinnessViolation(_MCP, f"{_PKG}.services.search_budget", "function search_with_context"),
+    }
+
+
+def test_thinness_scan_flags_the_swc_tool_calling_a_helper_that_uses_a_forbidden_module(tmp_path: Path) -> None:
+    source = (
+        "from archon_search.services.validators import validate_top_k\n\n\n"
+        "def _check(q):\n    return validate_top_k(q)\n\n\n"
+        "def create_app():\n    async def search(q):\n        return q\n\n"
+        "    async def search_with_context(q):\n        return _check(q)\n"
+    )
+    found = scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+    assert found == {ThinnessViolation(_MCP, "helper _check", "function search_with_context")}
 
 
 @pytest.mark.parametrize("file", _WHOLE_MODULE_ADAPTERS)
@@ -358,3 +385,9 @@ def test_thinness_scan_refuses_a_file_without_exactly_one_search_tool(source: st
 def test_thinness_scan_refuses_a_tree_without_an_adapter_file(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         scan_adapters(Path(tempfile.mkdtemp(dir=tmp_path)))
+
+
+def test_thinness_scan_refuses_an_mcp_module_without_the_search_with_context_tool(tmp_path: Path) -> None:
+    source = "def create_app():\n    async def search(q):\n        return q\n"
+    with pytest.raises(LookupError, match="exactly one function named 'search_with_context'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))

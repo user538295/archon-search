@@ -295,7 +295,7 @@ flowchart LR
         - #unit_test — `test_swc_response_paths_including_nested_neighbour_paths_map_across_rest_and_mcp` (S43)
         - #unit_test — `test_swc_service_only_neighbour_fields_carry_waivers_with_a_reason` (S43)
         - #unit_test — `test_field_parity_fails_on_an_unmapped_swc_field` — the negative control (S43)
-- [ ] **BE-15** — Extend the adapter-thinness scan to swc and pin the registry row: `tests/test_adapter_thinness.py` adds the route module to its whole-module list and to `_make_tree`, scans a second MCP tool body (`_MCP_SEARCH_TOOL` is one name today), and its "other tools may use forbidden modules" fixture and test are re-pointed from `search_with_context` to `explain`; update the thinness note in `tests/CLAUDE.md` ≈70 #backend-role
+- [x] **BE-15** — Extend the adapter-thinness scan to swc and pin the registry row: `tests/test_adapter_thinness.py` adds the route module to its whole-module list and to `_make_tree`, scans a second MCP tool body (`_MCP_SEARCH_TOOL` is one name today), and its "other tools may use forbidden modules" fixture and test are re-pointed from `search_with_context` to `explain`; update the thinness note in `tests/CLAUDE.md` ≈70 #backend-role
     - Use Cases · 3.0h
     - needs BE-9, BE-11, FE-4 · completes S42, S44
     - Tests
