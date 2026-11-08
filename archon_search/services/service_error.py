@@ -21,7 +21,8 @@ from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_DETAIL,
 )
 
-# ``CodedErrorDetail`` codes POST /search and POST /explain (and their MCP tools) answer with.
+# ``CodedErrorDetail`` codes POST /search, POST /search-with-context and POST /explain (and
+# their MCP tools) answer with.
 INVALID_SCOPE_FILTER_CODE: Final[str] = "invalid_scope_filter"
 GRAPH_COMMUNITIES_NOT_BUILT_CODE: Final[str] = "graph_communities_not_built"
 
