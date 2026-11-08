@@ -358,7 +358,7 @@ class SearchConfig:
     fanout_timeout_seconds: float = 30.0
     # [search] — E0c operator-configurable top_k ceiling
     top_k_max: int = 100
-    # [search] — ceiling on MCP search_with_context's context_window
+    # [search] — ceiling on search_with_context's context_window (REST, MCP, CLI; enforced by the service, shown by /status)
     context_window_max: int = DEFAULT_CONTEXT_WINDOW_MAX
     # [routing]
     routing_shortlist_size: int = 8

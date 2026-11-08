@@ -341,22 +341,6 @@ class TestCreateAppPipelineWiring:
         )
 
     @pytest.mark.asyncio
-    async def test_create_app_wires_context_window_max_into_pipeline(self, tmp_path):
-        """[search].context_window_max from TOML is the bound the served pipeline enforces."""
-        from archon_search.config import load_config
-        from archon_search.jobs import JobStore
-
-        toml_file = tmp_path / "archon-search.toml"
-        toml_file.write_text("[search]\ncontext_window_max = 2\n", encoding="utf-8")
-        cfg = load_config(toml_file)
-        cfg.db_path = str(tmp_path / "test.db")
-
-        app = _create_app_with_stubbed_deps(cfg, JobStore())
-
-        with pytest.raises(ValueError, match=r"^context_window must be in \[0, 2\]; got 3$"):
-            await app.state.pipeline.search_with_context("query", "col", context_window=3, embedder=MagicMock())
-
-    @pytest.mark.asyncio
     async def test_create_app_context_window_max_reaches_mcp_search_with_context(self, tmp_path):
         """End to end: TOML [search].context_window_max bounds the MCP tool built on the served pipeline."""
         from fastmcp.server.server import FastMCP as _RealFastMCP

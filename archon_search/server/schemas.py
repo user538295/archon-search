@@ -312,8 +312,8 @@ class SearchStatusDetail(BaseModel):
     Exposes the operator-configured search limits so clients can introspect
     the active ceiling without reading TOML directly.  ``max_fanout`` and
     ``top_k_max`` reflect the live ``SearchConfig`` values — defaults or TOML
-    overrides.  ``context_window_max`` is the bound the served ``SearchPipeline``
-    enforces on ``search_with_context``, set from ``[search].context_window_max``.
+    overrides.  ``context_window_max`` is the ceiling the service enforces on
+    ``search_with_context``'s ``context_window``, read from ``[search].context_window_max``.
     """
 
     max_fanout: int

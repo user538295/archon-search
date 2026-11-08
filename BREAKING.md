@@ -8,6 +8,22 @@
 
 ## Changelog
 
+### [next release] — `SearchPipeline` no longer holds the `search_with_context` context-window cap: `context_window_max` and `context_window_error` are removed, and `GET /status` reads the cap from `[search]` config (2026-11-08)
+
+**Surface**: the Python API of `archon_search.pipeline` (`SearchPipeline(context_window_max=...)`, `SearchPipeline.context_window_max`, `context_window_error`, and the `ValueError` `SearchPipeline.search_with_context` raised for an out-of-range `context_window`). No REST, MCP or CLI field changes.
+
+**What changed:**
+
+- **Before**: `SearchPipeline.__init__` took `context_window_max` (default `DEFAULT_CONTEXT_WINDOW_MAX`, set by `create_pipeline` and `create_app` from `[search].context_window_max`), exposed it as a read-only property, and `search_with_context` raised `ValueError("context_window must be in [0, <max>]; got <n>")` before any search ran. The module function `context_window_error(context_window, context_window_max)` built that text, and `GET /status` read the pipeline's property.
+- **New**: the constructor argument, the property and `context_window_error` are gone, and `search_with_context` does not bound `context_window`. `SearchService` validates it against `[search].context_window_max` (`normalize_search_with_context_command`, the text `context_window must be in [0, <max>]; got <n>` is unchanged) for REST, MCP and the CLI, and `GET /status` → `search.context_window_max` reads the same config field. The wire shape of `/status` is unchanged; the `description` of `SearchStatusDetail` in `GET /openapi.json` is reworded.
+- **Unchanged**: the config key, its default `10` and its floor of `1`; the validation text and codes on every interface.
+
+**Migration**: none for clients and operators. Python code that constructs `SearchPipeline` must drop the `context_window_max` argument, code that reads `pipeline.context_window_max` must read `config.context_window_max`, and code that called `pipeline.search_with_context` directly and relied on its `ValueError` must validate `context_window` itself (an unbounded window makes the store build `2 * context_window` chunk ids per hit).
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP `search_with_context`: a timeout and the failures `metadata_store_error`, `embedder_not_ready` and `hyde_failed` are recorded in telemetry, and stage timings are logged on every failure inside the search stages (2026-11-08)
 
 **Surface**: the telemetry entries and the `stage timings` log lines of the MCP `search_with_context` tool (the shared `SearchService` records both; the REST `POST /search-with-context` route, which the CLI command calls, records the same way). No response field changes.

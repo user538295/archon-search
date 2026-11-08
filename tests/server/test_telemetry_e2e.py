@@ -20,7 +20,6 @@ from fastapi.testclient import TestClient
 
 from archon_search._types import SearchResult
 from archon_search.config import SearchConfig, TelemetryConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.jobs.store import JobStore
 from archon_search.server.app import create_app
 from archon_search.telemetry.entry import DOCUMENTED_SCHEMA_FIELDS, TelemetryEntry
@@ -95,7 +94,6 @@ def _make_ok_pipeline(results: list[SearchResult]) -> MagicMock:
     from archon_search.pipeline import SearchPipelineResult
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.search = AsyncMock(return_value=SearchPipelineResult(results=results, acl_filtered=False))
@@ -110,7 +108,6 @@ def _make_ok_pipeline(results: list[SearchResult]) -> MagicMock:
 
 def _make_error_pipeline(exc: Exception) -> MagicMock:
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.search = AsyncMock(side_effect=exc)

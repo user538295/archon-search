@@ -52,7 +52,6 @@ from archon_search.collection_meta import CollectionMeta
 from archon_search.constants import (
     _INGEST_CHUNK_BATCH_SIZE,
     DEFAULT_CONTEXT_WINDOW,
-    DEFAULT_CONTEXT_WINDOW_MAX,
     DEFAULT_MAX_DISCOVERED_FILES,
     DEFAULT_MAX_FILE_MB,
     DEFAULT_NAMESPACE,
@@ -376,13 +375,6 @@ _FRONT_MATTER_EXTENSIONS = frozenset({".md", ".txt", ".rst", ".html"})
 _MAX_LOCAL_EXPLAIN_COMMUNITY_CANDIDATES = 200
 
 
-def context_window_error(context_window: int, context_window_max: int) -> str | None:
-    """Return an error message if *context_window* is outside ``[0, context_window_max]``, else ``None``."""
-    if 0 <= context_window <= context_window_max:
-        return None
-    return f"context_window must be in [0, {context_window_max}]; got {context_window}"
-
-
 def _rag_fusion_failure_warning(exc: Exception, query: str) -> str:
     """The fixed ``expansion_warning`` for a variant generation that raised *exc*.
 
@@ -536,7 +528,6 @@ class SearchPipeline:
         language_detector: LanguageDetector | None = None,
         language_detection_confidence_threshold: float = 0.7,
         max_file_mb: int = DEFAULT_MAX_FILE_MB,
-        context_window_max: int = DEFAULT_CONTEXT_WINDOW_MAX,
         graph_extractor: GraphExtractor | None = None,
         graph_store: GraphStore | None = None,
         graph_config: GraphConfig | None = None,
@@ -576,7 +567,6 @@ class SearchPipeline:
         # Collection descriptions BE-24: the lifecycle owns every generation task. ``None`` makes the ingest request
         # nothing (the eval, installer and CLI pipelines, and the server's while ``[description]`` is off).
         self._description_lifecycle = description_lifecycle
-        self._context_window_max = context_window_max
         self._graph_extractor = graph_extractor
         self._graph_store = graph_store
         self._graph_config = graph_config
@@ -610,11 +600,6 @@ class SearchPipeline:
     @property
     def embedder_is_warm(self) -> bool:
         return self._global_embedder.is_warm
-
-    @property
-    def context_window_max(self) -> int:
-        """Inclusive upper bound on ``search_with_context``'s ``context_window``."""
-        return self._context_window_max
 
     @property
     def reranker(self) -> Reranker | None:
@@ -3905,20 +3890,13 @@ class SearchPipeline:
         result list and the underlying :class:`SearchPipelineResult` (which carries
         ``rag_fusion_applied``, ``rag_fusion_queries_used``, etc.).
 
-        The MCP ``search_with_context`` handler (Task 5.1) unpacks the
-        ``pipeline_result`` field to include RAG Fusion metadata in its return dict.
+        ``SearchService.search_with_context`` is the production caller: it validates ``context_window`` against the
+        operator's ``[search].context_window_max`` (``normalize_search_with_context_command``) before calling this
+        method, which does not bound it.
 
         ``context_window`` is the number of neighbour chunks fetched on each side of a
         hit; ``0`` fetches none.
-
-        Raises:
-            ValueError: if ``context_window`` is outside ``[0, context_window_max]`` (the
-                constructor's bound, ``[search].context_window_max``); raised before any
-                search runs.
         """
-        context_window_msg = context_window_error(context_window, self._context_window_max)
-        if context_window_msg is not None:
-            raise ValueError(context_window_msg)
         result_obj = await self.search(
             query, collection, namespace=namespace, embedder=embedder,
             filters=filters, query_vector=query_vector,
@@ -4265,7 +4243,6 @@ def create_pipeline(
         max_file_mb=cfg.ingest.max_file_mb,
         max_discovered_files=cfg.ingest.max_discovered_files,
         path_policy=ingest_path_policy(cfg),
-        context_window_max=cfg.context_window_max,
         graph_extractor=graph_extractor,
         graph_store=graph_store,
         graph_config=cfg.graph,

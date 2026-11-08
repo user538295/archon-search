@@ -9,7 +9,6 @@ import pytest
 import archon_search.server.mcp as mcp_module
 import archon_search.services.search_service as search_service_mod
 from archon_search.config import SearchConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.progress import (
     CollectionProgress,
     IndexingState,
@@ -307,7 +306,6 @@ def _make_hyde_pipeline_mock(search_result=None, search_many_result=None, swc_re
         )
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline._global_embedder = MagicMock()
     pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2])
     # The public property and the private attribute are one object on a real pipeline (C2-T-9).
@@ -895,7 +893,6 @@ def _make_rag_fusion_pipeline_mock(
         )
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline._global_embedder = MagicMock()
     pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2])
     # The public property and the private attribute are one object on a real pipeline (C2-T-9).
@@ -1331,7 +1328,6 @@ def _make_swc_pipeline_with_result(result=None, hyde_applied=False, with_context
     )
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline._global_embedder = MagicMock()
     pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2])
     pipeline.global_embedder = pipeline._global_embedder

@@ -16,7 +16,6 @@ from fastapi.testclient import TestClient
 from archon_search._types import SearchResult
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig, TelemetryConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.jobs.store import JobStore
 from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
 from archon_search.server.app import create_app
@@ -28,7 +27,6 @@ _COLLECTION = "col"
 def _pipeline() -> MagicMock:
     hit = SearchResult(doc_id="doc1", chunk_id="c1", text="hello", score=0.9, source_path="/a/b.md")
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.get_collection_meta = AsyncMock(return_value=CollectionMeta(name=_COLLECTION, namespace="default"))
     pipeline.search_with_context = AsyncMock(

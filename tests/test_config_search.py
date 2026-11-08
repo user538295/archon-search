@@ -64,7 +64,7 @@ def test_top_k_max_negative_raises_config_error(_no_env: None, tmp_path: Path) -
 
 
 # ---------------------------------------------------------------------------
-# [search].context_window_max — ceiling on MCP search_with_context's context_window
+# [search].context_window_max — ceiling on search_with_context's context_window
 # ---------------------------------------------------------------------------
 
 

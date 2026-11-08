@@ -26,7 +26,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 
@@ -72,7 +71,6 @@ def _make_explain_result() -> Any:
 def _make_search_pipeline() -> Any:
     """Return a mock pipeline suitable for search/search_with_context calls."""
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline._global_embedder = MagicMock()
     pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2, 0.3, 0.4])

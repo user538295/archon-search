@@ -244,6 +244,35 @@ def test_mcp_search_with_context_honours_toml_context_window_max(tmp_path, monke
         assert at_cap["code"] == "not_found", at_cap
 
 
+def test_lowering_the_cap_rejects_the_old_window_on_rest_and_mcp_and_status_reports_the_new_value(
+    tmp_path, monkeypatch
+) -> None:
+    """S7: with ``[search].context_window_max = 2`` the old window 3 is rejected on REST and MCP and /status reports 2."""
+    toml_content = "[search]\ncontext_window_max = 2\n"
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, toml_content=toml_content) as (
+        client,
+        _cfg,
+        api_key,
+    ):
+        auth = {"Authorization": f"Bearer {api_key}"}
+        body = {"query": "anything", "collection": "missing", "context_window": 3}
+
+        rest = client.post("/search-with-context", json=body, headers=auth)
+        assert rest.status_code == 422, rest.text
+        assert rest.json() == {"detail": "context_window must be in [0, 2]; got 3"}
+
+        session_id = _mcp_initialize(client, api_key)
+        mcp = _assert_tool_response_valid(
+            _mcp_call_tool(client, api_key, session_id, "search_with_context", body), "search_with_context"
+        )
+        assert mcp["code"] == "validation_error", mcp
+        assert mcp["error"] == "context_window must be in [0, 2]; got 3", mcp
+
+        status = client.get("/status", headers=auth)
+        assert status.status_code == 200, status.text
+        assert status.json()["search"]["context_window_max"] == 2
+
+
 # ---------------------------------------------------------------------------
 # Smoke test 3: explain
 # ---------------------------------------------------------------------------

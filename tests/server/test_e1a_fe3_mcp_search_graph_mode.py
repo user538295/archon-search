@@ -18,7 +18,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.pipeline import SearchPipelineResult
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 from tests._mcp_tools import input_properties, registered_tools
@@ -29,7 +28,6 @@ def _make_pipeline(
     graph_expansion_applied: bool = False,
 ) -> Any:
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
     pipeline.search = AsyncMock(
         return_value=SearchPipelineResult(

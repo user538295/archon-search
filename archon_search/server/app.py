@@ -1442,7 +1442,6 @@ def create_app(
         max_file_mb=config.ingest.max_file_mb,
         max_discovered_files=config.ingest.max_discovered_files,
         path_policy=app.state.ingest_path_policy,
-        context_window_max=config.context_window_max,
         graph_extractor=_graph_extractor,
         graph_store=_graph_store,
         graph_config=config.graph,

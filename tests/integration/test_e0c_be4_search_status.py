@@ -1,8 +1,8 @@
 """E0c / BE-4 — SearchStatusDetail model and GET /status search sub-object.
 
 Tests that:
-- GET /status returns ``search: { max_fanout, top_k_max, context_window_max }``: the first two from
-  config, ``context_window_max`` from the served pipeline (set from config)
+- GET /status returns ``search: { max_fanout, top_k_max, context_window_max }``, all three read from
+  the ``[search]`` config
 - Defaults are max_fanout=8, top_k_max=100, context_window_max=10 when no TOML overrides present
 
 Scenarios covered: S10, S13
@@ -89,14 +89,17 @@ def test_status_search_context_window_max_matches_toml(
         assert resp.json()["search"]["context_window_max"] == 4
 
 
-def test_status_search_context_window_max_reports_served_pipeline_bound(
+def test_status_reports_the_configured_context_window_max_from_config(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """/status reports the bound the served pipeline enforces, not a separate config read."""
-    pipeline_bound = DEFAULT_CONTEXT_WINDOW_MAX + 3
+    """/status reads ``context_window_max`` from the served ``[search]`` config; the wire shape is unchanged (C9)."""
+    configured = DEFAULT_CONTEXT_WINDOW_MAX + 3
     with make_real_app(tmp_path, monkeypatch) as (client, cfg, api_key):
-        monkeypatch.setattr(client.app.state.pipeline, "_context_window_max", pipeline_bound)
+        monkeypatch.setattr(cfg, "context_window_max", configured)
         resp = client.get("/status", headers=_auth(api_key))
         assert resp.status_code == 200, f"GET /status failed: {resp.status_code} {resp.text}"
-        assert cfg.context_window_max == DEFAULT_CONTEXT_WINDOW_MAX
-        assert resp.json()["search"]["context_window_max"] == pipeline_bound
+        assert resp.json()["search"] == {
+            "max_fanout": cfg.max_fanout,
+            "top_k_max": cfg.top_k_max,
+            "context_window_max": configured,
+        }

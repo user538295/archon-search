@@ -16,7 +16,6 @@ import pytest
 from archon_search.chunker import DocumentChunker
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import GraphConfig, HyDEConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.defref_extractor import DefRefExtractor
 from archon_search.embedder import Embedder
 from archon_search.hyde import HyDEGenerator
@@ -73,7 +72,6 @@ def mock_pipeline() -> MagicMock:
     pipeline = MagicMock()
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.embedder_is_warm = True
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=CollectionMeta(name="col", namespace="default"))
     return pipeline
 
