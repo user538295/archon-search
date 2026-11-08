@@ -27,7 +27,11 @@ from archon_search.services.service_error import GRAPH_COMMUNITIES_NOT_BUILT_COD
 
 if TYPE_CHECKING:
     from archon_search._types import ChunkRecord, SearchResult
-    from archon_search.services.search_service import AclGate, SearchHit
+    from archon_search.services.search_service import (
+        AclGate,
+        SearchHit,
+        SearchWithContextHit,
+    )
 
 # Inclusive valid range for TTL seconds — shared by IngestRequest and PatchCollectionBody.
 _TTL_MIN: int = 1
@@ -1022,7 +1026,7 @@ class SearchResultSchema(BaseModel):
         )
 
     @classmethod
-    def from_hit(cls, hit: SearchHit) -> SearchResultSchema:
+    def from_hit(cls, hit: SearchHit | SearchWithContextHit) -> SearchResultSchema:
         """Render a service hit: the ``acl_gate`` is the one the service built (present only when ``acl_context`` was set)."""
         schema = cls.from_result(hit.result)
         schema.acl_gate = AclGateSchema.from_gate(hit.acl_gate)
