@@ -9,13 +9,47 @@ import httpx
 from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
     _clean,
+    _echo_notes,
     _error_message,
+    _excerpt,
     _given,
+    _is_list_of_objects,
+    _is_printable_score,
     _json_payload,
     _resolve_api_key,
+    _result_line,
     _send_or_exit,
 )
 from archon_search.constants import CLI_SEARCH_REQUEST_TIMEOUT_SECONDS
+
+_NEIGHBOUR_INDENT = "    "
+
+
+def _shape_problem(payload: dict) -> str | None:
+    """What is wrong with the nested shape of a 200 body the human output reads, or ``None`` when it can be printed.
+
+    A missing or ``null`` ``results`` is an empty list; every item needs an object ``result`` with a printable score
+    and ``context_before`` and ``context_after`` lists of objects.
+    """
+    results = payload.get("results")
+    results = [] if results is None else results
+    if not isinstance(results, list):
+        return "results is not a list"
+    for item in results:
+        if not isinstance(item, dict):
+            return "a result item is not an object"
+        hit = item.get("result")
+        if not isinstance(hit, dict):
+            return "a result item has no result object"
+        if not _is_printable_score(hit.get("score", 0.0)):
+            return "a result score is not a number"
+        for side in ("context_before", "context_after"):
+            if not _is_list_of_objects(item.get(side)):
+                return f"{side} is not a list of objects"
+    excluded = payload.get("excluded_collections")
+    if not _is_list_of_objects([] if excluded is None else excluded):
+        return "excluded_collections is not a list of objects"
+    return None
 
 
 @click.command("search-with-context")
@@ -140,3 +174,17 @@ def search_with_context(
 
     if json_flag:
         click.echo(json.dumps(payload, indent=2, sort_keys=True))
+        return
+    problem = _shape_problem(payload)
+    if problem is not None:
+        click.echo(f"Error: server returned unexpected response: {problem}", err=True)
+        raise SystemExit(1)
+    results = payload.get("results") or []
+    if not results:
+        click.echo("No results found.")
+    for rank, item in enumerate(results, start=1):
+        click.echo(_result_line(rank, item["result"]))
+        for marker, side in (("before", "context_before"), ("after", "context_after")):
+            for neighbour in item[side]:
+                click.echo(f"{_NEIGHBOUR_INDENT}{marker}: {_excerpt(str(neighbour.get('text', '')))}")
+    _echo_notes(payload)
