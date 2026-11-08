@@ -113,7 +113,7 @@ flowchart LR
 
 ### Phase 1 · Search one collection with context over REST *(the walking skeleton: an API client posts a query and gets hits with their neighbouring chunks from the one shared service)*
 
-- [ ] **BE-1** — Add `SearchWithContextCommand` and its normaliser in `services/search_command.py`: `context_window` optional on the command (C1) and defaulted by the normaliser to `DEFAULT_CONTEXT_WINDOW`; collection required (missing or blank is `collection must not be empty`), query, `top_k` bounds, `context_window` in `[0, [search].context_window_max]` with the pipeline's text built by a new `context_window_exceeded_detail` beside `top_k_exceeded_detail` in `services/service_error.py`, then the `scope_filter` syntax; the two include-metadata flags ORed once #backend-role
+- [x] **BE-1** — Add `SearchWithContextCommand` and its normaliser in `services/search_command.py`: `context_window` optional on the command (C1) and defaulted by the normaliser to `DEFAULT_CONTEXT_WINDOW`; collection required (missing or blank is `collection must not be empty`), query, `top_k` bounds, `context_window` in `[0, [search].context_window_max]` with the pipeline's text built by a new `context_window_exceeded_detail` beside `top_k_exceeded_detail` in `services/service_error.py`, then the `scope_filter` syntax; the two include-metadata flags ORed once #backend-role
     - Use Cases · 3.0h
     - needs K1 · completes C1, C2, S4, S6, S13, S14, S15
     - Tests

@@ -58,6 +58,11 @@ def top_k_exceeded_detail(top_k: int, top_k_max: int) -> str:
     return f"top_k {top_k} exceeds operator-configured maximum of {top_k_max}"
 
 
+def context_window_exceeded_detail(context_window: int, context_window_max: int) -> str:
+    """The 422 text for a ``context_window`` outside ``[0, context_window_max]``."""
+    return f"context_window must be in [0, {context_window_max}]; got {context_window}"
+
+
 class ServiceErrorKind(StrEnum):
     """The closed set of failures a search service reports."""
 

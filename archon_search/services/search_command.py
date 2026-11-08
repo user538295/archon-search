@@ -1,4 +1,4 @@
-"""``SearchCommand`` and the one normaliser of a search request.
+"""``SearchCommand``, ``SearchWithContextCommand`` and the normalisers of a search request.
 
 Every interface (REST, MCP, the OpenAI shim, through the service) hands the service the same transport-free command.
 The rules live here, in REST's actual check order and with REST's exact texts, because clients and tests pin those
@@ -6,6 +6,9 @@ strings.  :func:`normalize_request_shape` holds the rules that need no configura
 are to call it); :func:`normalize_search_command` adds the operator's limits: the fan-out limit (counted after
 de-duplication), ``top_k`` above the maximum, the ``scope_filter`` syntax, ``scope_filter`` with ``graph_mode``, ``ppr``
 with any ``collections`` and the ``[graph] enabled`` switch.
+
+:func:`normalize_search_with_context_command` is the single-collection variant: collection required, ``top_k`` bounds,
+``context_window`` in ``[0, context_window_max]`` (omitted means ``DEFAULT_CONTEXT_WINDOW``), then the ``scope_filter`` syntax.
 
 Nothing here imports a transport (``fastapi``, ``fastmcp``, ``click``): a failure is a :class:`ServiceError`.
 """
@@ -18,12 +21,13 @@ from typing import Final
 
 from pydantic import ValidationError
 
-from archon_search.constants import TOP_K_MIN, VALID_GRAPH_MODES
+from archon_search.constants import DEFAULT_CONTEXT_WINDOW, TOP_K_MIN, VALID_GRAPH_MODES
 from archon_search.filters import SearchFilters
 from archon_search.services.service_error import (
     INVALID_SEARCH_FILTERS_DETAIL,
     ServiceError,
     ServiceErrorKind,
+    context_window_exceeded_detail,
     fanout_exceeded_detail,
     top_k_exceeded_detail,
 )
@@ -62,6 +66,31 @@ class SearchCommand:
     hyde: bool = False
     rag_fusion: bool = False
     graph_mode: str | None = None
+    scope_filter: str | None = None
+    acl_context: bool = False
+
+    @property
+    def wants_metadata(self) -> bool:
+        """The two include-metadata flags, ORed (REST's rule); the one place they are combined."""
+        return self.include_metadata or (self.filters is not None and self.filters.include_metadata)
+
+
+@dataclass(frozen=True, slots=True)
+class SearchWithContextCommand:
+    """What an adapter asks of ``SearchService.search_with_context``: ``SearchCommand``'s fields minus ``collections`` and ``graph_mode``, plus ``context_window``.
+
+    ``collection`` is optional in the type so a missing adapter argument reaches the normaliser's validation error;
+    the rule is that it is required.  ``context_window`` omitted (``None``) means ``DEFAULT_CONTEXT_WINDOW`` once normalised.
+    """
+
+    query: str
+    collection: str | None = None
+    top_k: int | None = None
+    context_window: int | None = None
+    filters: SearchFilters | None = None
+    include_metadata: bool = False
+    hyde: bool = False
+    rag_fusion: bool = False
     scope_filter: str | None = None
     acl_context: bool = False
 
@@ -149,6 +178,37 @@ def normalize_search_command(
     if normalized.graph_mode is not None and not graph_enabled:
         raise ServiceError(ServiceErrorKind.GRAPH_DISABLED, _GRAPH_DISABLED_DETAIL)
     return normalized
+
+
+def normalize_search_with_context_command(
+    command: SearchWithContextCommand,
+    *,
+    top_k_max: int,
+    context_window_max: int,
+) -> SearchWithContextCommand:
+    """Return *command* normalised and checked against the operator's limits, or raise ``ServiceError``.
+
+    Order: collection (missing or blank), query, ``top_k`` below one, ``top_k`` above the maximum, ``context_window``
+    outside ``[0, context_window_max]``, then the ``scope_filter`` syntax; the first failure wins.  An omitted window
+    becomes ``DEFAULT_CONTEXT_WINDOW``.
+    """
+    collection = normalize_collection(command.collection)
+    if collection is None:
+        raise ServiceError(ServiceErrorKind.VALIDATION, _COLLECTION_EMPTY_DETAIL)
+    query = normalize_query(command.query)
+    top_k = command.top_k
+    if top_k is not None:
+        if top_k < TOP_K_MIN:
+            raise ServiceError(ServiceErrorKind.VALIDATION, _TOP_K_BELOW_MINIMUM_DETAIL)
+        if top_k > top_k_max:
+            raise ServiceError(ServiceErrorKind.VALIDATION, top_k_exceeded_detail(top_k, top_k_max))
+    context_window = DEFAULT_CONTEXT_WINDOW if command.context_window is None else command.context_window
+    if not 0 <= context_window <= context_window_max:
+        raise ServiceError(ServiceErrorKind.VALIDATION, context_window_exceeded_detail(context_window, context_window_max))
+    scope_filter_error = validate_scope_filter(command.scope_filter)
+    if scope_filter_error is not None:
+        raise ServiceError(ServiceErrorKind.INVALID_SCOPE_FILTER, scope_filter_error)
+    return replace(command, collection=collection, query=query, context_window=context_window)
 
 
 def normalize_query(query: str) -> str:
