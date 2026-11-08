@@ -5,9 +5,7 @@ Tests:
 - graph_mode='local' is accepted; pipeline.search called with graph_mode='local'
 - graph_mode='bad' returns error dict with code='invalid_graph_mode'
 - GraphCommunitiesNotBuiltError from pipeline → error dict with code='graph_communities_not_built'
-- search_with_context graph_mode='local' returns code='graph_mode_not_supported'
-- search_with_context graph_mode='global' returns code='graph_mode_not_supported'
-- Updated search_with_context error message lists all three modes
+- search_with_context takes no graph_mode: FastMCP refuses 'local' and 'global' (S31)
 
 Scenarios: C1, S5
 """
@@ -16,6 +14,10 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, MagicMock
 
+import pytest
+from fastmcp.exceptions import ValidationError as FastMcpValidationError
+
+from archon_search.server import mcp as mcp_module
 from tests._fastmcp_stub import stub_mcp_tool
 
 # ---------------------------------------------------------------------------
@@ -163,54 +165,22 @@ def test_mcp_search_communities_not_built_returns_error() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_mcp_search_with_context_local_global_deferred
+# test_mcp_search_with_context_refuses_a_stale_graph_mode
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_search_with_context_local_mode_returns_not_supported() -> None:
-    """MCP search_with_context(graph_mode='local') returns code='graph_mode_not_supported'."""
+@pytest.mark.parametrize("graph_mode", ["local", "global"])
+def test_mcp_search_with_context_refuses_a_stale_graph_mode(graph_mode: str) -> None:
+    """S31: search_with_context has no graph_mode, so real FastMCP refuses it and nothing is searched."""
     pipeline = _make_pipeline_mock_with_result()
-    config = _make_config_with_graph_enabled()
-    tool_fn = _get_tool_fn("search_with_context", pipeline, config=config)
+    app = mcp_module.create_app(pipeline, "col1", config=_make_config_with_graph_enabled())
 
-    result = asyncio.run(tool_fn(query="test query", collection="col1", graph_mode="local"))
+    with pytest.raises(FastMcpValidationError, match="graph_mode"):
+        asyncio.run(
+            app.call_tool("search_with_context", {"query": "test", "collection": "col1", "graph_mode": graph_mode})
+        )
 
-    assert isinstance(result, dict), f"Expected dict, got: {type(result).__name__}: {result!r}"
-    assert "error" in result, f"Expected 'error' key in result: {result!r}"
-    assert result.get("code") == "graph_mode_not_supported", (
-        f"Expected code='graph_mode_not_supported' for local; got: {result!r}"
-    )
-
-
-def test_mcp_search_with_context_global_mode_returns_not_supported() -> None:
-    """MCP search_with_context(graph_mode='global') returns code='graph_mode_not_supported'."""
-    pipeline = _make_pipeline_mock_with_result()
-    config = _make_config_with_graph_enabled()
-    tool_fn = _get_tool_fn("search_with_context", pipeline, config=config)
-
-    result = asyncio.run(tool_fn(query="test query", collection="col1", graph_mode="global"))
-
-    assert isinstance(result, dict), f"Expected dict, got: {type(result).__name__}: {result!r}"
-    assert "error" in result, f"Expected 'error' key in result: {result!r}"
-    assert result.get("code") == "graph_mode_not_supported", (
-        f"Expected code='graph_mode_not_supported' for global; got: {result!r}"
-    )
-
-
-def test_mcp_search_with_context_error_message_lists_all_modes() -> None:
-    """The search_with_context error message lists naive, local, and global modes."""
-    pipeline = _make_pipeline_mock_with_result()
-    config = _make_config_with_graph_enabled()
-    tool_fn = _get_tool_fn("search_with_context", pipeline, config=config)
-
-    result = asyncio.run(tool_fn(query="test", collection="col1", graph_mode="local"))
-
-    assert isinstance(result, dict), f"Expected dict: {result!r}"
-    error_msg = result.get("error", "")
-    # Error message must mention all three modes
-    assert "naive" in error_msg, f"Error message must mention 'naive'; got: {error_msg!r}"
-    assert "local" in error_msg, f"Error message must mention 'local'; got: {error_msg!r}"
-    assert "global" in error_msg, f"Error message must mention 'global'; got: {error_msg!r}"
+    pipeline.search_with_context.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

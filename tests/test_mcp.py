@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import archon_search.server.mcp as mcp_module
+import archon_search.services.search_service as search_service_mod
 from archon_search.config import SearchConfig
 from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.progress import (
@@ -431,7 +432,6 @@ def test_mcp_search_with_context_hyde() -> None:
 
     result = asyncio.run(tool_fn(query="test query", collection="col1", hyde=True))
 
-    # Task 5.1: search_with_context now returns {"results": [...], "hyde_applied": bool}
     assert isinstance(result, dict)
     assert "hyde_applied" in result
     assert result.get("hyde_applied") is True
@@ -575,7 +575,9 @@ def test_mcp_hyde_is_bounded_by_the_search_budget_on_swc_and_explain(
     gen = _make_hyde_generator_mock()
     gen.generate = _never_answers
     tool_fn = _get_hyde_tool_fn(tool_name, pipeline, config=_make_config_with_hyde(enabled=True), hyde_generator=gen)
+    # ``explain`` still budgets in the MCP module; ``search_with_context`` budgets inside the shared service.
     monkeypatch.setattr(mcp_module, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
+    monkeypatch.setattr(search_service_mod, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
 
     started = time.monotonic()
     result = asyncio.run(tool_fn(query="test query", collection="col1", hyde=True))
@@ -587,9 +589,8 @@ def test_mcp_hyde_is_bounded_by_the_search_budget_on_swc_and_explain(
     assert result["hyde_applied"] is False, result
 
 
-@pytest.mark.parametrize("tool_name", ["search_with_context", "explain"])
-def test_mcp_hyde_on_swc_and_explain_still_runs_while_the_embedder_is_cold(tool_name: str) -> None:
-    """C2-I-1: these tools have no FTS-only degrade — retrieval embeds on the cold model anyway.
+def test_mcp_hyde_on_explain_still_runs_while_the_embedder_is_cold() -> None:
+    """C2-I-1: ``explain`` has no FTS-only degrade — retrieval embeds on the cold model anyway.
 
     Skipping HyDE there saved no wait and only dropped the expansion, so HyDE runs (bounded
     by the search budget) and no extra bounded warm-up is spent on its behalf.
@@ -599,7 +600,7 @@ def test_mcp_hyde_on_swc_and_explain_still_runs_while_the_embedder_is_cold(tool_
     pipeline = _make_hyde_pipeline_mock()
     pipeline._global_embedder.is_warm = False
     gen = _make_hyde_generator_mock(vector=[0.5] * 5)
-    tool_fn = _get_hyde_tool_fn(tool_name, pipeline, config=_make_config_with_hyde(enabled=True), hyde_generator=gen)
+    tool_fn = _get_hyde_tool_fn("explain", pipeline, config=_make_config_with_hyde(enabled=True), hyde_generator=gen)
 
     result = asyncio.run(tool_fn(query="test query", collection="col1", hyde=True))
 
@@ -607,6 +608,23 @@ def test_mcp_hyde_on_swc_and_explain_still_runs_while_the_embedder_is_cold(tool_
     assert gen.generate.await_args.kwargs["embedder"] is pipeline._global_embedder
     assert result["hyde_applied"] is True, result
     pipeline.warmup_models.assert_not_awaited()
+
+
+def test_mcp_hyde_on_swc_is_skipped_while_the_embedder_is_cold() -> None:
+    """S20, S18: ``search_with_context`` is the shared service's search, so a cold embedder serves it FTS-only and skips HyDE."""
+    import asyncio
+
+    pipeline = _make_hyde_pipeline_mock()
+    pipeline._global_embedder.is_warm = False
+    gen = _make_hyde_generator_mock(vector=[0.5] * 5)
+    tool_fn = _get_hyde_tool_fn(
+        "search_with_context", pipeline, config=_make_config_with_hyde(enabled=True), hyde_generator=gen
+    )
+
+    result = asyncio.run(tool_fn(query="test query", collection="col1", hyde=True))
+
+    gen.generate.assert_not_awaited()
+    assert result["hyde_applied"] is False, result
 
 
 @pytest.mark.parametrize(
@@ -824,6 +842,7 @@ def test_mcp_search_internal_error_does_not_leak_exception_text(
 
     result = asyncio.run(tool_fn(query="test query", **kwargs))
 
+    getattr(pipeline, pipeline_method).assert_awaited_once()
     assert result == {"error": "search failed", "code": "internal_error"}
 
 
@@ -986,11 +1005,13 @@ def test_mcp_search_tool_rag_fusion_true_skips_hyde() -> None:
     assert result.get("hyde_applied") is False
 
 
-def test_mcp_search_with_context_rag_fusion() -> None:
-    """search_with_context returns SearchWithContextResponse shape (results + hyde_applied only).
-    rag_fusion_applied / rag_fusion_queries_used / rag_fusion_attempted are intentionally
-    excluded from the MCP response after the Task 2.2 Pydantic migration."""
+def test_swc_mcp_response_key_set_equals_the_rest_fields() -> None:
+    """S45: the tool answers exactly the fields REST ``POST /search-with-context`` answers, the RAG Fusion ones included."""
     import asyncio
+
+    from archon_search.server.routes_search_with_context import (
+        SearchWithContextResponse,
+    )
 
     pipeline = _make_rag_fusion_pipeline_mock()
     config = _make_config_with_rag_fusion(enabled=True)
@@ -1002,11 +1023,10 @@ def test_mcp_search_with_context_rag_fusion() -> None:
     result = asyncio.run(tool_fn(query="test query", collection="col1", rag_fusion=True))
 
     assert isinstance(result, dict)
-    # SearchWithContextResponse exposes results, hyde_applied, expansion_used, expansion_warning
-    assert set(result.keys()) == {"results", "hyde_applied", "expansion_used", "expansion_warning"}
-    assert "rag_fusion_applied" not in result
-    assert "rag_fusion_queries_used" not in result
-    assert "rag_fusion_attempted" not in result
+    assert set(result) == set(SearchWithContextResponse.model_fields)
+    assert result["rag_fusion_applied"] is True
+    assert result["rag_fusion_queries_used"] == 2
+    assert result["rag_fusion_attempted"] is True
 
 
 def test_mcp_search_with_context_telemetry_includes_feature_flags() -> None:
@@ -1026,9 +1046,9 @@ def test_mcp_search_with_context_telemetry_includes_feature_flags() -> None:
 
     writer.enqueue.assert_called_once()
     entry = writer.enqueue.call_args[0][0]
-    # Verify rag_fusion fields are present (may be None/False when disabled)
-    assert hasattr(entry, "rag_fusion_applied")
-    assert hasattr(entry, "rag_fusion_queries_used")
+    # The entry carries the pipeline result's RAG Fusion outcome (the mock pipeline reports an applied fusion of 2 queries).
+    assert entry.rag_fusion_applied is True
+    assert entry.rag_fusion_queries_used == 2
 
 
 def test_mcp_explain_rag_fusion() -> None:
@@ -1073,8 +1093,7 @@ def test_mcp_search_with_context_rag_fusion_true_skips_hyde() -> None:
     hyde_gen.generate.assert_not_awaited()
     assert isinstance(result, dict)
     assert result.get("hyde_applied") is False
-    # rag_fusion_applied is excluded from the MCP response (Task 2.2 narrowing)
-    assert "rag_fusion_applied" not in result
+    assert result.get("rag_fusion_applied") is True
 
 
 # ---------------------------------------------------------------------------
@@ -1240,7 +1259,7 @@ def test_search_schema_drift_returns_schema_validation_error() -> None:
     tool_fn = _get_search_tool_fn(pipeline)
 
     with patch(
-        "archon_search.server.mcp.McpSearchResultSchema.from_result",
+        "archon_search.server.mcp_schemas.McpSearchResultSchema.from_result",
         side_effect=_fake_err,
     ):
         result = asyncio.run(tool_fn(query="hello", collection="col1"))
@@ -1315,14 +1334,16 @@ def _make_swc_pipeline_with_result(result=None, hyde_applied=False, with_context
     pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline._global_embedder = MagicMock()
     pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2])
+    pipeline.global_embedder = pipeline._global_embedder
+    pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
     pipeline.search_with_context = AsyncMock(return_value=swc_result)
     return pipeline
 
 
 def _get_swc_tool_fn(pipeline, config=None):
-    """Build a stub-backed MCP app and return the search_with_context tool function."""
-    return stub_mcp_tool("search_with_context", pipeline, "col1", config=config)
+    """Build a stub-backed MCP app and return the search_with_context tool function (it needs a config)."""
+    return stub_mcp_tool("search_with_context", pipeline, "col1", config=config if config is not None else SearchConfig())
 
 
 def test_search_with_context_result_shape() -> None:
@@ -1417,7 +1438,7 @@ def test_search_with_context_schema_drift_returns_schema_validation_error() -> N
     tool_fn = _get_swc_tool_fn(pipeline)
 
     with patch(
-        "archon_search.server.mcp.McpSearchResultSchema.from_result",
+        "archon_search.server.mcp_schemas.McpSearchResultSchema.from_result",
         side_effect=_fake_err,
     ):
         result = asyncio.run(tool_fn(query="hello", collection="col1"))

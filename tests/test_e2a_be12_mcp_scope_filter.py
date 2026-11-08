@@ -27,6 +27,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
+from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 
 pytestmark = pytest.mark.integration
@@ -80,9 +81,9 @@ def _make_search_pipeline() -> Any:
     _meta.active_embedding_model = ""
     pipeline.get_collection_meta = AsyncMock(return_value=_meta)
     pipeline.search = AsyncMock(return_value=_make_search_result())
-    pipeline.search_with_context = AsyncMock(return_value=MagicMock(
+    pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(
         results=[],
-        pipeline_result=_make_search_result(),
+        pipeline_result=SearchPipelineResult(results=[], acl_filtered=False),
     ))
     pipeline.explain = AsyncMock(return_value=_make_explain_result())
     return pipeline
@@ -466,8 +467,8 @@ def test_mcp_explain_scope_filter_with_graph_mode_returns_error() -> None:
 def test_mcp_search_with_context_scope_filter_invalid_syntax_returns_error() -> None:
     """MCP search_with_context with scope_filter='**' returns code='invalid_scope_filter'.
 
-    Distinct code path from search and explain: search_with_context rejects
-    graph_mode first, then validates scope_filter.
+    Distinct code path from search and explain: the shared service validates the
+    scope_filter syntax of search_with_context after the context window.
     """
     pipeline = _make_search_pipeline()
     app = _make_mcp_app(pipeline)
@@ -567,27 +568,29 @@ def test_mcp_explain_multi_collection_scope_filter_forwarded() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Unit test 15 — search_with_context rejects graph_mode before scope_filter check
+# Unit test 15 — search_with_context has no graph_mode: a stale one is refused with a valid scope_filter
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_search_with_context_scope_filter_graph_mode_ordering() -> None:
-    """MCP search_with_context with scope_filter='user:alice' + graph_mode='naive' returns
-    code='graph_mode_not_supported', not 'scope_filter_graph_mode_incompatible'.
+def test_mcp_search_with_context_scope_filter_with_stale_graph_mode_is_refused_by_fastmcp() -> None:
+    """S31: scope_filter='user:alice' + graph_mode='naive' is refused by real FastMCP's argument error.
 
-    Documents that search_with_context unconditionally rejects graph_mode before
-    reaching the scope_filter mutual-exclusion check.
+    The tool has no ``graph_mode`` and therefore no mutual-exclusion check: the call is never served.
     """
+    from fastmcp.exceptions import ValidationError as FastMcpValidationError
+
+    from archon_search.config import SearchConfig
+    from archon_search.server import mcp as mcp_module
+
     pipeline = _make_search_pipeline()
-    app = _make_mcp_app(pipeline)
-    tool_fn = app.tools["search_with_context"]
+    app = mcp_module.create_app(pipeline, "default", config=SearchConfig())
 
-    result = asyncio.run(
-        tool_fn(query="hello", collection="col1", scope_filter="user:alice", graph_mode="naive")
-    )
+    with pytest.raises(FastMcpValidationError, match="graph_mode"):
+        asyncio.run(
+            app.call_tool(
+                "search_with_context",
+                {"query": "hello", "collection": "col1", "scope_filter": "user:alice", "graph_mode": "naive"},
+            )
+        )
 
-    assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
-    assert result.get("code") == "graph_mode_not_supported", (
-        f"Expected code='graph_mode_not_supported' (graph_mode rejected before scope_filter check); got: {result!r}"
-    )
     pipeline.search_with_context.assert_not_called()

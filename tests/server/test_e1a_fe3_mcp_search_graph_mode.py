@@ -1,4 +1,4 @@
-"""Tests for FE-3: graph_mode on MCP search tool and search_with_context guard.
+"""Tests for FE-3: graph_mode on the MCP search tool; search_with_context has none.
 
 Covers:
 - McpSearchResponse has graph_expansion_applied field (False by default)
@@ -6,7 +6,7 @@ Covers:
 - graph_mode forwarded to pipeline.search and pipeline.search_many
 - graph_mode disabled → code='graph_disabled' (not exception)
 - graph_mode unknown value → code='invalid_graph_mode'
-- search_with_context with graph_mode → code='graph_mode_not_supported'
+- search_with_context takes no graph_mode (FastMCP refuses a stale one: S31)
 - expansion_used includes graph_expansion_applied in all three response paths
 - integration roundtrip: graph_expansion_applied present in response dict
 """
@@ -21,6 +21,7 @@ import pytest
 from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.pipeline import SearchPipelineResult
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_tools import input_properties, registered_tools
 
 
 def _make_pipeline(
@@ -102,17 +103,15 @@ def test_mcp_search_graph_mode_param_accepted() -> None:
     assert param.default is None, "graph_mode default must be None"
 
 
-def test_mcp_search_with_context_graph_mode_param_accepted() -> None:
-    """MCP search_with_context tool signature includes graph_mode parameter."""
+def test_mcp_search_with_context_has_no_graph_mode_parameter() -> None:
+    """S31: the search_with_context tool signature and published schema have no graph_mode parameter."""
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         pipeline = _make_pipeline()
         app = mcp_module.create_app(pipeline, "default")
     swc_fn = app.tools["search_with_context"]  # type: ignore[union-attr]
-    sig = inspect.signature(swc_fn)
-    assert "graph_mode" in sig.parameters, (
-        "search_with_context tool must accept graph_mode parameter"
-    )
+    assert "graph_mode" not in inspect.signature(swc_fn).parameters
+    assert "graph_mode" not in input_properties(registered_tools(None)["search_with_context"])
 
 
 # ---------------------------------------------------------------------------
@@ -231,44 +230,6 @@ async def test_mcp_search_graph_mode_local_value_accepted() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Unit tests — search_with_context graph_mode guard
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_mcp_search_with_context_graph_mode_returns_error() -> None:
-    """search_with_context with graph_mode='naive' → code='graph_mode_not_supported'."""
-    pipeline = _make_pipeline()
-    app = _make_mcp_app(pipeline, graph_enabled=True)
-    swc_fn = app.tools["search_with_context"]  # type: ignore[union-attr]
-
-    result = await swc_fn(query="hello", collection="col", graph_mode="naive")
-
-    assert result.get("code") == "graph_mode_not_supported", (
-        f"Expected code='graph_mode_not_supported', got: {result}"
-    )
-    assert "not supported" in result.get("error", "").lower() or "use the search tool" in result.get("error", "").lower(), (
-        f"Expected error to mention 'not supported'; got: {result.get('error', '')!r}"
-    )
-    # Guard must fire BEFORE calling the pipeline's search_with_context method.
-    pipeline.search_with_context.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_mcp_search_with_context_graph_mode_local_returns_error() -> None:
-    """search_with_context with graph_mode='local' → code='graph_mode_not_supported'."""
-    pipeline = _make_pipeline()
-    app = _make_mcp_app(pipeline, graph_enabled=True)
-    swc_fn = app.tools["search_with_context"]  # type: ignore[union-attr]
-
-    result = await swc_fn(query="hello", collection="col", graph_mode="local")
-
-    assert result.get("code") == "graph_mode_not_supported"
-    # Guard must fire BEFORE calling the pipeline's search_with_context method.
-    pipeline.search_with_context.assert_not_called()
-
-
-# ---------------------------------------------------------------------------
 # Unit tests — expansion_used includes graph_expansion_applied
 # ---------------------------------------------------------------------------
 
@@ -332,7 +293,7 @@ async def test_mcp_search_graph_mode_roundtrip() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Unit tests — graph_mode=None behaviour with graph disabled / search_with_context
+# Unit tests — graph_mode=None with graph disabled; search_with_context without graph_mode
 # ---------------------------------------------------------------------------
 
 
@@ -352,8 +313,8 @@ async def test_mcp_search_graph_mode_none_when_disabled_succeeds() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_search_with_context_graph_mode_none_succeeds() -> None:
-    """search_with_context with graph_mode=None → proceeds normally, no guard triggered."""
+async def test_mcp_search_with_context_without_graph_mode_searches_normally() -> None:
+    """search_with_context takes no graph_mode: a plain call reaches the pipeline and answers results."""
     pipeline = _make_pipeline()
     from archon_search.pipeline import SearchWithContextResult
     pipeline.search_with_context = AsyncMock(
@@ -362,8 +323,8 @@ async def test_mcp_search_with_context_graph_mode_none_succeeds() -> None:
     app = _make_mcp_app(pipeline, graph_enabled=True)
     swc_fn = app.tools["search_with_context"]
 
-    result = await swc_fn(query="hello", collection="col", graph_mode=None)
+    result = await swc_fn(query="hello", collection="col")
 
-    assert result.get("code") != "graph_mode_not_supported", (
-        f"graph_mode=None should not trigger the deferred guard, got: {result}"
-    )
+    assert "code" not in result, result
+    assert result["results"] == []
+    pipeline.search_with_context.assert_called_once()

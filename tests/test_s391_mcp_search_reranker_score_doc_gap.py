@@ -43,7 +43,8 @@ from fastmcp.tools import FunctionTool, Tool
 
 from archon_search.server.mcp_schemas import (
     McpSearchResultSchema,
-    SearchWithContextItemSchema,
+    McpSearchToolResultSchema,
+    McpSearchWithContextItem,
 )
 from archon_search.server.routes_search import SearchRequest
 from archon_search.server.schemas import SearchResultSchema
@@ -158,8 +159,9 @@ def test_searching_mcp_section_documents_reranker_score_null_semantics(
     tools: dict[str, Tool], base_tools: dict[str, set[str]],
 ) -> None:
     assert _RERANKER_SCORE in McpSearchResultSchema.model_fields, "wire-truth drift: reranker_score gone"
-    swc_result = SearchWithContextItemSchema.model_fields[_SWC_RESULT_FIELD].annotation
-    assert swc_result is McpSearchResultSchema, "wire-truth drift: search_with_context item result schema changed"
+    swc_result = McpSearchWithContextItem.model_fields[_SWC_RESULT_FIELD].annotation
+    assert swc_result is McpSearchToolResultSchema, "wire-truth drift: search_with_context item result schema changed"
+    assert _RERANKER_SCORE in McpSearchToolResultSchema.model_fields, "wire-truth drift: swc result lost reranker_score"
     assert _RERANK_PARAM not in base_tools[_SWC_TOOL], "wire-truth drift: search_with_context takes rerank"
     assert _WARMUP_HELPER not in _tool_source(tools[_SWC_TOOL]), (
         "wire-truth drift: search_with_context now bounds its warm-up, so it no longer waits for a cold cross-encoder"

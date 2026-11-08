@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from archon_search.config import SearchConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 
 # ---------------------------------------------------------------------------
@@ -46,13 +45,13 @@ async def test_search_error_returns_structured_error() -> None:
 async def test_search_with_context_error_returns_structured_error() -> None:
     """When pipeline.search_with_context() raises, tool returns structured error dict."""
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
     pipeline.search_with_context = AsyncMock(side_effect=RuntimeError("swc boom"))
-    app = _make_app(pipeline)
-    result = await app.tools["search_with_context"](query="q", collection=None)
-    assert isinstance(result, dict)
-    assert result.get("code") == "internal_error"
+    pipeline.warmup_models = AsyncMock(return_value=True)
+    app = _make_app(pipeline, config=SearchConfig())
+    result = await app.tools["search_with_context"](query="q", collection="col")
+    pipeline.search_with_context.assert_awaited_once()
+    assert result == {"error": "search failed", "code": "internal_error"}
 
 
 @pytest.mark.asyncio

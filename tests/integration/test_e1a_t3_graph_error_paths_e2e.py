@@ -6,8 +6,8 @@ Scenarios covered:
       graph_expansion_applied=False (no-op expansion)
 - S8: MCP search with graph_mode="naive" (graph enabled) → well-formed response
       with graph_expansion_applied field; no envelope-level exception
-- (FE-3 guard): MCP search_with_context with graph_mode="naive" → result dict with
-      code="graph_mode_not_supported"; not a Python exception
+- (S31): MCP search_with_context has no graph_mode; a stale graph_mode="naive" is refused by
+      FastMCP's own argument error (isError=True naming graph_mode) and the call is not served
 
 Completes S5, S6, S8.
 """
@@ -306,18 +306,13 @@ def test_e2e_mcp_search_graph_mode(
 def test_e2e_mcp_search_with_context_graph_mode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MCP search_with_context with graph_mode="naive" → code="graph_mode_not_supported".
+    """MCP search_with_context with a stale graph_mode="naive" is refused by FastMCP's argument error.
 
-    Covers FE-3 guard: graph_mode on search_with_context is deferred to E1c.
-    The tool must return a well-formed error dict, NOT raise a Python exception
-    (no envelope-level isError=True). This follows the same pattern as the
-    file_too_large error in ingest_file (E0d / T-2).
-
-    graph_enabled=True is used deliberately: the guard at mcp.py:534 fires on
-    ``if graph_mode is not None`` BEFORE any graph-config check, so the error code
-    must be returned even when the graph subsystem is fully active. This is the
-    stronger and more realistic scenario (a developer with graph enabled attempting
-    graph_mode on search_with_context).
+    The tool has no ``graph_mode`` (S31), so FastMCP validates the call against the tool
+    signature and answers an envelope-level ``isError=True`` whose text names ``graph_mode``;
+    the tool body never runs. graph_enabled=True is used deliberately: even a server with the
+    graph subsystem fully active refuses the argument. The wording is FastMCP's own, so only
+    the argument name is pinned.
     """
     # the graph-engine stub required because graph_enabled=True triggers _check_graph_deps
     # during create_app, which imports gliner synchronously.
@@ -325,34 +320,20 @@ def test_e2e_mcp_search_with_context_graph_mode(
 
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, graph_enabled=True) as (client, cfg, api_key):
         assert cfg.graph.enabled is True, (
-            f"Expected graph.enabled=True to prove the guard fires even with graph active; "
+            f"Expected graph.enabled=True to prove the argument is refused even with graph active; "
             f"got {cfg.graph.enabled}"
         )
         session_id = _mcp_initialize(client, api_key)
 
         raw = _mcp_call_tool(client, api_key, session_id, "search_with_context", {
             "query": "AuthService",
+            "collection": "col",
             "graph_mode": "naive",
         })
 
-        # Must NOT be an envelope-level exception.
         rpc_result = raw.get("result", {})
-        assert not rpc_result.get("isError"), (
-            f"search_with_context with graph_mode must not raise an unhandled exception; "
-            f"got isError=True: {rpc_result!r}"
+        assert rpc_result.get("isError") is True, (
+            f"a stale graph_mode must be refused with isError=True; got: {rpc_result!r}"
         )
-
-        parsed = _extract_tool_text(raw, "search_with_context")
-
-        assert isinstance(parsed, dict), (
-            f"search_with_context must return a dict; got {type(parsed)!r}: {parsed!r}"
-        )
-        assert parsed.get("code") == "graph_mode_not_supported", (
-            f"Expected code='graph_mode_not_supported' for search_with_context + graph_mode; "
-            f"got: {parsed!r}"
-        )
-        assert "error" in parsed, (
-            f"Expected 'error' key in error dict; got: {parsed!r}"
-        )
-        error_msg = parsed["error"]
-        assert error_msg, f"error message must be non-empty; got: {parsed!r}"
+        error_text = rpc_result["content"][0]["text"]
+        assert "graph_mode" in error_text, f"the argument error must name graph_mode; got: {error_text!r}"

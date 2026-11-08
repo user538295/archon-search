@@ -3,6 +3,7 @@
 ``context_after``, and that it bounds ``context_window`` to ``[0, [search].context_window_max]``.
 
 Implements Task 5.1 of Documentation/Backlog/A1-metadata-schema-v1-plan.md.
+The tool is an adapter over ``SearchService.search_with_context``: the bound comes from the tool's config.
 """
 from __future__ import annotations
 
@@ -14,6 +15,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from archon_search._types import ChunkRecord, SearchResult
+from archon_search.config import SearchConfig
 from archon_search.constants import DEFAULT_CONTEXT_WINDOW, DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.pipeline import (
     SearchPipeline,
@@ -59,8 +61,8 @@ def _result(idx: int, language: str = "") -> SearchResult:
 
 def _make_pipeline(results_list: list[dict[str, Any]] | None = None) -> MagicMock:
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(
         results=results_list or [],
         pipeline_result=SearchPipelineResult(results=[], acl_filtered=False),
@@ -68,18 +70,25 @@ def _make_pipeline(results_list: list[dict[str, Any]] | None = None) -> MagicMoc
     return pipeline
 
 
-async def _call_tool(pipeline: MagicMock, **kwargs: Any) -> Any:
+def _config_with_window_max(context_window_max: int) -> SearchConfig:
+    config = SearchConfig()
+    config.context_window_max = context_window_max
+    return config
+
+
+async def _call_tool(pipeline: MagicMock, config: SearchConfig | None = None, **kwargs: Any) -> Any:
+    kwargs.setdefault("collection", "col")
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None)  # type: ignore[call-arg]
+        app = mcp_module.create_app(
+            pipeline, "default", writer=None, config=config if config is not None else SearchConfig()
+        )
         return await app.tools["search_with_context"](query="hello", **kwargs)
 
 
 async def _call_search_with_context(results_list, include_metadata: bool = False):
-    return await _call_tool(
-        _make_pipeline(results_list), collection=None, context_window=1, include_metadata=include_metadata
-    )
+    return await _call_tool(_make_pipeline(results_list), context_window=1, include_metadata=include_metadata)
 
 
 @pytest.mark.asyncio
@@ -92,7 +101,6 @@ async def test_search_with_context_strips_vector_from_neighbors() -> None:
         }
     ]
     payload = await _call_search_with_context(pipeline_result, include_metadata=True)
-    # search_with_context now returns {"results": [...], "hyde_applied": bool}
     assert "results" in payload, "expected results key in payload"
     results = payload["results"]
     assert results, "expected at least one result"
@@ -283,8 +291,8 @@ async def test_mcp_search_with_context_expansion_warning_on_rag_fusion_timeout()
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.search_with_context = AsyncMock(
         return_value=SearchWithContextResult(
             results=[],
@@ -295,7 +303,7 @@ async def test_mcp_search_with_context_expansion_warning_on_rag_fusion_timeout()
     )
 
     with stubbed_fastmcp():
-        fake_app = mcp_module.create_app(pipeline, "default", writer=None)
+        fake_app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
         fn = fake_app.tools["search_with_context"]
         result = await fn(query="hello", collection="col", rag_fusion=True)
 
@@ -311,7 +319,7 @@ async def test_mcp_search_with_context_expansion_warning_on_rag_fusion_timeout()
 
 
 def _passed_context_window(pipeline: MagicMock) -> int:
-    """``context_window`` as the tool passed it to the pipeline, positional or keyword."""
+    """``context_window`` as the service passed it to the pipeline, positional or keyword."""
     call = pipeline.search_with_context.call_args
     bound = inspect.signature(SearchPipeline.search_with_context).bind(None, *call.args, **call.kwargs)
     return bound.arguments["context_window"]
@@ -335,7 +343,7 @@ async def test_search_with_context_rejects_out_of_range_context_window(context_w
             hyde_generator=generator,
         )
         payload = await fake_app.tools["search_with_context"](
-            query="hello", context_window=context_window, hyde=True
+            query="hello", collection="col", context_window=context_window, hyde=True
         )
 
     assert payload == {
@@ -369,12 +377,13 @@ _LOWERED_CONTEXT_WINDOW_MAX = 3
     [_LOWERED_CONTEXT_WINDOW_MAX + 1, -1],
     ids=["just_above_lowered_max", "negative"],
 )
-async def test_search_with_context_rejects_window_outside_lowered_pipeline_max(context_window: int) -> None:
-    """The bound is the pipeline's context_window_max, and the error cites that value."""
+async def test_search_with_context_rejects_window_outside_lowered_configured_max(context_window: int) -> None:
+    """The bound is ``[search] context_window_max`` of the tool's config, and the error cites that value."""
     pipeline = _make_pipeline()
-    pipeline.context_window_max = _LOWERED_CONTEXT_WINDOW_MAX
 
-    payload = await _call_tool(pipeline, context_window=context_window)
+    payload = await _call_tool(
+        pipeline, config=_config_with_window_max(_LOWERED_CONTEXT_WINDOW_MAX), context_window=context_window
+    )
 
     assert payload == {
         "error": f"context_window must be in [0, {_LOWERED_CONTEXT_WINDOW_MAX}]; got {context_window}",
@@ -384,13 +393,12 @@ async def test_search_with_context_rejects_window_outside_lowered_pipeline_max(c
 
 
 @pytest.mark.asyncio
-async def test_search_with_context_accepts_window_up_to_raised_pipeline_max() -> None:
+async def test_search_with_context_accepts_window_up_to_raised_configured_max() -> None:
     """A raised ceiling admits windows the default would reject."""
     context_window = DEFAULT_CONTEXT_WINDOW_MAX + 1
     pipeline = _make_pipeline()
-    pipeline.context_window_max = context_window
 
-    payload = await _call_tool(pipeline, context_window=context_window)
+    payload = await _call_tool(pipeline, config=_config_with_window_max(context_window), context_window=context_window)
 
     assert "code" not in payload, payload
     assert "results" in payload, payload
@@ -398,12 +406,11 @@ async def test_search_with_context_accepts_window_up_to_raised_pipeline_max() ->
 
 
 @pytest.mark.asyncio
-async def test_search_with_context_default_window_accepted_at_minimum_pipeline_max() -> None:
+async def test_search_with_context_default_window_accepted_at_minimum_configured_max() -> None:
     """At the config floor (max == DEFAULT_CONTEXT_WINDOW) a call omitting context_window still searches."""
     pipeline = _make_pipeline()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW
 
-    payload = await _call_tool(pipeline)
+    payload = await _call_tool(pipeline, config=_config_with_window_max(DEFAULT_CONTEXT_WINDOW))
 
     assert "code" not in payload, payload
     assert "results" in payload, payload
@@ -420,20 +427,24 @@ async def test_search_with_context_context_window_defaults_to_one() -> None:
 
 
 @pytest.mark.asyncio
-async def test_search_with_context_graph_mode_checked_before_context_window() -> None:
+async def test_search_with_context_window_is_checked_before_scope_filter() -> None:
+    """S15: the window rule precedes the ``scope_filter`` syntax, so a request that breaks both answers the window error."""
     pipeline = _make_pipeline()
 
-    payload = await _call_tool(pipeline, context_window=DEFAULT_CONTEXT_WINDOW_MAX + 1, graph_mode="naive")
+    payload = await _call_tool(pipeline, context_window=DEFAULT_CONTEXT_WINDOW_MAX + 1, scope_filter="*")
 
-    assert payload["code"] == "graph_mode_not_supported"
+    assert payload == {
+        "error": f"context_window must be in [0, {DEFAULT_CONTEXT_WINDOW_MAX}]; got {DEFAULT_CONTEXT_WINDOW_MAX + 1}",
+        "code": "validation_error",
+    }
     pipeline.search_with_context.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_search_with_context_scope_filter_checked_before_context_window() -> None:
+async def test_search_with_context_scope_filter_syntax_is_refused_with_a_valid_window() -> None:
     pipeline = _make_pipeline()
 
-    payload = await _call_tool(pipeline, context_window=DEFAULT_CONTEXT_WINDOW_MAX + 1, scope_filter="*")
+    payload = await _call_tool(pipeline, context_window=1, scope_filter="*")
 
     assert payload["code"] == "invalid_scope_filter"
     pipeline.search_with_context.assert_not_called()
@@ -445,9 +456,7 @@ def test_search_with_context_docstring_states_the_bound() -> None:
     with stubbed_fastmcp():
         tool = mcp_module.create_app(_make_pipeline(), "default", writer=None).tools["search_with_context"]
 
-    doc = tool.__doc__ or ""
-    assert "[0, [search].context_window_max]" in doc
-    assert f"default {DEFAULT_CONTEXT_WINDOW_MAX}" in doc
+    assert "[0, [search].context_window_max]" in (tool.__doc__ or "")
 
 
 def test_search_with_context_published_schema_states_the_bound() -> None:
@@ -462,3 +471,24 @@ def test_search_with_context_published_schema_states_the_bound() -> None:
     assert f"default {DEFAULT_CONTEXT_WINDOW_MAX}" in prop["description"]
     assert "minimum" not in prop
     assert "maximum" not in prop
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("graph_mode", ["naive", None], ids=["value", "null"])
+async def test_real_fastmcp_refuses_a_stale_graph_mode_and_does_not_serve_the_call(graph_mode: str | None) -> None:
+    """S31: the tool has no ``graph_mode``, so FastMCP's own argument validation raises its argument error naming it and nothing runs.
+
+    The wording of that error is FastMCP's; only the argument name is pinned.
+    """
+    from fastmcp.exceptions import ValidationError as FastMcpValidationError
+
+    from archon_search.server import mcp as mcp_module
+
+    pipeline = _make_pipeline()
+    app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+
+    with pytest.raises(FastMcpValidationError, match="graph_mode"):
+        await app.call_tool("search_with_context", {"query": "q", "collection": "col", "graph_mode": graph_mode})
+
+    pipeline.get_collection_meta.assert_not_called()
+    pipeline.search_with_context.assert_not_called()

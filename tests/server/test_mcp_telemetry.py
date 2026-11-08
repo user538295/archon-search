@@ -8,7 +8,6 @@ import pytest
 
 from archon_search._types import SearchResult
 from archon_search.config import SearchConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.pipeline import SearchPipelineResult
 from archon_search.telemetry.entry import TelemetryEntry
 from archon_search.telemetry.writer import TelemetryWriter
@@ -180,8 +179,8 @@ def _make_swc_pipeline(
 ) -> MagicMock:
     """Build a stub pipeline with a search_with_context method."""
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.warmup_models = AsyncMock(return_value=True)
     if raises is not None:
         pipeline.search_with_context = AsyncMock(side_effect=raises)
     else:
@@ -208,9 +207,9 @@ async def test_search_with_context_tool_logs_entry_on_success() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer)  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
-        await swc_fn(query="hello", collection=None)
+        await swc_fn(query="hello", collection="col")
 
     writer.enqueue.assert_called_once()
     entry: TelemetryEntry = writer.enqueue.call_args[0][0]
@@ -218,7 +217,7 @@ async def test_search_with_context_tool_logs_entry_on_success() -> None:
     assert entry.status == "ok"
     assert entry.result_count == 2
     assert entry.result_doc_ids == ["doc1", "doc2"]
-    assert entry.collection == "default"
+    assert entry.collection == "col"
 
 
 @pytest.mark.asyncio
@@ -234,11 +233,11 @@ async def test_search_with_context_tool_logs_error_entry_on_exception(
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer)  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
 
         with caplog.at_level(logging.ERROR, logger="archon.search"):
-            await swc_fn(query="boom test", collection=None)
+            await swc_fn(query="boom test", collection="col")
 
     writer.enqueue.assert_called_once()
     entry: TelemetryEntry = writer.enqueue.call_args[0][0]
@@ -267,9 +266,9 @@ async def test_search_with_context_tool_query_text_never_in_factory_args() -> No
     with stubbed_fastmcp(), patch.object(TelemetryEntry, "from_search_tool_result", side_effect=recording_factory):
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer)  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
-        await swc_fn(query=sentinel, collection=None)
+        await swc_fn(query=sentinel, collection="col")
 
     for value in recorded_kwargs.values():
         assert sentinel not in str(value), f"Sentinel found in factory kwarg value: {value!r}"
@@ -351,11 +350,10 @@ async def test_search_with_context_tool_does_not_log_when_writer_none() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None)  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
-        output = await swc_fn(query="anything", collection=None)
+        output = await swc_fn(query="anything", collection="col")
 
-    # search_with_context now returns {"results": [...], "hyde_applied": bool}
     assert isinstance(output, dict)
     assert "results" in output
     assert len(output["results"]) == 1

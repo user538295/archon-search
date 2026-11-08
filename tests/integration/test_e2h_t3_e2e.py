@@ -3,7 +3,7 @@
 Covers:
 1. POST /explain with graph_mode="ppr" returns graph_mode_applied="ppr", ppr_entities_matched > 0,
    and graph_provenance with PPR steps on at least one result (seeded graph).
-2. MCP search_with_context rejects graph_mode="ppr" with code="graph_mode_not_supported".
+2. MCP search_with_context has no graph_mode: a stale graph_mode="ppr" is refused by FastMCP (S31).
 3. Naive expansion cap is applied: seeding 10+ neighbours with cap=5 → expansion_used=True
    and expander adds exactly 5 terms.
 4. POST /explain with collections=["a","b"] and graph_mode="ppr" → 422 (multi-collection guard).
@@ -11,6 +11,7 @@ Covers:
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -29,8 +30,8 @@ from tests.integration.conftest import (
     ingest_file_via_path,
     install_graph_stub,
     make_real_app,
+    mcp_headers,
     mcp_initialize,
-    mcp_tool_call,
 )
 
 pytestmark = [pytest.mark.integration]
@@ -157,8 +158,10 @@ def test_e2h_t3_explainPprMode_provenanceAndCount(
 def test_e2h_t3_mcpSearchWithContext_rejectsPprMode(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MCP search_with_context with graph_mode='ppr' returns error code='graph_mode_not_supported'
-    with message containing 'ppr'.
+    """MCP search_with_context with a stale graph_mode='ppr' is refused by FastMCP's argument error.
+
+    The tool has no ``graph_mode`` (S31): the answer is an envelope-level ``isError=True`` naming
+    the argument, and the search never runs. The wording is FastMCP's own.
     """
     install_graph_engine_stub(monkeypatch, empty=True)
     with make_real_app(tmp_path, monkeypatch, graph_enabled=True, mcp_enabled=True) as (
@@ -166,27 +169,28 @@ def test_e2h_t3_mcpSearchWithContext_rejectsPprMode(
         _cfg,
         api_key,
     ):
-        doc = tmp_path / "doc.txt"
-        doc.write_text("Hello world, this is a test document.")
-        ingest_file_via_path(client, "col", str(doc), api_key=api_key)
-
         session_id = mcp_initialize(client, api_key)
-        result = mcp_tool_call(
-            client,
-            api_key,
-            session_id,
-            "search_with_context",
-            {"collection": "col", "query": "hello", "graph_mode": "ppr"},
+        resp = client.post(
+            "/mcp",
+            json={
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "search_with_context",
+                    "arguments": {"collection": "col", "query": "hello", "graph_mode": "ppr"},
+                },
+            },
+            headers=mcp_headers(api_key, session_id),
         )
+        assert resp.status_code == 200, resp.text[:300]
+        data_lines = [line[5:].strip() for line in resp.text.split("\n") if line.startswith("data:")]
+        assert data_lines, f"No data: line in SSE response: {resp.text[:300]!r}"
+        rpc_result = json.loads(data_lines[-1]).get("result", {})
 
-        assert "code" in result, f"Expected 'code' key in MCP error response, got: {result!r}"
-        assert result["code"] == "graph_mode_not_supported", (
-            f"Expected code='graph_mode_not_supported', got: {result['code']!r}"
-        )
-        assert "error" in result, f"Expected 'error' key in MCP error response, got: {result!r}"
-        assert "ppr" in result["error"], (
-            f"Expected 'ppr' in error message, got: {result['error']!r}"
-        )
+        assert rpc_result.get("isError") is True, f"a stale graph_mode must be refused; got: {rpc_result!r}"
+        error_text = rpc_result["content"][0]["text"]
+        assert "graph_mode" in error_text, f"the argument error must name graph_mode; got: {error_text!r}"
 
 
 def test_e2h_t3_naiveCap_highDegreeEntity_expansionBounded(

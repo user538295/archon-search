@@ -169,9 +169,9 @@ def test_jsonl_key_set_equals_documented_schema(tmp_path: Path) -> None:
             # search error → provides: error_kind
             await err_mcp.tools["search"](query="q2", collection="col1")
             # search_with_context ok → provides: endpoint="search_with_context"
-            await ok_mcp.tools["search_with_context"](query="q3", collection=None)
+            await ok_mcp.tools["search_with_context"](query="q3", collection="col1")
             # search_with_context error
-            await err_mcp.tools["search_with_context"](query="q4", collection=None)
+            await err_mcp.tools["search_with_context"](query="q4", collection="col1")
 
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     with TestClient(app, headers={"Authorization": f"Bearer {key}"}, raise_server_exceptions=False) as client:
@@ -323,7 +323,7 @@ def test_handler_does_not_leak_query_text_into_log(
 
             mcp_app = mcp_module.create_app(ok_pipeline, "col1", writer=writer, config=SearchConfig())
             await mcp_app.tools["search"](query=SENTINEL, collection="col1")
-            await mcp_app.tools["search_with_context"](query=SENTINEL, collection=None)
+            await mcp_app.tools["search_with_context"](query=SENTINEL, collection="col1")
 
     with caplog.at_level(logging.WARNING, logger="archon.search"):
         # raise_server_exceptions=False so internal errors return 500 instead of
@@ -411,7 +411,7 @@ def test_handler_does_not_leak_query_text_via_exception_message(
             with caplog.at_level(logging.ERROR, logger="archon.search"):
                 # Raises internally; tool catches and enqueues an error entry
                 await mcp_app.tools["search"](query=SENTINEL, collection="col1")
-                await mcp_app.tools["search_with_context"](query=SENTINEL, collection=None)
+                await mcp_app.tools["search_with_context"](query=SENTINEL, collection="col1")
 
         await writer.drain_and_stop()
 

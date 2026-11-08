@@ -21,7 +21,6 @@ import pytest
 import archon_search.services.search_service as search_service_mod
 from archon_search._types import SearchResult
 from archon_search.config import SearchConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_CODE,
     METADATA_STORE_UNAVAILABLE_DETAIL,
@@ -165,17 +164,17 @@ async def test_mcp_search_with_context_forwards_filters_to_pipeline() -> None:
     from archon_search.filters import SearchFilters
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.warmup_models = AsyncMock(return_value=True)
     from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
 
     with stubbed_fastmcp():
-        fake_app = mcp_module.create_app(pipeline, "default", writer=None)
+        fake_app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
         fn = fake_app.tools["search_with_context"]
         await fn(
             query="hello",
-            collection=None,
+            collection="col",
             file_type="pdf",
             source_path_prefix="/reports/",
             indexed_after="2024-06-01",
@@ -215,17 +214,16 @@ async def test_mcp_search_with_context_invalid_filter_surfaces_validator_error()
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
 
     with stubbed_fastmcp():
-        fake_app = mcp_module.create_app(pipeline, "default", writer=None)
+        fake_app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
         fn = fake_app.tools["search_with_context"]
         # indexed_after > indexed_before is rejected
         result = await fn(
             query="hello",
-            collection=None,
+            collection="col",
             indexed_after="2025-12-31",
             indexed_before="2025-01-01",
         )
@@ -309,12 +307,12 @@ async def test_mcp_search_tool_input_schema_is_superset_of_search_filters() -> N
 
 @pytest.mark.asyncio
 async def test_mcp_search_tool_input_schema_has_acl_context() -> None:
-    """S40: ``search`` publishes ``acl_context`` and documents ``ppr``; ``search_with_context`` takes no ``acl_context``."""
+    """S40: ``search`` and ``search_with_context`` both publish ``acl_context``; ``search`` documents ``ppr``."""
     tools = await _published_tools()
     schema_by_name = {name: tool.to_mcp_tool().input_schema for name, tool in tools.items()}
 
     assert "acl_context" in schema_by_name["search"]["properties"]
-    assert "acl_context" not in schema_by_name["search_with_context"]["properties"]
+    assert "acl_context" in schema_by_name["search_with_context"]["properties"]
     assert "ppr" in (tools["search"].description or "")
 
 

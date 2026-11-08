@@ -374,7 +374,7 @@ class TestCreateAppPipelineWiring:
         # Pinned like tests/_mcp_tools.py: sibling tests may leave a stub FastMCP on the module.
         with patch.object(mcp_module, "FastMCP", _RealFastMCP):
             mcp_app = mcp_module.create_app(app.state.pipeline, "default", config=cfg)
-        result = await mcp_app.call_tool("search_with_context", {"query": "q", "context_window": 3})
+        result = await mcp_app.call_tool("search_with_context", {"query": "q", "collection": "col", "context_window": 3})
 
         assert result.structured_content == {
             "error": "context_window must be in [0, 2]; got 3",
@@ -406,7 +406,9 @@ class TestCreateAppPipelineWiring:
             patch.object(pipeline, "search", new=AsyncMock(return_value=empty)) as search_mock,
         ):
             mcp_app = mcp_module.create_app(pipeline, "default", config=cfg)
-            result = await mcp_app.call_tool("search_with_context", {"query": "q", "context_window": raised_max})
+            result = await mcp_app.call_tool(
+                "search_with_context", {"query": "q", "collection": "col", "context_window": raised_max}
+            )
 
         payload = result.structured_content
         assert payload is not None

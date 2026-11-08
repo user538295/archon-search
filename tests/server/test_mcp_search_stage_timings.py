@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from archon_search.config import SearchConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.observability import correlation_id as _correlation_id
 from archon_search.observability import record_stage
 from archon_search.pipeline import SearchPipelineResult
@@ -45,8 +44,8 @@ def _make_search_pipeline() -> MagicMock:
 def _make_search_with_context_pipeline() -> MagicMock:
     """Pipeline whose search_with_context() records embed + context stages."""
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.warmup_models = AsyncMock(return_value=True)
 
     async def _search_with_context(*args: Any, **kwargs: Any):
         from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
@@ -136,7 +135,7 @@ async def test_mcp_search_with_context_emits_stage_timings_with_context_key(
     app = _make_app(pipeline)
 
     with caplog.at_level(logging.INFO, logger="archon_search"):
-        result = await app.tools["search_with_context"](query="hello", collection=None)
+        result = await app.tools["search_with_context"](query="hello", collection="docs")
 
     assert "error" not in result, result
     records = _get_stage_timing_records(caplog)
@@ -162,7 +161,7 @@ async def test_mcp_search_with_context_correlation_id_matches_log_record(caplog:
     token = _correlation_id.set(test_id)
     try:
         with caplog.at_level(logging.INFO, logger="archon_search"):
-            await app.tools["search_with_context"](query="hello", collection=None)
+            await app.tools["search_with_context"](query="hello", collection="docs")
     finally:
         _correlation_id.reset(token)
 
@@ -182,7 +181,8 @@ async def test_mcp_search_with_context_stage_timings_disabled_no_log(
     app = _make_app(pipeline, timings_enabled=False)
 
     with caplog.at_level(logging.DEBUG, logger="archon_search"):
-        await app.tools["search_with_context"](query="hello", collection=None)
+        await app.tools["search_with_context"](query="hello", collection="docs")
 
+    pipeline.search_with_context.assert_awaited_once()
     records = _get_stage_timing_records(caplog)
     assert len(records) == 0, f"Expected 0 stage_timings records when disabled, got {len(records)}"

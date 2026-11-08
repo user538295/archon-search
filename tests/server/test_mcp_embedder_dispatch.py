@@ -14,7 +14,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from archon_search.config import SearchConfig
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 
 
@@ -120,14 +119,14 @@ async def test_mcp_search_empty_active_model_falls_back_to_global() -> None:
 async def test_mcp_search_with_context_calls_embedder_cache_get_or_load() -> None:
     """search_with_context tool must call embedder_cache.get_or_load with active model."""
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     meta = _make_collection_meta("model-X")
     pipeline.get_collection_meta = AsyncMock(return_value=meta)
     from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
+    pipeline.warmup_models = AsyncMock(return_value=True)
 
     cache, _resolved = _make_embedder_cache("model-X")
-    app = _make_mcp_app(pipeline, embedder_cache=cache)
+    app = _make_mcp_app(pipeline, config=SearchConfig(), embedder_cache=cache)
 
     await app.tools["search_with_context"](query="q", collection="col")
 
@@ -138,14 +137,14 @@ async def test_mcp_search_with_context_calls_embedder_cache_get_or_load() -> Non
 async def test_mcp_search_with_context_passes_resolved_embedder_to_pipeline() -> None:
     """search_with_context tool must pass resolved embedder to pipeline."""
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     meta = _make_collection_meta("model-X")
     pipeline.get_collection_meta = AsyncMock(return_value=meta)
     from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
+    pipeline.warmup_models = AsyncMock(return_value=True)
 
     cache, resolved = _make_embedder_cache("model-X")
-    app = _make_mcp_app(pipeline, embedder_cache=cache)
+    app = _make_mcp_app(pipeline, config=SearchConfig(), embedder_cache=cache)
 
     await app.tools["search_with_context"](query="q", collection="col")
 

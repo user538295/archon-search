@@ -15,6 +15,7 @@ Scenarios completed: S8 (namespace propagation correct for all tool closures), C
 from __future__ import annotations
 
 import asyncio
+import inspect
 import types
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -22,7 +23,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastmcp.exceptions import ToolError
 
-from archon_search.constants import DEFAULT_CONTEXT_WINDOW_MAX
 from archon_search.services.authz import AuthIdentity
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._fastmcp_stub import stubbed_fastmcp
@@ -117,32 +117,30 @@ async def test_search_tool_uses_resolved_namespace() -> None:
 
 @pytest.mark.asyncio
 async def test_search_with_context_tool_uses_resolved_namespace() -> None:
-    """search_with_context tool calls pipeline.search_with_context with resolved namespace."""
+    """search_with_context tool calls pipeline.search_with_context with the namespace from _get_request_identity()."""
     import archon_search.server.mcp as mcp_module
-    from archon_search.pipeline import SearchWithContextResult
+    from archon_search.config import SearchConfig
+    from archon_search.pipeline import SearchPipeline, SearchWithContextResult
 
     pipeline = MagicMock()
-    pipeline.context_window_max = DEFAULT_CONTEXT_WINDOW_MAX
     pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
     swc_result = SearchWithContextResult(results=[], pipeline_result=_make_search_result())
     pipeline.search_with_context = AsyncMock(return_value=swc_result)
+    pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline._global_embedder = MagicMock()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
         fn = app.tools["search_with_context"]
 
-    with _patch_namespace("ns-b"):
+    with _patch_identity("ns-b"):
         await fn(query="hello", collection="col1")
 
     pipeline.search_with_context.assert_called_once()
-    call_kwargs = pipeline.search_with_context.call_args
-    # search_with_context(query, collection, context_window, namespace=...)
-    ns_passed = call_kwargs.kwargs.get("namespace") or (
-        call_kwargs.args[3] if len(call_kwargs.args) > 3 else None
-    )
-    assert ns_passed == "ns-b", (
-        f"pipeline.search_with_context must use namespace='ns-b', got {call_kwargs}"
+    call = pipeline.search_with_context.call_args
+    bound = inspect.signature(SearchPipeline.search_with_context).bind(None, *call.args, **call.kwargs)
+    assert bound.arguments["namespace"] == "ns-b", (
+        f"pipeline.search_with_context must use namespace='ns-b', got {call}"
     )
 
 

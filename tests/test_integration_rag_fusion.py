@@ -534,12 +534,11 @@ def test_mcp_search_rag_fusion_true_hyde_true_mutual_exclusion(tmp_path: Path) -
 
 
 def test_mcp_search_with_context_rag_fusion_result_and_telemetry(tmp_path: Path) -> None:
-    """MCP search_with_context with rag_fusion=True succeeds and writes rag_fusion fields to telemetry.
+    """MCP search_with_context with rag_fusion=True succeeds, answers the RAG Fusion fields and writes them to telemetry.
 
-    The MCP response schema (SearchWithContextResponse) does not expose rag_fusion_applied,
-    rag_fusion_queries_used, or rag_fusion_attempted in the response dict — those fields are
-    written to telemetry only. This test verifies the call succeeds and that the telemetry
-    entry captures the rag_fusion outcome (pre-existing gap closed in Task 5.1).
+    The MCP response (McpSearchWithContextResponse) carries ``rag_fusion_applied``,
+    ``rag_fusion_queries_used`` and ``rag_fusion_attempted`` like REST does, and the shared
+    service records the same outcome in the telemetry entry.
     """
     asyncio.run(_ingest_chunk(tmp_path))
     app = _make_app(tmp_path, rag_fusion_enabled=True)
@@ -574,13 +573,11 @@ def test_mcp_search_with_context_rag_fusion_result_and_telemetry(tmp_path: Path)
     assert isinstance(result, dict)
     assert "results" in result
     assert "hyde_applied" in result
+    assert result["rag_fusion_applied"] is True
+    assert result["rag_fusion_queries_used"] == 2
 
-    # Verify telemetry was written with rag_fusion fields
-    # (the pre-existing search_with_context telemetry gap is now closed — Task 5.1 fix:
-    #  search_with_context now passes rag_fusion_applied and rag_fusion_queries_used to telemetry)
+    # The telemetry entry carries the same RAG Fusion outcome.
     writer.enqueue.assert_called_once()
     entry = writer.enqueue.call_args[0][0]
-    assert hasattr(entry, "rag_fusion_applied"), "telemetry entry must have rag_fusion_applied (gap closed)"
-    assert hasattr(entry, "rag_fusion_queries_used"), "telemetry entry must have rag_fusion_queries_used (gap closed)"
     assert entry.rag_fusion_applied is True
     assert entry.rag_fusion_queries_used == 2

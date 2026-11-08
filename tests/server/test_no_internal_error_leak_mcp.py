@@ -123,8 +123,8 @@ def _mcp_module() -> Any:
 
 def _tools(pipeline: MagicMock, *, tool: str | None = None, **kwargs: Any) -> dict[str, Any]:
     kwargs.setdefault("writer", None)
-    if tool == "search":
-        # ``search`` is unavailable (``internal_error``) on an app built without a configuration.
+    if tool in ("search", "search_with_context"):
+        # These tools are unavailable (``internal_error``) on an app built without a configuration.
         kwargs.setdefault("config", SearchConfig())
     return stub_mcp_tools(pipeline, "default", **kwargs)
 
@@ -525,8 +525,12 @@ async def test_hyde_runtime_error_with_failing_telemetry_still_answers_sanitized
     embed_one.assert_awaited()
     writer.enqueue.assert_called_once()
     _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, detail)
-    # ``search`` records through the service (its own warning); the other tools log their own entry.
-    expected = "telemetry enqueue failed: RuntimeError" if tool == "search" else f"telemetry: {tool} error entry enqueue failed"
+    # ``search`` and ``search_with_context`` record through the service (its own warning); ``explain`` logs its own entry.
+    expected = (
+        "telemetry enqueue failed: RuntimeError"
+        if tool in ("search", "search_with_context")
+        else f"telemetry: {tool} error entry enqueue failed"
+    )
     assert expected in caplog.text
 
 

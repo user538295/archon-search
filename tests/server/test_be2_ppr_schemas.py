@@ -6,7 +6,6 @@ Verifies:
 - SearchResponse has ppr_entities_matched: int | None field
 - ExplainResponse has ppr_entities_matched: int | None field
 - VALID_GRAPH_MODES in constants.py includes "ppr"
-- search_with_context rejection message lists "ppr"
 """
 from __future__ import annotations
 
@@ -102,17 +101,6 @@ def test_mcpValidModes_includesPpr() -> None:
     """The shared valid graph-mode set the MCP tools validate against includes 'ppr'."""
     from archon_search.constants import VALID_GRAPH_MODES
     assert "ppr" in VALID_GRAPH_MODES
-
-
-def test_mcpSearchWithContext_rejectionMessage_includesPpr() -> None:
-    """search_with_context rejection message for graph_mode lists 'ppr' explicitly."""
-    import inspect
-
-    from archon_search.server import mcp as mcp_module
-    source = inspect.getsource(mcp_module)
-    # The specific rejection string at the search_with_context guard must include 'ppr'
-    expected = "graph_mode (naive, local, global, ppr) on search_with_context is not supported"
-    assert expected in source
 
 
 # ---------------------------------------------------------------------------
