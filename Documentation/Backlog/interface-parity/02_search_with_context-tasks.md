@@ -239,7 +239,7 @@ flowchart LR
         - #unit_test — `test_swc_expansion_warning_prints_as_a_note_on_stderr_after_the_results_and_never_on_stdout` (S36)
         - #unit_test — `test_swc_control_characters_are_cleaned_and_excerpts_are_collapsed_and_cut_at_the_constant` — hits and neighbours (S39)
         - #unit_test — `test_swc_ill_shaped_item_or_neighbour_list_exits_1_and_an_empty_result_prints_no_results_found_with_exit_0` (S38)
-- [ ] **FE-4** — Register the command in `cli/main.py` (`@click.command("search-with-context")`, import and `main.add_command`) and, in the same task, set the CLI claim of the roadmap-S2 row in `tests/parity/registry.py` to `search-with-context` (without it the registration fails the live-surface parity test); prove the flat-option-to-REST mapping through `cli_against_app` against a real app with a multi-chunk collection #frontend-role
+- [x] **FE-4** — Register the command in `cli/main.py` (`@click.command("search-with-context")`, import and `main.add_command`) and, in the same task, set the CLI claim of the roadmap-S2 row in `tests/parity/registry.py` to `search-with-context` (without it the registration fails the live-surface parity test); prove the flat-option-to-REST mapping through `cli_against_app` against a real app with a multi-chunk collection #frontend-role
     - Presentation · 4.0h
     - needs FE-3, BE-9 · completes S1, S6, S13, S16, S34, S40
     - Tests

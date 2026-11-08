@@ -1,6 +1,6 @@
 """FE-3 (interface-parity 02-SEARCH-WITH-CONTEXT, S36, S38, S39): human rendering of ``search-with-context``.
 
-The command is not registered in ``main.py`` yet (FE-4), so the tests invoke the click command object directly.
+The command is invoked directly here (not through ``main``), so the tests invoke the click command object directly.
 """
 
 from __future__ import annotations

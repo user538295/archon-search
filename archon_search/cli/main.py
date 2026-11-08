@@ -13,6 +13,7 @@ from archon_search.cli.jobs_cmd import jobs
 from archon_search.cli.key_cmd import key_cmd
 from archon_search.cli.maintenance_cmd import maintenance_cmd
 from archon_search.cli.search import search
+from archon_search.cli.search_with_context import search_with_context
 from archon_search.cli.serve import serve
 from archon_search.cli.start import start
 from archon_search.cli.status import status
@@ -86,6 +87,7 @@ main.add_command(maintenance_cmd)
 main.add_command(key_cmd)
 main.add_command(jobs)
 main.add_command(search)
+main.add_command(search_with_context)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 """FE-2 (interface-parity 02-SEARCH-WITH-CONTEXT, S35, S37, S38): the ``search-with-context`` command core.
 
-The command is not registered in ``main.py`` yet (FE-4), so the tests invoke the click command object directly with a
+The command is invoked directly here (not through ``main``), so the tests invoke the click command object directly with a
 patched ``httpx.post`` of ``archon_search.cli.search_with_context``.
 """
 
