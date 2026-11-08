@@ -8,8 +8,8 @@ error) -- the multi path.  Both then warm the models, resolve HyDE and RAG Fusio
 and derive the response fields once.  Every failure is a :class:`ServiceError`; nothing transport-specific is accepted or
 raised (``CancelledError`` is never swallowed, so a client abort still cancels the search and its provider call).  Each
 outcome is recorded once through the existing ``TelemetryEntry`` factories (``search`` for a single success and for every
-error, ``search_multi`` for a multi success), and each failure is logged here with its exception, because a
-:class:`ServiceError` carries none.
+error, ``search_multi`` for a multi success; ``search_with_context`` for its own success and errors), and each failure is
+logged here with its exception, because a :class:`ServiceError` carries none.
 
 The service returns raw pipeline hits plus the derived fields in a :class:`SearchOutcome`; each adapter renders its own
 wire schema from it.
@@ -87,7 +87,7 @@ _EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS = EMBEDDER_WARMUP_WAIT_SECONDS
 # The telemetry label and the stage-timings ``endpoint`` of ``search`` (a multi-path success is labelled ``search_multi``).
 # The steps ``search`` shares with other searches take the label as a parameter; this constant only names ``search``'s own.
 _ENDPOINT: Final = EndpointKind.search
-# The label of ``search_with_context``: its stage timings (and, once recorded, its telemetry entries).
+# The label of ``search_with_context``: its stage timings and its telemetry entries.
 _SWC_ENDPOINT: Final = EndpointKind.search_with_context
 # The labels a single-collection success may be recorded under: all ``TelemetryEntry.from_search_tool_result`` accepts.
 type _SearchLabel = Literal[EndpointKind.search, EndpointKind.search_with_context]
@@ -234,8 +234,12 @@ class SearchService:
         Runs the steps ``search`` runs (collection lookup, embedder selection, warm-up, HyDE resolution, error mapping,
         stage timings) and ONE search budget around the pipeline call, which covers the search and the whole neighbour
         fetch: on a timeout nothing partial is returned.  Raises :class:`ServiceError` for every failure; each failure
-        ``search`` logs is logged here too, with its exception and never with the query.
+        ``search`` logs is logged here too, with its exception and never with the query.  Recorded like ``search``, under
+        the label ``search_with_context``: a success (hit doc ids only, never neighbour ids), a timeout and every internal
+        failure (``embedder_not_ready``, ``metadata_store_error`` and ``hyde_failed`` as ``internal_error``);
+        validation-class kinds and ``not_found`` are not.
         """
+        request_start = time.monotonic()
         normalized = normalize_search_with_context_command(
             command,
             top_k_max=self._config.top_k_max,
@@ -246,7 +250,7 @@ class SearchService:
             raise AssertionError("normalize_search_with_context_command guarantees a collection and a window")
         try:
             meta = await self._lookup_collection(collection, caller.namespace)
-            return await self._run_with_stage_timings(
+            outcome = await self._run_with_stage_timings(
                 _SWC_ENDPOINT,
                 collection,
                 _map_failures(
@@ -254,8 +258,19 @@ class SearchService:
                 ),
             )
         except ServiceError as error:
-            self._log_failure(error, _single_target(collection))
+            self._report_failure(_SWC_ENDPOINT, error, _single_target(collection), _elapsed_ms(request_start))
             raise
+        self._record_success(
+            _SWC_ENDPOINT,
+            collection,
+            filters=normalized.filters,
+            results=[hit.result for hit in outcome.results],
+            include_metadata=outcome.include_metadata,
+            rag_fusion_applied=outcome.rag_fusion_applied,
+            rag_fusion_queries_used=outcome.rag_fusion_queries_used,
+            latency_ms=_elapsed_ms(request_start),
+        )
+        return outcome
 
     async def _search_single(
         self, command: SearchCommand, collection: str, namespace: str, request_start: float

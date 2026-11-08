@@ -1,5 +1,5 @@
 """``SearchService.search_with_context`` (unit): the hits-with-neighbours outcome, the hits-only ACL gate, the filters, the error kinds and
-the failure events it logs (the same ones ``search`` logs; telemetry is a later task)."""
+the failure events it logs (the same ones ``search`` logs; telemetry and stage timings: ``test_search_with_context_telemetry.py``)."""
 from __future__ import annotations
 
 import asyncio
