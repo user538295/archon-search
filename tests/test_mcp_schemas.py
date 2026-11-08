@@ -185,18 +185,11 @@ def test_search_result_schema_adds_acl_gate_only_for_search():
     from archon_search.server.mcp_schemas import (
         McpSearchResultSchema,
         McpSearchToolResultSchema,
-        SearchWithContextResponse,
     )
 
     assert set(McpSearchResultSchema.model_fields) == _BASE_RESULT_KEYS
     assert set(McpSearchToolResultSchema.model_fields) == _BASE_RESULT_KEYS | {"acl_gate"}
     assert issubclass(McpSearchToolResultSchema, McpSearchResultSchema)
-    assert set(SearchWithContextResponse.model_fields) == {
-        "results",
-        "hyde_applied",
-        "expansion_used",
-        "expansion_warning",
-    }
     base = McpSearchResultSchema.from_result(_search_result())
     assert set(base.model_dump()) == _BASE_RESULT_KEYS
 
@@ -219,9 +212,7 @@ def test_search_tool_result_schema_calls_the_base_from_result():
 def test_mcp_search_response_dumps_the_per_result_acl_gate():
     from archon_search.server.mcp_schemas import (
         McpSearchResponse,
-        McpSearchResultSchema,
         McpSearchToolResultSchema,
-        SearchWithContextItemSchema,
     )
     from archon_search.server.schemas import AclGateSchema
 
@@ -239,11 +230,6 @@ def test_mcp_search_response_dumps_the_per_result_acl_gate():
 
     without_gate = McpSearchToolResultSchema.from_search_result(_search_result())
     assert without_gate.model_dump(mode="json")["acl_gate"] is None
-
-    context_item = SearchWithContextItemSchema(
-        result=McpSearchResultSchema.from_result(_search_result()), context_before=[], context_after=[]
-    )
-    assert set(context_item.model_dump(mode="json")["result"]) == _BASE_RESULT_KEYS
 
 
 def test_mcp_search_response_extra_forbid():
@@ -347,22 +333,25 @@ def test_context_chunk_schema_extra_forbid():
 
 
 def test_search_with_context_item_schema_fields():
-    from archon_search.server.mcp_schemas import SearchWithContextItemSchema
+    from archon_search.server.mcp_schemas import (
+        McpSearchToolResultSchema,
+        McpSearchWithContextItem,
+    )
+    from archon_search.server.schemas import ContextChunkSchema
 
-    assert set(SearchWithContextItemSchema.model_fields.keys()) == {
-        "result",
-        "context_before",
-        "context_after",
-    }
+    assert set(McpSearchWithContextItem.model_fields) == {"result", "context_before", "context_after"}
+    assert McpSearchWithContextItem.model_fields["result"].annotation is McpSearchToolResultSchema
+    assert McpSearchWithContextItem.model_fields["context_before"].annotation == list[ContextChunkSchema]
+    assert McpSearchWithContextItem.model_fields["context_after"].annotation == list[ContextChunkSchema]
 
 
 def test_search_with_context_item_schema_extra_forbid():
     from archon_search.server.mcp_schemas import (
-        McpSearchResultSchema,
-        SearchWithContextItemSchema,
+        McpSearchToolResultSchema,
+        McpSearchWithContextItem,
     )
 
-    result = McpSearchResultSchema(
+    result = McpSearchToolResultSchema(
         doc_id="x",
         chunk_id="x-000000",
         text="t",
@@ -370,7 +359,7 @@ def test_search_with_context_item_schema_extra_forbid():
         source_path="/x",
     )
     with pytest.raises(ValidationError):
-        SearchWithContextItemSchema.model_validate(
+        McpSearchWithContextItem.model_validate(
             {
                 "result": result.model_dump(),
                 "context_before": [],
@@ -381,23 +370,53 @@ def test_search_with_context_item_schema_extra_forbid():
 
 
 def test_search_with_context_response_fields():
-    from archon_search.server.mcp_schemas import SearchWithContextResponse
+    from archon_search.server.mcp_schemas import (
+        McpSearchResponse,
+        McpSearchWithContextResponse,
+    )
 
-    assert set(SearchWithContextResponse.model_fields.keys()) == {
+    swc_fields = set(McpSearchWithContextResponse.model_fields)
+    assert swc_fields == set(McpSearchResponse.model_fields) - {
+        "excluded_collections",
+        "graph_expansion_applied",
+        "ppr_entities_matched",
+    }
+    assert swc_fields == {
         "results",
+        "acl_filtered",
+        "embedding_model",
         "hyde_applied",
+        "rag_fusion_applied",
+        "rag_fusion_queries_used",
+        "rag_fusion_attempted",
         "expansion_used",
         "expansion_warning",
+        "applied_filters",
     }
 
 
 def test_search_with_context_response_extra_forbid():
-    from archon_search.server.mcp_schemas import SearchWithContextResponse
+    from archon_search.server.mcp_schemas import McpSearchWithContextResponse
 
     with pytest.raises(ValidationError):
-        SearchWithContextResponse.model_validate(
-            {"results": [], "hyde_applied": False, "extra_field": 1}
-        )
+        McpSearchWithContextResponse.model_validate({"results": [], "acl_filtered": False, "extra_field": 1})
+
+
+def test_search_with_context_response_dumps_the_per_hit_acl_gate():
+    from archon_search.server.mcp_schemas import (
+        McpSearchToolResultSchema,
+        McpSearchWithContextItem,
+        McpSearchWithContextResponse,
+    )
+    from archon_search.server.schemas import AclGateSchema
+
+    gate = AclGateSchema(allowed_principals=["alice"], source="frontmatter", warnings=[])
+    hit = McpSearchToolResultSchema.from_search_result(_search_result(), gate)
+    item = McpSearchWithContextItem(result=hit, context_before=[], context_after=[])
+    dumped = McpSearchWithContextResponse(results=[item], acl_filtered=True).model_dump(mode="json")
+    assert set(dumped["results"][0]["result"]) == _BASE_RESULT_KEYS | {"acl_gate"}
+    assert dumped["results"][0]["result"]["acl_gate"]["allowed_principals"] == ["alice"]
+    assert dumped["acl_filtered"] is True
 
 
 # ---------------------------------------------------------------------------

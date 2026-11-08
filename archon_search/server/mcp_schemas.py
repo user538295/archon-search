@@ -48,7 +48,7 @@ class ExcludedCollectionMcpSchema(BaseModel):
 
 
 class McpSearchResultSchema(BaseModel):
-    """One search result item returned by the ``search`` and ``search_with_context`` tools."""
+    """The base search result item; the tools return it as :class:`McpSearchToolResultSchema`."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -88,10 +88,9 @@ class McpSearchResultSchema(BaseModel):
 
 
 class McpSearchToolResultSchema(McpSearchResultSchema):
-    """One result item of the ``search`` tool only: the base item plus its per-result ``acl_gate``.
+    """One result item of the ``search`` and ``search_with_context`` tools: the base item plus its per-result ``acl_gate``.
 
-    ``search_with_context`` keeps :class:`McpSearchResultSchema`, so its response is unchanged.  ``from_result`` is not
-    overridden: the base builds the item, :meth:`from_search_result` adds the gate.
+    ``from_result`` is not overridden: the base builds the item, :meth:`from_search_result` adds the gate.
     """
 
     acl_gate: AclGateSchema | None = None
@@ -127,25 +126,35 @@ class McpSearchResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
-class SearchWithContextItemSchema(BaseModel):
-    """One item in the ``search_with_context`` results list."""
+class McpSearchWithContextItem(BaseModel):
+    """One item in the ``search_with_context`` results list: a hit with its neighbouring chunks."""
 
     model_config = ConfigDict(extra="forbid")
 
-    result: McpSearchResultSchema
+    result: McpSearchToolResultSchema
     context_before: list[ContextChunkSchema]
     context_after: list[ContextChunkSchema]
 
 
-class SearchWithContextResponse(BaseModel):
-    """Top-level response for the ``search_with_context`` MCP tool."""
+class McpSearchWithContextResponse(BaseModel):
+    """Top-level response for the ``search_with_context`` MCP tool.
+
+    Carries the derived fields of :class:`McpSearchResponse` except ``excluded_collections``,
+    ``graph_expansion_applied`` and ``ppr_entities_matched``, which only multi-collection and graph searches set.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
-    results: list[SearchWithContextItemSchema]
-    hyde_applied: bool
+    results: list[McpSearchWithContextItem]
+    acl_filtered: bool
+    embedding_model: str = ""
+    hyde_applied: bool = False
+    rag_fusion_applied: bool = False
+    rag_fusion_queries_used: int = 0
+    rag_fusion_attempted: bool = False
     expansion_used: bool = False
     expansion_warning: str | None = None
+    applied_filters: SearchFilters | None = None
 
 
 # ---------------------------------------------------------------------------

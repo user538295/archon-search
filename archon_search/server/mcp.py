@@ -118,8 +118,8 @@ from archon_search.server.mcp_schemas import (
     McpSearchResponse,
     McpSearchResultSchema,
     McpSearchToolResultSchema,
-    SearchWithContextItemSchema,
-    SearchWithContextResponse,
+    McpSearchWithContextItem,
+    McpSearchWithContextResponse,
 )
 from archon_search.server.middleware_auth import APIKeyMiddleware
 from archon_search.server.routes_explain import (
@@ -793,7 +793,7 @@ def create_app(
                             chunk_schema.metadata = {}
                         context_after.append(chunk_schema)
                     items.append(
-                        SearchWithContextItemSchema(
+                        McpSearchWithContextItem(
                             result=result_schema,
                             context_before=context_before,
                             context_after=context_after,
@@ -801,7 +801,7 @@ def create_app(
                     )
                 _swc_expansion_warning = swc_hyde.expansion_warning or _swc_pipeline_result.rag_fusion_warning
                 _swc_graph_expansion_applied = _swc_pipeline_result.graph_expansion_applied
-                response = SearchWithContextResponse(
+                response = McpSearchWithContextResponse(
                     results=items,
                     hyde_applied=swc_hyde.applied,
                     expansion_used=swc_hyde.applied or _swc_pipeline_result.rag_fusion_applied or _swc_graph_expansion_applied,
