@@ -33,6 +33,7 @@ _HISTORICAL_PREFIXES = (
     "Documentation/Completed/",  # archived planning history
     "Documentation/Backlog/",    # planning history incl. this feature's plan + .tsp contracts
     "tests/eval/corpus/",        # Wikipedia-derived retrieval DATA, not code
+    ".harness-goodies/",         # generated /estimate records and report
 )
 # Permanent, defensive entries: append-only / generated records that must not be rewritten to
 # pass a lint. Some may not name the engine today (e.g. ADR 12, the agent logs) — allowlisting a
