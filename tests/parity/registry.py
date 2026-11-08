@@ -48,7 +48,7 @@ REGISTRY = [
     },
     {
         "name": "S2 Search with context",
-        "service_method": None,
+        "service_method": "SearchService.search_with_context",
         "claims": [
             {
                 "surface": "rest",

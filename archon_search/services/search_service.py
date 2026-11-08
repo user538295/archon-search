@@ -23,7 +23,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
-from archon_search._types import ExcludedCollection, SearchResult
+from archon_search._types import ChunkRecord, ExcludedCollection, SearchResult
 from archon_search.config import resolve_active_model
 from archon_search.constants import SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS
 from archon_search.constants import VALID_ACL_SOURCES
@@ -47,7 +47,9 @@ from archon_search.services.search_budget import (
 )
 from archon_search.services.search_command import (
     SearchCommand,
+    SearchWithContextCommand,
     normalize_search_command,
+    normalize_search_with_context_command,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import is_valid_collection_name
@@ -85,6 +87,8 @@ _EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS = EMBEDDER_WARMUP_WAIT_SECONDS
 # The telemetry label and the stage-timings ``endpoint`` of ``search`` (a multi-path success is labelled ``search_multi``).
 # The steps ``search`` shares with other searches take the label as a parameter; this constant only names ``search``'s own.
 _ENDPOINT: Final = EndpointKind.search
+# The label of ``search_with_context``: its stage timings (and, once recorded, its telemetry entries).
+_SWC_ENDPOINT: Final = EndpointKind.search_with_context
 # The labels a single-collection success may be recorded under: all ``TelemetryEntry.from_search_tool_result`` accepts.
 type _SearchLabel = Literal[EndpointKind.search, EndpointKind.search_with_context]
 _MILLISECONDS_PER_SECOND = 1000.0
@@ -138,6 +142,42 @@ class SearchOutcome:
     include_metadata: bool
 
 
+@dataclass(frozen=True, slots=True)
+class SearchWithContextHit:
+    """One ranked chunk, its :class:`AclGate` (hits only; ``None`` unless ``acl_context``) and its neighbours.
+
+    ``context_before`` holds the chunks with an index below the hit's and ``context_after`` those above it, each in
+    ascending index order.  Neighbours are carried raw (ACL-filtered, never the hit itself); they carry their own ``acl``
+    list and no gate.
+    """
+
+    result: SearchResult
+    acl_gate: AclGate | None
+    context_before: tuple[ChunkRecord, ...]
+    context_after: tuple[ChunkRecord, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class SearchWithContextOutcome:
+    """What a search with context leaves the adapter with: the hits with their neighbours and the derived fields.
+
+    The fields of :class:`SearchOutcome` that one collection and no ``graph_mode`` leave constant (``excluded_collections``,
+    ``graph_expansion_applied``, ``ppr_entities_matched``) are absent.  ``acl_filtered`` describes the hits only.
+    """
+
+    results: tuple[SearchWithContextHit, ...]
+    acl_filtered: bool
+    embedding_model: str
+    hyde_applied: bool
+    rag_fusion_applied: bool
+    rag_fusion_queries_used: int
+    rag_fusion_attempted: bool
+    expansion_used: bool
+    expansion_warning: str | None
+    applied_filters: SearchFilters | None
+    include_metadata: bool
+
+
 class SearchService:
     """Runs a search for a resolved caller.  One class and one code path; each adapter builds its own instance."""
 
@@ -185,6 +225,37 @@ class SearchService:
         if collections is not None:
             return await self._search_multi(normalized, collections, caller.namespace, request_start)
         raise AssertionError("normalize_search_command guarantees one selection")
+
+    async def search_with_context(
+        self, command: SearchWithContextCommand, caller: AuthIdentity
+    ) -> SearchWithContextOutcome:
+        """Search the one collection *command* names inside *caller*'s namespace and fetch each hit's neighbours.
+
+        Runs the steps ``search`` runs (collection lookup, embedder selection, warm-up, HyDE resolution, error mapping,
+        stage timings) and ONE search budget around the pipeline call, which covers the search and the whole neighbour
+        fetch: on a timeout nothing partial is returned.  Raises :class:`ServiceError` for every failure; each failure
+        ``search`` logs is logged here too, with its exception and never with the query.
+        """
+        normalized = normalize_search_with_context_command(
+            command,
+            top_k_max=self._config.top_k_max,
+            context_window_max=self._config.context_window_max,
+        )
+        collection, context_window = normalized.collection, normalized.context_window
+        if collection is None or context_window is None:
+            raise AssertionError("normalize_search_with_context_command guarantees a collection and a window")
+        try:
+            meta = await self._lookup_collection(collection, caller.namespace)
+            return await self._run_with_stage_timings(
+                _SWC_ENDPOINT,
+                collection,
+                _map_failures(
+                    self._search_collection_with_context(normalized, collection, context_window, caller.namespace, meta)
+                ),
+            )
+        except ServiceError as error:
+            self._log_failure(error, _single_target(collection))
+            raise
 
     async def _search_single(
         self, command: SearchCommand, collection: str, namespace: str, request_start: float
@@ -239,6 +310,22 @@ class SearchService:
         self, endpoint: EndpointKind, error: ServiceError, target: _FailureTarget, latency_ms: float
     ) -> None:
         """Log *error* where its cause is in hand and enqueue its error entry when the kind is recorded."""
+        self._log_failure(error, target)
+        recorded = error.telemetry
+        if recorded is None:
+            return
+        self._enqueue(
+            lambda: TelemetryEntry.from_error(
+                endpoint=endpoint,
+                status=recorded.status,
+                error_kind=recorded.error_kind,
+                latency_ms=latency_ms,
+                correlation_id=_correlation_id.get(),
+            )
+        )
+
+    def _log_failure(self, error: ServiceError, target: _FailureTarget) -> None:
+        """Log *error* where its cause is in hand (a :class:`ServiceError` carries no exception text)."""
         cause = error.__cause__
         kind = error.kind
         if kind in (ServiceErrorKind.INTERNAL, ServiceErrorKind.HYDE_FAILED):
@@ -254,18 +341,6 @@ class SearchService:
             logger.error("%s", target.metadata_failure_message, exc_info=cause)
         elif kind is ServiceErrorKind.EMBEDDER_NOT_READY:
             logger.warning("search: embedder not ready — %s", cause)
-        recorded = error.telemetry
-        if recorded is None:
-            return
-        self._enqueue(
-            lambda: TelemetryEntry.from_error(
-                endpoint=endpoint,
-                status=recorded.status,
-                error_kind=recorded.error_kind,
-                latency_ms=latency_ms,
-                correlation_id=_correlation_id.get(),
-            )
-        )
 
     def _record_success(
         self,
@@ -379,6 +454,69 @@ class SearchService:
             embedding_model=prepared.model,
             hyde_applied=prepared.hyde.applied,
             hyde_warning=prepared.hyde.expansion_warning,
+        )
+
+    async def _search_collection_with_context(
+        self,
+        command: SearchWithContextCommand,
+        collection: str,
+        context_window: int,
+        namespace: str,
+        meta: CollectionMeta,
+    ) -> SearchWithContextOutcome:
+        pipeline = self._pipeline
+        prepared = await self._prepare_embedding(
+            meta, command.query, hyde=command.hyde, rag_fusion=command.rag_fusion, graph_mode=None
+        )
+        # ONE budget around the search and the neighbour fetch together (nothing partial on timeout).
+        result = await run_within_budget(
+            pipeline.search_with_context(
+                command.query,
+                collection,
+                context_window,
+                namespace,
+                embedder=prepared.embedder,
+                filters=command.filters,
+                query_vector=prepared.hyde.vector,
+                rag_fusion=command.rag_fusion,
+                rag_fusion_generator=self._rag_fusion_generator,
+                rag_fusion_config=self._config.rag_fusion,
+                scope_filter=command.scope_filter,
+                rerank=prepared.rerank,
+                fts_only=prepared.fts_only,
+                **_top_k_kwargs(command.top_k),
+            ),
+            timeout=_SEARCH_TIMEOUT_SECONDS,
+        )
+        derived = _build_outcome(
+            result.pipeline_result,
+            acl_context=command.acl_context,
+            filters=command.filters,
+            wants_metadata=command.wants_metadata,
+            embedding_model=prepared.model,
+            hyde_applied=prepared.hyde.applied,
+            hyde_warning=prepared.hyde.expansion_warning,
+        )
+        return SearchWithContextOutcome(
+            results=tuple(
+                SearchWithContextHit(
+                    result=item["result"],
+                    acl_gate=_build_acl_gate(item["result"]) if command.acl_context else None,
+                    context_before=tuple(item["context_before"]),
+                    context_after=tuple(item["context_after"]),
+                )
+                for item in result.results
+            ),
+            acl_filtered=derived.acl_filtered,
+            embedding_model=prepared.model,
+            hyde_applied=derived.hyde_applied,
+            rag_fusion_applied=derived.rag_fusion_applied,
+            rag_fusion_queries_used=derived.rag_fusion_queries_used,
+            rag_fusion_attempted=derived.rag_fusion_attempted,
+            expansion_used=derived.expansion_used,
+            expansion_warning=derived.expansion_warning,
+            applied_filters=derived.applied_filters,
+            include_metadata=derived.include_metadata,
         )
 
     async def _search_collections(self, command: SearchCommand, collections: tuple[str, ...], namespace: str) -> SearchOutcome:
