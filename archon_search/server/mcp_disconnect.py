@@ -16,8 +16,8 @@ Only the tools named at construction are cancelled: the read-only searches. A di
 (``ingest_*``, ``delete_*``, ``update_collection``, the description tools): a client that sends one and drops the stream still
 gets the whole operation, as it does today, and can cancel it explicitly. The MCP specification advises not to read a
 disconnect as a cancel because a stream may be resumable; this server's streams are not (no event store is configured), so
-the answer of an abandoned call can never be delivered and finishing it only costs money. REST ``POST /search`` and
-``POST /explain`` are covered by :class:`archon_search.server.disconnect.CancelOnDisconnectMiddleware`.
+the answer of an abandoned call can never be delivered and finishing it only costs money. REST ``POST /search``,
+``POST /explain`` and ``POST /search-with-context`` are covered by :class:`archon_search.server.disconnect.CancelOnDisconnectMiddleware`.
 
 Limits. A request that is not cancelled: one pipelined behind another on the same connection (uvicorn marks only the newest
 request of a connection as disconnected), one whose body is larger than ``MAX_CAPTURED_BODY_BYTES`` (never parsed), one that

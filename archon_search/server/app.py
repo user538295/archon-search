@@ -135,6 +135,9 @@ from archon_search.server.routes_maintenance import router as maintenance_router
 from archon_search.server.routes_ready import router as ready_router
 from archon_search.server.routes_route import router as route_router
 from archon_search.server.routes_search import router as search_router
+from archon_search.server.routes_search_with_context import (
+    router as search_with_context_router,
+)
 from archon_search.server.routes_state import router as state_router
 from archon_search.server.routes_status import router as status_router
 from archon_search.server.routes_sync import router as sync_router
@@ -1300,11 +1303,11 @@ def create_app(
         RequestContextMiddleware,
         header_name=config.observability.request_id_header,
     )
-    # The outermost middleware of the application: a client that aborts a search or an explain stops the work it started
+    # The outermost middleware of the application: a client that aborts a search, a search with context or an explain stops the work it started
     # (S12: a ``claude`` child must not outlive it). It has to read the server's own ``receive``; behind
     # ``BaseHTTPMiddleware`` a disconnect is never seen. The MCP tools (``/mcp``) are covered by their own middleware inside
     # the mounted MCP app (``mcp_disconnect``): they are not plain request/response routes.
-    app.add_middleware(CancelOnDisconnectMiddleware, method="POST", paths=("/search", "/explain"))
+    app.add_middleware(CancelOnDisconnectMiddleware, method="POST", paths=("/search", "/explain", "/search-with-context"))
     logger.info("API key authentication enabled (source: %s)", key_source)
     app.state.key_store = key_store
     # The server's current default key: POST /keys/rotate and the mounted MCP rotate_key
@@ -1508,10 +1511,11 @@ def create_app(
     async def _embedder_not_ready_handler(request: Request, exc: EmbedderNotReadyError) -> JSONResponse:
         """Map a wedged/slow model load to a uniform 503 across every HTTP route.
 
-        ``routes_search.search`` and the OpenAI shim's ``chat_completions`` map ``EmbedderNotReadyError`` themselves,
-        through the ``embedder_not_ready`` ``ServiceError`` of ``SearchService`` (the same 503 with ``Retry-After``);
-        every other route that resolves an embedder via ``EmbedderCache.get_or_load`` without its own handling
-        (``/explain``) falls through to this one instead of surfacing as a 500.
+        ``routes_search.search``, ``routes_search_with_context.search_with_context`` and the OpenAI shim's
+        ``chat_completions`` map ``EmbedderNotReadyError`` themselves, through the ``embedder_not_ready``
+        ``ServiceError`` of ``SearchService`` (the same 503 with ``Retry-After``); every other route that resolves an
+        embedder via ``EmbedderCache.get_or_load`` without its own handling (``/explain``) falls through to this one
+        instead of surfacing as a 500.
 
         ``mcp.py`` is NOT covered here, for two independent reasons: (1) it is a
         mounted Starlette sub-app (``app.mount("/mcp", mcp_starlette)``), which
@@ -1542,6 +1546,7 @@ def create_app(
     app.include_router(state_router)
     app.include_router(route_router)
     app.include_router(search_router)
+    app.include_router(search_with_context_router)
     app.include_router(explain_router)
     app.include_router(telemetry_router)
     app.include_router(backup_router)

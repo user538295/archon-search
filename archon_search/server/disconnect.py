@@ -10,7 +10,7 @@ Pure ASGI and the outermost middleware the application adds on purpose: ``reques
 disconnect behind Starlette's ``BaseHTTPMiddleware`` (the authentication middleware is one), only the server's own ``receive``
 does. The middleware reads nothing ahead of the application: the application's ``receive`` goes straight to the server, so the
 server's flow control and its ``100 Continue`` (sent on the first read, after the body-size middleware had its say) behave as
-without it. A route that never reads its body is never watched; ``POST /search`` and ``POST /explain`` declare body models, so
+without it. A route that never reads its body is never watched; ``POST /search``, ``POST /explain`` and ``POST /search-with-context`` declare body models, so
 FastAPI reads it first. Limits: the paths match exactly (a trailing slash is FastAPI's redirect, and the application sets no
 ``root_path``), and uvicorn marks only the newest of two pipelined requests on one connection as disconnected, so a client
 that pipelines a second request behind a search it then abandons is not detected for the first. The MCP tools are covered by

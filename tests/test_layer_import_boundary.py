@@ -710,6 +710,16 @@ def test_real_tree_has_no_unlisted_boundary_violation() -> None:
     )
 
 
+def test_boundary_scan_sees_the_route_module_and_it_imports_no_routes_module_or_server_mcp() -> None:
+    """S53: the scan reads the swc route module (positive control), and no edge of it breaks rule 2."""
+    route_file = f"{_SERVER}/routes_search_with_context.py"
+    edges = {edge for edge in scan_tree() if edge.file == route_file}
+
+    assert Edge(route_file, f"{_PKG}.server.schemas", Scope.MODULE_LEVEL) in edges, "the scan must see the module"
+    assert not [edge for edge in edges if broken_rule(edge) is not None]
+    assert not [edge for edge in edges if edge.module.startswith(_ROUTES) or edge.module == f"{_PKG}.server.mcp"]
+
+
 def test_stale_allowlist_entry_fails(tmp_path: Path) -> None:
     route, target = "archon_search/server/routes_a.py", "archon_search.server.routes_b"
     module_entry, local_entry = Edge(route, target, _MODULE), Edge(route, target, _LOCAL)

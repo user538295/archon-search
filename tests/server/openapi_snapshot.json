@@ -587,6 +587,83 @@
         "title": "CollectionSummary",
         "type": "object"
       },
+      "ContextChunkSchema": {
+        "additionalProperties": false,
+        "description": "One neighbouring chunk (``context_before`` / ``context_after``) of a search-with-context result.\n\nTransient fields (``vector``, ``start_offset``, ``end_offset``,\n``custom_score``) are excluded.",
+        "properties": {
+          "acl": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acl"
+          },
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "string"
+          },
+          "doc_id": {
+            "title": "Doc Id",
+            "type": "string"
+          },
+          "file_type": {
+            "default": "",
+            "title": "File Type",
+            "type": "string"
+          },
+          "indexed_at": {
+            "title": "Indexed At",
+            "type": "string"
+          },
+          "ingested_by": {
+            "default": "cli",
+            "title": "Ingested By",
+            "type": "string"
+          },
+          "language": {
+            "default": "",
+            "title": "Language",
+            "type": "string"
+          },
+          "metadata": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Metadata",
+            "type": "object"
+          },
+          "source_path": {
+            "title": "Source Path",
+            "type": "string"
+          },
+          "text": {
+            "title": "Text",
+            "type": "string"
+          },
+          "updated_at": {
+            "default": "",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "doc_id",
+          "chunk_id",
+          "text",
+          "source_path",
+          "indexed_at"
+        ],
+        "title": "ContextChunkSchema",
+        "type": "object"
+      },
       "CrossCollectionGraphInspectionResponse": {
         "description": "Response body for GET /graph/cross-collection (E2b).",
         "properties": {
@@ -3783,6 +3860,183 @@
           "context_window_max"
         ],
         "title": "SearchStatusDetail",
+        "type": "object"
+      },
+      "SearchWithContextItem": {
+        "properties": {
+          "context_after": {
+            "items": {
+              "$ref": "#/components/schemas/ContextChunkSchema"
+            },
+            "title": "Context After",
+            "type": "array"
+          },
+          "context_before": {
+            "items": {
+              "$ref": "#/components/schemas/ContextChunkSchema"
+            },
+            "title": "Context Before",
+            "type": "array"
+          },
+          "result": {
+            "$ref": "#/components/schemas/SearchResultSchema"
+          }
+        },
+        "required": [
+          "result",
+          "context_before",
+          "context_after"
+        ],
+        "title": "SearchWithContextItem",
+        "type": "object"
+      },
+      "SearchWithContextRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "acl_context": {
+            "default": false,
+            "title": "Acl Context",
+            "type": "boolean"
+          },
+          "collection": {
+            "title": "Collection",
+            "type": "string"
+          },
+          "context_window": {
+            "default": 1,
+            "title": "Context Window",
+            "type": "integer"
+          },
+          "filters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchFilters"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hyde": {
+            "default": false,
+            "title": "Hyde",
+            "type": "boolean"
+          },
+          "include_metadata": {
+            "default": false,
+            "title": "Include Metadata",
+            "type": "boolean"
+          },
+          "query": {
+            "title": "Query",
+            "type": "string"
+          },
+          "rag_fusion": {
+            "default": false,
+            "title": "Rag Fusion",
+            "type": "boolean"
+          },
+          "scope_filter": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope Filter"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          }
+        },
+        "required": [
+          "collection",
+          "query"
+        ],
+        "title": "SearchWithContextRequest",
+        "type": "object"
+      },
+      "SearchWithContextResponse": {
+        "properties": {
+          "acl_filtered": {
+            "title": "Acl Filtered",
+            "type": "boolean"
+          },
+          "applied_filters": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SearchFilters"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "embedding_model": {
+            "default": "",
+            "title": "Embedding Model",
+            "type": "string"
+          },
+          "expansion_used": {
+            "default": false,
+            "title": "Expansion Used",
+            "type": "boolean"
+          },
+          "expansion_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expansion Warning"
+          },
+          "hyde_applied": {
+            "default": false,
+            "title": "Hyde Applied",
+            "type": "boolean"
+          },
+          "rag_fusion_applied": {
+            "default": false,
+            "title": "Rag Fusion Applied",
+            "type": "boolean"
+          },
+          "rag_fusion_attempted": {
+            "default": false,
+            "title": "Rag Fusion Attempted",
+            "type": "boolean"
+          },
+          "rag_fusion_queries_used": {
+            "default": 0,
+            "title": "Rag Fusion Queries Used",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/SearchWithContextItem"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "acl_filtered"
+        ],
+        "title": "SearchWithContextResponse",
         "type": "object"
       },
       "SetDescriptionBody": {
@@ -7460,6 +7714,110 @@
           }
         ],
         "summary": "Search"
+      }
+    },
+    "/search-with-context": {
+      "post": {
+        "operationId": "search_with_context_search_with_context_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SearchWithContextRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchWithContextResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodedErrorDetail"
+                }
+              }
+            },
+            "description": "`scope_filter` is syntactically invalid (code `invalid_scope_filter`)"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Collection not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CodedErrorDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ],
+                  "title": "Response 422 Search With Context Search With Context Post"
+                }
+              }
+            },
+            "description": "Request validation failure (`HTTPValidationError`); a request the route rejects itself, with a string `detail` (`ErrorDetail`, e.g. an unsupported option combination); or a `{code, message}` `detail` (`CodedErrorDetail`, code `graph_communities_not_built`)."
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "HyDE generation failure (JSON detail); a pipeline failure is a plain-text 500"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Service Unavailable"
+          },
+          "504": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Search timed out"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Search With Context"
       }
     },
     "/status": {

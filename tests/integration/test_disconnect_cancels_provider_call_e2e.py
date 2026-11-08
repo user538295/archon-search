@@ -5,7 +5,7 @@ real-subprocess fake ``claude`` of ``tests/_fake_claude.py`` held mid-call. The 
 client does and waits for the child process to be gone. The 30 s search budget is raised for these tests: it would end a
 held call by itself, and a missing cancel would only look slow instead of wrong.
 
-* REST ``POST /search`` and ``POST /explain``: the socket is closed (``CancelOnDisconnectMiddleware``).
+* REST ``POST /search``, ``POST /explain`` and ``POST /search-with-context``: the socket is closed (``CancelOnDisconnectMiddleware``).
 * MCP ``tools/call`` of ``search``, ``search_with_context`` and ``explain``: the SSE stream is closed without a cancel
   notification (``CancelMcpToolOnDisconnectMiddleware``: the MCP library does not treat a closed stream as a cancel; red
   before the middleware existed), or the client sends ``notifications/cancelled`` (the MCP library cancels the tool
@@ -136,7 +136,7 @@ def _served(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[h
 # --- REST -------------------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("path", ["/search", "/explain"])
+@pytest.mark.parametrize("path", ["/search", "/explain", "/search-with-context"])
 def test_closing_the_socket_of_a_rest_request_kills_the_claude_child(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, held_claude: _fake_claude.FakeClaude, path: str
 ) -> None:

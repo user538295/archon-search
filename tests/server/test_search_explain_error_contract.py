@@ -1,4 +1,4 @@
-"""POST /search and POST /explain: every error body the routes really send matches the response
+"""POST /search, POST /explain and POST /search-with-context: every error body the routes really send matches the response
 the authoritative contract (``GET /openapi.json``) declares for its status code.
 
 Each case drives a real request through the app, reads the declared response for the status it
@@ -46,8 +46,11 @@ from tests._hyde_stubs import rest_hyde_generating
 
 _HTTP_VALIDATION_ERROR = "HTTPValidationError"
 _ROUTES = ("/search", "/explain")
+_SWC_ROUTE = "/search-with-context"
+# Routes that declare the 422 union.
+_DECLARING_ROUTES = (*_ROUTES, _SWC_ROUTE)
 # The pipeline methods the routes' single- and multi-collection paths await.
-_PIPELINE_METHODS = ("search", "search_many", "explain")
+_PIPELINE_METHODS = ("search", "search_many", "explain", "search_with_context")
 
 
 def _validates(model: type[BaseModel]) -> Callable[[Any], bool]:
@@ -144,8 +147,21 @@ _EXPLAIN_CASES = [
     ("explain-stage", _FANOUT, ExplainStageError("rerank", _INTERNAL), None, 500, ErrorDetail.__name__),
     ("explain-failed", _FANOUT, _INTERNAL, None, 500, ErrorDetail.__name__),
 ]
+# /search-with-context has its own table: it takes one collection and refuses ``collections`` and ``graph_mode`` (extra="forbid").
+_SWC_CASES = [
+    ("invalid-scope-filter", {**_SINGLE, "scope_filter": "*"}, None, None, 400, CodedErrorDetail.__name__),
+    ("request-validation", {"query": "   ", "collection": "c"}, None, None, 422, _HTTP_VALIDATION_ERROR),
+    ("stale-graph-mode-key", {**_SINGLE, "graph_mode": "local"}, None, None, 422, _HTTP_VALIDATION_ERROR),
+    ("stale-collections-key", {**_SINGLE, "collections": ["a", "b"]}, None, None, 422, _HTTP_VALIDATION_ERROR),
+    ("window-out-of-range", {**_SINGLE, "context_window": -1}, None, None, 422, ErrorDetail.__name__),
+    ("collection-not-found", _SINGLE, CollectionNotFoundError(["c"]), None, 404, ErrorDetail.__name__),
+    ("hyde-failed", {**_SINGLE, "hyde": True}, None, _INTERNAL, 500, ErrorDetail.__name__),
+    ("metadata-unavailable", _SINGLE, MetadataLookupError(_INTERNAL), None, 503, ErrorDetail.__name__),
+    ("search-timeout", _SINGLE, FanoutTimeoutError(), None, 504, ErrorDetail.__name__),
+]
 _CASE_PARAMS = [pytest.param(route, *case[1:], id=f"{route}-{case[0]}") for route in _ROUTES for case in _CASES]
 _CASE_PARAMS += [pytest.param("/explain", *case[1:], id=f"/explain-{case[0]}") for case in _EXPLAIN_CASES]
+_CASE_PARAMS += [pytest.param(_SWC_ROUTE, *case[1:], id=f"{_SWC_ROUTE}-{case[0]}") for case in _SWC_CASES]
 
 
 @pytest.mark.parametrize(("route", "body", "raises", "hyde_raises", "status", "model"), _CASE_PARAMS)
@@ -200,7 +216,13 @@ def test_coded_error_bodies_carry_their_code(
     assert CodedErrorDetail.model_validate(response.json()).detail.code == code
 
 
-@pytest.mark.parametrize("route", _ROUTES)
+def test_swc_invalid_scope_filter_carries_its_code(tmp_path: Path) -> None:
+    response = _client(tmp_path, _pipeline()).post(_SWC_ROUTE, json={**_SINGLE, "scope_filter": "*"})
+
+    assert CodedErrorDetail.model_validate(response.json()).detail.code == INVALID_SCOPE_FILTER_CODE
+
+
+@pytest.mark.parametrize("route", _DECLARING_ROUTES)
 def test_422_declares_all_three_bodies(tmp_path: Path, route: str) -> None:
     """Declaring ``422`` replaces FastAPI's default entry, so the request-validation body must be
     kept in the union alongside the route's own string and ``{code, message}`` bodies."""

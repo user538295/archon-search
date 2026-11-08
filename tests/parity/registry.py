@@ -52,12 +52,8 @@ REGISTRY = [
         "claims": [
             {
                 "surface": "rest",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _REASON_1,
-                    "pending_slice": "S2",
-                },
+                "identifier": "POST /search-with-context",
+                "waiver": None,
             },
             {
                 "surface": "mcp",

@@ -1116,5 +1116,5 @@ def test_create_app_installs_cancel_on_disconnect_outermost_for_every_route_that
     assert outermost.cls is CancelOnDisconnectMiddleware
     assert outermost.kwargs["method"] == "POST"
     provider_routes = _post_paths_whose_body_takes(app.openapi(), {"hyde", "rag_fusion"})
-    assert provider_routes == {"/search", "/explain"}, "the routes that take a hyde or rag_fusion flag"
+    assert provider_routes == {"/search", "/explain", "/search-with-context"}, "the routes that take a hyde or rag_fusion flag"
     assert set(outermost.kwargs["paths"]) == provider_routes

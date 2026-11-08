@@ -634,7 +634,7 @@ class CodedErrorDetail(BaseModel):
 
 def route_422_response() -> dict[str, Any]:
     """OpenAPI ``responses`` entry for the 422 of a route that also rejects requests itself
-    (POST /search, POST /explain).
+    (POST /search, POST /explain, POST /search-with-context).
 
     Declaring 422 replaces FastAPI's default request-validation entry, so its
     HTTPValidationError reference is kept by hand; FastAPI appends the model's two members to it.
