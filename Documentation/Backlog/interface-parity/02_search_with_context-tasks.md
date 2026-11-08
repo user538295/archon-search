@@ -207,7 +207,7 @@ flowchart LR
         - #unit_test — `test_swc_stage_timings_are_logged_under_the_swc_label_and_the_context_stage_appears_only_when_the_neighbour_loop_ran` — a failed lookup logs none, as `tests/services/test_search_service_telemetry.py` ≈339 pins for `search` (S27)
         - #integration_test — `test_swc_rest_search_is_recorded_in_the_telemetry_entries_with_the_swc_label` — a real writer; the test polls `GET /telemetry/entries` (the writer drains its queue on a background task) or reads the JSONL after the app lifespan ends (S26)
         - #integration_test — `test_swc_telemetry_jsonl_never_contains_the_query` — a real writer's file has the swc entry (the presence anchor) and no query text (S26, ADR 05)
-- [ ] **T-1** — e2e + manual: swc over REST at `top_k_max` against a real server on the shared smoke fixture; record the latency and the `context` stage #tester-role
+- [x] **T-1** — e2e + manual: swc over REST at `top_k_max` against a real server on the shared smoke fixture; record the latency and the `context` stage #tester-role
     - — · 3.0h
     - needs BE-6 · completes S47
     - Tests
@@ -403,7 +403,7 @@ Found by the review; none changes a contract. Applied to the plan on 2026-11-08 
 
 Filled during the work, checked by T-5.
 
-- S47 latency (T-1): `POST /search` at `top_k_max` = TBD s; `POST /search-with-context` at `top_k_max` and `context_window_max` = TBD s; chunk count = TBD; `context` stage = TBD ms.
+- S47 latency (T-1): `POST /search` at `top_k_max` = 0.43 s (steady, 3 runs 0.426-0.428 s; first run 0.47 s; 100 hits); `POST /search-with-context` at `top_k_max` and `context_window_max` = 0.565 s (4 runs 0.564-0.566 s; 100 hits, each with neighbour lists); neighbour cost = 0.14 s; chunk count = 120 (3 documents of 80 paragraphs, about 40 chunks each, on a local real server with default `top_k_max` 100 and `context_window_max` 10); `context` stage = 114-124 ms (logged `stage_timings` under `search_with_context`; the rest is embed 6-9, vector 2, fts 1.5, fuse 0.3, rerank 411-420 ms). Far under the 30 s budget.
 - S51 terminal readability and `--json | jq` (T-2): TBD
 - S51 real MCP agent (T-2): TBD
 - S49 `BREAKING.md` and index rows review (T-3): TBD
