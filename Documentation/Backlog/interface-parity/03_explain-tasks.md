@@ -144,7 +144,7 @@ flowchart LR
         - #unit_test — `test_wait_notice_never_prints_after_exit_on_every_path` — normal return, `SystemExit`, `KeyboardInterrupt` and an exception
         - #unit_test — `test_explain_read_timeout_prints_the_stop_message_from_the_constant_and_exits_one` — and a `ConnectTimeout` still prints the not-running text (S41)
         - #integration_test — `test_cli_explain_read_timeout_over_a_real_socket` — `serve_real_app` with a held route and the timeout constant patched small, because the test bridge cannot raise `ReadTimeout`
-- [ ] **T-1** — Prove the wait notice and the abandon path against a real CLI subprocess in the smoke lane: a purpose-built fake `/explain` server on `serving_in_thread` (a slow answer and a never-answering one), and the `smoke_server` with `smoke_fake_llm.hold()` for the abandoned call. Add the test module under `tests/smoke/` #tester-role
+- [x] **T-1** — Prove the wait notice and the abandon path against a real CLI subprocess in the smoke lane: a purpose-built fake `/explain` server on `serving_in_thread` (a slow answer and a never-answering one), and the `smoke_server` with `smoke_fake_llm.hold()` for the abandoned call. Add the test module under `tests/smoke/` #tester-role
     - — · 4.5h
     - needs FE-4 · completes S40, S41, S55, S60
     - Tests
