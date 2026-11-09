@@ -21,7 +21,6 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
-from fastapi.responses import JSONResponse
 
 from archon_search._durable_io import ensure_private_dir
 from archon_search._privacy import configure_query_fingerprint_salt
@@ -44,12 +43,7 @@ from archon_search.embedder import (
     ModelEmbedder,
     UnsupportedModelEmbedder,
 )
-from archon_search.embedder_cache import (
-    EMBEDDER_NOT_READY_CODE,
-    EMBEDDER_NOT_READY_DETAIL,
-    EmbedderCache,
-    EmbedderNotReadyError,
-)
+from archon_search.embedder_cache import EmbedderCache
 from archon_search.graph_store import check_and_warn_legacy_graph_tables
 from archon_search.ingest_path_policy import (
     ingest_path_policy,
@@ -106,7 +100,6 @@ from archon_search.server.middleware_context import RequestContextMiddleware
 from archon_search.server.provider_dependency import check_provider_package
 from archon_search.server.schemas import StartupSyncResult, WarmupResult
 from archon_search.server.warmup import run_model_warmup, run_warmup_recovery
-from archon_search.services.service_error import RETRY_AFTER_SECONDS
 from archon_search.store import SearchStore
 from archon_search.sync_suppression import (
     get_sync_suppressed_file,
@@ -1504,35 +1497,6 @@ def create_app(
             "RAG Fusion is enabled — search query text will be sent to %s (model: %s)",
             config.rag_fusion.provider,
             config.rag_fusion.model,
-        )
-
-    @app.exception_handler(EmbedderNotReadyError)
-    async def _embedder_not_ready_handler(request: Request, exc: EmbedderNotReadyError) -> JSONResponse:
-        """Map a wedged/slow model load to a uniform 503 across every HTTP route.
-
-        ``routes_search.search``, ``routes_search_with_context.search_with_context`` and the OpenAI shim's
-        ``chat_completions`` map ``EmbedderNotReadyError`` themselves, through the ``embedder_not_ready``
-        ``ServiceError`` of ``SearchService`` (the same 503 with ``Retry-After``); every other route that resolves an
-        embedder via ``EmbedderCache.get_or_load`` without its own handling (``/explain``) falls through to this one
-        instead of surfacing as a 500.
-
-        ``mcp.py`` is NOT covered here, for two independent reasons: (1) it is a
-        mounted Starlette sub-app (``app.mount("/mcp", mcp_starlette)``), which
-        does not share this app's ``exception_handlers`` registry — a FastMCP/
-        Starlette app builds its own middleware stack; and (2) every MCP tool
-        already wraps its body in its own ``try/except Exception`` that returns an
-        ``McpErrorResponse`` dict rather than raising, so nothing ever reaches an
-        ASGI-level exception handler regardless. Each tool therefore catches
-        ``EmbedderNotReadyError`` explicitly, before its generic ``except
-        Exception``, and returns the dict directly (see ``mcp.py``).
-        """
-        logger.warning("embedder not ready: %s", exc)
-        # Retry-After matches every other retryable 503 in the server
-        # (_ingest_lock.py, routes_collections.py) — same condition, same hint.
-        return JSONResponse(
-            {"detail": EMBEDDER_NOT_READY_DETAIL, "code": EMBEDDER_NOT_READY_CODE},
-            status_code=503,
-            headers={"Retry-After": str(RETRY_AFTER_SECONDS)},
         )
 
     app.include_router(collections_router)

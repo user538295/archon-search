@@ -873,17 +873,16 @@ def test_embedder_not_ready_error_returns_503_on_wire(tmp_path: Path) -> None:
 
 
 # --------------------------------------------------------------------------- #
-# C6-1 — every other HTTP route that resolves an embedder must map
-# EmbedderNotReadyError to the same 503, via the generic app-level handler
+# C6-1 — every HTTP route that resolves an embedder must map EmbedderNotReadyError to the 503 with code
+# ``embedder_not_ready`` itself: /explain through its own error table, the search routes through the service
+# (ingest and export record the same detail on the failed job from their own handlers)
 # --------------------------------------------------------------------------- #
 def test_embedder_not_ready_error_returns_503_from_explain(tmp_path: Path) -> None:
-    """``POST /explain`` must also surface a wedged model load as 503.
+    """``POST /explain`` must surface a wedged model load as 503 ``embedder_not_ready``.
 
-    Before the app-level ``EmbedderNotReadyError`` exception handler, only
-    ``routes_search.search`` mapped this exception — every other route that
-    calls ``embedder_cache.get_or_load`` (``/explain`` among them) let it
-    escape uncaught, surfacing as HTTP 500. This proves the generic handler
-    registered in ``create_app`` covers a route OTHER than ``/search``.
+    ``/explain`` maps the error through its own error table (``ExplainService`` turns it into the
+    ``embedder_not_ready`` kind); no app-level exception handler backs it up, so a route that forgot its own
+    mapping would surface as HTTP 500.
     """
     import os
     from unittest.mock import AsyncMock, MagicMock
@@ -917,7 +916,7 @@ def test_embedder_not_ready_error_returns_503_from_explain(tmp_path: Path) -> No
     body = response.json()
     assert body["code"] == "embedder_not_ready", (
         f"expected /explain to map EmbedderNotReadyError to code='embedder_not_ready' "
-        f"via the generic app-level handler, got {body!r}"
+        f"via the route's own error table, got {body!r}"
     )
 
 

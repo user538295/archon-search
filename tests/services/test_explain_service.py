@@ -567,7 +567,7 @@ async def test_explain_service_stage_failure_logs_the_original_exception_as_the_
 async def test_explain_service_embedder_not_ready_is_logged_as_a_warning_with_its_cause(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """The line REST's app-wide handler logged, which BE-11 deletes."""
+    """``ExplainService`` logs one warning naming the cause when the embedder is not ready."""
     cache = MagicMock()
     cache.get_or_load = AsyncMock(side_effect=EmbedderNotReadyError("still loading"))
 

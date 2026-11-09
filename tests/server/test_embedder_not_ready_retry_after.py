@@ -35,7 +35,7 @@ def client(tmp_path: Path) -> TestClient:
 
 
 def test_embedder_not_ready_503_carries_retry_after_from_the_single_constant(client: TestClient) -> None:
-    """The REST route (``/search``) and the app-level handler (``/explain``) emit the same header value."""
+    """The search route and the explain route (its own error table) emit the same header value."""
     search = client.post("/search", json={"collection": "col", "query": "test"})
     explain = client.post("/explain", json={"collection": "col", "query": "test"})
 
