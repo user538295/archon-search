@@ -25,7 +25,6 @@ from archon_search._types import IngestedBy
 from archon_search.collection_meta import DescriptionSource, DescriptionStatus
 from archon_search.constants import (
     MAX_ROTATE_GRACE_SECONDS,
-    VALID_ACL_SOURCES,
     GraphMode,
 )
 from archon_search.description_write import check_description_text
@@ -49,7 +48,6 @@ if TYPE_CHECKING:
         SearchScoreBreakdown,
     )
     from archon_search._types import ChunkRecord, SearchResult
-    from archon_search.pipeline import ExplainPipelineResult
     from archon_search.services.explain_service import (
         ExplainHit,
         ExplainOutcome,
@@ -1196,19 +1194,6 @@ class ExplainScoreBreakdown(BaseModel):
     rrf_score: float
     reranker_score: float | None  # null when rerank=false
 
-    @classmethod
-    def from_breakdown(cls, b: SearchScoreBreakdown) -> ExplainScoreBreakdown:
-        return cls(
-            vector_rank=b.vector_rank,
-            vector_score=b.vector_score,
-            vector_score_kind=b.vector_score_kind,
-            fts_rank=b.fts_rank,
-            fts_score=b.fts_score,
-            fts_score_kind=b.fts_score_kind,
-            rrf_score=b.rrf_score,
-            reranker_score=b.reranker_score,
-        )
-
 
 class ExplainResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -1244,7 +1229,7 @@ class ExplainResult(BaseModel):
             source_path=c.source_path,
             text=c.text,
             score=_final_score(c.score_breakdown),
-            breakdown=ExplainScoreBreakdown.from_breakdown(c.score_breakdown),
+            breakdown=ExplainScoreBreakdown.model_validate(c.score_breakdown, from_attributes=True),
             file_type=c.file_type,
             indexed_at=c.indexed_at,
             updated_at=c.updated_at,
@@ -1255,35 +1240,6 @@ class ExplainResult(BaseModel):
             collection=c.collection,
             graph_provenance=graph_prov,
             acl_gate=AclGateSchema(**asdict(hit.acl_gate)),
-        )
-
-    @classmethod
-    def from_candidate(cls, c: ScoredSearchCandidate) -> ExplainResult:
-        graph_prov: GraphProvenanceResponse | None = None
-        if c.graph_provenance is not None:
-            graph_prov = GraphProvenanceResponse.from_provenance(c.graph_provenance)
-        return cls(
-            doc_id=c.doc_id,
-            chunk_id=c.chunk_id,
-            source_path=c.source_path,
-            text=c.text,
-            score=_final_score(c.score_breakdown),
-            breakdown=ExplainScoreBreakdown.from_breakdown(c.score_breakdown),
-            file_type=c.file_type,
-            indexed_at=c.indexed_at,
-            updated_at=c.updated_at,
-            ingested_by=c.ingested_by,
-            language=c.language,
-            metadata=c.metadata,
-            acl=c.acl,
-            collection=c.collection,
-            graph_provenance=graph_prov,
-            acl_gate=AclGateSchema(
-                allowed_principals=c.acl,
-                source=c.acl_source if c.acl_source in VALID_ACL_SOURCES else None,
-                sidecar_path=c.acl_sidecar_path,
-                warnings=c.acl_warning,
-            ),
         )
 
 
@@ -1304,24 +1260,6 @@ class ExplainNearMiss(BaseModel):
     acl: list[str] | None = None
     collection: str = ""
     # NOTE: no `text` field. Absence is structural.
-
-    @classmethod
-    def from_candidate(cls, c: ScoredSearchCandidate) -> ExplainNearMiss:
-        return cls(
-            doc_id=c.doc_id,
-            chunk_id=c.chunk_id,
-            source_path=c.source_path,
-            score=_final_score(c.score_breakdown),
-            breakdown=ExplainScoreBreakdown.from_breakdown(c.score_breakdown),
-            file_type=c.file_type,
-            indexed_at=c.indexed_at,
-            updated_at=c.updated_at,
-            ingested_by=c.ingested_by,
-            language=c.language,
-            metadata=c.metadata,
-            acl=c.acl,
-            collection=c.collection,
-        )
 
 
 class RoutingCandidate(BaseModel):
@@ -1431,57 +1369,24 @@ class ExplainResponse(BaseModel):
     # BE-2 — PPR retrieval: count of seed entities matched during PPR graph walk
     ppr_entities_matched: int | None = None
 
-    @classmethod
-    def from_pipeline_result(
-        cls,
-        *,
-        rerank: bool,
-        collection: str,
-        routing: RoutingExplain | None,
-        result: ExplainPipelineResult,
-        embedding_model: str = "",
-        hyde_applied: bool = False,
-        stage_timings_ms: dict[str, float] | None = None,
-        rag_fusion_applied: bool = False,
-        rag_fusion_queries_used: int = 0,
-        rag_fusion_attempted: bool = False,
-        rag_fusion_failure_reason: str | None = None,
-        rag_fusion_sub_query_results: list | None = None,
-        graph_mode_applied: GraphMode | None = None,
-        ppr_entities_matched: int | None = None,
-    ) -> ExplainResponse:
-        sub_queries: list[RagFusionSubQueryResult] | None = None
-        if rag_fusion_sub_query_results is not None:
-            sub_queries = [
-                RagFusionSubQueryResult(
-                    variant_index=r.variant_index,
-                    result_count=r.result_count,
-                    top_doc_ids=r.top_doc_ids,
-                )
-                for r in rag_fusion_sub_query_results
-            ]
-        return cls(
-            rerank=rerank,
-            routing=routing,
-            collection=collection,
-            acl_filtered=result.acl_filtered,
-            results=[ExplainResult.from_candidate(c) for c in result.top_results],
-            near_misses=[ExplainNearMiss.from_candidate(c) for c in result.near_misses],
-            excluded_collections=[
-                ExcludedCollectionSchema(name=e.name, reason=e.reason)
-                for e in result.excluded_collections
-            ],
-            embedding_model=embedding_model,
-            hyde_applied=hyde_applied,
-            stage_timings_ms=stage_timings_ms,
-            rag_fusion_applied=rag_fusion_applied,
-            rag_fusion_queries_used=rag_fusion_queries_used,
-            rag_fusion_attempted=rag_fusion_attempted,
-            rag_fusion_failure_reason=rag_fusion_failure_reason,
-            rag_fusion_sub_queries=sub_queries,
-            graph_mode_applied=graph_mode_applied,
-            ppr_entities_matched=ppr_entities_matched,
-        )
+
+def _render_near_miss(c: ScoredSearchCandidate) -> ExplainNearMiss:
+    """The wire near-miss of a scored candidate: no ``text``, no gate."""
+    return ExplainNearMiss(
+        doc_id=c.doc_id,
+        chunk_id=c.chunk_id,
+        source_path=c.source_path,
+        score=_final_score(c.score_breakdown),
+        breakdown=ExplainScoreBreakdown.model_validate(c.score_breakdown, from_attributes=True),
+        file_type=c.file_type,
+        indexed_at=c.indexed_at,
+        updated_at=c.updated_at,
+        ingested_by=c.ingested_by,
+        language=c.language,
+        metadata=c.metadata,
+        acl=c.acl,
+        collection=c.collection,
+    )
 
 
 def render_explain_outcome(outcome: ExplainOutcome) -> ExplainResponse:
@@ -1507,7 +1412,7 @@ def render_explain_outcome(outcome: ExplainOutcome) -> ExplainResponse:
         collection=outcome.collection,
         acl_filtered=outcome.acl_filtered,
         results=[ExplainResult.from_hit(h) for h in outcome.results],
-        near_misses=[ExplainNearMiss.from_candidate(c) for c in outcome.near_misses],
+        near_misses=[_render_near_miss(c) for c in outcome.near_misses],
         excluded_collections=[
             ExcludedCollectionSchema(name=e.name, reason=e.reason) for e in outcome.excluded_collections
         ],

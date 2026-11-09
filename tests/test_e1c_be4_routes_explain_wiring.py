@@ -4,8 +4,8 @@ graph_mode_applied / hyde_applied in ExplainResponse.
 Covers:
 - ``explain_endpoint()`` passes ``graph_mode=body.graph_mode`` to single-collection
   ``pipeline.explain()`` call site
-- ``ExplainResponse.from_pipeline_result()`` receives
-  ``graph_mode_applied=result.graph_mode_applied`` at both call sites
+- the rendered response carries ``graph_mode_applied=result.graph_mode_applied`` (the service outcome
+  through ``render_explain_outcome``)
 - HyDE invariant: when ``body.graph_mode is not None``, HyDE is suppressed — no LLM
   call, ``hyde_applied=False`` — even with HyDE enabled and a generator wired (S15)
 - ``ExplainNearMiss`` carries no ``graph_provenance`` field (S9)

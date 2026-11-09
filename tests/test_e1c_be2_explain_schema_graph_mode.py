@@ -2,8 +2,8 @@
 
 Tests target:
 - ``ExplainRequest.graph_mode`` field (Literal or None, defaults None)
-- ``ExplainResult.graph_provenance`` field + updated ``from_candidate()``
-- ``ExplainResponse.graph_mode_applied`` field + updated ``from_pipeline_result()``
+- ``ExplainResult.graph_provenance`` field + the shared render of a candidate
+- ``ExplainResponse.graph_mode_applied`` field + the shared render of an outcome
 - ``ExplainPipelineResult.graph_mode_applied`` field
 
 Covers scenarios: S1 (null pass-through), S10 (all-null rejected, schema), S11 (empty steps preserved),
@@ -27,9 +27,8 @@ from archon_search._diagnostics import (
 from archon_search.pipeline import ExplainPipelineResult
 from archon_search.server.schemas import (
     ExplainRequest,
-    ExplainResponse,
-    ExplainResult,
 )
+from tests._explain_render import render_pipeline_result, render_result
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -138,23 +137,23 @@ def test_explain_request_invalid_graph_mode_wrong_case_rejected() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Unit tests — ExplainResult.from_candidate() + graph_provenance field
+# Unit tests — render_result() + graph_provenance field
 # ---------------------------------------------------------------------------
 
 
-def test_explain_result_from_candidate_no_provenance() -> None:
+def test_explain_result_render_result_no_provenance() -> None:
     """ScoredSearchCandidate with graph_provenance=None → ExplainResult.graph_provenance is None."""
     c = _minimal_candidate(graph_provenance=None)
-    result = ExplainResult.from_candidate(c)
+    result = render_result(c)
     assert result.graph_provenance is None
 
 
-def test_explain_result_from_candidate_with_provenance() -> None:
+def test_explain_result_render_result_with_provenance() -> None:
     """ScoredSearchCandidate with populated GraphProvenance → ExplainResult.graph_provenance matches."""
     step = TraversalStep(entity="Foo", entity_id="foo-001", relationship="CALLS")
     prov = GraphProvenance(steps=[step])
     c = _minimal_candidate(graph_provenance=prov)
-    result = ExplainResult.from_candidate(c)
+    result = render_result(c)
     assert result.graph_provenance is not None
     assert len(result.graph_provenance.steps) == 1
     assert result.graph_provenance.steps[0].entity == "Foo"
@@ -162,41 +161,41 @@ def test_explain_result_from_candidate_with_provenance() -> None:
     assert result.graph_provenance.steps[0].relationship == "CALLS"
 
 
-def test_explain_result_from_candidate_empty_steps_preserved() -> None:
+def test_explain_result_render_result_empty_steps_preserved() -> None:
     """ScoredSearchCandidate with GraphProvenance(steps=[]) → ExplainResult.graph_provenance is not None;
     graph_provenance.steps == [] (empty list, NOT coerced to null) — S11."""
     prov = GraphProvenance(steps=[])
     c = _minimal_candidate(graph_provenance=prov)
-    result = ExplainResult.from_candidate(c)
+    result = render_result(c)
     assert result.graph_provenance is not None
     assert result.graph_provenance.steps == []
 
 
-def test_explain_result_from_candidate_community_step() -> None:
+def test_explain_result_render_result_community_step() -> None:
     """Community-mode step with community_id → maps correctly."""
     step = TraversalStep(entity="Cluster", entity_id="clust-1", community_id="community-42")
     prov = GraphProvenance(steps=[step])
     c = _minimal_candidate(graph_provenance=prov)
-    result = ExplainResult.from_candidate(c)
+    result = render_result(c)
     assert result.graph_provenance is not None
     assert result.graph_provenance.steps[0].community_id == "community-42"
 
 
-def test_explain_result_from_candidate_terminal_step() -> None:
+def test_explain_result_render_result_terminal_step() -> None:
     """Terminal chunk step with chunk_id → maps correctly."""
     step = TraversalStep(entity="Leaf", entity_id="leaf-1", chunk_id="chunk-abc")
     prov = GraphProvenance(steps=[step])
     c = _minimal_candidate(graph_provenance=prov)
-    result = ExplainResult.from_candidate(c)
+    result = render_result(c)
     assert result.graph_provenance is not None
     assert result.graph_provenance.steps[0].chunk_id == "chunk-abc"
 
 
-def test_explain_result_from_candidate_degenerate_step_raises() -> None:
-    """TraversalStep with all optional fields None → ValidationError from from_candidate().
+def test_explain_result_render_result_degenerate_step_raises() -> None:
+    """TraversalStep with all optional fields None → ValidationError from render_result().
 
     TraversalStep dataclass is constraint-free (no validation), but TraversalStepResponse
-    enforces _at_least_one_optional_set. When from_candidate() calls
+    enforces _at_least_one_optional_set. When render_result() calls
     GraphProvenanceResponse.from_provenance(), the Pydantic validator fires and raises
     ValidationError on degenerate steps (S10).
     """
@@ -204,18 +203,18 @@ def test_explain_result_from_candidate_degenerate_step_raises() -> None:
     prov = GraphProvenance(steps=[step])
     c = _minimal_candidate(graph_provenance=prov)
     with pytest.raises(ValidationError):
-        ExplainResult.from_candidate(c)
+        render_result(c)
 
 
 # ---------------------------------------------------------------------------
-# Unit tests — ExplainResponse.graph_mode_applied field + from_pipeline_result()
+# Unit tests — ExplainResponse.graph_mode_applied field + the shared render
 # ---------------------------------------------------------------------------
 
 
 def test_explain_response_graph_mode_applied_null() -> None:
-    """ExplainResponse.from_pipeline_result with graph_mode_applied=None → field is None."""
+    """render_pipeline_result with graph_mode_applied=None → field is None."""
     pr = _minimal_pipeline_result()
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,
@@ -226,9 +225,9 @@ def test_explain_response_graph_mode_applied_null() -> None:
 
 
 def test_explain_response_graph_mode_applied_naive() -> None:
-    """ExplainResponse.from_pipeline_result with graph_mode_applied='naive' → field matches."""
+    """render_pipeline_result with graph_mode_applied='naive' → field matches."""
     pr = _minimal_pipeline_result(graph_mode_applied="naive")
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,
@@ -239,9 +238,9 @@ def test_explain_response_graph_mode_applied_naive() -> None:
 
 
 def test_explain_response_graph_mode_applied_local() -> None:
-    """ExplainResponse.from_pipeline_result with graph_mode_applied='local' → field matches."""
+    """render_pipeline_result with graph_mode_applied='local' → field matches."""
     pr = _minimal_pipeline_result(graph_mode_applied="local")
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,
@@ -252,9 +251,9 @@ def test_explain_response_graph_mode_applied_local() -> None:
 
 
 def test_explain_response_graph_mode_applied_global() -> None:
-    """ExplainResponse.from_pipeline_result with graph_mode_applied='global' → field matches."""
+    """render_pipeline_result with graph_mode_applied='global' → field matches."""
     pr = _minimal_pipeline_result(graph_mode_applied="global")
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,

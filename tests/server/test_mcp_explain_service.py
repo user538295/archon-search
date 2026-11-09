@@ -115,13 +115,17 @@ async def test_mcp_explain_drops_stage_timings_when_they_are_off() -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_explain_fanout_blank_query_is_checked_and_never_reaches_the_pipeline() -> None:
-    """Flips ``test_old_fanout_blank_query_is_not_checked``."""
+async def test_mcp_explain_rejects_blank_query_on_fanout_with_the_rules_own_text() -> None:
+    """Flips ``test_old_fanout_blank_query_is_not_checked`` (S12): the rule's own text, not the generic ``invalid explain request``."""
     pipeline = _pipeline()
+    app = _app(pipeline, config=_config())
 
-    result = await _app(pipeline, config=_config()).tools["explain"](query="   ", collections=["A", "B"])
+    blank = await app.tools["explain"](query="   ", collections=["A", "B"])
+    padded_tab = await app.tools["explain"](query="\t\n", collections=["A", "B"])
 
-    assert result == {"error": "query must not be empty", "code": "validation_error"}
+    expected = {"error": "query must not be empty", "code": "validation_error"}
+    assert blank == expected
+    assert padded_tab == expected
     pipeline.explain.assert_not_called()
 
 
@@ -147,14 +151,22 @@ async def test_mcp_explain_without_config_answers_explain_failed_and_logs(caplog
 
 
 @pytest.mark.asyncio
-async def test_mcp_explain_unknown_pinned_collection_does_not_echo_its_name() -> None:
-    """Flips ``test_old_unknown_pinned_collection_is_echoed_in_the_not_found_text``."""
+async def test_mcp_explain_not_found_text_is_the_fixed_one() -> None:
+    """Flips ``test_old_unknown_pinned_collection_is_echoed_in_the_not_found_text`` (S7) and covers the invalid name (S11)."""
     pipeline = _pipeline()
     pipeline.get_collection_meta = AsyncMock(return_value=None)
+    app = _app(pipeline, config=_config())
 
-    result = await _app(pipeline, config=_config()).tools["explain"](query="q", collection="x")
+    unknown = await app.tools["explain"](query="q", collection="x")
+    invalid_name = "bad name!"
+    invalid = await app.tools["explain"](query="q", collection=invalid_name)
 
-    assert result == {"error": "collection not found", "code": "not_found"}
+    expected = {"error": "collection not found", "code": "not_found"}
+    assert unknown == expected
+    assert invalid == expected
+    assert invalid_name not in str(invalid)
+    # The invalid name is refused before any store call: one lookup, the unknown valid name's.
+    pipeline.get_collection_meta.assert_awaited_once()
 
 
 @pytest.mark.asyncio
@@ -304,27 +316,27 @@ async def test_mcp_explain_collectionless_call_with_no_collections_answers_not_f
 
 
 @pytest.mark.asyncio
-async def test_mcp_explain_routing_failure_answers_service_unavailable_and_never_echoes_the_query() -> None:
-    pipeline = _pipeline()
-    pipeline.get_all_collections_meta = AsyncMock(
+async def test_mcp_explain_metadata_and_routing_failures_are_their_own_codes() -> None:
+    """Flips the old ``internal_error`` answers (S9, S10); neither failure echoes the query."""
+    pinned = _pipeline()
+    pinned.get_collection_meta = AsyncMock(side_effect=RuntimeError(f"store down {_UNIQUE_QUERY}"))
+    routed = _pipeline()
+    routed.get_all_collections_meta = AsyncMock(
         return_value=[CollectionMeta(name="docs", centroid=[0.1], namespace="default")]
     )
-    pipeline.global_embedder.embed_one = AsyncMock(side_effect=RuntimeError(f"embed boom {_UNIQUE_QUERY}"))
+    routed.global_embedder.embed_one = AsyncMock(side_effect=RuntimeError(f"embed boom {_UNIQUE_QUERY}"))
 
-    result = await _app(pipeline, config=_config()).tools["explain"](query=_UNIQUE_QUERY)
+    listing = _pipeline()
+    listing.get_all_collections_meta = AsyncMock(side_effect=RuntimeError(f"list down {_UNIQUE_QUERY}"))
 
-    assert result == {"error": ROUTING_UNAVAILABLE_DETAIL, "code": ROUTING_UNAVAILABLE_CODE}
-    assert _UNIQUE_QUERY not in str(result)
+    metadata = await _app(pinned, config=_config()).tools["explain"](query=_UNIQUE_QUERY, collection="docs")
+    routing = await _app(routed, config=_config()).tools["explain"](query=_UNIQUE_QUERY)
+    routed_listing = await _app(listing, config=_config()).tools["explain"](query=_UNIQUE_QUERY)
 
-
-@pytest.mark.asyncio
-async def test_mcp_explain_pinned_metadata_failure_answers_metadata_store_error() -> None:
-    pipeline = _pipeline()
-    pipeline.get_collection_meta = AsyncMock(side_effect=RuntimeError("store down"))
-
-    result = await _app(pipeline, config=_config()).tools["explain"](query="q", collection="docs")
-
-    assert result == {"error": METADATA_STORE_UNAVAILABLE_DETAIL, "code": METADATA_STORE_UNAVAILABLE_CODE}
+    assert metadata == {"error": METADATA_STORE_UNAVAILABLE_DETAIL, "code": METADATA_STORE_UNAVAILABLE_CODE}
+    assert routing == {"error": ROUTING_UNAVAILABLE_DETAIL, "code": ROUTING_UNAVAILABLE_CODE}
+    assert routed_listing == {"error": METADATA_STORE_UNAVAILABLE_DETAIL, "code": METADATA_STORE_UNAVAILABLE_CODE}
+    assert _UNIQUE_QUERY not in f"{metadata}{routing}{routed_listing}"
 
 
 @pytest.mark.asyncio

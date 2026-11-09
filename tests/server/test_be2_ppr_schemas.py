@@ -14,6 +14,7 @@ from pydantic import ValidationError
 
 from archon_search.server.routes_search import SearchRequest, SearchResponse
 from archon_search.server.schemas import ExplainRequest, ExplainResponse
+from tests._explain_render import render_pipeline_result
 
 # ---------------------------------------------------------------------------
 # SearchRequest
@@ -70,7 +71,7 @@ def test_searchResponse_pprEntitiesMatched_acceptsInt() -> None:
 def test_explainResponse_pprEntitiesMatched_field_isOptionalInt() -> None:
     """ExplainResponse.model_fields includes ppr_entities_matched as optional int."""
     assert "ppr_entities_matched" in ExplainResponse.model_fields
-    instance = ExplainResponse.from_pipeline_result(
+    instance = render_pipeline_result(
         rerank=False,
         collection="col",
         routing=None,
@@ -109,7 +110,7 @@ def test_mcpValidModes_includesPpr() -> None:
 
 
 def _make_explain_result():
-    """Return a minimal ExplainPipelineResult-like object for from_pipeline_result."""
+    """Return a minimal ExplainPipelineResult-like object for render_pipeline_result."""
     from archon_search.pipeline import ExplainPipelineResult
     return ExplainPipelineResult(
         top_results=[],

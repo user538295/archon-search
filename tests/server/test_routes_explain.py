@@ -40,6 +40,7 @@ from archon_search.services.service_error import (
     ROUTING_UNAVAILABLE_CODE,
     ROUTING_UNAVAILABLE_DETAIL,
 )
+from tests._explain_render import render_near_miss, render_result
 from tests._fastmcp_stub import stubbed_fastmcp
 
 # ---------------------------------------------------------------------------
@@ -234,20 +235,18 @@ def test_explain_collections_blank_item_is_422() -> None:
 
 
 def test_explain_result_carries_collection() -> None:
-    """ExplainResult.from_candidate populates collection from the candidate."""
-    from archon_search.server.schemas import ExplainResult
+    """render_result populates collection from the candidate."""
 
     cand = _make_scored_candidate(0)  # collection="docs"
-    out = ExplainResult.from_candidate(cand)
+    out = render_result(cand)
     assert out.collection == "docs"
 
 
 def test_explain_near_miss_carries_collection() -> None:
-    """ExplainNearMiss.from_candidate populates collection from the candidate."""
-    from archon_search.server.schemas import ExplainNearMiss
+    """render_near_miss populates collection from the candidate."""
 
     cand = _make_scored_candidate(1)  # collection="docs"
-    out = ExplainNearMiss.from_candidate(cand)
+    out = render_near_miss(cand)
     assert out.collection == "docs"
 
 
@@ -2302,7 +2301,6 @@ def test_explain_rest_records_the_new_telemetry_statuses(
 
 def test_explain_result_language_field_three_state(tmp_path: Path) -> None:
     """ExplainResult.language carries 'fr' for tagged, '' for untagged (not None)."""
-    from archon_search.server.schemas import ExplainNearMiss, ExplainResult
 
     # Tagged candidate → language is "fr"
     tagged_cand = ScoredSearchCandidate(
@@ -2318,10 +2316,10 @@ def test_explain_result_language_field_three_state(tmp_path: Path) -> None:
         collection="docs",
         language="fr",
     )
-    result = ExplainResult.from_candidate(tagged_cand)
+    result = render_result(tagged_cand)
     assert result.language == "fr"
 
-    near_miss = ExplainNearMiss.from_candidate(tagged_cand)
+    near_miss = render_near_miss(tagged_cand)
     assert near_miss.language == "fr"
 
     # Untagged candidate → language is "" (not None)
@@ -2337,10 +2335,10 @@ def test_explain_result_language_field_three_state(tmp_path: Path) -> None:
         ),
         collection="docs",
     )
-    result2 = ExplainResult.from_candidate(untagged_cand)
+    result2 = render_result(untagged_cand)
     assert result2.language == "", f"Expected '' for untagged, got {result2.language!r}"
 
-    near_miss2 = ExplainNearMiss.from_candidate(untagged_cand)
+    near_miss2 = render_near_miss(untagged_cand)
     assert near_miss2.language == "", f"Expected '' for untagged near miss, got {near_miss2.language!r}"
 
 

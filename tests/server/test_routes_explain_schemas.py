@@ -33,6 +33,11 @@ from archon_search.services.explain_service import (
     RoutingCandidate as RoutingCandidateRecord,
 )
 from archon_search.services.service_steps import AclGate
+from tests._explain_render import (
+    render_near_miss,
+    render_pipeline_result,
+    render_result,
+)
 
 
 def _breakdown(*, rrf: float = 0.03, reranker: float | None = None) -> SearchScoreBreakdown:
@@ -110,7 +115,7 @@ def test_explain_near_miss_rejects_text_in_payload() -> None:
             chunk_id="d1-000000",
             source_path="/tmp/x.md",
             score=0.4,
-            breakdown=ExplainResult.from_candidate(_candidate()).breakdown,
+            breakdown=render_result(_candidate()).breakdown,
             text="leak",
         )
 
@@ -132,25 +137,25 @@ def test_explain_response_does_not_include_query_field() -> None:
     assert "query" not in ExplainResponse.model_fields
 
 
-def test_from_candidate_uses_reranker_score_when_present() -> None:
-    result = ExplainResult.from_candidate(_candidate(rrf=0.03, reranker=0.91))
+def test_render_result_uses_reranker_score_when_present() -> None:
+    result = render_result(_candidate(rrf=0.03, reranker=0.91))
     assert result.score == 0.91
 
 
-def test_from_candidate_uses_rrf_score_when_reranker_none() -> None:
-    result = ExplainResult.from_candidate(_candidate(rrf=0.03, reranker=None))
+def test_render_result_uses_rrf_score_when_reranker_none() -> None:
+    result = render_result(_candidate(rrf=0.03, reranker=None))
     assert result.score == 0.03
 
 
-def test_from_candidate_near_miss_strips_text() -> None:
-    nm = ExplainNearMiss.from_candidate(_candidate(text="leak"))
+def test_render_result_near_miss_strips_text() -> None:
+    nm = render_near_miss(_candidate(text="leak"))
     assert "text" not in nm.model_dump(mode="json")
 
 
-def test_from_candidate_populates_acl_and_language_on_both_models() -> None:
+def test_render_result_populates_acl_and_language_on_both_models() -> None:
     cand = _candidate(acl=["ns1", "ns2"], language="en")
-    result = ExplainResult.from_candidate(cand)
-    near_miss = ExplainNearMiss.from_candidate(cand)
+    result = render_result(cand)
+    near_miss = render_near_miss(cand)
     assert result.acl == ["ns1", "ns2"]
     assert result.language == "en"
     assert near_miss.acl == ["ns1", "ns2"]
@@ -167,18 +172,18 @@ def test_explain_result_and_near_miss_expose_search_parity_fields() -> None:
         assert "language" in model.model_fields
 
 
-def test_from_pipeline_result_preserves_order() -> None:
+def test_render_pipeline_result_preserves_order() -> None:
     top = [_candidate("a", "a-000000"), _candidate("b", "b-000000")]
     near = [_candidate("c", "c-000000"), _candidate("d", "d-000000")]
     result = ExplainPipelineResult(top_results=top, near_misses=near, acl_filtered=False)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True, collection="docs", routing=None, result=result
     )
     assert [(r.doc_id, r.chunk_id) for r in resp.results] == [("a", "a-000000"), ("b", "b-000000")]
     assert [(n.doc_id, n.chunk_id) for n in resp.near_misses] == [("c", "c-000000"), ("d", "d-000000")]
 
 
-def test_from_pipeline_result_routing_passthrough() -> None:
+def test_render_pipeline_result_routing_passthrough() -> None:
     routing = RoutingExplain(
         invoked=True,
         chosen_collection="docs",
@@ -187,28 +192,28 @@ def test_from_pipeline_result_routing_passthrough() -> None:
         candidates=[RoutingCandidate(collection="docs", centroid_score=0.83)],
     )
     result = ExplainPipelineResult(top_results=[], near_misses=[], acl_filtered=False)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True, collection="docs", routing=routing, result=result
     )
-    assert resp.routing is routing
+    assert resp.routing == routing
 
-    resp_none = ExplainResponse.from_pipeline_result(
+    resp_none = render_pipeline_result(
         rerank=True, collection="docs", routing=None, result=result
     )
     assert resp_none.routing is None
 
 
-def test_from_pipeline_result_acl_filtered_flag_passthrough() -> None:
+def test_render_pipeline_result_acl_filtered_flag_passthrough() -> None:
     result = ExplainPipelineResult(top_results=[], near_misses=[], acl_filtered=True)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True, collection="docs", routing=None, result=result
     )
     assert resp.acl_filtered is True
 
 
-def test_from_pipeline_result_empty_results_and_near_misses() -> None:
+def test_render_pipeline_result_empty_results_and_near_misses() -> None:
     result = ExplainPipelineResult(top_results=[], near_misses=[], acl_filtered=False)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=False, collection="docs", routing=None, result=result
     )
     assert resp.results == []
@@ -310,13 +315,13 @@ def test_explain_near_miss_rejects_acl_gate_field() -> None:
             chunk_id="d1-000000",
             source_path="/tmp/x.md",
             score=0.4,
-            breakdown=ExplainResult.from_candidate(_candidate()).breakdown,
+            breakdown=render_result(_candidate()).breakdown,
             acl_gate={"allowed_principals": None, "source": None, "sidecar_path": None, "warnings": []},
         )
 
 
-def test_explain_result_from_candidate_builds_gate() -> None:
-    """ExplainResult.from_candidate() populates all AclGateSchema fields from provenance."""
+def test_explain_result_render_result_builds_gate() -> None:
+    """render_result() populates all AclGateSchema fields from provenance."""
     candidate = ScoredSearchCandidate(
         doc_id="doc1",
         chunk_id="doc1-000000",
@@ -329,7 +334,7 @@ def test_explain_result_from_candidate_builds_gate() -> None:
         acl_sidecar_path="docs/doc1.md.acl",
         acl_warning=["truncated to filename"],
     )
-    result = ExplainResult.from_candidate(candidate)
+    result = render_result(candidate)
 
     assert isinstance(result.acl_gate, AclGateSchema)
     assert result.acl_gate.allowed_principals == ["ns1"]
@@ -338,7 +343,7 @@ def test_explain_result_from_candidate_builds_gate() -> None:
     assert result.acl_gate.warnings == ["truncated to filename"]
 
 
-def test_explain_result_from_candidate_builds_gate_null_acl() -> None:
+def test_explain_result_render_result_builds_gate_null_acl() -> None:
     """acl_gate built even when acl is None (collection_default case)."""
     candidate = ScoredSearchCandidate(
         doc_id="doc2",
@@ -352,7 +357,7 @@ def test_explain_result_from_candidate_builds_gate_null_acl() -> None:
         acl_sidecar_path=None,
         acl_warning=[],
     )
-    result = ExplainResult.from_candidate(candidate)
+    result = render_result(candidate)
 
     assert isinstance(result.acl_gate, AclGateSchema)
     assert result.acl_gate.allowed_principals is None
@@ -361,7 +366,7 @@ def test_explain_result_from_candidate_builds_gate_null_acl() -> None:
     assert result.acl_gate.warnings == []
 
 
-def test_explain_result_from_candidate_builds_gate_pre_g15() -> None:
+def test_explain_result_render_result_builds_gate_pre_g15() -> None:
     """Pre-G15 candidate (all provenance None/[]) builds acl_gate with null source."""
     candidate = ScoredSearchCandidate(
         doc_id="doc3",
@@ -375,14 +380,14 @@ def test_explain_result_from_candidate_builds_gate_pre_g15() -> None:
         acl_sidecar_path=None,
         acl_warning=[],
     )
-    result = ExplainResult.from_candidate(candidate)
+    result = render_result(candidate)
 
     assert isinstance(result.acl_gate, AclGateSchema)
     assert result.acl_gate.source is None
     assert result.acl_gate.warnings == []
 
 
-def test_explain_result_from_candidate_coerces_unknown_acl_source() -> None:
+def test_explain_result_render_result_coerces_unknown_acl_source() -> None:
     """Unknown acl_source strings are coerced to None, not raised as ValidationError."""
     candidate = ScoredSearchCandidate(
         doc_id="doc4",
@@ -396,7 +401,7 @@ def test_explain_result_from_candidate_coerces_unknown_acl_source() -> None:
         acl_sidecar_path=None,
         acl_warning=[],
     )
-    result = ExplainResult.from_candidate(candidate)
+    result = render_result(candidate)
     # Unknown source must be coerced to None, not raise ValidationError
     assert result.acl_gate.source is None
 

@@ -53,19 +53,10 @@ def _make_search_result() -> Any:
 
 
 def _make_explain_result() -> Any:
-    """Build a mock ExplainPipelineResult with minimal required fields."""
-    result = MagicMock()
-    result.top_results = []
-    result.near_misses = []
-    result.acl_filtered = False
-    result.graph_mode_applied = None
-    result.rag_fusion_applied = False
-    result.rag_fusion_warning = None
-    result.rag_fusion_queries_used = 0
-    result.rag_fusion_attempted = False
-    result.rag_fusion_failure_reason = None
-    result.rag_fusion_sub_query_results = []
-    return result
+    """Build a real ExplainPipelineResult with no hits."""
+    from archon_search.pipeline import ExplainPipelineResult
+
+    return ExplainPipelineResult(top_results=[], near_misses=[], acl_filtered=False)
 
 
 def _make_search_pipeline() -> Any:
@@ -74,6 +65,7 @@ def _make_search_pipeline() -> Any:
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline._global_embedder = MagicMock()
     pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2, 0.3, 0.4])
+    pipeline.global_embedder = pipeline._global_embedder
     # get_collection_meta must return a non-None mock so the namespace gate passes
     _meta = MagicMock()
     _meta.active_embedding_model = ""

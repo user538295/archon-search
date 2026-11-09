@@ -4,7 +4,7 @@ Covers:
 - ``pipeline.explain()`` accepts ``graph_mode`` kwarg
 - ``ExplainPipelineResult.graph_mode_applied`` is set correctly
 - When ``graph_mode`` is non-null, ``rag_fusion_applied=False`` (graph_mode path bypasses RAG Fusion)
-- Round-trip: ``ExplainResult.from_candidate()`` with non-null ``GraphProvenance`` serialises correctly
+- Round-trip: ``render_result()`` with non-null ``GraphProvenance`` serialises correctly
 
 Scenarios: S1 (null pass-through), S13 (explicit null = null).
 """
@@ -22,7 +22,7 @@ from archon_search._diagnostics import (
     TraversalStep,
 )
 from archon_search.pipeline import ExplainPipelineResult, SearchPipeline
-from archon_search.server.schemas import ExplainResult
+from tests._explain_render import render_result
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -160,13 +160,13 @@ async def test_pipeline_explain_graph_mode_sets_rag_fusion_applied_false(graph_m
     mock_rf_generator.generate_variants.assert_not_called()
 
 
-def test_explain_result_from_candidate_graph_provenance_round_trip() -> None:
+def test_explain_result_render_result_graph_provenance_round_trip() -> None:
     """ScoredSearchCandidate with non-null GraphProvenance → ExplainResult.graph_provenance populated and JSON-serializable."""
     step = TraversalStep(entity="Entity", entity_id="abc123", chunk_id="chunk1")
     prov = GraphProvenance(steps=[step])
     c = _candidate(graph_provenance=prov)
 
-    result = ExplainResult.from_candidate(c)
+    result = render_result(c)
 
     assert result.graph_provenance is not None
     assert len(result.graph_provenance.steps) == 1

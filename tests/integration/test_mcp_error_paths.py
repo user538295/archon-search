@@ -171,6 +171,7 @@ async def test_mcp_explain_rerank_false_multi_collections_returns_error() -> Non
     embedder = MagicMock()
     embedder.embed_one = AsyncMock(return_value=[0.1, 0.2, 0.3, 0.4])
     pipeline._global_embedder = embedder
+    pipeline.global_embedder = embedder
 
     app = _make_mcp_app(pipeline)
 

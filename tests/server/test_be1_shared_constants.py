@@ -11,8 +11,9 @@ from archon_search import constants
 from archon_search._types import SearchResult
 from archon_search.server import mcp, routes_explain, routes_search
 from archon_search.server.routes_search import SearchRequest
-from archon_search.server.schemas import ExplainRequest, ExplainResult
+from archon_search.server.schemas import ExplainRequest
 from archon_search.services import search_budget, service_steps
+from tests._explain_render import render_result
 
 _REST_GRAPH_MODE_ENUM = ["naive", "local", "global", "ppr"]
 
@@ -73,7 +74,7 @@ def test_unknown_acl_source_is_sanitised_with_the_shared_valid_set() -> None:
         acl_sidecar_path=None,
         acl_warning=[],
     )
-    assert ExplainResult.from_candidate(candidate).acl_gate.source is None
+    assert render_result(candidate).acl_gate.source is None
 
 
 def test_search_budget_default_timeout_is_the_constants_value() -> None:

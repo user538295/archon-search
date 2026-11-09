@@ -3,11 +3,13 @@
 Covers:
 - ExplainPipelineResult.ppr_entities_matched field exists and defaults to None
 - graph_mode_applied="ppr" is accepted by ExplainPipelineResult
-- ExplainResponse.from_pipeline_result correctly passes ppr_entities_matched
+- render_pipeline_result correctly passes ppr_entities_matched
 """
 from __future__ import annotations
 
 import pytest
+
+from tests._explain_render import render_pipeline_result
 
 pytestmark = pytest.mark.unit
 
@@ -40,10 +42,9 @@ def test_explainPipelineResult_pprEntitiesMatched_canBeSet() -> None:
     assert result.ppr_entities_matched == 3
 
 
-def test_explainResponse_fromPipelineResult_pprFieldsPopulated() -> None:
-    """ExplainResponse.from_pipeline_result passes ppr_entities_matched through."""
+def test_explainResponse_renderPipelineResult_pprFieldsPopulated() -> None:
+    """render_pipeline_result passes ppr_entities_matched through."""
     from archon_search.pipeline import ExplainPipelineResult
-    from archon_search.server.schemas import ExplainResponse
 
     pipeline_result = ExplainPipelineResult(
         top_results=[],
@@ -52,7 +53,7 @@ def test_explainResponse_fromPipelineResult_pprFieldsPopulated() -> None:
         graph_mode_applied="ppr",
         ppr_entities_matched=5,
     )
-    response = ExplainResponse.from_pipeline_result(
+    response = render_pipeline_result(
         rerank=True,
         collection="test",
         routing=None,
@@ -64,15 +65,14 @@ def test_explainResponse_fromPipelineResult_pprFieldsPopulated() -> None:
     assert response.graph_mode_applied == "ppr"
 
 
-def test_explainResponse_fromPipelineResult_pprNoneByDefault() -> None:
-    """ExplainResponse.from_pipeline_result leaves ppr_entities_matched=None when not passed."""
+def test_explainResponse_renderPipelineResult_pprNoneByDefault() -> None:
+    """render_pipeline_result leaves ppr_entities_matched=None when not passed."""
     from archon_search.pipeline import ExplainPipelineResult
-    from archon_search.server.schemas import ExplainResponse
 
     pipeline_result = ExplainPipelineResult(
         top_results=[], near_misses=[], acl_filtered=False
     )
-    response = ExplainResponse.from_pipeline_result(
+    response = render_pipeline_result(
         rerank=False,
         collection="test",
         routing=None,

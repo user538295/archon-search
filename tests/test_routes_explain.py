@@ -14,7 +14,8 @@ from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
 from archon_search.pipeline import ExplainPipelineResult
 from archon_search.server.app import create_app
-from archon_search.server.schemas import ExplainRequest, ExplainResponse
+from archon_search.server.schemas import ExplainRequest
+from tests._explain_render import render_pipeline_result
 from tests._hyde_stubs import rest_hyde_generating, stub_hyde_generator
 
 
@@ -160,7 +161,7 @@ def test_explain_response_has_hyde_applied() -> None:
     from archon_search.pipeline import ExplainPipelineResult as EPR
 
     result = EPR(top_results=[], near_misses=[], acl_filtered=False)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,
@@ -170,11 +171,11 @@ def test_explain_response_has_hyde_applied() -> None:
 
 
 def test_explain_response_hyde_applied_true() -> None:
-    """ExplainResponse.from_pipeline_result accepts hyde_applied=True."""
+    """render_pipeline_result accepts hyde_applied=True."""
     from archon_search.pipeline import ExplainPipelineResult as EPR
 
     result = EPR(top_results=[], near_misses=[], acl_filtered=False)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,
@@ -382,10 +383,9 @@ def test_explain_request_accepts_rag_fusion_true() -> None:
 def test_explain_response_has_rag_fusion_fields() -> None:
     """ExplainResponse has all five RAG Fusion fields with correct defaults."""
     from archon_search.pipeline import ExplainPipelineResult as EPR
-    from archon_search.server.schemas import ExplainResponse
 
     result = EPR(top_results=[], near_misses=[], acl_filtered=False)
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,
@@ -408,11 +408,10 @@ def test_rag_fusion_sub_query_result_schema() -> None:
     assert obj.top_doc_ids == ["a", "b", "c"]
 
 
-def test_explain_from_pipeline_result_threads_rag_fusion() -> None:
-    """from_pipeline_result sets RAG Fusion fields when provided."""
+def test_explain_render_pipeline_result_threads_rag_fusion() -> None:
+    """render_pipeline_result sets RAG Fusion fields when provided."""
     from archon_search.pipeline import ExplainPipelineResult as EPR
     from archon_search.pipeline import RagFusionSubQueryInfo
-    from archon_search.server.schemas import ExplainResponse
 
     sub_query_results = [
         RagFusionSubQueryInfo(variant_index=0, result_count=3, top_doc_ids=["doc1", "doc2", "doc3"]),
@@ -428,7 +427,7 @@ def test_explain_from_pipeline_result_threads_rag_fusion() -> None:
         rag_fusion_failure_reason=None,
         rag_fusion_sub_query_results=sub_query_results,
     )
-    resp = ExplainResponse.from_pipeline_result(
+    resp = render_pipeline_result(
         rerank=True,
         collection="col",
         routing=None,

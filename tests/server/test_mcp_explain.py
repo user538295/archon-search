@@ -7,7 +7,7 @@ import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
@@ -229,8 +229,10 @@ async def test_mcp_explain_rest_parity(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_mcp_explain_collectionless_rest_parity(tmp_path: Path) -> None:
-    """Collectionless: routing block is populated AND REST<->MCP stay deep-equal."""
+async def test_mcp_explain_parity_with_rest_includes_embedding_model(tmp_path: Path) -> None:
+    """Collectionless: routing is populated, REST and MCP answers are deep-equal with ``embedding_model`` filled, and the
+    MCP call embeds the query once (the routing vector is reused under the Q1 conditions: HyDE off, no graph mode, the
+    chosen collection on the configured model)."""
     config = SearchConfig()
     config.db_path = str(tmp_path / "search")
     config.embedding_model = "BAAI/bge-small-en-v1.5"
@@ -253,7 +255,10 @@ async def test_mcp_explain_collectionless_rest_parity(tmp_path: Path) -> None:
     )
 
     mcp_app = _make_mcp_app(pipeline, config=config, writer=None)
-    mcp_result = await mcp_app.tools["explain"](query="common alpha beta", top_k=3)
+    embed_one = AsyncMock(wraps=pipeline.global_embedder.embed_one)
+    with patch.object(pipeline.global_embedder, "embed_one", embed_one):
+        mcp_result = await mcp_app.tools["explain"](query="common alpha beta", top_k=3)
+    embed_one.assert_awaited_once()
 
     rest_app = create_rest_app(config, JobStore(path=tmp_path / "jobs.json"))
     rest_app.state.pipeline = pipeline
