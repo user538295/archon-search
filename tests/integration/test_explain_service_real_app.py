@@ -387,3 +387,34 @@ def test_explain_service_real_app_fanout_timeout_is_the_timeout_kind(
         failure = _failure(client, _fanout_command(_COLLECTION, _SECOND_COLLECTION))
 
         assert failure.kind is ServiceErrorKind.TIMEOUT
+
+
+def test_explain_service_real_app_routed_results_equal_the_embed_twice_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S2, S52: a routed call explains the chosen collection and, reusing the routing vector, ranks as the pinned call does."""
+    with make_real_app(tmp_path, monkeypatch) as (client, cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+
+        routed = _run(client, _command(collection=None))
+        pinned = _run(client, _command())
+
+        assert routed.collection == _COLLECTION
+        assert routed.embedding_model == cfg.embedding_model
+        assert routed.routing is not None
+        assert routed.routing.chosen_collection == _COLLECTION
+        assert [c.collection for c in routed.routing.candidates] == [_COLLECTION]
+        assert pinned.routing is None
+        assert routed.results
+        assert [h.candidate for h in routed.results] == [h.candidate for h in pinned.results]
+        assert routed.near_misses == pinned.near_misses
+
+
+def test_explain_service_real_app_routed_in_an_empty_namespace_is_no_collections_available(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S8: nothing to route to."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, _api_key):
+        failure = _failure(client, _command(collection=None))
+
+        assert failure.kind is ServiceErrorKind.NO_COLLECTIONS_AVAILABLE

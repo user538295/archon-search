@@ -1,5 +1,5 @@
-"""``ExplainService.explain`` on the pinned-collection and fan-out paths (unit): the outcome, the embedder wait and HyDE, every
-failure kind, the log lines explain keeps from REST, and the stage timings.  Routing and telemetry are tested with their own tasks."""
+"""``ExplainService.explain`` on the pinned-collection, fan-out and routed paths (unit): the outcome, the embedder wait and HyDE,
+every failure kind, the log lines explain keeps from REST, the stage timings and collection routing.  Telemetry is tested with its own task."""
 from __future__ import annotations
 
 import asyncio
@@ -36,6 +36,8 @@ from archon_search.services.explain_service import (
     ExplainHit,
     ExplainOutcome,
     ExplainService,
+    RoutingCandidate,
+    RoutingRecord,
 )
 from archon_search.services.search_budget import EMBEDDER_WARMUP_WAIT_SECONDS
 from archon_search.services.service_error import (
@@ -43,7 +45,9 @@ from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
+    NO_COLLECTIONS_AVAILABLE_DETAIL,
     RETRY_AFTER_SECONDS,
+    ROUTING_UNAVAILABLE_DETAIL,
     ServiceError,
     ServiceErrorKind,
 )
@@ -917,3 +921,254 @@ async def test_explain_service_fanout_does_not_swallow_cancelled_error() -> None
 
     with pytest.raises(asyncio.CancelledError):
         await _service(pipeline, cache=_cache()).explain(_fanout_command(), _CALLER)
+
+
+_WIKI = "wiki"
+_QUERY_VECTOR = [1.0, 0.0]
+_ORTHOGONAL_CENTROID = [0.0, 1.0]
+_ROUTING_THRESHOLD = 0.5
+_NO_HYDE_VECTOR = object()  # HyDE requested, but the generator yields no vector
+
+
+def _meta(name: str, *, model: str = _GLOBAL_MODEL, centroid: list[float] | None = None) -> CollectionMeta:
+    return CollectionMeta(name=name, namespace=_NAMESPACE, active_embedding_model=model, centroid=centroid)
+
+
+def _routed_pipeline(*metas: CollectionMeta, result: ExplainPipelineResult | None = None) -> MagicMock:
+    pipeline = _pipeline(result=result)
+    pipeline.global_embedder.embed_one = AsyncMock(return_value=list(_QUERY_VECTOR))
+    pipeline.get_all_collections_meta = AsyncMock(return_value=list(metas))
+    return pipeline
+
+
+def _routed_command(**overrides: Any) -> ExplainCommand:
+    fields: dict[str, Any] = {"query": _QUERY_TEXT, "collection": None, "collections": None}
+    fields.update(overrides)
+    return ExplainCommand(**fields)
+
+
+def _routed_config(*, stage_timings: bool = False) -> SearchConfig:
+    config = _config(stage_timings=stage_timings)
+    config.routing_confidence_threshold = _ROUTING_THRESHOLD
+    return config
+
+
+async def test_explain_service_routed_returns_routing_with_chosen_threshold_and_nullable_centroids() -> None:
+    """S2: the best-scored collection is explained; ``collection`` and ``embedding_model`` are the chosen collection's."""
+    other_model = "other-model"
+    pipeline = _routed_pipeline(
+        _meta(_WIKI),
+        _meta(_COLLECTION, model=_GLOBAL_MODEL, centroid=_ORTHOGONAL_CENTROID),
+        _meta("best", model=other_model, centroid=list(_QUERY_VECTOR)),
+    )
+    chosen_embedder = _embedder()
+    cache = _cache(chosen_embedder)
+    config = _routed_config()
+    # ``best`` is on another model, so the router leaves it unscored: only ``docs`` is scored (and below the threshold).
+
+    outcome = await _service(pipeline, cache=cache, config=config).explain(_routed_command(), _CALLER)
+
+    assert outcome.collection == _COLLECTION
+    assert outcome.embedding_model == _GLOBAL_MODEL
+    assert outcome.routing == RoutingRecord(
+        invoked=True,
+        chosen_collection=_COLLECTION,
+        confidence_threshold=_ROUTING_THRESHOLD,
+        chosen_below_threshold=True,
+        candidates=(
+            RoutingCandidate(_COLLECTION, 0.0),
+            RoutingCandidate("best", None),
+            RoutingCandidate(_WIKI, None),
+        ),
+    )
+    cache.get_or_load.assert_awaited_once_with(_GLOBAL_MODEL)
+    pipeline.get_collection_meta.assert_not_called()
+    pipeline.get_all_collections_meta.assert_awaited_once_with(namespace=_NAMESPACE)
+    pipeline.global_embedder.embed_one.assert_awaited_once_with(_QUERY_TEXT)
+    (call,) = pipeline.explain.await_args_list
+    assert call.args == (_QUERY_TEXT, _COLLECTION)
+    assert call.kwargs["namespace"] == _NAMESPACE
+    assert call.kwargs["embedder"] is chosen_embedder
+
+
+async def test_explain_service_routed_a_collection_above_the_threshold_is_not_below_it() -> None:
+    pipeline = _routed_pipeline(_meta(_COLLECTION, centroid=list(_QUERY_VECTOR)), _meta(_WIKI, centroid=_ORTHOGONAL_CENTROID))
+
+    outcome = await _service(pipeline, cache=_cache(), config=_routed_config()).explain(_routed_command(), _CALLER)
+
+    assert outcome.routing is not None
+    assert outcome.routing.chosen_below_threshold is False
+    assert [c.collection for c in outcome.routing.candidates] == [_COLLECTION, _WIKI]
+
+
+async def test_explain_service_routed_an_unscored_chosen_collection_is_below_the_threshold() -> None:
+    pipeline = _routed_pipeline(_meta(_COLLECTION))
+
+    outcome = await _service(pipeline, cache=_cache(), config=_routed_config()).explain(_routed_command(), _CALLER)
+
+    assert outcome.routing is not None
+    assert outcome.routing.chosen_below_threshold is True
+    assert outcome.routing.candidates == (RoutingCandidate(_COLLECTION, None),)
+
+
+async def test_explain_service_routed_embedding_model_is_the_chosen_collections_not_the_configured_one() -> None:
+    pipeline = _routed_pipeline(_meta(_COLLECTION, model=_COLLECTION_MODEL))
+    cache = _cache()
+
+    outcome = await _service(pipeline, cache=cache, config=_routed_config()).explain(_routed_command(), _CALLER)
+
+    assert outcome.embedding_model == _COLLECTION_MODEL
+    cache.get_or_load.assert_awaited_once_with(_COLLECTION_MODEL)
+
+
+async def test_explain_service_routing_failure_and_empty_namespace_are_their_kinds() -> None:
+    """S8, S10: an empty namespace is ``no_collections_available``; a routing failure is ``routing_unavailable``."""
+    empty = _routed_pipeline()
+    error = await _failure(_service(empty, cache=_cache(), config=_routed_config()), _routed_command())
+    assert error.kind is ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+    assert error.detail == NO_COLLECTIONS_AVAILABLE_DETAIL
+
+    embed_broken = _routed_pipeline(_meta(_COLLECTION))
+    embed_broken.global_embedder.embed_one = AsyncMock(side_effect=_PIPELINE_ERROR)
+    error = await _failure(_service(embed_broken, cache=_cache(), config=_routed_config()), _routed_command())
+    assert error.kind is ServiceErrorKind.ROUTING_UNAVAILABLE
+    assert error.detail == ROUTING_UNAVAILABLE_DETAIL
+    assert _EXCEPTION_TEXT not in error.detail
+
+    rank_broken = _routed_pipeline(_meta(_COLLECTION))
+    with patch.object(explain_service_module.MultiCollectionRouter, "rank_with_scores", side_effect=_PIPELINE_ERROR):
+        error = await _failure(_service(rank_broken, cache=_cache(), config=_routed_config()), _routed_command())
+    assert error.kind is ServiceErrorKind.ROUTING_UNAVAILABLE
+
+
+async def test_explain_service_routed_namespace_listing_failure_is_the_metadata_store_error() -> None:
+    pipeline = _routed_pipeline(_meta(_COLLECTION))
+    pipeline.get_all_collections_meta = AsyncMock(side_effect=_STORE_ERROR)
+
+    error = await _failure(_service(pipeline, cache=_cache(), config=_routed_config()), _routed_command())
+
+    assert error.kind is ServiceErrorKind.METADATA_STORE_ERROR
+    assert _EXCEPTION_TEXT not in error.detail
+
+
+async def test_explain_service_routed_embedder_and_pipeline_failures_keep_the_pinned_kinds() -> None:
+    cache = _cache()
+    cache.get_or_load = AsyncMock(side_effect=_LOAD_ERROR)
+    error = await _failure(
+        _service(_routed_pipeline(_meta(_COLLECTION)), cache=cache, config=_routed_config()), _routed_command()
+    )
+    assert error.kind is ServiceErrorKind.EMBEDDER_LOAD_FAILED
+
+    pipeline = _routed_pipeline(_meta(_COLLECTION))
+    pipeline.explain = AsyncMock(side_effect=_PIPELINE_ERROR)
+    error = await _failure(_service(pipeline, cache=_cache(), config=_routed_config()), _routed_command())
+    assert error.kind is ServiceErrorKind.EXPLAIN_FAILED
+
+
+async def test_explain_service_routed_failures_are_logged_with_rests_lines(caplog: pytest.LogCaptureFixture) -> None:
+    broken = _routed_pipeline(_meta(_COLLECTION))
+    broken.global_embedder.embed_one = AsyncMock(side_effect=_PIPELINE_ERROR)
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER):
+        await _failure(_service(broken, cache=_cache(), config=_routed_config()), _routed_command())
+        listing = _routed_pipeline(_meta(_COLLECTION))
+        listing.get_all_collections_meta = AsyncMock(side_effect=_STORE_ERROR)
+        await _failure(_service(listing, cache=_cache(), config=_routed_config()), _routed_command())
+        failing = _routed_pipeline(_meta(_COLLECTION))
+        failing.explain = AsyncMock(side_effect=_PIPELINE_ERROR)
+        await _failure(_service(failing, cache=_cache(), config=_routed_config()), _routed_command())
+        await _failure(_service(_routed_pipeline(), cache=_cache(), config=_routed_config()), _routed_command())
+
+    messages = [(r.levelno, r.getMessage(), r.exc_info is not None) for r in caplog.records]
+    assert messages == [
+        (logging.ERROR, "explain: routing failed: RuntimeError", True),
+        (logging.ERROR, "explain: meta lookup failed: RuntimeError", True),
+        (logging.ERROR, f"explain failed for {_COLLECTION!r}", True),
+    ]
+    assert _QUERY_TEXT not in caplog.text
+
+
+async def test_explain_service_routed_embedder_failures_log_the_chosen_collection(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    load_broken = _cache()
+    load_broken.get_or_load = AsyncMock(side_effect=_LOAD_ERROR)
+    not_ready = _cache()
+    not_ready.get_or_load = AsyncMock(side_effect=EmbedderNotReadyError("still building"))
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER):
+        for cache in (load_broken, not_ready):
+            await _failure(
+                _service(_routed_pipeline(_meta(_COLLECTION)), cache=cache, config=_routed_config()), _routed_command()
+            )
+
+    assert [(r.levelno, r.getMessage()) for r in caplog.records] == [
+        (logging.ERROR, f"explain: embedder load failed for {_COLLECTION!r}: OSError"),
+        (logging.WARNING, "explain: embedder not ready — still building"),
+    ]
+
+
+async def test_explain_service_routed_returns_stage_timings_labelled_with_the_chosen_collection(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pipeline = _routed_pipeline(_meta(_COLLECTION))
+
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER):
+        outcome = await _service(pipeline, cache=_cache(), config=_routed_config(stage_timings=True)).explain(
+            _routed_command(), _CALLER
+        )
+
+    assert outcome.stage_timings_ms is not None
+    assert "route" in outcome.stage_timings_ms  # routing runs inside the timing envelope
+    (record,) = [r for r in caplog.records if getattr(r, "event_type", None) == "stage_timings"]
+    assert record.collection == _COLLECTION
+
+
+async def test_explain_service_routed_failed_run_logs_no_stage_timings(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER):
+        await _failure(
+            _service(_routed_pipeline(), cache=_cache(), config=_routed_config(stage_timings=True)), _routed_command()
+        )
+
+    assert [r for r in caplog.records if getattr(r, "event_type", None) == "stage_timings"] == []
+
+
+async def test_explain_service_routed_does_not_swallow_cancelled_error() -> None:
+    pipeline = _routed_pipeline(_meta(_COLLECTION))
+    pipeline.global_embedder.embed_one = AsyncMock(side_effect=asyncio.CancelledError())
+
+    with pytest.raises(asyncio.CancelledError):
+        await _service(pipeline, cache=_cache(), config=_routed_config()).explain(_routed_command(), _CALLER)
+
+
+@pytest.mark.parametrize(
+    ("hyde_vector", "graph_mode", "chosen_model", "reused"),
+    [
+        (None, None, _GLOBAL_MODEL, True),
+        (_NO_HYDE_VECTOR, None, _GLOBAL_MODEL, True),
+        (_HYDE_VECTOR, None, _GLOBAL_MODEL, False),
+        (None, "local", _GLOBAL_MODEL, False),
+        (None, None, _COLLECTION_MODEL, False),
+    ],
+    ids=["all-three-hold", "hyde-requested-but-gave-none", "hyde-gave-a-vector", "graph-mode-set", "model-differs"],
+)
+async def test_explain_service_embeds_once_only_under_the_three_reuse_conditions(
+    hyde_vector: list[float] | None | object, graph_mode: str | None, chosen_model: str, reused: bool
+) -> None:
+    """S52: the routing vector is the pipeline's ``query_vector`` only when HyDE gave none, no graph mode and the same model."""
+    pipeline = _routed_pipeline(_meta(_COLLECTION, model=chosen_model))
+    config = _routed_config()
+    generators: dict[str, Any] = {}
+    command = _routed_command(graph_mode=graph_mode)
+    if hyde_vector is not None:
+        config.hyde.enabled = True
+        generated = None if hyde_vector is _NO_HYDE_VECTOR else hyde_vector
+        generators["hyde_generator"] = stub_hyde_generator(return_value=generated)
+        command = _routed_command(hyde=True)
+    if graph_mode is not None:
+        config.graph.enabled = True
+
+    await _service(pipeline, cache=_cache(), config=config, **generators).explain(command, _CALLER)
+
+    pipeline.global_embedder.embed_one.assert_awaited_once_with(_QUERY_TEXT)
+    (call,) = pipeline.explain.await_args_list
+    expected = _QUERY_VECTOR if reused else hyde_vector
+    assert call.kwargs["query_vector"] == expected

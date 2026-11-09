@@ -3,7 +3,9 @@
 An explain runs the canonical flow once: normalise and validate the :class:`ExplainCommand`, then (the pinned path) check the
 collection name and look the collection up in the caller's namespace, select its embedder through the cache, resolve HyDE
 and run ``SearchPipeline.explain``, deriving the response fields once.  A fan-out (``collections``) skips lookup and
-the cache: HyDE and the pipeline use the global embedder, and names the pipeline cannot use come back as excluded.  Explain is a debugging tool, so a slow answer beats a
+the cache: HyDE and the pipeline use the global embedder, and names the pipeline cannot use come back as excluded.  A call
+that pins nothing is routed: the namespace's collections are ranked by centroid similarity to the query (embedded with the global
+embedder) and the best-scored one is explained like a pinned collection, its embedder selected through the cache.  Explain is a debugging tool, so a slow answer beats a
 failure: the embedder wait has **no budget** (the cache call returns a lazy embedder at once, the first embed loads the weights
 and nothing here bounds it; a call that waits for another call's ``make_embedder`` gives up after the cache's own 120 s) and
 never degrades to keyword-only, and HyDE runs warm, capped only at its own 30 s.
@@ -26,6 +28,7 @@ from archon_search.config import resolve_active_model
 from archon_search.constants import SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS
 from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.pipeline import ExplainStageError
+from archon_search.router import MultiCollectionRouter
 from archon_search.services.explain_command import (
     ExplainCommand,
     normalize_explain_command,
@@ -47,10 +50,11 @@ from archon_search.services.service_steps import (
 from archon_search.telemetry.entry import EndpointKind
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable
+    from collections.abc import Awaitable, Callable
 
     from archon_search._diagnostics import ScoredSearchCandidate
     from archon_search._types import ExcludedCollection
+    from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
     from archon_search.constants import GraphMode
     from archon_search.embedder import Embedder
@@ -71,6 +75,9 @@ _ENDPOINT: Final = EndpointKind.explain
 
 # The ``collection`` of a fan-out outcome and the label of its stage-timings record: the call explains no single collection.
 _FANOUT_COLLECTION: Final = ""
+
+# ``MultiCollectionRouter`` needs a search URL only to fetch metadata over HTTP; ``rank_with_scores`` never does.
+_ROUTER_SEARCH_URL: Final = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,10 +154,10 @@ class ExplainService:
         self._rag_fusion_generator = rag_fusion_generator
 
     async def explain(self, command: ExplainCommand, caller: AuthIdentity) -> ExplainOutcome:
-        """Explain the collection *command* pins, or fan out over its ``collections``, inside *caller*'s namespace.
+        """Explain the collection *command* pins, fan out over its ``collections``, or route to one, inside *caller*'s namespace.
 
         Raises :class:`ServiceError` for every failure; the exception that caused it is attached as ``__cause__`` and never
-        copied into the error's detail.  The kinds in :func:`_pinned_failure_logs` and ``_FANOUT_FAILURE_LOGS`` are logged
+        copied into the error's detail.  The kinds in :func:`_pinned_failure_logs`, ``_FANOUT_FAILURE_LOGS`` and :class:`_RoutedFailureLogs` are logged
         here with their exception (the log, unlike the wire, may carry the cause's text); ``not_found`` and the validation-class kinds are not.  An invalid
         collection name is ``not_found`` before any store call.
         """
@@ -173,10 +180,20 @@ class ExplainService:
                 label=_FANOUT_COLLECTION,
                 logs=_FANOUT_FAILURE_LOGS,
             )
-        raise NotImplementedError("explain without a collection is not implemented yet")
+        routed_logs = _RoutedFailureLogs()
+        return await self._timed(
+            self._run_routed(normalized, caller.namespace, routed_logs),
+            label=lambda outcome: outcome.collection,
+            logs=routed_logs.lines,
+        )
 
-    async def _timed(self, run: Awaitable[ExplainOutcome], *, label: str, logs: FailureLogs) -> ExplainOutcome:
-        """Run *run* under the stage timings, translating every failure to a :class:`ServiceError` logged under *logs*."""
+    async def _timed(
+        self, run: Awaitable[ExplainOutcome], *, label: str | Callable[[ExplainOutcome], str], logs: FailureLogs
+    ) -> ExplainOutcome:
+        """Run *run* under the stage timings, translating every failure to a :class:`ServiceError` logged under *logs*.
+
+        *label* is the collection the timings record names: a name, or a callable of the outcome for a routed run.
+        """
         try:
             timed = await run_with_stage_timings(
                 logger,
@@ -228,11 +245,79 @@ class ExplainService:
             collection=_FANOUT_COLLECTION,
             embedding_model=self._config.embedding_model,
             hyde_applied=hyde.applied,
+            routing=None,
         )
+
+    async def _run_routed(
+        self, command: ExplainCommand, namespace: str, failure_logs: _RoutedFailureLogs
+    ) -> ExplainOutcome:
+        try:
+            # Already namespace-filtered, which is the collection-level ACL boundary: routing never sees another tenant's.
+            all_meta = await self._pipeline.get_all_collections_meta(namespace=namespace)
+        except Exception as exc:
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        if not all_meta:
+            raise ServiceError(ServiceErrorKind.NO_COLLECTIONS_AVAILABLE)
+        routing_vector, ranked = await self._rank(command.query, all_meta)
+        # ``rank_with_scores`` returns every supplied collection, so ``ranked`` is not empty.
+        chosen_meta, chosen_score = ranked[0]
+        failure_logs.chosen = chosen_meta.name
+        threshold = self._config.routing_confidence_threshold
+        routing = RoutingRecord(
+            invoked=True,
+            chosen_collection=chosen_meta.name,
+            confidence_threshold=threshold,
+            chosen_below_threshold=chosen_score is None or chosen_score < threshold,
+            candidates=tuple(RoutingCandidate(meta.name, score) for meta, score in ranked),
+        )
+        return await self._explain_collection(
+            command,
+            chosen_meta.name,
+            namespace,
+            resolve_active_model(chosen_meta, self._config),
+            routing=routing,
+            routing_vector=routing_vector,
+        )
+
+    async def _rank(
+        self, query: str, collections: list[CollectionMeta]
+    ) -> tuple[list[float], list[tuple[CollectionMeta, float | None]]]:
+        """The query's routing vector and the collections ranked by centroid similarity; any failure is ``routing_unavailable``."""
+        try:
+            embedder = self._pipeline.global_embedder
+            vector = await embedder.embed_one(query)
+            router = MultiCollectionRouter(
+                search_url=_ROUTER_SEARCH_URL,
+                embedder=embedder,
+                shortlist_size=self._config.routing_shortlist_size,
+                confidence_threshold=self._config.routing_confidence_threshold,
+                embedding_model=self._config.embedding_model,
+            )
+            return vector, router.rank_with_scores(vector, collections)
+        except Exception as exc:
+            raise ServiceError(ServiceErrorKind.ROUTING_UNAVAILABLE) from exc
 
     async def _run_pinned(self, command: ExplainCommand, collection: str, namespace: str) -> ExplainOutcome:
         meta = await lookup_collection(self._pipeline, collection, namespace)
-        active_model = resolve_active_model(meta, self._config)
+        return await self._explain_collection(
+            command,
+            collection,
+            namespace,
+            resolve_active_model(meta, self._config),
+            routing=None,
+            routing_vector=None,
+        )
+
+    async def _explain_collection(
+        self,
+        command: ExplainCommand,
+        collection: str,
+        namespace: str,
+        active_model: str,
+        *,
+        routing: RoutingRecord | None,
+        routing_vector: list[float] | None,
+    ) -> ExplainOutcome:
         embedder = await self._select_embedder(active_model)
         # Resolved only once the collection's embedder is known, so the hypothesis lands in its vector space.
         # ``fts_only=False``: no keyword-only degrade here, HyDE embeds warm and the build is waited on once, by whichever
@@ -256,7 +341,7 @@ class ExplainService:
                 top_k=command.top_k,
                 rerank=command.rerank,
                 namespace=namespace,
-                query_vector=hyde.vector,
+                query_vector=self._query_vector(hyde.vector, routing_vector, command.graph_mode, active_model),
                 embedder=embedder,
                 rag_fusion=command.rag_fusion,
                 rag_fusion_generator=self._rag_fusion_generator,
@@ -271,7 +356,22 @@ class ExplainService:
             collection=collection,
             embedding_model=active_model,
             hyde_applied=hyde.applied,
+            routing=routing,
         )
+
+    def _query_vector(
+        self, hyde_vector: list[float] | None, routing_vector: list[float] | None, graph_mode: str | None, active_model: str
+    ) -> list[float] | None:
+        """The vector the pipeline searches with: HyDE's, else the routing vector when it is the same embedding.
+
+        The routing vector comes from the configured model, so it stands in for the query embedding only when HyDE
+        produced no vector, no graph mode is set and the chosen collection is on the configured model.
+        """
+        if hyde_vector is not None:
+            return hyde_vector
+        if routing_vector is not None and graph_mode is None and active_model == self._config.embedding_model:
+            return routing_vector
+        return None
 
     async def _select_embedder(self, active_model: str) -> Embedder:
         """The embedder serving *active_model*, waited for with no budget and never degraded to keyword-only.
@@ -355,13 +455,50 @@ _FANOUT_FAILURE_LOGS: Final[FailureLogs] = {
 }
 
 
+@dataclass(slots=True)
+class _RoutedFailureLogs:
+    """The failure log lines of a routed call; ``chosen`` is set once routing picked a collection, for the lines naming it."""
+
+    chosen: str = ""
+
+    @property
+    def lines(self) -> FailureLogs:
+        return {
+            **_pinned_failure_logs(""),
+            ServiceErrorKind.EXPLAIN_FAILED: FailureLogLine(
+                logging.ERROR, "explain failed for %r", args_from_error=self._chosen_args, with_traceback=True
+            ),
+            ServiceErrorKind.METADATA_STORE_ERROR: FailureLogLine(
+                logging.ERROR, "explain: meta lookup failed: %s", args_from_error=cause_type_name, with_traceback=True
+            ),
+            ServiceErrorKind.EMBEDDER_LOAD_FAILED: FailureLogLine(
+                logging.ERROR,
+                "explain: embedder load failed for %r: %s",
+                args_from_error=lambda error: (self.chosen, *cause_type_name(error)),
+                with_traceback=True,
+            ),
+            ServiceErrorKind.ROUTING_UNAVAILABLE: FailureLogLine(
+                logging.ERROR, "explain: routing failed: %s", args_from_error=cause_type_name, with_traceback=True
+            ),
+        }
+
+    def _chosen_args(self, _error: ServiceError) -> tuple[object, ...]:
+        return (self.chosen,)
+
+
 def _build_outcome(
-    result: ExplainPipelineResult, *, rerank: bool, collection: str, embedding_model: str, hyde_applied: bool
+    result: ExplainPipelineResult,
+    *,
+    rerank: bool,
+    collection: str,
+    embedding_model: str,
+    hyde_applied: bool,
+    routing: RoutingRecord | None,
 ) -> ExplainOutcome:
     sub_queries = result.rag_fusion_sub_query_results
     return ExplainOutcome(
         rerank=rerank,
-        routing=None,
+        routing=routing,
         collection=collection,
         acl_filtered=result.acl_filtered,
         results=tuple(ExplainHit(candidate, build_acl_gate(candidate)) for candidate in result.top_results),
