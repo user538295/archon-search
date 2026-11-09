@@ -168,7 +168,7 @@ centroid_recompute_threshold = 10000
 # server-side search_many primitive — they control the fan-out execution
 # window, not the storage schema.
 # Maximum number of collections accepted in one multi-collection request (POST /search, POST /explain,
-# the MCP search and explain tools, `archon-search search`). The OpenAI shim does not reject a larger
+# the MCP search and explain tools, `archon-search search` and `archon-search explain`). The OpenAI shim does not reject a larger
 # namespace: its model "archon-search" searches the first max_fanout collections and logs the rest.
 max_fanout = 8
 # Per-leg candidate pool kept by local RRF score before the global merge.
@@ -177,8 +177,8 @@ fanout_leg_trim = 40
 # Whole-fan-out timeout (seconds); exceeding it returns HTTP 504.
 fanout_timeout_seconds = 30.0
 # Operator ceiling on the top_k value accepted by POST /search, POST /search-with-context,
-# POST /explain, the MCP search, search_with_context and explain tools, `archon-search search`
-# and `archon-search search-with-context`. It also bounds [openai_shim].top_k: a larger value there
+# POST /explain, the MCP search, search_with_context and explain tools, `archon-search search`,
+# `archon-search search-with-context` and `archon-search explain`. It also bounds [openai_shim].top_k: a larger value there
 # fails config load. Requests exceeding this limit are rejected, protecting the server from
 # expensive large-k reranking requests. Default: 100.
 # top_k_max = 100

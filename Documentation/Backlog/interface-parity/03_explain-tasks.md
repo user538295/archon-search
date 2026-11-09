@@ -298,7 +298,7 @@ flowchart LR
     - Use Cases · 4.0h
     - needs BE-11, BE-13, BE-14, BE-15, FE-4 · completes S57
     - Tests
-- [ ] **BE-17** — Update the guides, manual and repo docs per the plan's Documentation update list: `Documentation/DeveloperGuide/` 05, 06, 07, 01; `Documentation/UserManual/` 80 (a CLI section, the request table, the MCP section, the status codes, `Last reviewed` and `Next review`), 120, 30, 00; `Documentation/OperatorGuide/90_incident_runbook.md`; `README.md`; root `CLAUDE.md`, `AGENTS.md` and `tests/CLAUDE.md`; amend the brief ([03_explain-brief.md](./03_explain-brief.md): the difference count, the nine MCP changes, "REST is unchanged", D5 → D10, the 120 s wording, the `graph_mode` rule); tick roadmap S3 in `roadmap.md` and add its Plan and Tasks links #backend-role
+- [x] **BE-17** — Update the guides, manual and repo docs per the plan's Documentation update list: `Documentation/DeveloperGuide/` 05, 06, 07, 01; `Documentation/UserManual/` 80 (a CLI section, the request table, the MCP section, the status codes, `Last reviewed` and `Next review`), 120, 30, 00; `Documentation/OperatorGuide/90_incident_runbook.md`; `README.md`; root `CLAUDE.md`, `AGENTS.md` and `tests/CLAUDE.md`; amend the brief ([03_explain-brief.md](./03_explain-brief.md): the difference count, the nine MCP changes, "REST is unchanged", D5 → D10, the 120 s wording, the `graph_mode` rule); tick roadmap S3 in `roadmap.md` and add its Plan and Tasks links #backend-role
     - Use Cases · 5.0h
     - needs BE-11, BE-13, BE-14, BE-15, FE-4 · completes S57
     - Tests

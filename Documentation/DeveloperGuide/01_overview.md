@@ -1,7 +1,7 @@
 **Purpose**: Orient external engineers integrating `archon-search` from another application, and frame the scope and non-goals of the integration surface.
 **Audience**: Engineers writing Python or TypeScript clients, MCP-aware tools (Claude Code, custom agents), or any process that calls `archon-search` over HTTP or MCP.
 **Status**: Draft
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
 
 # Developer Guide — Overview
 
@@ -23,10 +23,10 @@ The authoritative contract is `GET /openapi.json` on the running server. Everyth
 | --- | --- | --- |
 | Transport | HTTP + JSON | FastMCP streamable HTTP (`http_app(path="/")` in `create_mcp_http_app`; wire format depends on FastMCP version, which is not pinned in this guide) #Unverified |
 | Auth | `Authorization: Bearer <token>` | Same `APIKeyMiddleware` class, same on-disk key, same `config.namespaces` and `key_store` — namespace-keyed tokens resolve to the same namespace as on REST |
-| Schema validation on response | Pydantic (`response_model=`) | Pydantic (`mcp_schemas.py`, or `ExplainResponse` for `explain`) — the 13 search, ingest, collection, and document tools validate through `extra='forbid'` schemas before serialization (C7; debt item `API-4` resolved) |
+| Schema validation on response | Pydantic (`response_model=`) | Pydantic (`mcp_schemas.py`, or `ExplainResponse` in `schemas.py` for `explain`) — the 13 search, ingest, collection, and document tools validate through `extra='forbid'` schemas before serialization (C7; debt item `API-4` resolved) |
 | Error envelope | `{"detail": "..."}` with HTTP status | `{"error": "...", "code": "..."}` (`McpErrorResponse` TypedDict in `mcp.py`) returned as the tool result; the HTTP-200 framing is the FastMCP transport's behavior rather than something archon-search controls #Unverified |
 | Long-running operations | Job model (`POST /ingest` → 202 + `JobResponse`, poll `GET /jobs/{id}`) | Synchronous within the tool call; progress reported via `ctx.report_progress` for `ingest_directory` |
-| Surface | `/search`, `/search-with-context`, `/route`, `/collections/*` (including `POST /collections/{name}/reindex`, `PUT` / `DELETE /collections/{name}/description` and `POST /collections/{name}/describe`), `/ingest`, `/jobs/{id}` (incl. `DELETE /jobs/{job_id}`), `/telemetry/*`, `/health`, `/status`, `/indexing-state` | The search, ingest, collection (including `set_collection_description` and `clear_collection_description`), document, export/import, graph, and key-management tools listed in [`05_mcp_integration.md`](./05_mcp_integration.md#principles) |
+| Surface | `/search`, `/search-with-context`, `/explain`, `/route`, `/collections/*` (including `POST /collections/{name}/reindex`, `PUT` / `DELETE /collections/{name}/description` and `POST /collections/{name}/describe`), `/ingest`, `/jobs/{id}` (incl. `DELETE /jobs/{job_id}`), `/telemetry/*`, `/health`, `/status`, `/indexing-state` | The search, ingest, collection (including `set_collection_description` and `clear_collection_description`), document, export/import, graph, and key-management tools listed in [`05_mcp_integration.md`](./05_mcp_integration.md#principles) |
 | Result count | `top_k` on `POST /search` and `POST /search-with-context` (`int \| null`, at least 1): the number of results; omitted or `null` keeps `[database] top_k_return`; a value above `[search].top_k_max` is a `422` | `top_k` on `search` and `search_with_context`, with the same meaning and bounds (`validation_error` outside them). See `BREAKING.md` |
 
 ## What is not in scope

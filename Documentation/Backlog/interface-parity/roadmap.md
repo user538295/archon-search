@@ -1,7 +1,7 @@
 **Purpose**: Ordered, trackable roadmap for making every application feature available through REST, MCP and CLI on one shared implementation  
 **Audience**: Maintainers and contributors working on the interface-parity slices  
 **Status**: Draft  
-**Last reviewed**: 2026-11-08  
+**Last reviewed**: 2026-11-09  
 **Next review**: 2026-12-02
 
 # Interface parity roadmap
@@ -39,7 +39,7 @@ The contract every slice follows is [Brief 00](./00_service_layer_foundation_bri
 - **D7** (2026-10-30): One brief per slice, written just-in-time. Brief 00 is the contract; later briefs reference it.
 - **D8** (2026-10-30): Authorization is enforced once, inside the service. Adapters pass the caller identity.
 - **D9** (2026-11-01): Agents (MCP) get no tool to rewrite a collection's description; they can only set or clear one by hand. The description feature's own plan chose this (ADR 19 lists a describe MCP tool as out of scope). The parity registry carries a permanent waiver for it.
-- **D10** (2026-11-09): S3 widened from "CLI new" to full convergence of explain onto one `ExplainService`. REST behaviour is the reference; MCP keeps its specific error codes and its never-echo-the-query rule. The REST 422 query echo is fixed for every route in its own slice (X1), not in S3.
+- **D10** (2026-11-09): S3 widened from "CLI new" to full convergence of explain onto one `ExplainService`. REST behaviour is the reference, except the owner-decided `404` for an invalid collection name and the telemetry statuses (explain plan Q4, Q8); MCP keeps its specific error codes and its never-echo-the-query rule. The REST 422 query echo is fixed for every route in its own slice (X1), not in S3.
 
 ## Slices
 
@@ -53,7 +53,7 @@ Legend: **converge** = the feature already exists on all three interfaces and mo
 
 - [x] **S1 Search (pilot)**: CLI new; MCP gains `acl_context` and `top_k`; REST, MCP and the OpenAI shim move onto the service. [Brief](./01_search_brief.md), [Plan](./01_search-team-plan.md), [Tasks](./01_search-tasks.md)
 - [x] **S2 Search with context**: REST new; CLI new; MCP converges (required collection, bounded wait, 30-second budget). [Brief](./02_search_with_context-brief.md), [Plan](./02_search_with_context-team-plan.md), [Tasks](./02_search_with_context-tasks.md)
-- [ ] **S3 Explain**: CLI new; REST and MCP converge onto one `ExplainService` (MCP follows REST, keeps its specific error codes). [Brief](./03_explain-brief.md)
+- [x] **S3 Explain**: CLI new; REST and MCP converge onto one `ExplainService` (MCP follows REST, keeps its specific error codes). [Brief](./03_explain-brief.md), [Plan](./03_explain-team-plan.md), [Tasks](./03_explain-tasks.md)
 - [ ] **S4 Route**: MCP new; CLI new.
 
 ### Phase B — Jobs and keys

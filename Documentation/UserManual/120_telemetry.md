@@ -1,7 +1,7 @@
 **Purpose**: Enable, inspect, and reason about local query telemetry.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
 
 # Telemetry
 
@@ -34,7 +34,7 @@ The entries:
 
 - `search` and `search_multi` — recorded by `SearchService` (`archon_search/services/search_service.py`), the one implementation behind every search interface: REST `POST /search`, the MCP `search` tool and the OpenAI shim's `POST /v1/chat/completions` (`archon-search search` goes through REST). A successful single-collection search writes one `search` entry (the collection and the result document ids); a successful `collections` search, and the shim's `archon-search` model, write one `search_multi` entry (the requested names, `fanout_count`, `excluded_count` and `result_count`, no document ids). A timeout writes a `search` entry with status `timeout` and error kind `timeout`; a failed metadata lookup, an embedder that is not ready, a failed HyDE generation and any unexpected failure write a `search` entry with status `internal_error` and error kind `other`. A request refused before the search (an invalid parameter, an unknown collection, a graph-mode error) writes nothing. The shim's own failed collection-list lookup is logged, not recorded.
 - `search_with_context` — recorded by `SearchService.search_with_context` (`archon_search/services/search_service.py`), under its own label, on every interface: REST `POST /search-with-context`, the MCP `search_with_context` tool (`archon-search search-with-context` goes through REST). A success writes one entry (the collection and the hit document ids, never neighbour ids); a timeout writes status `timeout` with error kind `timeout`; a failed metadata lookup, an embedder that is not ready, a failed HyDE generation and any other unexpected failure write an `internal_error` entry. Validation failures, a collection that is not found and an invalid `scope_filter` write nothing.
-- `explain` — the **REST** endpoint (`archon_search/server/routes_explain.py`) writes an `ok` entry for a single collection and for `collections` (with `collection` set to the empty string); the MCP `explain` tool (`archon_search/server/mcp.py`) writes an `ok` entry for a single collection only, and none for a successful multi-collection call. Both write an `internal_error` entry on an unexpected failure.
+- `explain` — recorded by `ExplainService` (`archon_search/services/explain_service.py`), under its own label, on every interface: REST `POST /explain` and the MCP `explain` tool (`archon-search explain` goes through REST). A success writes one `ok` entry for a pinned collection, for a routed call (the chosen collection) and for a `collections` fan-out (with `collection` set to the empty string). A fan-out timeout writes status `timeout`; a failed metadata lookup, an embedder that is not ready, an embedder load failure, a routing failure, a pipeline-stage failure and any other unexpected failure write an `internal_error` entry. Validation failures, an invalid `scope_filter`, a `graph_mode` error (graph disabled, combined with `scope_filter`, or with a `collections` list), a collection that is not found (and the 404 of a routed call in an empty namespace) and a graph whose communities are not built write nothing.
 - `route` — instrumented in the **REST** endpoint (`archon_search/server/routes_route.py`).
 
 ### `export_enabled` coercion
@@ -57,8 +57,8 @@ Fields (each endpoint sets the ones that apply; a field with no value is left ou
 | `endpoint` | `search`, `search_multi`, `search_with_context`, `explain`, or `route`. |
 | `latency_ms` | Wall-clock latency. |
 | `status` | Exactly one of `ok`, `validation_error`, `timeout`, `internal_error` (the four values of `Status` in `entry.py`). |
-| `collection` / `collections` | Endpoint-specific. `collection` is set for `search` / `search_with_context` / `explain` (an empty string for a REST multi-collection `explain`); `collections` is set for `route` and `search_multi`. Error entries carry neither. |
-| `result_count`, `result_doc_ids` | For retrieval endpoints; `search_multi` carries `result_count` only. `result_doc_ids` are hashed when `hash_doc_ids = true` — see below. |
+| `collection` / `collections` | Endpoint-specific. `collection` is set for `search` / `search_with_context` / `explain` (an empty string for a multi-collection `explain`); `collections` is set for `route` and `search_multi`. Error entries carry neither. |
+| `result_count`, `result_doc_ids` | For retrieval endpoints; `search_multi` and `explain` carry `result_count` only. `result_doc_ids` are hashed when `hash_doc_ids = true` — see below. |
 | `truncated` | `true` when `result_doc_ids` were dropped to fit the per-entry size cap (`MAX_ENTRY_BYTES = 8192`); otherwise absent / `null`. See `writer.py`. |
 | `decomposer_invoked` | For `route`. |
 | `doc_ids_hashed` | `true` when HMAC-SHA256 hashing was active for this entry (i.e., `hash_doc_ids = true` and the salt loaded successfully); `false` otherwise. |

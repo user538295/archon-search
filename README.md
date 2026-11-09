@@ -215,7 +215,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 
 - `search` — hybrid vector + FTS search; returns `{"results": [...], "acl_filtered": bool}`
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
-- `explain` — per-stage retrieval/reranking trace plus routing decision (mirrors `POST /explain`)
+- `explain` — per-stage retrieval/reranking trace plus routing decision (mirrors `POST /explain` and `archon-search explain`)
 - `ingest_file` — index a single file into a collection
 - `ingest_directory` — recursively index a directory
 - `list_collections` — list collection names

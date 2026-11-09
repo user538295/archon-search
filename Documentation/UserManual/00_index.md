@@ -1,7 +1,7 @@
 **Purpose**: Table of contents and reading order for the archon-search User Manual.
 **Audience**: End users / operators running archon-search on their own machine.
 **Status**: Stable
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
 
 # archon-search User Manual
 
@@ -34,7 +34,7 @@ If you are new, work top to bottom — each step builds on the previous one:
 | [60_searching.md](60_searching.md) | Hybrid search over `/search`, `/search-with-context`, `/route`, filters, HyDE/RAG-Fusion, MCP, and the `archon-search search` and `search-with-context` CLI commands. |
 | [65_graph_search.md](65_graph_search.md) | The GraphRAG subsystem — entity graph, the four `graph_mode` paths, synonyms, graph viewer. |
 | [70_code_graph_and_impact.md](70_code_graph_and_impact.md) | Index source into a def/ref graph and ask "what breaks if I change this symbol?". |
-| [80_explain_and_debugging.md](80_explain_and_debugging.md) | Use `POST /explain` to see per-stage provenance and tune routing, reranking, and scoring. |
+| [80_explain_and_debugging.md](80_explain_and_debugging.md) | Use `POST /explain`, the `explain` MCP tool or `archon-search explain` to see per-stage provenance and tune routing, reranking, and scoring. |
 | [85_openai_compatible_api.md](85_openai_compatible_api.md) | Point OpenAI-native tools at archon-search via the `/v1` retrieval-only shim. |
 | [90_export_import.md](90_export_import.md) | Package a collection as a portable `.tar.gz` and unpack it on the same or another instance. |
 | [100_jobs_and_async_operations.md](100_jobs_and_async_operations.md) | The async job model; poll, resume, and manage jobs from the CLI and REST. |

@@ -1,7 +1,7 @@
 **Purpose**: Explain what metadata every chunk carries, where it comes from, how you see it, and how you use it.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
 
 # Chunk metadata and enrichment
 
@@ -105,7 +105,7 @@ Each result then carries `source_path`, `file_type`, `language`, `indexed_at`, `
 
 ### In `/explain` results
 
-`POST /explain` always returns each result's `metadata` dict, with no `include_metadata` switch, beside its `doc_id`, `chunk_id`, `source_path` and score breakdown (`ExplainResult` in `archon_search/server/routes_explain.py`). It is the quickest way to see the system markers on a chunk.
+`POST /explain` always returns each result's `metadata` dict, with no `include_metadata` switch, beside its `doc_id`, `chunk_id`, `source_path` and score breakdown (`ExplainResult` in `archon_search/server/schemas.py`). It is the quickest way to see the system markers on a chunk.
 
 ### Via MCP
 

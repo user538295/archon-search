@@ -1,7 +1,7 @@
 **Purpose**: Explain `archon-search`'s versioning scheme, how to read `BREAKING.md`, and how to pin a client across releases.
 **Audience**: Engineers maintaining a long-lived integration who need to know what guarantees they have between two `archon-search` versions.
 **Status**: Draft
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
 
 # Versioning and Breaking Changes
 
@@ -12,7 +12,7 @@
 1. **CalVer ≠ SemVer.** A bump from `26.5.x` to `26.6.x` is not a minor release in the SemVer sense. The third segment is the **total** commit count across the repository's history (`git rev-list --count HEAD`, see `release.sh`), so it is monotonic across months — not a per-month counter. Read `BREAKING.md` before upgrading.
 2. **`BREAKING.md` is the contract.** Every release that removes or alters an existing API contract (REST, MCP, CLI, config, on-disk layout) adds an entry there with `Surface`, `Change`, `Migration`, and `Announced in`. If a change is not in `BREAKING.md`, it was not intentional — file a bug.
 3. **OpenAPI is the machine-readable shape.** Pin to a captured `/openapi.json` snapshot if your CI must catch contract drift automatically. The `info.version` field in that document is the running server's CalVer string (`server/app.py::_configure_openapi`).
-4. **MCP shapes are Pydantic-gated as of C7.** The 13 search, ingest, collection, and document MCP tools validate return values through explicit Pydantic schemas (`archon_search/server/mcp_schemas.py`, or `ExplainResponse` in `routes_explain.py` for `explain`; `extra='forbid'`). The `mcp_schemas.py` schemas copy each field from the domain dataclass by name in an explicit `from_result` mapping, so a field added to a dataclass never reaches the MCP wire until its schema adds it, and a dataclass field the mapping still reads but that was removed raises `AttributeError`, which the tool's catch-all returns as `{"error": "...", "code": "internal_error"}`. `schema_validation_error` is returned only when a mapped value fails the schema's own validation (e.g. a wrong type). Debt item `API-4` is resolved. See `BREAKING.md` C7 entries.
+4. **MCP shapes are Pydantic-gated as of C7.** The 13 search, ingest, collection, and document MCP tools validate return values through explicit Pydantic schemas (`archon_search/server/mcp_schemas.py`, or `ExplainResponse` in `server/schemas.py` for `explain`; `extra='forbid'`). The `mcp_schemas.py` schemas copy each field from the domain dataclass by name in an explicit `from_result` mapping, so a field added to a dataclass never reaches the MCP wire until its schema adds it, and a dataclass field the mapping still reads but that was removed raises `AttributeError`, which the tool's catch-all returns as `{"error": "...", "code": "internal_error"}`. `schema_validation_error` is returned only when a mapped value fails the schema's own validation (e.g. a wrong type). Debt item `API-4` is resolved. See `BREAKING.md` C7 entries.
 
 ## Reading the version
 
@@ -37,7 +37,7 @@ Each section heading is the release name. Each entry has the shape:
 **Announced in**: the release where the deprecation was first published (often the same release that ships the change — there is no formal deprecation period yet).
 ```
 
-Two illustrative entries — **not** the full list. `BREAKING.md` carries 156 `### ` headings, all of them `[next release]`; the two below are the ones `MigrationGuide/03_breaking_changes_index.md` indexes as NR-1 and NR-2 (that index's NR rows cover only some of the headings). Never treat this section, or that index, as an inventory: read `BREAKING.md` itself before an upgrade.
+Two illustrative entries — **not** the full list. `BREAKING.md` carries 170 `### ` headings, all of them `[next release]`; the two below are the ones `MigrationGuide/03_breaking_changes_index.md` indexes as NR-1 and NR-2 (that index's NR rows cover only some of the headings). Never treat this section, or that index, as an inventory: read `BREAKING.md` itself before an upgrade.
 
 - **MCP `search` response shape.** Now `{"results": [...], "acl_filtered": bool}`; previously a bare list. Update consumers to read `response["results"]`. The response has since gained more fields; see the `BREAKING.md` entry on the MCP `search` response fields.
 - **REST `/search` `top_k` is real.** `top_k` is the number of results (omitted or `null` keeps `[database].top_k_return`; `0` or a negative number and a value above `[search].top_k_max` are `422`). The OpenAPI type of `top_k` is now an integer of at least 1 or `null`, with no default; the new `archon-search search` command takes `--top-k`. See the `BREAKING.md` entry on REST `POST /search` and CLI `--top-k`.
