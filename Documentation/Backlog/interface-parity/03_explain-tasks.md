@@ -125,7 +125,7 @@ flowchart LR
         - #unit_test — `test_explain_human_prints_routing_and_excluded_sections_on_stdout_only` — nothing is echoed to stderr, guarding the `_echo_notes` double print
         - #unit_test — `test_explain_human_prints_no_results_found_and_still_prints_the_sections` — zero results, routing and excluded sections remain
         - #unit_test — `test_explain_human_cleans_control_characters_in_every_server_string` — including routing and candidate names; an ill-shaped nested body exits 1
-- [ ] **FE-3** — Register `explain` in `cli/main.py` and, in the same task, flip the registry row "S3 Explain" in `tests/parity/registry.py`: CLI claim `identifier: "explain"`, drop the `pending S3` waiver (the REST claim is already live; `service_method` is set in BE-10). Prove the command against the real app for pinned, routed (two collections) and fan-out requests with `cli_against_app` #frontend-role
+- [x] **FE-3** — Register `explain` in `cli/main.py` and, in the same task, flip the registry row "S3 Explain" in `tests/parity/registry.py`: CLI claim `identifier: "explain"`, drop the `pending S3` waiver (the REST claim is already live; `service_method` is set in BE-10). Prove the command against the real app for pinned, routed (two collections) and fan-out requests with `cli_against_app` #frontend-role
     - Presentation · 3.0h
     - needs FE-2 · completes C7, S43, S46
     - Tests

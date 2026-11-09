@@ -1,5 +1,6 @@
 from click.testing import CliRunner
 
+from archon_search.cli.explain import explain
 from archon_search.cli.main import main
 
 
@@ -36,3 +37,16 @@ def test_swc_command_help_runs_and_lists_the_documented_options() -> None:
         assert option in result.output, f"{option!r} missing from search-with-context --help"
     assert "--graph-mode" not in result.output
     assert "--collections" not in result.output
+
+
+def test_main_registers_explain_and_help_lists_its_options() -> None:
+    assert main.commands["explain"] is explain
+    result = CliRunner().invoke(main, ["explain", "--help"])
+    assert result.exit_code == 0
+    for option in (
+        "--collection", "--top-k", "--no-rerank", "--hyde", "--rag-fusion", "--graph-mode", "--scope-filter",
+        "--json", "--api-url", "--api-key",
+    ):
+        assert option in result.output, f"{option!r} missing from explain --help"
+    for absent in ("--include-metadata", "--acl-context", "--context-window"):
+        assert absent not in result.output, f"{absent!r} must not be an explain option"

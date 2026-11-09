@@ -6,6 +6,7 @@ import click
 from archon_search.cli.backup_cmd import backup_cmd
 from archon_search.cli.collection import collection
 from archon_search.cli.config_cmd import config
+from archon_search.cli.explain import explain
 from archon_search.cli.export_cmd import export_cmd, import_cmd
 from archon_search.cli.ingest import ingest
 from archon_search.cli.install_cmd import install, uninstall, wizard
@@ -88,6 +89,7 @@ main.add_command(key_cmd)
 main.add_command(jobs)
 main.add_command(search)
 main.add_command(search_with_context)
+main.add_command(explain)
 
 
 if __name__ == "__main__":
