@@ -89,7 +89,6 @@ def _is_this_fake(pid: int, fake: _fake_claude.FakeClaude) -> bool:
 def _search_budget_never_ends_a_held_call(monkeypatch: pytest.MonkeyPatch) -> None:
     """Without this a held call ends at the 30 s search budget and a missing cancel would only look slow, not wrong."""
     for module in (
-        "archon_search.server.mcp",
         "archon_search.services.explain_service",
         "archon_search.services.search_service",
     ):

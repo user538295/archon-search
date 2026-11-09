@@ -4,7 +4,7 @@ Covers:
 - MCP explain tool accepts graph_mode parameter (None default)
 - graph_mode="naive"/"local"/"global" forwarded to pipeline.explain on single-collection path
 - graph_mode + collections together → error result (multi-collection not supported)
-- graph_mode="invalid" → error result via VALID_GRAPH_MODES validation
+- graph_mode="invalid" → error result via the service normaliser (INVALID_GRAPH_MODE_DETAIL)
 - graph disabled + graph_mode → code="graph_disabled" (not a pipeline call)
 - GraphCommunitiesNotBuiltError from pipeline → code="graph_communities_not_built"
 - graph_mode=None → result dict contains graph_mode_applied=null; all result items
@@ -29,6 +29,7 @@ from tests._hyde_stubs import stub_hyde_generator
 def _make_pipeline(*, graph_mode_applied: str | None = None) -> Any:
     """Build a mock pipeline with pipeline.explain returning a minimal result."""
     from archon_search._diagnostics import ScoredSearchCandidate, SearchScoreBreakdown
+    from archon_search.collection_meta import CollectionMeta
     from archon_search.pipeline import ExplainPipelineResult
 
     candidate = ScoredSearchCandidate(
@@ -49,7 +50,10 @@ def _make_pipeline(*, graph_mode_applied: str | None = None) -> Any:
         collection="test-col",
     )
     pipeline = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.get_collection_meta = AsyncMock(
+        return_value=CollectionMeta(name="test-col", centroid=[0.1], active_embedding_model="", namespace="default")
+    )
+    pipeline.global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2, 0.3, 0.4])
     pipeline.explain = AsyncMock(
         return_value=ExplainPipelineResult(
             top_results=[candidate],
@@ -66,6 +70,7 @@ def _make_mcp_app(pipeline: Any, *, graph_enabled: bool = True, hyde_generator: 
     from archon_search.config import GraphConfig, SearchConfig
 
     config = SearchConfig()
+    config.embedding_model = "BAAI/bge-small-en-v1.5"
     config.graph = GraphConfig(enabled=graph_enabled)
     config.hyde.enabled = hyde_generator is not None
 
@@ -201,7 +206,7 @@ async def test_mcp_explain_tool_graph_mode_with_collections_rejected() -> None:
 
 @pytest.mark.asyncio
 async def test_mcp_explain_tool_invalid_graph_mode_rejected() -> None:
-    """graph_mode='invalid' → error result via VALID_GRAPH_MODES validation, no pipeline call."""
+    """graph_mode='invalid' → error result via the service normaliser, no pipeline call."""
     pipeline = _make_pipeline()
     app = _make_mcp_app(pipeline, graph_enabled=True)
     explain_fn = app.tools["explain"]

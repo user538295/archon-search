@@ -198,8 +198,7 @@ async def test_explain_uses_resolved_namespace() -> None:
             rag_fusion_sub_query_results=None,
         )
     )
-    pipeline._global_embedder = MagicMock()
-    pipeline._global_embedder.embed_one = AsyncMock(return_value=[0.0])
+    pipeline.global_embedder.embed_one = AsyncMock(return_value=[0.0])
 
     from archon_search.config import SearchConfig
     cfg = SearchConfig()
@@ -208,7 +207,7 @@ async def test_explain_uses_resolved_namespace() -> None:
         app = mcp_module.create_app(pipeline, "default", writer=None, config=cfg)
         fn = app.tools["explain"]
 
-    with _patch_namespace("ns-explain"):
+    with _patch_identity("ns-explain"):
         await fn(query="hello", collection=None)
 
     # When routing runs, get_all_collections_meta must use the resolved namespace.
@@ -917,7 +916,7 @@ async def test_search_tool_multi_collection_uses_resolved_namespace() -> None:
 
 @pytest.mark.asyncio
 async def test_explain_multi_collection_uses_resolved_namespace() -> None:
-    """explain tool calls pipeline.explain with namespace from _get_request_namespace()
+    """explain tool calls pipeline.explain with namespace from the request identity
     when the collections parameter (multi-collection fan-out path) is provided."""
     import archon_search.server.mcp as mcp_module
     from archon_search.pipeline import ExplainPipelineResult
@@ -935,7 +934,7 @@ async def test_explain_multi_collection_uses_resolved_namespace() -> None:
             rag_fusion_sub_query_results=None,
         )
     )
-    pipeline._global_embedder = MagicMock()
+    pipeline.global_embedder.embed_one = AsyncMock(return_value=[0.0])
 
     from archon_search.config import SearchConfig
     cfg = SearchConfig()
@@ -944,7 +943,7 @@ async def test_explain_multi_collection_uses_resolved_namespace() -> None:
         app = mcp_module.create_app(pipeline, "default", writer=None, config=cfg)
         fn = app.tools["explain"]
 
-    with _patch_namespace("ns-mc-explain"):
+    with _patch_identity("ns-mc-explain"):
         await fn(query="hello", collections=["col1", "col2"])
 
     pipeline.explain.assert_called_once()

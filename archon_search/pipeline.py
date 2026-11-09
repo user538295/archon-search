@@ -163,8 +163,8 @@ class MetadataLookupError(Exception):
 
 # Wire-facing body for a failed collection-metadata lookup: the REST 503 ``detail`` + ``code`` for
 # ``MetadataLookupError`` and for the ``POST /search`` / ``POST /explain`` routes' own meta lookups,
-# and the MCP ``error`` + ``code`` for ``MetadataLookupError`` only (an MCP tool's own meta lookup
-# failing answers ``internal_error``). The cause can embed store paths, so it is logged, never sent.
+# and the MCP ``error`` + ``code`` for ``MetadataLookupError`` and for the ``search`` and ``explain`` tools' own meta lookups
+# (another MCP tool's own meta lookup failing answers ``internal_error``). The cause can embed store paths, so it is logged, never sent.
 METADATA_STORE_UNAVAILABLE_DETAIL: Final[str] = "service unavailable: metadata store could not be reached"
 METADATA_STORE_UNAVAILABLE_CODE: Final[str] = "metadata_store_error"
 # ``IngestResult.error`` of a file whose size could not be read for the ``max_file_mb`` guard;

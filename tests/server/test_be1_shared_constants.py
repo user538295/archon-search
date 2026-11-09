@@ -35,8 +35,11 @@ def test_unknown_graph_mode_is_rejected_by_search_and_explain_requests() -> None
         ExplainRequest(query="q", collection="docs", graph_mode="bogus")  # type: ignore[arg-type]
 
 
-def test_mcp_validates_graph_mode_against_the_shared_set() -> None:
-    assert mcp.VALID_GRAPH_MODES is constants.VALID_GRAPH_MODES
+def test_explain_service_validates_graph_mode_against_the_shared_set_and_mcp_keeps_no_copy() -> None:
+    from archon_search.services import explain_command
+
+    assert explain_command.VALID_GRAPH_MODES is constants.VALID_GRAPH_MODES
+    assert not hasattr(mcp, "VALID_GRAPH_MODES")
     assert not hasattr(mcp, "_VALID_GRAPH_MODES")
 
 

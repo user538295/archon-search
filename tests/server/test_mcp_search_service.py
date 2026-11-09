@@ -320,21 +320,6 @@ async def test_mcp_search_pipeline_overrun_answers_the_timeout_code_through_the_
 
     assert result == _TIMED_OUT
 
-    # Guard: the MCP module's own (stale) alias of the budget is not the one the search tool honours.
-    async def _slower_than_the_stale_bound(*_args: Any, **_kwargs: Any) -> SearchPipelineResult:
-        await asyncio.sleep(_TINY_BOUND_SECONDS * 2)
-        return _empty_result()
-
-    monkeypatch.setattr(search_service_mod, "_SEARCH_TIMEOUT_SECONDS", _LONG_BUDGET_SECONDS)
-    monkeypatch.setattr(mcp_module, "_SEARCH_TIMEOUT_SECONDS", _TINY_BOUND_SECONDS)
-    quick_pipeline = _pipeline()
-    quick_pipeline.search = AsyncMock(side_effect=_slower_than_the_stale_bound)
-    quick_pipeline.search_many = AsyncMock(side_effect=_slower_than_the_stale_bound)
-
-    still_answers = await _app(quick_pipeline).tools["search"](query="q", **where)
-
-    assert "error" not in still_answers, still_answers
-
 
 # --- identity ------------------------------------------------------------------------------------------
 

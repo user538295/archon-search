@@ -5,10 +5,9 @@ import asyncio
 import logging
 import time
 from collections.abc import Callable
-from contextlib import AsyncExitStack, ExitStack
+from contextlib import AsyncExitStack
 from datetime import UTC
 from itertools import chain
-from time import monotonic
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypedDict
 
 from fastmcp import Context, FastMCP
@@ -40,10 +39,6 @@ from archon_search.constants import (
     DEFAULT_MAX_CROSS_COLLECTION_COLLECTIONS,
     DEFAULT_NAMESPACE,
     INGEST_LOCK_TIMEOUT_S,
-    VALID_GRAPH_MODES,
-)
-from archon_search.constants import (
-    SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS,
 )
 from archon_search.description_change import (
     DescriptionChangeStatus,
@@ -92,18 +87,9 @@ from archon_search.observability import bind_stage_recorder
 from archon_search.observability import correlation_id as _correlation_id
 from archon_search.paths import get_data_dir
 from archon_search.pipeline import (
-    METADATA_STORE_UNAVAILABLE_CODE,
-    METADATA_STORE_UNAVAILABLE_DETAIL,
-    CollectionNotFoundError,
-    ExplainMultiCollectionNoRerankError,
-    ExplainStageError,
-    FanoutTimeoutError,
-    GraphCommunitiesNotBuiltError,
-    MetadataLookupError,
     SearchPipeline,
 )
 from archon_search.progress import IndexingState, IndexingStatus
-from archon_search.router import MultiCollectionRouter
 from archon_search.server.authz import identity_of
 from archon_search.server.mcp_disconnect import CancelMcpToolOnDisconnectMiddleware
 from archon_search.server.mcp_schemas import (
@@ -124,11 +110,8 @@ from archon_search.server.routes_export import is_ingesting_cancel_leftover
 from archon_search.server.schemas import (
     AclGateSchema,
     ContextChunkSchema,
-    ExplainRequest,
-    ExplainResponse,
-    RoutingCandidate,
-    RoutingExplain,
     blank_unrequested_metadata,
+    render_explain_outcome,
 )
 from archon_search.services.authz import (
     FORBIDDEN_CODE,
@@ -140,34 +123,24 @@ from archon_search.services.authz import (
     can_manage_key,
     require_admin,
 )
-from archon_search.services.container import build_search_service
-from archon_search.services.request_hyde import RequestHyDE
+from archon_search.services.container import build_explain_service, build_search_service
+from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
 from archon_search.services.search_command import (
     SearchCommand,
     SearchWithContextCommand,
     build_search_filters,
 )
 from archon_search.services.service_error import (
-    COLLECTION_NOT_FOUND_DETAIL,
     EXPLAIN_FAILED_DETAIL,
-    GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
-    INVALID_SCOPE_FILTER_CODE,
-    NOT_FOUND_CODE,
     SEARCH_FAILED_DETAIL,
     ServiceError,
-    fanout_exceeded_detail,
-    top_k_exceeded_detail,
-)
-from archon_search.services.validators import (
-    validate_scope_filter as _check_scope_filter,
 )
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,
     CollectionOwnershipError,
     StoreBusyError,
 )
-from archon_search.telemetry.entry import TelemetryEntry
 from archon_search.telemetry.writer import TelemetryWriter
 from archon_search.types import JobStatus
 
@@ -179,6 +152,7 @@ if TYPE_CHECKING:
     from archon_search.hyde import HyDEGenerator
     from archon_search.jobs.store import JobStore
     from archon_search.rag_fusion import RAGFusionGenerator
+    from archon_search.services.explain_service import ExplainService
     from archon_search.services.search_service import (
         SearchOutcome,
         SearchService,
@@ -242,40 +216,14 @@ class McpErrorResponse(TypedDict):
 
 _ERR_SCHEMA = "schema_validation_error"
 # Wire-safe text for the search / search_with_context response-schema failure: a ValidationError's text
-# embeds the rejected input values, so it is not echoed (mirrors explain's "invalid explain request").
+# embeds the rejected input values, so it is not echoed.
 _INVALID_SEARCH_RESPONSE_DETAIL = "search response failed schema validation"
-# explain's response-schema failure, for the same reason as search's above.
+# explain's response-schema failure, for the same reason.
 _INVALID_EXPLAIN_RESPONSE_DETAIL = "explain response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
 _INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
 _MAX_SCOPE_ITEM_LEN: int = 255
-
-
-def _enqueue_internal_error(writer: TelemetryWriter | None, endpoint: str, start: float) -> None:
-    """Enqueue the ``internal_error`` telemetry entry for a failed *endpoint* call begun at *start*."""
-    if writer is None:
-        return
-    try:
-        writer.enqueue(
-            TelemetryEntry.from_error(
-                endpoint=endpoint,
-                status="internal_error",
-                error_kind="other",
-                latency_ms=(monotonic() - start) * 1000.0,
-                correlation_id=_correlation_id.get(),
-            )
-        )
-    except Exception:
-        logger.warning("telemetry: %s error entry enqueue failed", endpoint, exc_info=True)
-
-
-def _validate_scope_filter(scope_filter: str | None) -> McpErrorResponse | None:
-    """Validate scope_filter for MCP tools; wraps the shared validator into a McpErrorResponse."""
-    msg = _check_scope_filter(scope_filter)
-    if msg is None:
-        return None
-    return McpErrorResponse(error=msg, code=INVALID_SCOPE_FILTER_CODE)
 
 
 _ERR_VALIDATION = "validation_error"
@@ -459,17 +407,6 @@ def _forbidden(exc: ForbiddenError) -> McpErrorResponse:
     return McpErrorResponse(error=str(exc), code=FORBIDDEN_CODE)
 
 
-async def _resolve_embedder_by_model(
-    pipeline: Any,
-    embedder_cache: Any,
-    model: str,
-) -> Any:
-    """Return the Embedder for *model* from cache, or global embedder as fallback."""
-    if embedder_cache is None:
-        return pipeline._global_embedder
-    return await embedder_cache.get_or_load(model)
-
-
 async def _resolve_embedder(
     pipeline: Any,
     embedder_cache: Any,
@@ -518,11 +455,10 @@ def create_app(
 ) -> FastMCP:
     """Create a FastMCP app with 18 RAG tools + up to 4 optional key-management tools.
 
-    ``config`` is required by the ``search`` and ``search_with_context`` tools (without one they answer
-    ``search failed`` / ``internal_error`` and log ``search_service_unavailable``)
-    and by the collectionless ``explain`` routing path. Without a config,
-    ``explain`` without a collection falls back to ``default_collection``;
-    ``search`` has no default and requires ``collection`` or ``collections``.
+    ``config`` is required by the ``search``, ``search_with_context`` and ``explain`` tools (without one they answer
+    ``search failed`` / ``explain failed`` with ``internal_error`` and log ``search_service_unavailable`` /
+    ``explain_service_unavailable``); ``search`` has no default collection and requires ``collection`` or ``collections``,
+    and ``explain`` without a collection routes by centroid.
 
     ``job_store`` is required for the ``update_collection`` tool's 409 guard
     (active reindex check).
@@ -582,6 +518,29 @@ def create_app(
                 doc_id_hasher=doc_id_hasher,
             )
         return search_service
+
+    # Built on the first ``explain`` call, like the search service above.
+    explain_service: ExplainService | None = None
+
+    def _shared_explain_service() -> ExplainService | None:
+        """The explain service; ``None`` (after an error log) when the app has no configuration."""
+        nonlocal explain_service
+        if explain_service is None:
+            if config is None:
+                logger.error(
+                    "explain is unavailable: the MCP app was built without a configuration",
+                    extra={"event_type": "explain_service_unavailable"},
+                )
+                return None
+            explain_service = build_explain_service(
+                pipeline,
+                config,
+                embedder_cache=embedder_cache,
+                hyde_generator=hyde_generator,
+                rag_fusion_generator=rag_fusion_generator,
+                telemetry_writer=writer,
+            )
+        return explain_service
 
     @app.tool()
     async def search(
@@ -750,7 +709,7 @@ def create_app(
         query: str,
         collection: str | None = None,
         collections: list[str] | None = None,
-        top_k: int = 5,
+        top_k: int = EXPLAIN_TOP_K_DEFAULT,
         rerank: bool = True,
         hyde: bool = False,
         rag_fusion: bool = False,
@@ -771,307 +730,36 @@ def create_app(
         Invalid forms (bare ``*``, leading ``*``, mid-string ``*``, multiple ``*``,
         or empty string) return ``code="invalid_scope_filter"``.
         """
-        _explain_ns = _get_request_namespace()
-        start = monotonic()
-
-        if config is not None:
-            _explain_cfg = config
-        else:
-            from archon_search.config import SearchConfig as _SearchConfig
-            _explain_cfg = _SearchConfig()
-        _top_k_max = _explain_cfg.top_k_max
-        if top_k > _top_k_max:
-            return McpErrorResponse(
-                error=top_k_exceeded_detail(top_k, _top_k_max),
-                code="validation_error",
-            )
-        if top_k < 1:
-            return McpErrorResponse(
-                error="top_k must be at least 1",
-                code="validation_error",
-            )
-
-        # graph_mode validation — must be None, "naive", "local", or "global".
-        if graph_mode not in (None, *VALID_GRAPH_MODES):
-            return McpErrorResponse(
-                error=f"graph_mode must be one of {list(VALID_GRAPH_MODES)!r}",
-                code="invalid_graph_mode",
-            )
-        _explain_graph_config = getattr(config, "graph", None)
-        _explain_graph_enabled = (
-            getattr(_explain_graph_config, "enabled", False) if _explain_graph_config is not None else False
-        )
-        if graph_mode is not None and not _explain_graph_enabled:
-            return McpErrorResponse(error="graph_mode requires [graph] enabled=true", code="graph_disabled")
-
-        # scope_filter syntax validation
-        _explain_sf_err = _validate_scope_filter(scope_filter)
-        if _explain_sf_err is not None:
-            return _explain_sf_err
-        # scope_filter and graph_mode are mutually exclusive
-        if scope_filter is not None and graph_mode is not None:
-            return McpErrorResponse(
-                error="scope_filter is not supported with graph_mode; use scope_filter without graph_mode or use graph_mode without scope_filter",
-                code="scope_filter_graph_mode_incompatible",
-            )
-
-        _explain_rf_config = getattr(config, "rag_fusion", None)
-        if _explain_rf_config is None:
-            from archon_search.config import RAGFusionConfig
-            _explain_rf_config = RAGFusionConfig()
-
-        _explain_hyde = RequestHyDE.for_request(
-            query,
-            requested=hyde,
-            rag_fusion=rag_fusion,
-            rag_fusion_enabled=_explain_rf_config.enabled,
-            graph_mode=graph_mode,
-            generator=hyde_generator,
-            config=getattr(config, "hyde", None),
-            timeout=_SEARCH_TIMEOUT_SECONDS,
-        )
-
-        # graph_mode with multi-collection fanout is not supported in E1c — each collection
-        # has independent graph tables; cross-collection graph merge is out of scope.
-        if graph_mode is not None and collections is not None:
-            return McpErrorResponse(
-                error="graph_mode is not supported with multi-collection fanout (collections parameter)",
-                code="graph_mode_multi_collection_unsupported",
-            )
-
-        # Multi-collection fan-out path (B3). The single/routing path below is unchanged.
-        if collection is not None and collections is not None:
-            return McpErrorResponse(
-                error="supply either collection or collections, not both",
-                code="validation_error",
-            )
-        if collections is not None:
-            if len(collections) == 0:
-                return McpErrorResponse(error="collections must not be empty", code="validation_error")
-            deduped: list[str] = []
-            for name in collections:
-                stripped = name.strip()
-                if not stripped:
-                    return McpErrorResponse(
-                        error="collection names must not be whitespace", code="validation_error"
-                    )
-                if stripped not in deduped:
-                    deduped.append(stripped)
-            _explain_max_fanout = _explain_cfg.max_fanout
-            if len(deduped) > _explain_max_fanout:
-                return McpErrorResponse(
-                    error=fanout_exceeded_detail(_explain_max_fanout),
-                    code="validation_error",
-                )
-            if rerank is False and len(deduped) > 1:
-                return McpErrorResponse(
-                    error="reranking cannot be disabled for multi-collection search in v1",
-                    code="validation_error",
-                )
-            try:
-                # pipeline.explain fans out with the global embedder and excludes every
-                # collection pinned to another model (embedding_model_mismatch), so HyDE
-                # embeds with it too. pipeline.explain has no FTS-only degrade: its
-                # retrieval embeds on the serving model however cold, so HyDE embeds too
-                # (embedder_warm=True) and the build is waited on once, by whichever
-                # embeds first (C2-I-1).
-                explain_hyde_outcome = await _explain_hyde.resolve(pipeline.global_embedder, embedder_warm=True)
-                result = await pipeline.explain(
-                    query, collections=deduped, top_k=top_k, rerank=rerank, namespace=_explain_ns,
-                    query_vector=explain_hyde_outcome.vector,
-                    rag_fusion=rag_fusion,
-                    rag_fusion_generator=rag_fusion_generator,
-                    rag_fusion_config=_explain_rf_config,
-                    scope_filter=scope_filter,
-                )
-            except GraphCommunitiesNotBuiltError as exc:
-                return McpErrorResponse(error=str(exc), code=GRAPH_COMMUNITIES_NOT_BUILT_CODE)
-            except CollectionNotFoundError:
-                return McpErrorResponse(error=COLLECTION_NOT_FOUND_DETAIL, code=NOT_FOUND_CODE)
-            except FanoutTimeoutError:
-                return McpErrorResponse(error="search timed out", code="timeout")
-            except MetadataLookupError:
-                logger.exception("multi-collection explain: metadata lookup failed")
-                return McpErrorResponse(error=METADATA_STORE_UNAVAILABLE_DETAIL, code=METADATA_STORE_UNAVAILABLE_CODE)
-            except ExplainMultiCollectionNoRerankError as exc:
-                return McpErrorResponse(error=str(exc), code="validation_error")
-            except ExplainStageError as exc:
-                _enqueue_internal_error(writer, "explain", start)
-                logger.warning("explain stage %s failed: %s", exc.stage, exc.original, exc_info=exc.original)
-                return McpErrorResponse(
-                    error=f"{exc.stage} error: {type(exc.original).__name__}", code=INTERNAL_ERROR_CODE
-                )
-            except Exception:
-                _enqueue_internal_error(writer, "explain", start)
-                logger.exception("multi-collection explain failed")
-                return McpErrorResponse(error=EXPLAIN_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
-            try:
-                response = ExplainResponse.from_pipeline_result(
-                    rerank=rerank, collection="", routing=None, result=result, stage_timings_ms=None,
-                    hyde_applied=explain_hyde_outcome.applied,
-                    rag_fusion_applied=result.rag_fusion_applied,
-                    rag_fusion_queries_used=result.rag_fusion_queries_used,
-                    rag_fusion_attempted=result.rag_fusion_attempted,
-                    rag_fusion_failure_reason=result.rag_fusion_failure_reason,
-                    rag_fusion_sub_query_results=result.rag_fusion_sub_query_results,
-                    graph_mode_applied=result.graph_mode_applied,
-                    ppr_entities_matched=result.ppr_entities_matched,
-                )
-                result_dict = response.model_dump(mode="json", exclude_none=False)
-                result_dict.pop("stage_timings_ms", None)
-                return result_dict
-            except ValidationError:
-                # The ValidationError text embeds the rejected values: log it, never send it.
-                logger.exception("explain: response schema validation failed")
-                return McpErrorResponse(error=_INVALID_EXPLAIN_RESPONSE_DETAIL, code=_ERR_SCHEMA)
-
-        try:
-            req = ExplainRequest(query=query, collection=collection, top_k=top_k, rerank=rerank)
-        except ValidationError:
-            # Do not echo str(exc): a query-field validation failure embeds the
-            # rejected input value. The code conveys the category; the query is
-            # never reflected back.
-            return McpErrorResponse(error="invalid explain request", code="validation_error")
-
-        ns = _explain_ns
-        routing: RoutingExplain | None = None
-        routing_vector: list[float] | None = None
-        timings_enabled: bool = getattr(getattr(config, "observability", None), "stage_timings_enabled", False)
-        try:
-            with ExitStack() as stack:
-                recorder = stack.enter_context(bind_stage_recorder()) if timings_enabled else None
-                t0 = time.perf_counter()
-
-                _explain_active_model: str = config.embedding_model if config is not None else ""
-                if req.collection is not None:
-                    meta = await pipeline.get_collection_meta(req.collection, namespace=ns)
-                    if meta is None:
-                        return McpErrorResponse(error=f"Collection {req.collection!r} not found", code="not_found")
-                    chosen = req.collection
-                    _explain_active_model = resolve_active_model(meta, config)
-                elif config is None:
-                    # No routing config — fall back to the default collection.
-                    chosen = default_collection
-                else:
-                    all_meta = await pipeline.get_all_collections_meta(namespace=ns)
-                    if not all_meta:
-                        return McpErrorResponse(error="no collections available", code="not_found")
-                    # Route on the plain query embedding, as REST /explain does: the
-                    # router's centroids live in the global model's space.
-                    routing_vector = await pipeline.global_embedder.embed_one(req.query)
-                    col_router = MultiCollectionRouter(
-                        search_url="http://mcp",
-                        embedder=pipeline.global_embedder,
-                        shortlist_size=config.routing_shortlist_size,
-                        confidence_threshold=config.routing_confidence_threshold,
-                        embedding_model=config.embedding_model,
-                    )
-                    ranked = col_router.rank_with_scores(routing_vector, all_meta)
-                    chosen_meta, chosen_score = ranked[0]
-                    chosen = chosen_meta.name
-                    _explain_active_model = resolve_active_model(chosen_meta, config)
-                    threshold = config.routing_confidence_threshold
-                    routing = RoutingExplain(
-                        invoked=True,
-                        chosen_collection=chosen,
-                        confidence_threshold=threshold,
-                        chosen_below_threshold=(chosen_score is None or chosen_score < threshold),
-                        candidates=[RoutingCandidate(collection=m.name, centroid_score=s) for m, s in ranked],
-                    )
-
-                _explain_embedder = await _resolve_embedder_by_model(
-                    pipeline, embedder_cache, _explain_active_model
-                )
-                # Resolved only now that the chosen collection's embedder is known, so
-                # the hypothesis lands in that collection's vector space. embedder_warm=True:
-                # no FTS-only degrade here either (see the fan-out branch above).
-                explain_hyde_outcome = await _explain_hyde.resolve(_explain_embedder, embedder_warm=True)
-                query_vector = explain_hyde_outcome.vector
-                # Without a HyDE vector, retrieval would re-embed the plain query: reuse
-                # the routing vector instead when the chosen collection is on the model
-                # it was embedded with. graph_mode retrieval never takes a query vector.
-                # (REST /explain does not reuse it — its retrieval re-embeds the query.)
-                if (
-                    query_vector is None
-                    and routing_vector is not None
-                    and graph_mode is None
-                    and _explain_active_model == config.embedding_model
-                ):
-                    query_vector = routing_vector
-                result = await pipeline.explain(
-                    req.query, chosen, top_k=req.top_k, rerank=req.rerank, namespace=ns,
-                    query_vector=query_vector, embedder=_explain_embedder,
-                    rag_fusion=rag_fusion,
-                    rag_fusion_generator=rag_fusion_generator,
-                    rag_fusion_config=_explain_rf_config,
-                    graph_mode=graph_mode,
-                    scope_filter=scope_filter,
-                )
-                if recorder is not None:
-                    recorder.record_total(t0)
-                    logger.info(
-                        "stage timings",
-                        extra={
-                            "event_type": "stage_timings",
-                            "correlation_id": _correlation_id.get(),
-                            "endpoint": "explain",
-                            "collection": chosen,
-                            "stage_timings_ms": recorder.stage_timings_ms,
-                        },
-                    )
-
-            stage_timings = recorder.stage_timings_ms if recorder is not None else None
-            try:
-                response = ExplainResponse.from_pipeline_result(
-                    rerank=req.rerank, collection=chosen, routing=routing, result=result,
-                    stage_timings_ms=stage_timings, hyde_applied=explain_hyde_outcome.applied,
-                    rag_fusion_applied=result.rag_fusion_applied,
-                    rag_fusion_queries_used=result.rag_fusion_queries_used,
-                    rag_fusion_attempted=result.rag_fusion_attempted,
-                    rag_fusion_failure_reason=result.rag_fusion_failure_reason,
-                    rag_fusion_sub_query_results=result.rag_fusion_sub_query_results,
-                    graph_mode_applied=result.graph_mode_applied,
-                    ppr_entities_matched=result.ppr_entities_matched,
-                )
-                if writer is not None:
-                    try:
-                        writer.enqueue(
-                            TelemetryEntry.from_explain_result(
-                                collection=chosen,
-                                result_count=len(response.results),
-                                latency_ms=(monotonic() - start) * 1000.0,
-                                correlation_id=_correlation_id.get(),
-                                rag_fusion_applied=result.rag_fusion_applied,
-                                rag_fusion_queries_used=result.rag_fusion_queries_used,
-                            )
-                        )
-                    except Exception:
-                        logger.warning("telemetry: explain entry enqueue failed", exc_info=True)
-                result_dict = response.model_dump(mode="json", exclude_none=False)
-                if stage_timings is None:
-                    result_dict.pop("stage_timings_ms", None)
-                return result_dict
-            except ValidationError:
-                # The ValidationError text embeds the rejected values: log it, never send it.
-                logger.exception("explain: response schema validation failed")
-                return McpErrorResponse(error=_INVALID_EXPLAIN_RESPONSE_DETAIL, code=_ERR_SCHEMA)
-        except GraphCommunitiesNotBuiltError as exc:
-            return McpErrorResponse(error=str(exc), code=GRAPH_COMMUNITIES_NOT_BUILT_CODE)
-        except ExplainStageError as exc:
-            _enqueue_internal_error(writer, "explain", start)
-            # Sanitize: the original message could echo the query (e.g. an FTS error).
-            logger.warning("explain stage %s failed: %s", exc.stage, exc.original, exc_info=exc.original)
-            return McpErrorResponse(
-                error=f"{exc.stage} error: {type(exc.original).__name__}", code=INTERNAL_ERROR_CODE
-            )
-        except EmbedderNotReadyError as exc:
-            # The model is still loading (or its load is wedged) — retryable.
-            logger.warning("explain: embedder not ready — %s", exc)
-            return McpErrorResponse(error=EMBEDDER_NOT_READY_DETAIL, code=EMBEDDER_NOT_READY_CODE)
-        except Exception:
-            _enqueue_internal_error(writer, "explain", start)
-            logger.exception("explain failed")
+        # Refused before the service and before any validation: a call without an authenticated identity is never served.
+        identity = _get_request_identity()
+        service = _shared_explain_service()
+        if service is None:
             return McpErrorResponse(error=EXPLAIN_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
+        command = ExplainCommand(
+            query=query,
+            collection=collection,
+            collections=None if collections is None else tuple(collections),
+            top_k=top_k,
+            rerank=rerank,
+            hyde=hyde,
+            rag_fusion=rag_fusion,
+            graph_mode=graph_mode,
+            scope_filter=scope_filter,
+        )
+        try:
+            outcome = await service.explain(command, identity)
+        except ServiceError as error:
+            # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+            return McpErrorResponse(error=error.detail, code=error.code)
+        try:
+            body = render_explain_outcome(outcome).model_dump(mode="json")
+        except ValidationError:
+            # The ValidationError text embeds the rejected values: log it, never send it.
+            logger.exception("explain: response schema validation failed")
+            return McpErrorResponse(error=_INVALID_EXPLAIN_RESPONSE_DETAIL, code=_ERR_SCHEMA)
+        if body["stage_timings_ms"] is None:
+            del body["stage_timings_ms"]
+        return body
 
     @app.tool()
     async def ingest_file(

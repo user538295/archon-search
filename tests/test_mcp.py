@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 import archon_search.server.mcp as mcp_module
+import archon_search.services.explain_service as explain_service_mod
 import archon_search.services.search_service as search_service_mod
 from archon_search.config import SearchConfig
 from archon_search.progress import (
@@ -573,8 +574,8 @@ def test_mcp_hyde_is_bounded_by_the_search_budget_on_swc_and_explain(
     gen = _make_hyde_generator_mock()
     gen.generate = _never_answers
     tool_fn = _get_hyde_tool_fn(tool_name, pipeline, config=_make_config_with_hyde(enabled=True), hyde_generator=gen)
-    # ``explain`` still budgets in the MCP module; ``search_with_context`` budgets inside the shared service.
-    monkeypatch.setattr(mcp_module, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
+    # Both tools budget HyDE inside their shared services.
+    monkeypatch.setattr(explain_service_mod, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
     monkeypatch.setattr(search_service_mod, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
 
     started = time.monotonic()
@@ -705,9 +706,8 @@ def test_mcp_explain_response_schema_drift_does_not_echo_validation_text(kwargs:
 
     pipeline = _make_hyde_pipeline_mock()
     tool_fn = _get_hyde_tool_fn("explain", pipeline, config=_make_config_with_hyde(enabled=False))
-    explain_response = mcp_module.ExplainResponse
 
-    with patch.object(explain_response, "from_pipeline_result", side_effect=_schema_drift):
+    with patch("archon_search.server.mcp.render_explain_outcome", side_effect=_schema_drift):
         result = asyncio.run(tool_fn(query="test query", **kwargs))
 
     assert result == {"error": "explain response failed schema validation", "code": "schema_validation_error"}
@@ -1409,7 +1409,6 @@ def test_search_with_context_include_metadata_false_clears_metadata() -> None:
 
 def test_chunk_to_context_dict_removed() -> None:
     """_chunk_to_context_dict helper must not exist in mcp module after migration."""
-    import archon_search.server.mcp as mcp_module
 
     assert not hasattr(mcp_module, "_chunk_to_context_dict")
 
@@ -1448,7 +1447,7 @@ def test_search_with_context_schema_drift_returns_schema_validation_error() -> N
 
 
 def test_explain_schema_drift_returns_schema_validation_error() -> None:
-    """explain (single-collection path) returns schema_validation_error when ExplainResponse.from_pipeline_result raises ValidationError."""
+    """explain (single-collection path) returns schema_validation_error when render_explain_outcome raises ValidationError."""
     import asyncio
     from unittest.mock import patch
 
@@ -1468,7 +1467,7 @@ def test_explain_schema_drift_returns_schema_validation_error() -> None:
     tool_fn = _get_hyde_tool_fn("explain", pipeline, config=config)
 
     with patch(
-        "archon_search.server.mcp.ExplainResponse.from_pipeline_result",
+        "archon_search.server.mcp.render_explain_outcome",
         side_effect=_fake_err,
     ):
         result = asyncio.run(tool_fn(query="test query", collection="col1"))
@@ -1478,7 +1477,7 @@ def test_explain_schema_drift_returns_schema_validation_error() -> None:
 
 
 def test_explain_multi_collection_schema_drift_returns_schema_validation_error() -> None:
-    """explain (multi-collection path) returns schema_validation_error when ExplainResponse.from_pipeline_result raises ValidationError."""
+    """explain (multi-collection path) returns schema_validation_error when render_explain_outcome raises ValidationError."""
     import asyncio
     from unittest.mock import patch
 
@@ -1498,7 +1497,7 @@ def test_explain_multi_collection_schema_drift_returns_schema_validation_error()
     tool_fn = _get_hyde_tool_fn("explain", pipeline, config=config)
 
     with patch(
-        "archon_search.server.mcp.ExplainResponse.from_pipeline_result",
+        "archon_search.server.mcp.render_explain_outcome",
         side_effect=_fake_err,
     ):
         result = asyncio.run(tool_fn(query="test query", collections=["col1"]))

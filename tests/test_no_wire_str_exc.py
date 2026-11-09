@@ -185,12 +185,6 @@ _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     (f"{_SERVER}/authz.py", "require_admin_dependency", "policy.ForbiddenError", 1),
     (f"{_SERVER}/routes_keys.py", "create_key", "ForbiddenError", 1),
     (f"{_SERVER}/routes_keys.py", "list_keys", "ForbiddenError", 1),
-    # "No community representatives found for collection ..." — names the caller's collection.
-    # explain has a single-collection and a multi-collection handler.
-    (f"{_SERVER}/mcp.py", "explain", "GraphCommunitiesNotBuiltError", 1),
-    (f"{_SERVER}/mcp.py", "explain", "GraphCommunitiesNotBuiltError", 2),
-    # Fixed text: multi-collection explain needs rerank.
-    (f"{_SERVER}/mcp.py", "explain", "ExplainMultiCollectionNoRerankError", 1),
     # Retryable store-lock timeout; the message carries only the timeout.
     (f"{_SERVER}/mcp.py", "ingest_file", "StoreBusyError", 1),
     (f"{_SERVER}/mcp.py", "ingest_directory", "StoreBusyError", 1),

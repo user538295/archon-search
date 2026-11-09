@@ -7,9 +7,9 @@ validators, the request-scoped HyDE, the search budget or the telemetry entry fa
 
 The scope differs per adapter. ``routes_search.py``, ``routes_search_with_context.py``, ``routes_explain.py`` and the OpenAI
 shim's ``routes_openai_shim.py`` are scanned whole-module: no import of a forbidden module anywhere in the file. ``mcp.py``
-keeps its forbidden imports for ``explain``, so only the ``search`` and ``search_with_context`` tool bodies are scanned: the
-names one uses that resolve to a forbidden module (and any forbidden import written inside it). The boundary allowlist of
-``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
+keeps its forbidden imports for the other tools (ingest and the rest), so only the ``search``, ``search_with_context`` and
+``explain`` tool bodies are scanned: the names one uses that resolve to a forbidden module (and any forbidden import written
+inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
 
 Accepted blind spots (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a module, ``from pkg import *``,
 a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
@@ -44,7 +44,7 @@ _SHIM = f"{_SERVER}/routes_openai_shim.py"
 _MCP = f"{_SERVER}/mcp.py"
 _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
 _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
-_MCP_SCANNED_TOOLS = ("search", "search_with_context")
+_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain")
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _SHIM)
 
 
@@ -246,6 +246,10 @@ def create_app():
 
     @app.tool()
     async def explain(query):
+        return await service.explain(query)
+
+    @app.tool()
+    async def ingest_file(query):
         hyde = RequestHyDE()
         budget = SearchBudget()
         validate_top_k(1)
@@ -281,12 +285,21 @@ def test_thinness_scan_flags_a_forbidden_import_in_the_swc_route_and_the_swc_too
     }
 
 
+def test_thinness_scan_flags_a_forbidden_import_in_the_explain_tool_body(tmp_path: Path) -> None:
+    tool = _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN.replace(
+        "return await service.explain(query)", "return TelemetryEntry, await service.explain(query)"
+    )
+    found = scan_adapters(_make_tree(tmp_path, {_MCP: tool}))
+    assert found == {ThinnessViolation(_MCP, f"{_PKG}.telemetry.entry", "function explain")}
+
+
 def test_thinness_scan_flags_the_swc_tool_calling_a_helper_that_uses_a_forbidden_module(tmp_path: Path) -> None:
     source = (
         "from archon_search.services.validators import validate_top_k\n\n\n"
         "def _check(q):\n    return validate_top_k(q)\n\n\n"
         "def create_app():\n    async def search(q):\n        return q\n\n"
-        "    async def search_with_context(q):\n        return _check(q)\n"
+        "    async def search_with_context(q):\n        return _check(q)\n\n"
+        "    async def explain(q):\n        return q\n"
     )
     found = scan_adapters(_make_tree(tmp_path, {_MCP: source}))
     assert found == {ThinnessViolation(_MCP, "helper _check", "function search_with_context")}
@@ -335,10 +348,12 @@ def test_thinness_scan_flags_search_calling_a_module_level_helper_that_uses_a_fo
         "from archon_search.telemetry.entry import TelemetryEntry\n\n\n"
         "def _enqueue_internal_error():\n    return TelemetryEntry()\n\n\n"
         "def create_app():\n    async def search(q):\n        _enqueue_internal_error()\n\n"
-        "    async def explain(q):\n        _enqueue_internal_error()\n"
+        "    async def explain(q):\n        _enqueue_internal_error()\n\n"
+        "    async def ingest_file(q):\n        return q\n"
     )
     assert function_body_violations(source, _MCP, "search") == {ThinnessViolation(_MCP, "helper _enqueue_internal_error", "function search")}
     assert function_body_violations(source, _MCP, "explain") == {ThinnessViolation(_MCP, "helper _enqueue_internal_error", "function explain")}
+    assert function_body_violations(source, _MCP, "ingest_file") == set()
 
 
 def test_thinness_scan_follows_nested_and_transitive_helpers_and_module_level_try_imports() -> None:
@@ -391,4 +406,13 @@ def test_thinness_scan_refuses_a_tree_without_an_adapter_file(tmp_path: Path) ->
 def test_thinness_scan_refuses_an_mcp_module_without_the_search_with_context_tool(tmp_path: Path) -> None:
     source = "def create_app():\n    async def search(q):\n        return q\n"
     with pytest.raises(LookupError, match="exactly one function named 'search_with_context'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+def test_thinness_scan_refuses_an_mcp_module_without_the_explain_tool(tmp_path: Path) -> None:
+    source = (
+        "def create_app():\n    async def search(q):\n        return q\n\n"
+        "    async def search_with_context(q):\n        return q\n"
+    )
+    with pytest.raises(LookupError, match="exactly one function named 'explain'"):
         scan_adapters(_make_tree(tmp_path, {_MCP: source}))

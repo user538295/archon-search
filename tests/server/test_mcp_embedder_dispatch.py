@@ -170,7 +170,7 @@ async def test_mcp_explain_single_collection_calls_embedder_cache_get_or_load() 
     )
 
     cache, _resolved = _make_embedder_cache("model-X")
-    app = _make_mcp_app(pipeline, embedder_cache=cache)
+    app = _make_mcp_app(pipeline, config=SearchConfig(), embedder_cache=cache)
 
     await app.tools["explain"](query="q", collection="col")
 
@@ -190,7 +190,7 @@ async def test_mcp_explain_single_collection_passes_resolved_embedder_to_pipelin
     )
 
     cache, resolved = _make_embedder_cache("model-X")
-    app = _make_mcp_app(pipeline, embedder_cache=cache)
+    app = _make_mcp_app(pipeline, config=SearchConfig(), embedder_cache=cache)
 
     await app.tools["explain"](query="q", collection="col")
 

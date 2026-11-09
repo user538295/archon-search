@@ -116,16 +116,16 @@ def test_mcp_app_registers_explain_tool() -> None:
 async def test_mcp_explain_rejects_empty_query() -> None:
     """Empty query → structured validation error (no pipeline call)."""
     pipeline = MagicMock()
-    app = _make_mcp_app(pipeline)
+    app = _make_mcp_app(pipeline, config=SearchConfig())
     result = await app.tools["explain"](query="   ")
-    assert result["code"] == "validation_error"
+    assert result == {"error": "query must not be empty", "code": "validation_error"}
 
 
 @pytest.mark.asyncio
 async def test_explain_rerank_false_multi_mcp_returns_error() -> None:
     """MCP explain with collections=[a,b] and rerank=False → validation_error."""
     pipeline = MagicMock()
-    app = _make_mcp_app(pipeline)
+    app = _make_mcp_app(pipeline, config=SearchConfig())
     result = await app.tools["explain"](query="q", collections=["a", "b"], rerank=False)
     assert result["code"] == "validation_error"
     assert result["error"] == "reranking cannot be disabled for multi-collection search in v1"
@@ -135,7 +135,7 @@ async def test_explain_rerank_false_multi_mcp_returns_error() -> None:
 async def test_mcp_explain_both_collection_and_collections_returns_error() -> None:
     """Supplying both collection and collections → validation_error."""
     pipeline = MagicMock()
-    app = _make_mcp_app(pipeline)
+    app = _make_mcp_app(pipeline, config=SearchConfig())
     result = await app.tools["explain"](query="q", collection="x", collections=["y"])
     assert result["code"] == "validation_error"
 
@@ -168,7 +168,7 @@ async def test_mcp_explain_multi_collection_happy_path() -> None:
             acl_filtered=False,
         )
     )
-    app = _make_mcp_app(pipeline)
+    app = _make_mcp_app(pipeline, config=SearchConfig())
 
     result = await app.tools["explain"](query="q", collections=["A", "B"])
 
@@ -179,12 +179,12 @@ async def test_mcp_explain_multi_collection_happy_path() -> None:
 
 @pytest.mark.asyncio
 async def test_mcp_explain_missing_collection_returns_not_found() -> None:
-    """Unknown pinned collection → not_found."""
+    """Unknown pinned collection → not_found, with the fixed text that does not echo the name."""
     pipeline = MagicMock()
     pipeline.get_collection_meta = AsyncMock(return_value=None)
-    app = _make_mcp_app(pipeline)
+    app = _make_mcp_app(pipeline, config=SearchConfig())
     result = await app.tools["explain"](query="hello", collection="missing")
-    assert result["code"] == "not_found"
+    assert result == {"error": "collection not found", "code": "not_found"}
 
 
 @pytest.mark.asyncio
@@ -221,11 +221,9 @@ async def test_mcp_explain_rest_parity(tmp_path: Path) -> None:
         rest_resp = await ac.post("/explain", json={"query": "common alpha beta", "collection": "docs", "top_k": 3})
 
     assert rest_resp.status_code == 200, rest_resp.text
-    # Deep-equal after a JSON round trip (dodges float-formatting drift).
-    # embedding_model is excluded: REST populates it (Task 7.2/7.3); MCP does so in Task 7.4.
-    mcp_cmp = {k: v for k, v in json.loads(json.dumps(mcp_result)).items() if k != "embedding_model"}
-    rest_cmp = {k: v for k, v in rest_resp.json().items() if k != "embedding_model"}
-    assert mcp_cmp == rest_cmp
+    # Deep-equal after a JSON round trip (dodges float-formatting drift), embedding_model included.
+    assert mcp_result["embedding_model"] == config.embedding_model
+    assert json.loads(json.dumps(mcp_result)) == rest_resp.json()
 
     await pipeline.store.disconnect()
 
@@ -269,10 +267,8 @@ async def test_mcp_explain_collectionless_rest_parity(tmp_path: Path) -> None:
     # Routing must be populated over MCP (the config-driven collectionless path).
     assert mcp_result["routing"] is not None
     assert len(mcp_result["routing"]["candidates"]) == 2
-    # embedding_model is excluded: REST populates it (Task 7.3); MCP does so in Task 7.4.
-    mcp_cmp = {k: v for k, v in json.loads(json.dumps(mcp_result)).items() if k != "embedding_model"}
-    rest_cmp = {k: v for k, v in rest_resp.json().items() if k != "embedding_model"}
-    assert mcp_cmp == rest_cmp
+    assert mcp_result["embedding_model"] == config.embedding_model
+    assert json.loads(json.dumps(mcp_result)) == rest_resp.json()
 
     await store.disconnect()
 
@@ -319,6 +315,40 @@ async def test_mcp_explain_telemetry_no_query(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
+async def test_mcp_explain_fanout_has_embedding_model_stage_timings_and_telemetry(tmp_path: Path) -> None:
+    """A fan-out over a real pipeline carries embedding_model and stage_timings_ms, and writes one telemetry entry (S3, S28, S30)."""
+    from archon_search.telemetry.reader import TelemetryReader
+    from archon_search.telemetry.writer import TelemetryWriter
+
+    config = SearchConfig()
+    config.db_path = str(tmp_path / "search")
+    config.embedding_model = "BAAI/bge-small-en-v1.5"
+    config.observability.stage_timings_enabled = True
+    pipeline = await _build_real_pipeline(tmp_path, config)
+
+    logs_dir = tmp_path / "telemetry-logs"
+    logs_dir.mkdir()
+    writer = TelemetryWriter(logs_dir)
+    await writer.start()
+
+    app = _make_mcp_app(pipeline, config=config, writer=writer)
+    result = await app.tools["explain"](query="common alpha beta", collections=["docs"], top_k=3)
+
+    await writer.drain_and_stop()
+
+    assert "error" not in result, result
+    assert result["embedding_model"] == config.embedding_model
+    assert "total" in result["stage_timings_ms"]
+    today = datetime.now(UTC).date()
+    entries, _skipped = TelemetryReader(logs_dir, retention_days=30).read_entries(today, today)
+    explain_entries = [e for e in entries if e.endpoint == "explain"]
+    assert len(explain_entries) == 1
+    assert explain_entries[0].result_count == len(result["results"])
+
+    await pipeline.store.disconnect()
+
+
+@pytest.mark.asyncio
 async def test_mcp_explain_partial_unknown_collection_is_excluded_not_fatal(tmp_path: Path) -> None:
     """Partial-unknown collections list → 200 with excluded_collections, not an error (S340)."""
     config = SearchConfig()
@@ -347,7 +377,7 @@ async def test_mcp_explain_metadata_lookup_error_returns_metadata_store_error() 
 
     pipeline = MagicMock()
     pipeline.explain = AsyncMock(side_effect=MetadataLookupError(RuntimeError("db boom")))
-    app = _make_mcp_app(pipeline)
+    app = _make_mcp_app(pipeline, config=SearchConfig())
 
     result = await app.tools["explain"](query="q", collections=["a", "b"])
 

@@ -70,7 +70,6 @@ from archon_search.server.mcp_schemas import (
     IngestResultSchema,
     McpSearchResultSchema,
 )
-from archon_search.server.schemas import ExplainResponse
 from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
     INVALID_SEARCH_FILTERS_DETAIL,
@@ -124,9 +123,12 @@ def _mcp_module() -> Any:
 
 def _tools(pipeline: MagicMock, *, tool: str | None = None, **kwargs: Any) -> dict[str, Any]:
     kwargs.setdefault("writer", None)
-    if tool in ("search", "search_with_context"):
+    if tool in ("search", "search_with_context", "explain"):
         # These tools are unavailable (``internal_error``) on an app built without a configuration.
         kwargs.setdefault("config", SearchConfig())
+    if tool == "explain":
+        # explain embeds with the service's global embedder; a bare mock's ``embed_one`` is not awaitable.
+        pipeline.global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2, 0.3, 0.4])
     return stub_mcp_tools(pipeline, "default", **kwargs)
 
 
@@ -278,7 +280,7 @@ async def test_explain_stage_error_answers_stage_and_type_only(
     writer = MagicMock()
 
     with caplog.at_level(logging.WARNING):
-        result, wire = await _wire(_tools(pipeline, writer=writer), "explain", query="q", **target)
+        result, wire = await _wire(_tools(pipeline, tool="explain", writer=writer), "explain", query="q", **target)
 
     raiser.assert_awaited_once()
     _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, "store error: RuntimeError")
@@ -379,7 +381,7 @@ class _SchemaCase(NamedTuple):
 
 
 def _patch_explain_response() -> Any:
-    return patch.object(ExplainResponse, "from_pipeline_result", MagicMock(side_effect=_schema_validation_error()))
+    return patch.object(_mcp_module(), "render_explain_outcome", MagicMock(side_effect=_schema_validation_error()))
 
 
 _SCHEMA_CASES: list[_SchemaCase] = [
@@ -526,13 +528,8 @@ async def test_hyde_runtime_error_with_failing_telemetry_still_answers_sanitized
     embed_one.assert_awaited()
     writer.enqueue.assert_called_once()
     _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, detail)
-    # ``search`` and ``search_with_context`` record through the service (its own warning); ``explain`` logs its own entry.
-    expected = (
-        "telemetry enqueue failed: RuntimeError"
-        if tool in ("search", "search_with_context")
-        else f"telemetry: {tool} error entry enqueue failed"
-    )
-    assert expected in caplog.text
+    # All three record through their service, whose shared enqueue helper logs the warning.
+    assert "telemetry enqueue failed: RuntimeError" in caplog.text
 
 
 # ---------------------------------------------------------------------------
