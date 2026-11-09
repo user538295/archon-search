@@ -121,6 +121,16 @@ MAX_QUEUED_GENERATIONS: Final[int] = 64
 # ``embedWaitSeconds``); equal to the embedder cache's waiter bound so one number serves both.
 EMBED_WAIT_SECONDS: Final[int] = 120
 
+# Slack, beyond the embedder wait and the HyDE bound, before ``archon-search explain`` gives up (C8): the brief's
+# patience limit for a cold first call, not a server bound (explain has no search budget).
+CLI_EXPLAIN_REQUEST_TIMEOUT_MARGIN_SECONDS: Final[float] = 5.0
+
+# ``archon-search explain`` request timeout (a plain float, as every CLI command passes): the embedder wait, the HyDE
+# bound (``SEARCH_TIMEOUT_SECONDS``) and the margin, 155 s.
+CLI_EXPLAIN_REQUEST_TIMEOUT_SECONDS: Final[float] = (
+    EMBED_WAIT_SECONDS + SEARCH_TIMEOUT_SECONDS + CLI_EXPLAIN_REQUEST_TIMEOUT_MARGIN_SECONDS
+)
+
 # 409 ``detail`` of ``POST /collections/{name}/describe`` while descriptions are not configured: it says how to set one
 # up, so a client prints it as it is (S32). No job exists then. Shared by the route and the CLI, which tells the two
 # 409 bodies apart by comparing ``detail``.
