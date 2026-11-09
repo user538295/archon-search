@@ -12,7 +12,7 @@ from archon_search._types import SearchResult
 from archon_search.server import mcp, routes_explain, routes_search
 from archon_search.server.routes_search import SearchRequest
 from archon_search.server.schemas import ExplainRequest, ExplainResult
-from archon_search.services import search_budget, search_service
+from archon_search.services import search_budget, service_steps
 
 _REST_GRAPH_MODE_ENUM = ["naive", "local", "global", "ppr"]
 
@@ -53,7 +53,7 @@ def test_unknown_acl_source_is_sanitised_with_the_shared_valid_set() -> None:
         source_path="/doc.md",
         acl_source="legacy_value",
     )
-    assert search_service._build_acl_gate(result).source is None
+    assert service_steps.build_acl_gate(result).source is None
 
     from archon_search._diagnostics import ScoredSearchCandidate
     from tests.server.test_routes_explain_schemas import _breakdown

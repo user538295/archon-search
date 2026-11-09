@@ -25,7 +25,7 @@ from archon_search.pipeline import (
 from archon_search.server import routes_search
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.search_command import SearchCommand
-from archon_search.services.search_service import AclGate, SearchHit, SearchOutcome
+from archon_search.services.search_service import SearchHit, SearchOutcome
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
     EXPLAIN_FAILED_DETAIL,
@@ -37,6 +37,7 @@ from archon_search.services.service_error import (
     ServiceError,
     ServiceErrorKind,
 )
+from archon_search.services.service_steps import AclGate
 
 _NAMESPACE = "tenant-a"
 _FACTORY = "archon_search.server.routes_search.build_search_service_from_state"

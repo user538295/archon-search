@@ -215,6 +215,7 @@ async def test_multi_metadata_failure_maps_to_metadata_store_error(caplog: pytes
     assert len(errors) == 1
     assert errors[0].exc_info is not None
     assert errors[0].exc_info[1] is boom
+    assert errors[0].getMessage() == "multi-collection search: metadata lookup failed"
     assert _QUERY_TEXT not in caplog.text
 
 

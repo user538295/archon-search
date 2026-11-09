@@ -367,6 +367,7 @@ async def test_internal_and_hyde_failures_log_search_pipeline_failure_with_the_e
     assert record.levelno == logging.ERROR
     assert record.exc_info is not None
     assert record.exc_info[1] is boom
+    assert record.getMessage() == "search pipeline failed: RuntimeError"
     assert _QUERY_TEXT not in caplog.text
 
 
@@ -379,6 +380,7 @@ async def test_timeout_logs_search_timeout_with_the_collection_in_extra(caplog: 
     (record,) = _records(caplog, "search_timeout")
     assert record.levelno == logging.ERROR
     assert record.collection == _COLLECTION  # type: ignore[attr-defined]
+    assert record.getMessage() == "search pipeline timed out"
     assert _QUERY_TEXT not in caplog.text
 
 
@@ -394,6 +396,7 @@ async def test_a_metadata_failure_is_logged_with_its_traceback(caplog: pytest.Lo
     assert len(errors) == 1
     assert errors[0].exc_info is not None
     assert errors[0].exc_info[1] is boom
+    assert errors[0].getMessage() == f"search: meta lookup failed for collection {_COLLECTION!r}"
     assert "Traceback" in caplog.text
     assert _QUERY_TEXT not in caplog.text
 
@@ -408,6 +411,7 @@ async def test_embedder_not_ready_is_logged_as_a_warning(caplog: pytest.LogCaptu
     warnings = [r for r in caplog.records if "embedder not ready" in r.getMessage()]
     assert len(warnings) == 1
     assert warnings[0].levelno == logging.WARNING
+    assert warnings[0].getMessage() == "search: embedder not ready — still loading"
     assert [r for r in caplog.records if r.levelno >= logging.ERROR] == []
 
 

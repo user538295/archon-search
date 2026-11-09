@@ -17,10 +17,13 @@ from archon_search.filters import SearchFilters
 from archon_search.pipeline import GraphCommunitiesNotBuiltError, SearchPipelineResult
 from archon_search.services import search_service as search_service_module
 from archon_search.services.authz import AuthIdentity
-from archon_search.services.request_hyde import HYDE_EXPANSION_FAILED_WARNING
+from archon_search.services.request_hyde import (
+    HYDE_EXPANSION_FAILED_WARNING,
+    RequestHyDE,
+)
 from archon_search.services.search_budget import SearchWarmup
 from archon_search.services.search_command import SearchCommand
-from archon_search.services.search_service import AclGate, SearchOutcome, SearchService
+from archon_search.services.search_service import SearchOutcome, SearchService
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
     RETRY_AFTER_SECONDS,
@@ -28,6 +31,7 @@ from archon_search.services.service_error import (
     ServiceError,
     ServiceErrorKind,
 )
+from archon_search.services.service_steps import AclGate
 from tests._hyde_stubs import stub_hyde_generator
 
 _NAMESPACE = "tenant"
@@ -457,11 +461,9 @@ async def test_hyde_is_called_with_the_timeout_read_from_the_service_module_at_c
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(search_service_module, "_SEARCH_TIMEOUT_SECONDS", _HYDE_TIMEOUT_SECONDS)
-    real_for_request = search_service_module.RequestHyDE.for_request
+    real_for_request = RequestHyDE.for_request
 
-    with patch.object(
-        search_service_module.RequestHyDE, "for_request", side_effect=real_for_request
-    ) as spy:
+    with patch.object(RequestHyDE, "for_request", side_effect=real_for_request) as spy:
         await _service().search(_command(), _CALLER)
 
     assert spy.call_args.kwargs["timeout"] == _HYDE_TIMEOUT_SECONDS

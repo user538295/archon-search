@@ -10,7 +10,7 @@ from archon_search.server.schemas import (
     SearchResultSchema,
     blank_unrequested_metadata,
 )
-from archon_search.services.search_service import AclGate
+from archon_search.services.service_steps import AclGate
 
 _METADATA = {"author": "ada", "topic": "search"}
 

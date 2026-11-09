@@ -39,11 +39,8 @@ if TYPE_CHECKING:
     )
     from archon_search._types import ChunkRecord, SearchResult
     from archon_search.pipeline import ExplainPipelineResult
-    from archon_search.services.search_service import (
-        AclGate,
-        SearchHit,
-        SearchWithContextHit,
-    )
+    from archon_search.services.search_service import SearchHit, SearchWithContextHit
+    from archon_search.services.service_steps import AclGate
 
 # Inclusive valid range for TTL seconds — shared by IngestRequest and PatchCollectionBody.
 _TTL_MIN: int = 1

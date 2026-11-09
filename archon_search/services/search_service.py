@@ -19,29 +19,17 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from archon_search._types import ChunkRecord, ExcludedCollection, SearchResult
 from archon_search.config import resolve_active_model
 from archon_search.constants import SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS
-from archon_search.constants import VALID_ACL_SOURCES
-from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.filters import SearchFilters
-from archon_search.observability import StageRecorder, bind_stage_recorder
 from archon_search.observability import correlation_id as _correlation_id
-from archon_search.pipeline import (
-    CollectionNotFoundError,
-    FanoutTimeoutError,
-    GraphCommunitiesNotBuiltError,
-    MetadataLookupError,
-)
 from archon_search.services.authz import AuthIdentity
-from archon_search.services.request_hyde import RequestHyDE
 from archon_search.services.search_budget import (
     EMBEDDER_WARMUP_WAIT_SECONDS,
-    SearchBudgetExceeded,
     run_within_budget,
     warmup_for_search,
 )
@@ -52,11 +40,25 @@ from archon_search.services.search_command import (
     normalize_search_with_context_command,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import is_valid_collection_name
+from archon_search.services.service_steps import (
+    AclGate,
+    FailureLogLine,
+    FailureLogs,
+    build_acl_gate,
+    cause_text,
+    cause_type_name,
+    elapsed_ms,
+    enqueue,
+    lookup_collection,
+    map_failures,
+    report_failure,
+    resolve_hyde,
+    run_with_stage_timings,
+)
 from archon_search.telemetry.entry import EndpointKind, FilterFlags, TelemetryEntry
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
 
     from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
@@ -91,21 +93,6 @@ _ENDPOINT: Final = EndpointKind.search
 _SWC_ENDPOINT: Final = EndpointKind.search_with_context
 # The labels a single-collection success may be recorded under: all ``TelemetryEntry.from_search_tool_result`` accepts.
 type _SearchLabel = Literal[EndpointKind.search, EndpointKind.search_with_context]
-_MILLISECONDS_PER_SECOND = 1000.0
-
-
-@dataclass(frozen=True, slots=True)
-class AclGate:
-    """The ACL provenance envelope of one hit, built once here and only when ``acl_context`` was requested.
-
-    ``allowed_principals`` is ``None`` when no ACL applies to the chunk; ``source`` is ``None`` when no provenance is stored
-    or the stored value is not one of ``VALID_ACL_SOURCES``; ``warnings`` is always a list.
-    """
-
-    allowed_principals: list[str] | None
-    source: str | None
-    sidecar_path: str | None
-    warnings: list[str]
 
 
 @dataclass(frozen=True, slots=True)
@@ -249,16 +236,17 @@ class SearchService:
         if collection is None or context_window is None:
             raise AssertionError("normalize_search_with_context_command guarantees a collection and a window")
         try:
-            meta = await self._lookup_collection(collection, caller.namespace)
+            meta = await lookup_collection(self._pipeline, collection, caller.namespace)
             outcome = await self._run_with_stage_timings(
                 _SWC_ENDPOINT,
                 collection,
-                _map_failures(
-                    self._search_collection_with_context(normalized, collection, context_window, caller.namespace, meta)
+                map_failures(
+                    self._search_collection_with_context(normalized, collection, context_window, caller.namespace, meta),
+                    fallback=ServiceErrorKind.INTERNAL,
                 ),
             )
         except ServiceError as error:
-            self._report_failure(_SWC_ENDPOINT, error, _single_target(collection), _elapsed_ms(request_start))
+            self._report_failure(_SWC_ENDPOINT, error, _single_failure_logs(collection), elapsed_ms(request_start))
             raise
         self._record_success(
             _SWC_ENDPOINT,
@@ -268,7 +256,7 @@ class SearchService:
             include_metadata=outcome.include_metadata,
             rag_fusion_applied=outcome.rag_fusion_applied,
             rag_fusion_queries_used=outcome.rag_fusion_queries_used,
-            latency_ms=_elapsed_ms(request_start),
+            latency_ms=elapsed_ms(request_start),
         )
         return outcome
 
@@ -276,12 +264,16 @@ class SearchService:
         self, command: SearchCommand, collection: str, namespace: str, request_start: float
     ) -> SearchOutcome:
         try:
-            meta = await self._lookup_collection(collection, namespace)
+            meta = await lookup_collection(self._pipeline, collection, namespace)
             outcome = await self._run_with_stage_timings(
-                _ENDPOINT, collection, _map_failures(self._search_collection(command, collection, namespace, meta))
+                _ENDPOINT,
+                collection,
+                map_failures(
+                    self._search_collection(command, collection, namespace, meta), fallback=ServiceErrorKind.INTERNAL
+                ),
             )
         except ServiceError as error:
-            self._report_failure(_ENDPOINT, error, _single_target(collection), _elapsed_ms(request_start))
+            self._report_failure(_ENDPOINT, error, _single_failure_logs(collection), elapsed_ms(request_start))
             raise
         self._record_success(
             _ENDPOINT,
@@ -291,7 +283,7 @@ class SearchService:
             include_metadata=outcome.include_metadata,
             rag_fusion_applied=outcome.rag_fusion_applied,
             rag_fusion_queries_used=outcome.rag_fusion_queries_used,
-            latency_ms=_elapsed_ms(request_start),
+            latency_ms=elapsed_ms(request_start),
         )
         return outcome
 
@@ -299,63 +291,30 @@ class SearchService:
         self, command: SearchCommand, collections: tuple[str, ...], namespace: str, request_start: float
     ) -> SearchOutcome:
         try:
-            outcome = await _map_failures(self._search_collections(command, collections, namespace))
+            outcome = await map_failures(
+                self._search_collections(command, collections, namespace), fallback=ServiceErrorKind.INTERNAL
+            )
         except ServiceError as error:
-            self._report_failure(_ENDPOINT, error, _multi_target(collections), _elapsed_ms(request_start))
+            self._report_failure(_ENDPOINT, error, _multi_failure_logs(collections), elapsed_ms(request_start))
             raise
-        self._record_multi_success(collections, outcome, _elapsed_ms(request_start))
+        self._record_multi_success(collections, outcome, elapsed_ms(request_start))
         return outcome
 
     async def _run_with_stage_timings[T](self, endpoint: EndpointKind, collection: str, run: Awaitable[T]) -> T:
         """Await *run* (the search stages), logging their timings (flag permitting) on success and on every ``Exception``."""
-        with ExitStack() as stack:
-            recorder = (
-                stack.enter_context(bind_stage_recorder()) if self._config.observability.stage_timings_enabled else None
-            )
-            stages_start = time.perf_counter()
-            try:
-                result = await run
-            except Exception:
-                _log_stage_timings(recorder, stages_start, endpoint, collection)
-                raise
-            _log_stage_timings(recorder, stages_start, endpoint, collection)
-            return result
-
-    def _report_failure(
-        self, endpoint: EndpointKind, error: ServiceError, target: _FailureTarget, latency_ms: float
-    ) -> None:
-        """Log *error* where its cause is in hand and enqueue its error entry when the kind is recorded."""
-        self._log_failure(error, target)
-        recorded = error.telemetry
-        if recorded is None:
-            return
-        self._enqueue(
-            lambda: TelemetryEntry.from_error(
-                endpoint=endpoint,
-                status=recorded.status,
-                error_kind=recorded.error_kind,
-                latency_ms=latency_ms,
-                correlation_id=_correlation_id.get(),
-            )
+        timed = await run_with_stage_timings(
+            logger,
+            enabled=self._config.observability.stage_timings_enabled,
+            endpoint=endpoint,
+            collection=collection,
+            run=run,
+            log_on_failure=True,
         )
+        return timed.result
 
-    def _log_failure(self, error: ServiceError, target: _FailureTarget) -> None:
-        """Log *error* where its cause is in hand (a :class:`ServiceError` carries no exception text)."""
-        cause = error.__cause__
-        kind = error.kind
-        if kind in (ServiceErrorKind.INTERNAL, ServiceErrorKind.HYDE_FAILED):
-            logger.error(
-                "search pipeline failed: %s",
-                type(cause).__name__,
-                extra={"event_type": "search_pipeline_failure"},
-                exc_info=cause,
-            )
-        elif kind is ServiceErrorKind.TIMEOUT:
-            logger.error("search pipeline timed out", extra={"event_type": "search_timeout", **target.log_extra})
-        elif kind is ServiceErrorKind.METADATA_STORE_ERROR:
-            logger.error("%s", target.metadata_failure_message, exc_info=cause)
-        elif kind is ServiceErrorKind.EMBEDDER_NOT_READY:
-            logger.warning("search: embedder not ready — %s", cause)
+    def _report_failure(self, endpoint: EndpointKind, error: ServiceError, lines: FailureLogs, latency_ms: float) -> None:
+        """Log *error* where its cause is in hand and enqueue its error entry when the kind is recorded."""
+        report_failure(logger, self._telemetry_writer, endpoint, error, lines, latency_ms)
 
     def _record_success(
         self,
@@ -405,29 +364,7 @@ class SearchService:
 
     def _enqueue(self, build_entry: Callable[[], TelemetryEntry]) -> None:
         """Build and enqueue one entry; telemetry never breaks a request, a failure is logged by its exception type only."""
-        writer = self._telemetry_writer
-        if writer is None:
-            return
-        try:
-            writer.enqueue(build_entry())
-        except Exception as exc:  # noqa: BLE001 — telemetry must never break the request
-            logger.warning("telemetry enqueue failed: %s", type(exc).__name__)
-
-    async def _lookup_collection(self, collection: str, namespace: str) -> CollectionMeta:
-        """The collection's metadata in *namespace*; an invalid name or an unknown collection is ``not_found``.
-
-        The name is checked before any store call: the real store raises ``ValueError`` for an invalid name, which is not a
-        metadata-store outage.
-        """
-        if not is_valid_collection_name(collection):
-            raise ServiceError(ServiceErrorKind.NOT_FOUND)
-        try:
-            meta = await self._pipeline.get_collection_meta(collection, namespace=namespace)
-        except Exception as exc:
-            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
-        if meta is None:
-            raise ServiceError(ServiceErrorKind.NOT_FOUND)
-        return meta
+        enqueue(logger, self._telemetry_writer, build_entry)
 
     async def _search_collection(
         self, command: SearchCommand, collection: str, namespace: str, meta: CollectionMeta
@@ -516,7 +453,7 @@ class SearchService:
             results=tuple(
                 SearchWithContextHit(
                     result=item["result"],
-                    acl_gate=_build_acl_gate(item["result"]) if command.acl_context else None,
+                    acl_gate=build_acl_gate(item["result"]) if command.acl_context else None,
                     context_before=tuple(item["context_before"]),
                     context_after=tuple(item["context_after"]),
                 )
@@ -610,28 +547,22 @@ class SearchService:
         graph_mode: str | None,
         fts_only: bool,
     ) -> HyDEOutcome:
-        """Resolve the request's HyDE vector with *embedder*, the one the search embeds with.
+        """Resolve the request's HyDE vector with *embedder* through the shared step; a failure is ``hyde_failed``.
 
-        Resolved only once that embedder is known, so the hypothesis lands in the searched vector space.  An FTS-only search
-        (a cold embedder, or a placeholder for a pending load) skips it.  An ``EmbedderNotReadyError`` stays as it is (it is
-        retryable and mapped by the caller); any other failure is ``hyde_failed``.
+        The timeout is read from this module's ``_SEARCH_TIMEOUT_SECONDS`` at call time.
         """
-        request_hyde = RequestHyDE.for_request(
+        return await resolve_hyde(
             query,
-            requested=hyde,
+            embedder,
+            hyde=hyde,
             rag_fusion=rag_fusion,
-            rag_fusion_enabled=self._config.rag_fusion.enabled,
             graph_mode=graph_mode,
+            fts_only=fts_only,
+            config=self._config,
             generator=self._hyde_generator,
-            config=self._config.hyde,
             timeout=_SEARCH_TIMEOUT_SECONDS,
+            failure_kind=ServiceErrorKind.HYDE_FAILED,
         )
-        try:
-            return await request_hyde.resolve(embedder, embedder_warm=not fts_only)
-        except EmbedderNotReadyError:
-            raise
-        except Exception as exc:
-            raise ServiceError(ServiceErrorKind.HYDE_FAILED) from exc
 
     async def _select_embedder(self, meta: CollectionMeta) -> _SelectedEmbedder:
         """The embedder serving the collection, its model name, and whether the load is still pending (cold).
@@ -696,73 +627,52 @@ class _PreparedEmbedding(NamedTuple):
     hyde: HyDEOutcome
 
 
-class _FailureTarget(NamedTuple):
-    """What a failure log names: the ``extra`` fields of a timeout and the text of a metadata-store failure."""
+def _failure_logs(*, timeout_extra: Mapping[str, object], metadata_failure: FailureLogLine) -> FailureLogs:
+    """What ``search`` logs for each failure kind: its own event texts and ``event_type``s, which the runbook quotes."""
+    pipeline_failure = FailureLogLine(
+        logging.ERROR,
+        "search pipeline failed: %s",
+        args_from_error=cause_type_name,
+        event_type="search_pipeline_failure",
+        with_traceback=True,
+    )
+    return {
+        ServiceErrorKind.INTERNAL: pipeline_failure,
+        ServiceErrorKind.HYDE_FAILED: pipeline_failure,
+        ServiceErrorKind.TIMEOUT: FailureLogLine(
+            logging.ERROR, "search pipeline timed out", event_type="search_timeout", extra=timeout_extra
+        ),
+        ServiceErrorKind.METADATA_STORE_ERROR: metadata_failure,
+        ServiceErrorKind.EMBEDDER_NOT_READY: FailureLogLine(
+            logging.WARNING, "search: embedder not ready — %s", args_from_error=cause_text
+        ),
+    }
 
-    log_extra: dict[str, object]
-    metadata_failure_message: str
 
-
-def _single_target(collection: str) -> _FailureTarget:
-    return _FailureTarget(
-        log_extra={"collection": collection},
-        metadata_failure_message=f"search: meta lookup failed for collection {collection!r}",
+def _single_failure_logs(collection: str) -> FailureLogs:
+    return _failure_logs(
+        timeout_extra={"collection": collection},
+        metadata_failure=FailureLogLine(
+            logging.ERROR,
+            "search: meta lookup failed for collection %r",
+            args=(collection,),
+            with_traceback=True,
+        ),
     )
 
 
-def _multi_target(collections: tuple[str, ...]) -> _FailureTarget:
-    return _FailureTarget(
-        log_extra={"collections": list(collections)},
-        metadata_failure_message="multi-collection search: metadata lookup failed",
+def _multi_failure_logs(collections: tuple[str, ...]) -> FailureLogs:
+    return _failure_logs(
+        timeout_extra={"collections": list(collections)},
+        metadata_failure=FailureLogLine(
+            logging.ERROR, "multi-collection search: metadata lookup failed", with_traceback=True
+        ),
     )
-
-
-async def _map_failures[T](run: Awaitable[T]) -> T:
-    """Await *run*, turning every exception it raises into the one :class:`ServiceError` that describes it."""
-    try:
-        return await run
-    except ServiceError:
-        raise
-    except EmbedderNotReadyError as exc:
-        raise ServiceError(ServiceErrorKind.EMBEDDER_NOT_READY) from exc
-    except GraphCommunitiesNotBuiltError as exc:
-        raise ServiceError(
-            ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT,
-            GraphCommunitiesNotBuiltError.MESSAGE_TEMPLATE.format(collection=exc.collection),
-        ) from exc
-    except (SearchBudgetExceeded, FanoutTimeoutError) as exc:
-        raise ServiceError(ServiceErrorKind.TIMEOUT) from exc
-    except CollectionNotFoundError as exc:
-        raise ServiceError(ServiceErrorKind.NOT_FOUND) from exc
-    except MetadataLookupError as exc:
-        raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
-    except Exception as exc:
-        raise ServiceError(ServiceErrorKind.INTERNAL) from exc
 
 
 def _top_k_kwargs(top_k: int | None) -> dict[str, int]:
     """The pipeline's ``top_k`` keyword when one was given, else nothing: the pipeline is never given ``top_k=None``."""
     return {} if top_k is None else {"top_k": top_k}
-
-
-def _elapsed_ms(start: float) -> float:
-    return (time.monotonic() - start) * _MILLISECONDS_PER_SECOND
-
-
-def _log_stage_timings(recorder: StageRecorder | None, started: float, endpoint: EndpointKind, collection: str) -> None:
-    if recorder is None:
-        return
-    recorder.record_total(started)
-    logger.info(
-        "stage timings",
-        extra={
-            "event_type": "stage_timings",
-            "correlation_id": _correlation_id.get(),
-            "endpoint": endpoint.value,
-            "collection": collection,
-            "stage_timings_ms": recorder.stage_timings_ms,
-        },
-    )
 
 
 def _discard_abandoned_load(task: asyncio.Future[object]) -> None:
@@ -778,15 +688,6 @@ def _discard_abandoned_load(task: asyncio.Future[object]) -> None:
         logger.warning("search: abandoned embedder load failed — %s", exc)
 
 
-def _build_acl_gate(hit: SearchResult) -> AclGate:
-    return AclGate(
-        allowed_principals=None if hit.acl is None else list(hit.acl),
-        source=hit.acl_source if hit.acl_source in VALID_ACL_SOURCES else None,
-        sidecar_path=hit.acl_sidecar_path,
-        warnings=list(hit.acl_warning),
-    )
-
-
 def _build_outcome(
     result: SearchPipelineResult,
     *,
@@ -799,7 +700,7 @@ def _build_outcome(
 ) -> SearchOutcome:
     return SearchOutcome(
         results=tuple(
-            SearchHit(result=hit, acl_gate=_build_acl_gate(hit) if acl_context else None)
+            SearchHit(result=hit, acl_gate=build_acl_gate(hit) if acl_context else None)
             for hit in result.results
         ),
         acl_filtered=result.acl_filtered,

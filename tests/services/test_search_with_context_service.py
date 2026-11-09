@@ -28,7 +28,6 @@ from archon_search.services.search_command import (
     build_search_filters,
 )
 from archon_search.services.search_service import (
-    AclGate,
     SearchService,
     SearchWithContextHit,
     SearchWithContextOutcome,
@@ -39,6 +38,7 @@ from archon_search.services.service_error import (
     ServiceError,
     ServiceErrorKind,
 )
+from archon_search.services.service_steps import AclGate
 from tests._hyde_stubs import stub_hyde_generator
 
 _NAMESPACE = "tenant"

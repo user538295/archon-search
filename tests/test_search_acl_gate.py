@@ -4,7 +4,8 @@ from __future__ import annotations
 from archon_search._types import SearchResult
 from archon_search.server.routes_search import SearchRequest
 from archon_search.server.schemas import AclGateSchema, SearchResultSchema
-from archon_search.services.search_service import AclGate, SearchHit
+from archon_search.services.search_service import SearchHit
+from archon_search.services.service_steps import AclGate
 
 # ---------------------------------------------------------------------------
 # AclGateSchema field/type tests
