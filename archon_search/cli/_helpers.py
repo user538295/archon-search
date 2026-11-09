@@ -99,7 +99,8 @@ def _clean(value: str) -> str:
     failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
     the error text of ``collection set-description`` / ``clear-description`` /
     ``describe`` and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
-    the notes after the results), and the job-polling errors of ``_poll_job_to_end``.
+    the notes after the results), the unexpected-body error of ``explain`` (whose own sections of server strings
+    are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``.
     """
     return "".join(ch if ch.isprintable() else " " for ch in value)
 
