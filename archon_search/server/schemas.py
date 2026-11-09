@@ -29,9 +29,20 @@ from archon_search.constants import (
     GraphMode,
 )
 from archon_search.description_write import check_description_text
-from archon_search.services.service_error import GRAPH_COMMUNITIES_NOT_BUILT_CODE
+from archon_search.services.explain_command import check_explain_selection
+from archon_search.services.search_command import (
+    dedupe_collections,
+    normalize_collection,
+    normalize_query,
+)
+from archon_search.services.service_error import (
+    GRAPH_COMMUNITIES_NOT_BUILT_CODE,
+    ServiceError,
+)
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from archon_search._diagnostics import (
         GraphProvenance,
         ScoredSearchCandidate,
@@ -39,6 +50,11 @@ if TYPE_CHECKING:
     )
     from archon_search._types import ChunkRecord, SearchResult
     from archon_search.pipeline import ExplainPipelineResult
+    from archon_search.services.explain_service import (
+        ExplainHit,
+        ExplainOutcome,
+        RoutingRecord,
+    )
     from archon_search.services.search_service import SearchHit, SearchWithContextHit
     from archon_search.services.service_steps import AclGate
 
@@ -1216,6 +1232,32 @@ class ExplainResult(BaseModel):
     acl_gate: AclGateSchema
 
     @classmethod
+    def from_hit(cls, hit: ExplainHit) -> ExplainResult:
+        """The wire form of a service hit: its scored candidate plus the gate the service built for it."""
+        c = hit.candidate
+        graph_prov: GraphProvenanceResponse | None = None
+        if c.graph_provenance is not None:
+            graph_prov = GraphProvenanceResponse.from_provenance(c.graph_provenance)
+        return cls(
+            doc_id=c.doc_id,
+            chunk_id=c.chunk_id,
+            source_path=c.source_path,
+            text=c.text,
+            score=_final_score(c.score_breakdown),
+            breakdown=ExplainScoreBreakdown.from_breakdown(c.score_breakdown),
+            file_type=c.file_type,
+            indexed_at=c.indexed_at,
+            updated_at=c.updated_at,
+            ingested_by=c.ingested_by,
+            language=c.language,
+            metadata=c.metadata,
+            acl=c.acl,
+            collection=c.collection,
+            graph_provenance=graph_prov,
+            acl_gate=AclGateSchema(**asdict(hit.acl_gate)),
+        )
+
+    @classmethod
     def from_candidate(cls, c: ScoredSearchCandidate) -> ExplainResult:
         graph_prov: GraphProvenanceResponse | None = None
         if c.graph_provenance is not None:
@@ -1299,12 +1341,36 @@ class RoutingExplain(BaseModel):
     candidates: list[RoutingCandidate]
 
 
+def _routing_explain(record: RoutingRecord) -> RoutingExplain:
+    return RoutingExplain(
+        invoked=record.invoked,
+        chosen_collection=record.chosen_collection,
+        confidence_threshold=record.confidence_threshold,
+        chosen_below_threshold=record.chosen_below_threshold,
+        candidates=[
+            RoutingCandidate(collection=c.collection, centroid_score=c.centroid_score) for c in record.candidates
+        ],
+    )
+
+
 class RagFusionSubQueryResult(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     variant_index: int
     result_count: int
     top_doc_ids: list[str]
+
+
+def _call_normaliser[**P, R](rule: Callable[P, R], *args: P.args, **kwargs: P.kwargs) -> R:
+    """Run one service normaliser rule as transport parsing: its ``ServiceError`` becomes the framework's 422 ``ValueError``.
+
+    The rule's fixed detail is the whole message, so every text lives once, in ``services/explain_command.py`` and
+    ``services/search_command.py``; pydantic prefixes it with ``Value error, `` exactly as the inline ``ValueError`` did.
+    """
+    try:
+        return rule(*args, **kwargs)
+    except ServiceError as error:
+        raise ValueError(error.detail) from error
 
 
 class ExplainRequest(BaseModel):
@@ -1323,46 +1389,23 @@ class ExplainRequest(BaseModel):
     @field_validator("query")
     @classmethod
     def _query_nonempty(cls, v: str) -> str:
-        stripped = v.strip()
-        if not stripped:
-            raise ValueError("query must not be empty")
-        return stripped
+        return _call_normaliser(normalize_query, v)
 
     @field_validator("collection")
     @classmethod
     def _collection_nonempty(cls, v: str | None) -> str | None:
-        if v is None:
-            return None
-        stripped = v.strip()
-        if not stripped:
-            raise ValueError("collection must not be empty")
-        return stripped
+        return _call_normaliser(normalize_collection, v)
 
     @field_validator("collections")
     @classmethod
     def _collections_clean(cls, v: list[str] | None) -> list[str] | None:
-        if v is None:
-            return None
-        if len(v) == 0:
-            raise ValueError("collections must not be empty")
-        deduped: list[str] = []
-        for name in v:
-            stripped = name.strip()
-            if not stripped:
-                raise ValueError("collection names must not be empty or whitespace")
-            if stripped not in deduped:
-                deduped.append(stripped)
-        return deduped
+        deduped = _call_normaliser(dedupe_collections, v)
+        return None if deduped is None else list(deduped)
 
     @model_validator(mode="after")
     def _validate_collection_selection(self) -> ExplainRequest:
-        if self.collection is not None and self.collections is not None:
-            raise ValueError("supply either collection or collections, not both")
         # Neither set stays valid: explain falls back to centroid routing.
-        if self.collections is not None and self.rerank is False and len(self.collections) > 1:
-            raise ValueError(
-                "reranking cannot be disabled for multi-collection search in v1"
-            )
+        _call_normaliser(check_explain_selection, self.collection, self.collections, rerank=self.rerank)
         return self
 
 
@@ -1439,3 +1482,43 @@ class ExplainResponse(BaseModel):
             graph_mode_applied=graph_mode_applied,
             ppr_entities_matched=ppr_entities_matched,
         )
+
+
+def render_explain_outcome(outcome: ExplainOutcome) -> ExplainResponse:
+    """The one render from a service outcome to the explain response, called by REST and MCP.
+
+    Every field maps one to one; nulls stay (``routing`` for a pinned call, ``stage_timings_ms`` when stage timings are off),
+    results carry their ``acl_gate`` and near-misses neither ``text`` nor ``acl_gate``.  Each adapter decides how to dump
+    the model (REST drops ``stage_timings_ms`` when it is ``None``).
+    """
+    sub_queries: list[RagFusionSubQueryResult] | None = None
+    if outcome.rag_fusion_sub_queries is not None:
+        sub_queries = [
+            RagFusionSubQueryResult(
+                variant_index=r.variant_index,
+                result_count=r.result_count,
+                top_doc_ids=r.top_doc_ids,
+            )
+            for r in outcome.rag_fusion_sub_queries
+        ]
+    return ExplainResponse(
+        rerank=outcome.rerank,
+        routing=None if outcome.routing is None else _routing_explain(outcome.routing),
+        collection=outcome.collection,
+        acl_filtered=outcome.acl_filtered,
+        results=[ExplainResult.from_hit(h) for h in outcome.results],
+        near_misses=[ExplainNearMiss.from_candidate(c) for c in outcome.near_misses],
+        excluded_collections=[
+            ExcludedCollectionSchema(name=e.name, reason=e.reason) for e in outcome.excluded_collections
+        ],
+        embedding_model=outcome.embedding_model,
+        hyde_applied=outcome.hyde_applied,
+        stage_timings_ms=outcome.stage_timings_ms,
+        rag_fusion_applied=outcome.rag_fusion_applied,
+        rag_fusion_queries_used=outcome.rag_fusion_queries_used,
+        rag_fusion_attempted=outcome.rag_fusion_attempted,
+        rag_fusion_failure_reason=outcome.rag_fusion_failure_reason,
+        rag_fusion_sub_queries=sub_queries,
+        graph_mode_applied=outcome.graph_mode_applied,
+        ppr_entities_matched=outcome.ppr_entities_matched,
+    )

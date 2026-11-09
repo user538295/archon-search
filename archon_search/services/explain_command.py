@@ -14,6 +14,7 @@ Nothing here imports a transport (``fastapi``, ``fastmcp``, ``click``): a failur
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from typing import Final
 
@@ -60,6 +61,23 @@ class ExplainCommand:
     scope_filter: str | None = None
 
 
+def check_explain_selection(
+    collection: str | None,
+    collections: Sequence[str] | None,
+    *,
+    rerank: bool,
+) -> None:
+    """The two model-level rules on already normalised names, in order, or raise ``ServiceError``.
+
+    ``collection`` with ``collections`` is rejected, then ``rerank`` off with more than one collection.  Giving neither
+    is valid (centroid routing).  REST's request model calls this after its field rules.
+    """
+    if collection is not None and collections is not None:
+        raise ServiceError(ServiceErrorKind.VALIDATION, COLLECTION_AND_COLLECTIONS_DETAIL)
+    if not rerank and collections is not None and len(collections) > 1:
+        raise ServiceError(ServiceErrorKind.VALIDATION, _NO_RERANK_MULTI_COLLECTION_DETAIL)
+
+
 def normalize_explain_command(
     command: ExplainCommand,
     *,
@@ -79,10 +97,7 @@ def normalize_explain_command(
         raise ServiceError(ServiceErrorKind.VALIDATION, TOP_K_BELOW_MINIMUM_DETAIL)
     if command.graph_mode is not None and command.graph_mode not in VALID_GRAPH_MODES:
         raise ServiceError(ServiceErrorKind.INVALID_GRAPH_MODE, INVALID_GRAPH_MODE_DETAIL)
-    if collection is not None and collections is not None:
-        raise ServiceError(ServiceErrorKind.VALIDATION, COLLECTION_AND_COLLECTIONS_DETAIL)
-    if not command.rerank and collections is not None and len(collections) > 1:
-        raise ServiceError(ServiceErrorKind.VALIDATION, _NO_RERANK_MULTI_COLLECTION_DETAIL)
+    check_explain_selection(collection, collections, rerank=command.rerank)
     if collections is not None and len(collections) > max_fanout:
         raise ServiceError(ServiceErrorKind.VALIDATION, fanout_exceeded_detail(max_fanout))
     if command.top_k > top_k_max:

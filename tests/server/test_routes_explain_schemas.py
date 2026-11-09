@@ -1,11 +1,19 @@
 """Unit tests for the public /explain schemas (A4 Task 1.2)."""
 from __future__ import annotations
 
+from dataclasses import replace
+
 import pytest
 from pydantic import ValidationError
 
-from archon_search._diagnostics import ScoredSearchCandidate, SearchScoreBreakdown
-from archon_search.pipeline import ExplainPipelineResult
+from archon_search._diagnostics import (
+    GraphProvenance,
+    ScoredSearchCandidate,
+    SearchScoreBreakdown,
+    TraversalStep,
+)
+from archon_search._types import ExcludedCollection
+from archon_search.pipeline import ExplainPipelineResult, RagFusionSubQueryInfo
 from archon_search.server.schemas import (
     AclGateSchema,
     ExplainNearMiss,
@@ -14,7 +22,17 @@ from archon_search.server.schemas import (
     ExplainResult,
     RoutingCandidate,
     RoutingExplain,
+    render_explain_outcome,
 )
+from archon_search.services.explain_service import (
+    ExplainHit,
+    ExplainOutcome,
+    RoutingRecord,
+)
+from archon_search.services.explain_service import (
+    RoutingCandidate as RoutingCandidateRecord,
+)
+from archon_search.services.service_steps import AclGate
 
 
 def _breakdown(*, rrf: float = 0.03, reranker: float | None = None) -> SearchScoreBreakdown:
@@ -381,3 +399,271 @@ def test_explain_result_from_candidate_coerces_unknown_acl_source() -> None:
     result = ExplainResult.from_candidate(candidate)
     # Unknown source must be coerced to None, not raise ValidationError
     assert result.acl_gate.source is None
+
+
+# --- BE-9: the one render from ExplainOutcome, and the request validators on the service normaliser rules ----------
+
+
+def _gate(
+    *,
+    principals: list[str] | None = None,
+    source: str | None = None,
+    sidecar_path: str | None = None,
+    warnings: list[str] | None = None,
+) -> AclGate:
+    return AclGate(allowed_principals=principals, source=source, sidecar_path=sidecar_path, warnings=warnings or [])
+
+
+def _full_candidate(doc_id: str, *, reranker: float | None) -> ScoredSearchCandidate:
+    """A candidate whose every wire field differs from the response default, so a dropped or swapped field fails a test."""
+    return replace(
+        _candidate(doc_id, f"{doc_id}-000007", rrf=0.02, reranker=reranker, text=f"text of {doc_id}", acl=["ns"], language="de"),
+        source_path=f"/srv/{doc_id}.md",
+        collection="docs",
+        file_type="md",
+        indexed_at="2026-01-02T03:04:05Z",
+        updated_at="2026-02-03T04:05:06Z",
+        ingested_by="http",
+        metadata={"k": "v"},
+    )
+
+
+def _outcome(**overrides: object) -> ExplainOutcome:
+    fields: dict[str, object] = {
+        "rerank": True,
+        "routing": None,
+        "collection": "docs",
+        "acl_filtered": False,
+        "results": (),
+        "near_misses": (),
+        "excluded_collections": (),
+        "embedding_model": "m1",
+        "hyde_applied": False,
+        "stage_timings_ms": None,
+        "rag_fusion_applied": False,
+        "rag_fusion_queries_used": 0,
+        "rag_fusion_attempted": False,
+        "rag_fusion_failure_reason": None,
+        "rag_fusion_sub_queries": None,
+        "graph_mode_applied": None,
+        "ppr_entities_matched": None,
+    }
+    fields.update(overrides)
+    return ExplainOutcome(**fields)  # type: ignore[arg-type]
+
+
+def test_render_maps_every_outcome_field_to_the_response() -> None:
+    top = _full_candidate("a", reranker=0.91)
+    near = _full_candidate("c", reranker=None)
+    outcome = _outcome(
+        rerank=False,
+        routing=RoutingRecord(
+            invoked=True,
+            chosen_collection="docs",
+            confidence_threshold=0.3,
+            chosen_below_threshold=False,
+            candidates=(RoutingCandidateRecord("docs", 0.83), RoutingCandidateRecord("other", None)),
+        ),
+        acl_filtered=True,
+        results=(ExplainHit(top, _gate(principals=["gate-ns"], source="sidecar", sidecar_path="a.acl", warnings=["w"])),),
+        near_misses=(near,),
+        excluded_collections=(ExcludedCollection(name="x", reason="model mismatch"),),
+        hyde_applied=True,
+        stage_timings_ms={"total": 12.5},
+        rag_fusion_applied=True,
+        rag_fusion_queries_used=2,
+        rag_fusion_attempted=True,
+        rag_fusion_failure_reason="boom",
+        rag_fusion_sub_queries=(RagFusionSubQueryInfo(variant_index=0, result_count=2, top_doc_ids=["a", "c"]),),
+        graph_mode_applied="ppr",
+        ppr_entities_matched=4,
+    )
+
+    dumped = render_explain_outcome(outcome).model_dump(mode="json")
+
+    assert dumped["rerank"] is False
+    assert dumped["collection"] == "docs"
+    assert dumped["acl_filtered"] is True
+    assert dumped["embedding_model"] == "m1"
+    assert dumped["hyde_applied"] is True
+    assert dumped["stage_timings_ms"] == {"total": 12.5}
+    assert dumped["rag_fusion_applied"] is True
+    assert dumped["rag_fusion_queries_used"] == 2
+    assert dumped["rag_fusion_attempted"] is True
+    assert dumped["rag_fusion_failure_reason"] == "boom"
+    assert dumped["rag_fusion_sub_queries"] == [{"variant_index": 0, "result_count": 2, "top_doc_ids": ["a", "c"]}]
+    assert dumped["graph_mode_applied"] == "ppr"
+    assert dumped["ppr_entities_matched"] == 4
+    assert dumped["excluded_collections"] == [{"name": "x", "reason": "model mismatch"}]
+    assert dumped["routing"] == {
+        "invoked": True,
+        "chosen_collection": "docs",
+        "confidence_threshold": 0.3,
+        "chosen_below_threshold": False,
+        "candidates": [
+            {"collection": "docs", "centroid_score": 0.83},
+            {"collection": "other", "centroid_score": None},
+        ],
+    }
+    (result,) = dumped["results"]
+    identity = {
+        "chunk_id": "a-000007",
+        "source_path": "/srv/a.md",
+        "collection": "docs",
+        "file_type": "md",
+        "indexed_at": "2026-01-02T03:04:05Z",
+        "updated_at": "2026-02-03T04:05:06Z",
+        "ingested_by": "http",
+        "metadata": {"k": "v"},
+        "acl": ["ns"],
+        "language": "de",
+    }
+    assert result == {
+        **identity,
+        "doc_id": "a",
+        "text": "text of a",
+        "score": 0.91,
+        "breakdown": {
+            "vector_rank": 1,
+            "vector_score": 0.74,
+            "vector_score_kind": "distance",
+            "fts_rank": 3,
+            "fts_score": 4.2,
+            "fts_score_kind": "bm25",
+            "rrf_score": 0.02,
+            "reranker_score": 0.91,
+        },
+        "graph_provenance": None,
+        "acl_gate": {"allowed_principals": ["gate-ns"], "source": "sidecar", "sidecar_path": "a.acl", "warnings": ["w"]},
+    }
+    (near_miss,) = dumped["near_misses"]
+    assert near_miss == {
+        **identity,
+        "chunk_id": "c-000007",
+        "source_path": "/srv/c.md",
+        "doc_id": "c",
+        "score": 0.02,
+        "breakdown": {
+            "vector_rank": 1,
+            "vector_score": 0.74,
+            "vector_score_kind": "distance",
+            "fts_rank": 3,
+            "fts_score": 4.2,
+            "fts_score_kind": "bm25",
+            "rrf_score": 0.02,
+            "reranker_score": None,
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "flag", ["rerank", "acl_filtered", "hyde_applied", "rag_fusion_applied", "rag_fusion_attempted"]
+)
+def test_render_maps_each_boolean_flag_to_its_own_response_field(flag: str) -> None:
+    flags = ["rerank", "acl_filtered", "hyde_applied", "rag_fusion_applied", "rag_fusion_attempted"]
+    outcome = _outcome(**{f: f == flag for f in flags})
+
+    dumped = render_explain_outcome(outcome).model_dump(mode="json")
+
+    assert {f: dumped[f] for f in flags} == {f: f == flag for f in flags}
+
+
+def test_render_keeps_empty_collections_and_the_order_of_several_items() -> None:
+    tops = tuple(ExplainHit(_full_candidate(d, reranker=0.5), _gate()) for d in ("b", "a", "c"))
+    nears = tuple(_full_candidate(d, reranker=None) for d in ("z", "y"))
+    excluded = (ExcludedCollection(name="q", reason="r1"), ExcludedCollection(name="p", reason="r2"))
+    routing = RoutingRecord(
+        invoked=True,
+        chosen_collection="docs",
+        confidence_threshold=0.3,
+        chosen_below_threshold=False,
+        candidates=(RoutingCandidateRecord("y", 0.1), RoutingCandidateRecord("x", 0.9)),
+    )
+
+    dumped = render_explain_outcome(
+        _outcome(results=tops, near_misses=nears, excluded_collections=excluded, routing=routing, rag_fusion_sub_queries=())
+    ).model_dump(mode="json")
+
+    assert [r["doc_id"] for r in dumped["results"]] == ["b", "a", "c"]
+    assert [n["doc_id"] for n in dumped["near_misses"]] == ["z", "y"]
+    assert [e["name"] for e in dumped["excluded_collections"]] == ["q", "p"]
+    assert [c["collection"] for c in dumped["routing"]["candidates"]] == ["y", "x"]
+    assert dumped["rag_fusion_sub_queries"] == []
+    empty = render_explain_outcome(_outcome()).model_dump(mode="json")
+    assert (empty["results"], empty["near_misses"], empty["excluded_collections"]) == ([], [], [])
+
+
+def test_render_keeps_nulls_and_leaves_stage_timings_none_when_off() -> None:
+    top = _candidate("a", "a-000000")
+    outcome = _outcome(results=(ExplainHit(top, _gate()),))
+
+    response = render_explain_outcome(outcome)
+    dumped = response.model_dump(mode="json")
+
+    assert response.stage_timings_ms is None
+    assert dumped["stage_timings_ms"] is None
+    assert dumped["routing"] is None
+    assert dumped["rag_fusion_sub_queries"] is None
+    assert dumped["graph_mode_applied"] is None
+    assert dumped["ppr_entities_matched"] is None
+    assert dumped["results"][0]["breakdown"]["reranker_score"] is None
+    assert dumped["results"][0]["acl_gate"]["allowed_principals"] is None
+
+
+def test_render_keeps_a_graph_provenance_on_the_result() -> None:
+    prov = GraphProvenance(steps=[TraversalStep(entity="e", entity_id="e1", relationship="rel")])
+    top = replace(_candidate("a", "a-000000"), graph_provenance=prov)
+
+    dumped = render_explain_outcome(_outcome(results=(ExplainHit(top, _gate()),))).model_dump(mode="json")
+
+    assert dumped["results"][0]["graph_provenance"] == {
+        "steps": [{"entity": "e", "entity_id": "e1", "relationship": "rel", "community_id": None, "chunk_id": None}]
+    }
+
+
+def _errors(**payload: object) -> list[dict[str, object]]:
+    with pytest.raises(ValidationError) as excinfo:
+        ExplainRequest(**payload)  # type: ignore[arg-type]
+    return [{k: e[k] for k in ("type", "loc", "msg", "input")} for e in excinfo.value.errors()]
+
+
+def test_request_validators_use_the_normaliser_texts_and_keep_the_framework_422_list() -> None:
+    both = {"query": "q", "collection": "a", "collections": ["b"]}
+    assert _errors(**both) == [
+        {"type": "value_error", "loc": (), "msg": "Value error, supply either collection or collections, not both", "input": both}
+    ]
+    no_rerank = {"query": "q", "collections": ["a", "b"], "rerank": False}
+    assert _errors(**no_rerank) == [
+        {"type": "value_error", "loc": (), "msg": "Value error, reranking cannot be disabled for multi-collection search in v1", "input": no_rerank}
+    ]
+    assert _errors(query="  ") == [
+        {"type": "value_error", "loc": ("query",), "msg": "Value error, query must not be empty", "input": "  "}
+    ]
+    assert _errors(query="q", collection=" ") == [
+        {"type": "value_error", "loc": ("collection",), "msg": "Value error, collection must not be empty", "input": " "}
+    ]
+    assert _errors(query="q", collections=[]) == [
+        {"type": "value_error", "loc": ("collections",), "msg": "Value error, collections must not be empty", "input": []}
+    ]
+    assert _errors(query="q", collections=["a", " "]) == [
+        {
+            "type": "value_error",
+            "loc": ("collections",),
+            "msg": "Value error, collection names must not be empty or whitespace",
+            "input": ["a", " "],
+        }
+    ]
+    # A field fault suppresses the model rule: only the query error is listed, as the framework always did.
+    mixed = _errors(query=" ", collection="a", collections=["b"])
+    assert [e["loc"] for e in mixed] == [("query",)]
+    # Framework rules the model keeps itself: no normaliser text, and both field errors are listed before the model rule.
+    assert [e["loc"] for e in _errors(query="q", top_k=0, graph_mode="bogus")] == [("top_k",), ("graph_mode",)]
+
+
+def test_request_validators_strip_and_dedupe_like_the_normaliser() -> None:
+    request = ExplainRequest(query="  q  ", collections=[" a", "b", "a "])
+    assert request.query == "q"
+    assert request.collections == ["a", "b"]
+    assert request.collection is None
+    assert ExplainRequest(query="q", collection=" a ").collection == "a"
+    assert ExplainRequest(query="q").collections is None

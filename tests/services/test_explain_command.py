@@ -9,6 +9,7 @@ import pytest
 from archon_search.server.schemas import ExplainRequest
 from archon_search.services.explain_command import (
     ExplainCommand,
+    check_explain_selection,
     normalize_explain_command,
 )
 from archon_search.services.service_error import (
@@ -140,3 +141,15 @@ def test_explain_normaliser_graph_rules_run_in_rest_handler_order_with_rest_text
     error = _failure(_command(collections=("a",), graph_mode="naive"))
     assert error.detail == "graph_mode is not supported with multi-collection fanout; use a single collection"
     assert _normalize(_command(top_k=1)).top_k == 1
+
+
+def test_check_explain_selection_runs_the_two_model_rules_in_order() -> None:
+    assert check_explain_selection(None, None, rerank=True) is None
+    assert check_explain_selection("a", None, rerank=False) is None
+    assert check_explain_selection(None, ("a",), rerank=False) is None
+    with pytest.raises(ServiceError) as both:
+        check_explain_selection("a", ("b", "c"), rerank=False)
+    assert both.value.detail == "supply either collection or collections, not both"
+    with pytest.raises(ServiceError) as no_rerank:
+        check_explain_selection(None, ("a", "b"), rerank=False)
+    assert no_rerank.value.detail == _NO_RERANK_DETAIL

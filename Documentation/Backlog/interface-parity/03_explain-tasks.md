@@ -222,7 +222,7 @@ flowchart LR
         - #unit_test — `test_explain_service_records_the_status_of_each_failure_kind` — `timeout` for the fan-out timeout, `internal_error` for the others, nothing for validation, `not_found` and communities-not-built (S29)
         - #unit_test — `test_explain_service_telemetry_writer_failure_never_aborts_the_response` (S28)
         - #integration_test — `test_explain_service_real_app_writes_one_jsonl_entry_without_the_query` — `telemetry_enabled=True`; the entry holds no query text (S28, S29)
-- [ ] **BE-9** — Add the one render from `ExplainOutcome` to the explain response in `server/schemas.py` (C9), which REST and MCP will both call (`stage_timings_ms` stays `None` when off; the REST route drops the key, as today), and make the request model's validators call the service normaliser rules so each text lives once. The old constructors stay beside it until BE-13 #backend-role
+- [x] **BE-9** — Add the one render from `ExplainOutcome` to the explain response in `server/schemas.py` (C9), which REST and MCP will both call (`stage_timings_ms` stays `None` when off; the REST route drops the key, as today), and make the request model's validators call the service normaliser rules so each text lives once. The old constructors stay beside it until BE-13 #backend-role
     - Interface Adapters · 3.5h
     - needs BE-2, BE-8 · completes C9
     - Tests
