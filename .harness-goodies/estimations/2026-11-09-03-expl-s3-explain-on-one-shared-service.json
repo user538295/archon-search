@@ -21,23 +21,23 @@
     "estimatedHours": null
   },
   "git": {
-    "commits": 1,
-    "linesAdded": 247,
-    "linesRemoved": 30
+    "commits": 2,
+    "linesAdded": 2326,
+    "linesRemoved": 66
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 2,
-    "agentTimeMinutes": 85,
+    "sessions": 4,
+    "agentTimeMinutes": 89,
     "tokens": {
-      "input": 109207,
-      "output": 974045,
+      "input": 109285,
+      "output": 1005768,
       "reasoning": 0,
-      "cacheRead": 132085551,
-      "cacheWrite": 5335157,
-      "total": 138503960
+      "cacheRead": 135247895,
+      "cacheWrite": 5513723,
+      "total": 141876671
     },
-    "costUsd": 44.51
+    "costUsd": 45.86
   },
   "sources": {
     "docs": [
@@ -45,7 +45,8 @@
       "Documentation/Backlog/interface-parity/03_explain-team-plan.md"
     ],
     "commits": [
-      "9ed11b74b62382ab683b1d91f50c645806cb0282"
+      "9ed11b74b62382ab683b1d91f50c645806cb0282",
+      "b04b62f97d270a23ebc5474f3f7e0b18707b8522"
     ],
     "sessions": [
       {
@@ -171,14 +172,86 @@
         ],
         "agentTimeMinutes": 75,
         "tokens": {
-          "input": 96271,
-          "output": 910002,
+          "input": 96275,
+          "output": 911871,
           "reasoning": 0,
-          "cacheRead": 125211504,
-          "cacheWrite": 4773848,
-          "total": 130991625
+          "cacheRead": 125681097,
+          "cacheWrite": 4777185,
+          "total": 131466428
         },
-        "costUsd": 40.91
+        "costUsd": 40.99
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c000-2cde-7213-8890-3180b092dcaf",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-09T11-09-59-390Z_01a1c000-2cde-7213-8890-3180b092dcaf.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-09_11-09-59_01a1c000-2cde-7213-8890-3180b092dcaf.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-09T11:10:14+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "made 1 of its commits"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-09T11:10:33+00:00",
+            "text": "update .harness-goodies/estimations/2026-11-09-03-expl-s3-ex",
+            "reason": "follows prompt 1"
+          }
+        ],
+        "agentTimeMinutes": 1,
+        "tokens": {
+          "input": 20,
+          "output": 4181,
+          "reasoning": 0,
+          "cacheRead": 399732,
+          "cacheWrite": 44396,
+          "total": 448329
+        },
+        "costUsd": 0.26
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c04e-c30b-7029-939c-ddbd303c4908",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-09T12-35-49-643Z_01a1c04e-c30b-7029-939c-ddbd303c4908.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-09_12-35-49_01a1c04e-c30b-7029-939c-ddbd303c4908.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-09T12:42:43+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "after /clear (S3 plan open-questions review)"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-09T12:59:41+00:00",
+            "text": "B",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-09T13:02:20+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 1"
+          }
+        ],
+        "agentTimeMinutes": 3,
+        "tokens": {
+          "input": 54,
+          "output": 25673,
+          "reasoning": 0,
+          "cacheRead": 2293019,
+          "cacheWrite": 130833,
+          "total": 2449579
+        },
+        "costUsd": 1.01
       }
     ]
   }

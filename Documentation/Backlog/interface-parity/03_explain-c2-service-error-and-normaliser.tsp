@@ -52,7 +52,7 @@ model ExplainValidationOrder {
 
 // Pipeline exceptions -> kinds (the service's failure mapping; a CancelledError and every BaseException pass through):
 //   CollectionNotFoundError (all names unknown)  -> not_found
-//   MetadataLookupError / store failure (an invalid pinned name included: explain's lookup skips search's name pre-check, plan Q4) -> metadata_store_error
+//   MetadataLookupError / store failure -> metadata_store_error (an invalid pinned name is not_found: explain's lookup runs search's name pre-check first, plan Q4)
 //   FanoutTimeoutError                           -> timeout
 //   EmbedderNotReadyError (the cache call on the pinned and routed paths; it cannot occur on a fan-out, which never uses the cache, plan Q5) -> embedder_not_ready
 //   any other failure while loading the collection's embedder -> embedder_load_failed
