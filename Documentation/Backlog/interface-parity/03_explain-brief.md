@@ -92,3 +92,9 @@ Build it, right after S2 while the pattern is fresh. The CLI is the small part; 
 - With a cold embedder the CLI prints the stderr wait notice after about 5 s and returns the answer if it arrives; with no answer after about 155 s it exits with code 1 and the "No answer after 155 s" message.
 - MCP error codes `invalid_graph_mode`, `graph_disabled`, `scope_filter_graph_mode_incompatible`, `graph_mode_multi_collection_unsupported`, `timeout` and `embedder_not_ready` are unchanged; REST responses and the OpenAPI snapshot are unchanged.
 - Every changed MCP behaviour has a `BREAKING.md` entry; the parity registry marks Explain as covered on all three interfaces; the `mcp.py → routes_explain` allowlist entry is deleted; the default suite, `uvx ruff@0.17.3 check .` and the 85% coverage gate pass.
+
+---
+
+## References
+
+- **Team plan:** [03_explain-team-plan.md](./03_explain-team-plan.md)

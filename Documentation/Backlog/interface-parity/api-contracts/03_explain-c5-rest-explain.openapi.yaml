@@ -1,0 +1,518 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST explain (S3, unchanged wire shape)
+  version: 0.0.0
+tags: []
+paths:
+  /explain:
+    post:
+      operationId: Explain_explain
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExplainResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CodedErrorDetail'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/HttpValidationList'
+                  - $ref: '#/components/schemas/ErrorDetail'
+                  - $ref: '#/components/schemas/CodedErrorDetail'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+            text/plain:
+              schema:
+                type: string
+        '503':
+          description: Service unavailable.
+          headers:
+            Retry-After:
+              required: false
+              schema:
+                type: integer
+                format: int32
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '504':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExplainRequest'
+components:
+  schemas:
+    AclGateSchema:
+      type: object
+      properties:
+        allowed_principals:
+          type: array
+          items:
+            type: string
+          nullable: true
+        source:
+          type: string
+          enum:
+            - frontmatter
+            - sidecar
+            - collection_default
+          nullable: true
+        sidecar_path:
+          type: string
+          nullable: true
+        warnings:
+          type: array
+          items:
+            type: string
+    CodedErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          $ref: '#/components/schemas/CodedErrorMessage'
+    CodedErrorMessage:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    ExcludedCollectionSchema:
+      type: object
+      required:
+        - name
+        - reason
+      properties:
+        name:
+          type: string
+        reason:
+          type: string
+    ExplainNearMiss:
+      type: object
+      required:
+        - doc_id
+        - chunk_id
+        - source_path
+        - score
+        - breakdown
+      properties:
+        doc_id:
+          type: string
+        chunk_id:
+          type: string
+        source_path:
+          type: string
+        score:
+          type: number
+          format: double
+        breakdown:
+          $ref: '#/components/schemas/ExplainScoreBreakdown'
+        file_type:
+          type: string
+          default: ''
+        indexed_at:
+          type: string
+          default: ''
+        updated_at:
+          type: string
+          default: ''
+        ingested_by:
+          type: string
+          enum:
+            - cli
+            - http
+            - watcher
+            - reindex
+          default: cli
+        language:
+          type: string
+          default: ''
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+        acl:
+          type: array
+          items:
+            type: string
+          nullable: true
+        collection:
+          type: string
+          default: ''
+      additionalProperties: false
+    ExplainRequest:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+        collection:
+          type: string
+          nullable: true
+        collections:
+          type: array
+          items:
+            type: string
+          nullable: true
+        top_k:
+          type: integer
+          format: int32
+          minimum: 1
+          default: 5
+        rerank:
+          type: boolean
+          default: true
+        hyde:
+          type: boolean
+          default: false
+        rag_fusion:
+          type: boolean
+          default: false
+        graph_mode:
+          allOf:
+            - $ref: '#/components/schemas/GraphMode'
+          nullable: true
+        scope_filter:
+          type: string
+          nullable: true
+      additionalProperties: false
+    ExplainResponse:
+      type: object
+      required:
+        - rerank
+        - routing
+        - acl_filtered
+        - results
+        - near_misses
+      properties:
+        rerank:
+          type: boolean
+        routing:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/RoutingExplain'
+          nullable: true
+        collection:
+          type: string
+          default: ''
+        acl_filtered:
+          type: boolean
+        results:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExplainResult'
+        near_misses:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExplainNearMiss'
+        excluded_collections:
+          type: array
+          items:
+            $ref: '#/components/schemas/ExcludedCollectionSchema'
+        embedding_model:
+          type: string
+          default: ''
+        hyde_applied:
+          type: boolean
+          default: false
+        stage_timings_ms:
+          type: object
+          additionalProperties:
+            type: number
+            format: double
+          nullable: true
+        rag_fusion_applied:
+          type: boolean
+          default: false
+        rag_fusion_queries_used:
+          type: integer
+          format: int32
+          default: 0
+        rag_fusion_attempted:
+          type: boolean
+          default: false
+        rag_fusion_failure_reason:
+          type: string
+          nullable: true
+        rag_fusion_sub_queries:
+          type: array
+          items:
+            $ref: '#/components/schemas/RagFusionSubQueryResult'
+          nullable: true
+        graph_mode_applied:
+          allOf:
+            - $ref: '#/components/schemas/GraphMode'
+          nullable: true
+        ppr_entities_matched:
+          type: integer
+          format: int32
+          nullable: true
+      additionalProperties: false
+    ExplainResult:
+      type: object
+      required:
+        - doc_id
+        - chunk_id
+        - source_path
+        - text
+        - score
+        - breakdown
+        - acl_gate
+      properties:
+        doc_id:
+          type: string
+        chunk_id:
+          type: string
+        source_path:
+          type: string
+        text:
+          type: string
+        score:
+          type: number
+          format: double
+        breakdown:
+          $ref: '#/components/schemas/ExplainScoreBreakdown'
+        file_type:
+          type: string
+          default: ''
+        indexed_at:
+          type: string
+          default: ''
+        updated_at:
+          type: string
+          default: ''
+        ingested_by:
+          type: string
+          enum:
+            - cli
+            - http
+            - watcher
+            - reindex
+          default: cli
+        language:
+          type: string
+          default: ''
+        metadata:
+          type: object
+          additionalProperties:
+            type: string
+        acl:
+          type: array
+          items:
+            type: string
+          nullable: true
+        collection:
+          type: string
+          default: ''
+        graph_provenance:
+          type: object
+          allOf:
+            - $ref: '#/components/schemas/GraphProvenanceResponse'
+          nullable: true
+        acl_gate:
+          $ref: '#/components/schemas/AclGateSchema'
+      additionalProperties: false
+    ExplainScoreBreakdown:
+      type: object
+      required:
+        - vector_rank
+        - vector_score
+        - vector_score_kind
+        - fts_rank
+        - fts_score
+        - fts_score_kind
+        - rrf_score
+        - reranker_score
+      properties:
+        vector_rank:
+          type: integer
+          format: int32
+          nullable: true
+        vector_score:
+          type: number
+          format: double
+          nullable: true
+        vector_score_kind:
+          type: string
+          nullable: true
+        fts_rank:
+          type: integer
+          format: int32
+          nullable: true
+        fts_score:
+          type: number
+          format: double
+          nullable: true
+        fts_score_kind:
+          type: string
+          nullable: true
+        rrf_score:
+          type: number
+          format: double
+        reranker_score:
+          type: number
+          format: double
+          nullable: true
+      additionalProperties: false
+    GraphMode:
+      type: string
+      enum:
+        - naive
+        - local
+        - global
+        - ppr
+    GraphProvenanceResponse:
+      type: object
+      required:
+        - steps
+      properties:
+        steps:
+          type: array
+          items:
+            $ref: '#/components/schemas/TraversalStepResponse'
+      additionalProperties: false
+    HttpValidationList:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationItem'
+    RagFusionSubQueryResult:
+      type: object
+      required:
+        - variant_index
+        - result_count
+        - top_doc_ids
+      properties:
+        variant_index:
+          type: integer
+          format: int32
+        result_count:
+          type: integer
+          format: int32
+        top_doc_ids:
+          type: array
+          items:
+            type: string
+      additionalProperties: false
+    RoutingCandidate:
+      type: object
+      required:
+        - collection
+        - centroid_score
+      properties:
+        collection:
+          type: string
+        centroid_score:
+          type: number
+          format: double
+          nullable: true
+      additionalProperties: false
+    RoutingExplain:
+      type: object
+      required:
+        - invoked
+        - chosen_collection
+        - confidence_threshold
+        - chosen_below_threshold
+        - candidates
+      properties:
+        invoked:
+          type: boolean
+        chosen_collection:
+          type: string
+        confidence_threshold:
+          type: number
+          format: double
+        chosen_below_threshold:
+          type: boolean
+        candidates:
+          type: array
+          items:
+            $ref: '#/components/schemas/RoutingCandidate'
+      additionalProperties: false
+    TraversalStepResponse:
+      type: object
+      required:
+        - entity
+        - entity_id
+      properties:
+        entity:
+          type: string
+        entity_id:
+          type: string
+        relationship:
+          type: string
+          nullable: true
+        community_id:
+          type: string
+          nullable: true
+        chunk_id:
+          type: string
+          nullable: true
+      additionalProperties: false
+    ValidationItem:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+                format: int32
+        msg:
+          type: string
+        type:
+          type: string

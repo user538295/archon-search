@@ -1,0 +1,185 @@
+{
+  "version": 1,
+  "id": "03-EXPL",
+  "name": "S3 Explain on one shared service",
+  "description": "Explain moves onto one ExplainService shared by REST and MCP (REST wire shape frozen) and gains a CLI command showing score breakdown, routing and near-misses, with a wait notice and a longer timeout; MCP converges on REST but keeps its error codes.",
+  "effort": "Wide cross-layer change: new service with steps extracted from search, five new error kinds in two exhaustive tables, schemas moved under a frozen OpenAPI snapshot, MCP cutover with pinned tests rewritten, new CLI with timer notice, parity guards, many docs. No storage. Three REST risks open.",
+  "status": "estimated",
+  "storyPoints": 20,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2026-11-09",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": null,
+    "tasks": null,
+    "estimatedHours": null
+  },
+  "git": {
+    "commits": 1,
+    "linesAdded": 247,
+    "linesRemoved": 30
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 2,
+    "agentTimeMinutes": 85,
+    "tokens": {
+      "input": 109207,
+      "output": 974045,
+      "reasoning": 0,
+      "cacheRead": 132085551,
+      "cacheWrite": 5335157,
+      "total": 138503960
+    },
+    "costUsd": 44.51
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/03_explain-brief.md",
+      "Documentation/Backlog/interface-parity/03_explain-team-plan.md"
+    ],
+    "commits": [
+      "9ed11b74b62382ab683b1d91f50c645806cb0282"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1bc15-e140-72e4-9b7b-cf55c8e87068",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-08T16-55-12-960Z_01a1bc15-e140-72e4-9b7b-cf55c8e87068.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-08_16-55-12_01a1bc15-e140-72e4-9b7b-cf55c8e87068.md",
+        "prompts": [
+          {
+            "number": 6,
+            "at": "2026-11-09T07:49:48+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "after /clear (S3 session start)"
+          },
+          {
+            "number": 7,
+            "at": "2026-11-09T07:57:08+00:00",
+            "text": "B: CLI plus one shared service, like S1 and S2 Q1B, but in C",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 8,
+            "at": "2026-11-09T08:00:48+00:00",
+            "text": "Q1C, Q2A, Q3B I can't decide without to know what would we l",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 9,
+            "at": "2026-11-09T08:03:46+00:00",
+            "text": "C",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 10,
+            "at": "2026-11-09T08:09:55+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 11,
+            "at": "2026-11-09T08:11:36+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 12,
+            "at": "2026-11-09T08:25:39+00:00",
+            "text": "Option A: the notice says \"can take 2 minutes or more\", and",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 13,
+            "at": "2026-11-09T08:26:48+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 14,
+            "at": "2026-11-09T08:27:49+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 15,
+            "at": "2026-11-09T08:29:10+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 6"
+          },
+          {
+            "number": 16,
+            "at": "2026-11-09T08:36:23+00:00",
+            "text": "Wait. Why did you count the previous non-related implementat",
+            "reason": "follows prompt 6"
+          }
+        ],
+        "agentTimeMinutes": 10,
+        "tokens": {
+          "input": 12936,
+          "output": 64043,
+          "reasoning": 0,
+          "cacheRead": 6874047,
+          "cacheWrite": 561309,
+          "total": 7512335
+        },
+        "costUsd": 3.6
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1bf77-c1ac-7608-b6df-515c1829c984",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-09T08-40-59-052Z_01a1bf77-c1ac-7608-b6df-515c1829c984.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-09_08-40-59_01a1bf77-c1ac-7608-b6df-515c1829c984.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-09T09:32:28+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "names Documentation/Backlog/interface-parity/03_explain-brief.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-09T10:09:42+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "names Documentation/Backlog/interface-parity/03_explain-team-plan.md"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-09T11:07:12+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 2"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-09T11:07:46+00:00",
+            "text": "update the related json estiamte file with all of the relate",
+            "reason": "follows prompt 2"
+          }
+        ],
+        "agentTimeMinutes": 75,
+        "tokens": {
+          "input": 96271,
+          "output": 910002,
+          "reasoning": 0,
+          "cacheRead": 125211504,
+          "cacheWrite": 4773848,
+          "total": 130991625
+        },
+        "costUsd": 40.91
+      }
+    ]
+  }
+}
