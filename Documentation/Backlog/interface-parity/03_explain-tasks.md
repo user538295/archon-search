@@ -100,7 +100,7 @@ flowchart LR
 
 ### Phase 0 · Kickoff *(prerequisite; the one cross-cutting step)*
 
-- [ ] **K1** — Agree Contracts C1–C10 and the scenario split with the team, settle open questions Q28–Q30, and read `learnings.md` in full (root `CLAUDE.md`, "Memory and learning") #team
+- [x] **K1** — Agree Contracts C1–C10 and the scenario split with the team, settle open questions Q28–Q30, and read `learnings.md` in full (root `CLAUDE.md`, "Memory and learning") #team
     - — · 1.5h
     - completes C1, C2, C3, C4, C5, C6, C7, C8, C9, C10
     - Tests
