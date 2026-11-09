@@ -1,0 +1,303 @@
+"""``ExplainService``: the one implementation of an explain that every interface shares.
+
+An explain runs the canonical flow once: normalise and validate the :class:`ExplainCommand`, then (the pinned path) check the
+collection name and look the collection up in the caller's namespace, select its embedder through the cache, resolve HyDE
+and run ``SearchPipeline.explain``, deriving the response fields once.  Explain is a debugging tool, so a slow answer beats a
+failure: the embedder wait has **no budget** (the cache call returns a lazy embedder at once, the first embed loads the weights
+and nothing here bounds it; a call that waits for another call's ``make_embedder`` gives up after the cache's own 120 s) and
+never degrades to keyword-only, and HyDE runs warm, capped only at its own 30 s.
+
+Every failure is a :class:`ServiceError`; nothing transport-specific is accepted or raised (``CancelledError`` and every other
+``BaseException`` pass through, so a client abort still cancels the wait and the provider call).  A failure with a cause is
+logged here with its exception, under explain's own event texts, because a :class:`ServiceError` carries none.  The stage timings span the
+whole flow (lookup, embedder load, pipeline) with HyDE paused and come back in the outcome.
+
+The service returns raw pipeline candidates plus the derived fields in an :class:`ExplainOutcome`; each adapter renders its own
+wire schema from it.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Final
+
+from archon_search.config import resolve_active_model
+from archon_search.constants import SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS
+from archon_search.embedder_cache import EmbedderNotReadyError
+from archon_search.pipeline import ExplainStageError
+from archon_search.services.explain_command import (
+    ExplainCommand,
+    normalize_explain_command,
+)
+from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.services.service_steps import (
+    AclGate,
+    FailureLogLine,
+    FailureLogs,
+    build_acl_gate,
+    cause_text,
+    cause_type_name,
+    log_failure,
+    lookup_collection,
+    map_failures,
+    resolve_hyde,
+    run_with_stage_timings,
+)
+from archon_search.telemetry.entry import EndpointKind
+
+if TYPE_CHECKING:
+    from archon_search._diagnostics import ScoredSearchCandidate
+    from archon_search._types import ExcludedCollection
+    from archon_search.config import SearchConfig
+    from archon_search.constants import GraphMode
+    from archon_search.embedder import Embedder
+    from archon_search.embedder_cache import EmbedderCache
+    from archon_search.hyde import HyDEGenerator
+    from archon_search.pipeline import (
+        ExplainPipelineResult,
+        RagFusionSubQueryInfo,
+        SearchPipeline,
+    )
+    from archon_search.rag_fusion import RAGFusionGenerator
+    from archon_search.services.authz import AuthIdentity
+
+logger = logging.getLogger(__name__)
+
+# The telemetry label and the stage-timings ``endpoint`` of ``explain``.
+_ENDPOINT: Final = EndpointKind.explain
+
+
+@dataclass(frozen=True, slots=True)
+class ExplainHit:
+    """One ranked chunk as the pipeline scored it, plus the :class:`AclGate` the service built for it."""
+
+    candidate: ScoredSearchCandidate
+    acl_gate: AclGate
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingCandidate:
+    """One collection routing considered; ``centroid_score`` is ``None`` for a collection with no comparable centroid."""
+
+    collection: str
+    centroid_score: float | None
+
+
+@dataclass(frozen=True, slots=True)
+class RoutingRecord:
+    """The routing decision of a call that pinned no collection (``chosen_below_threshold``: no score, or one below it)."""
+
+    invoked: bool
+    chosen_collection: str
+    confidence_threshold: float
+    chosen_below_threshold: bool
+    candidates: tuple[RoutingCandidate, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class ExplainOutcome:
+    """What an explain leaves the adapter with: the raw scored candidates and every derived field, each computed once.
+
+    ``collection`` is the explained collection (``""`` for a fan-out) and ``embedding_model`` the model it searched with,
+    never empty.  ``routing`` is set only when no collection was pinned.  ``results`` carry their gate, ``near_misses`` are
+    raw candidates (no gate).  ``stage_timings_ms`` is ``None`` unless ``[observability].stage_timings_enabled``.
+    """
+
+    rerank: bool
+    routing: RoutingRecord | None
+    collection: str
+    acl_filtered: bool
+    results: tuple[ExplainHit, ...]
+    near_misses: tuple[ScoredSearchCandidate, ...]
+    excluded_collections: tuple[ExcludedCollection, ...]
+    embedding_model: str
+    hyde_applied: bool
+    stage_timings_ms: dict[str, float] | None
+    rag_fusion_applied: bool
+    rag_fusion_queries_used: int
+    rag_fusion_attempted: bool
+    rag_fusion_failure_reason: str | None
+    rag_fusion_sub_queries: tuple[RagFusionSubQueryInfo, ...] | None
+    graph_mode_applied: GraphMode | None
+    ppr_entities_matched: int | None
+
+
+class ExplainService:
+    """Runs an explain for a resolved caller.  One class and one code path; each adapter builds its own instance."""
+
+    def __init__(
+        self,
+        pipeline: SearchPipeline,
+        config: SearchConfig,
+        *,
+        embedder_cache: EmbedderCache | None = None,
+        hyde_generator: HyDEGenerator | None = None,
+        rag_fusion_generator: RAGFusionGenerator | None = None,
+    ) -> None:
+        self._pipeline = pipeline
+        self._config = config
+        self._embedder_cache = embedder_cache
+        self._hyde_generator = hyde_generator
+        self._rag_fusion_generator = rag_fusion_generator
+
+    async def explain(self, command: ExplainCommand, caller: AuthIdentity) -> ExplainOutcome:
+        """Explain the collection *command* pins inside *caller*'s namespace.
+
+        Raises :class:`ServiceError` for every failure; the exception that caused it is attached as ``__cause__`` and never
+        copied into the error's detail.  The kinds in :func:`_failure_logs` are logged here with their exception (the log,
+        unlike the wire, may carry the cause's text); ``not_found`` and the validation-class kinds are not.  An invalid
+        collection name is ``not_found`` before any store call.
+        """
+        normalized = normalize_explain_command(
+            command,
+            max_fanout=self._config.max_fanout,
+            top_k_max=self._config.top_k_max,
+            graph_enabled=self._config.graph.enabled,
+        )
+        collection = normalized.collection
+        if collection is None:
+            raise NotImplementedError("explain without a pinned collection is not implemented yet")
+        return await self._explain_pinned(normalized, collection, caller.namespace)
+
+    async def _explain_pinned(self, command: ExplainCommand, collection: str, namespace: str) -> ExplainOutcome:
+        try:
+            timed = await run_with_stage_timings(
+                logger,
+                enabled=self._config.observability.stage_timings_enabled,
+                endpoint=_ENDPOINT,
+                collection=collection,
+                run=map_failures(
+                    self._run_pinned(command, collection, namespace), fallback=ServiceErrorKind.EXPLAIN_FAILED
+                ),
+                log_on_failure=False,
+            )
+        except ServiceError as error:
+            log_failure(logger, error, _failure_logs(collection))
+            raise
+        return replace(timed.result, stage_timings_ms=timed.stage_timings_ms)
+
+    async def _run_pinned(self, command: ExplainCommand, collection: str, namespace: str) -> ExplainOutcome:
+        meta = await lookup_collection(self._pipeline, collection, namespace)
+        active_model = resolve_active_model(meta, self._config)
+        embedder = await self._select_embedder(active_model)
+        # Resolved only once the collection's embedder is known, so the hypothesis lands in its vector space.
+        # ``fts_only=False``: no keyword-only degrade here, HyDE embeds warm and the build is waited on once, by whichever
+        # embeds first.  The cap is read from this module at call time.
+        hyde = await resolve_hyde(
+            command.query,
+            embedder,
+            hyde=command.hyde,
+            rag_fusion=command.rag_fusion,
+            graph_mode=command.graph_mode,
+            fts_only=False,
+            config=self._config,
+            generator=self._hyde_generator,
+            timeout=_SEARCH_TIMEOUT_SECONDS,
+            failure_kind=ServiceErrorKind.EXPLAIN_FAILED,
+        )
+        try:
+            result = await self._pipeline.explain(
+                command.query,
+                collection,
+                top_k=command.top_k,
+                rerank=command.rerank,
+                namespace=namespace,
+                query_vector=hyde.vector,
+                embedder=embedder,
+                rag_fusion=command.rag_fusion,
+                rag_fusion_generator=self._rag_fusion_generator,
+                rag_fusion_config=self._config.rag_fusion,
+                graph_mode=command.graph_mode,
+                scope_filter=command.scope_filter,
+            )
+        except ExplainStageError as exc:
+            # Stage and exception type only: the original message could echo the query (e.g. an FTS error).  The original is
+            # the cause, so the failure log carries its traceback.
+            raise ServiceError(
+                ServiceErrorKind.EXPLAIN_STAGE_FAILED, f"{exc.stage} error: {type(exc.original).__name__}"
+            ) from exc.original
+        return _build_outcome(
+            result,
+            rerank=command.rerank,
+            collection=collection,
+            embedding_model=active_model,
+            hyde_applied=hyde.applied,
+        )
+
+    async def _select_embedder(self, active_model: str) -> Embedder:
+        """The embedder serving *active_model*, waited for with no budget and never degraded to keyword-only.
+
+        Through the cache only; the service never builds embedders.  Without a cache (an app built without the lifespan) the
+        pipeline's global embedder serves the request.  A cache-level ``EmbedderNotReadyError`` (a call that waited the
+        cache's own 120 s for another call's ``make_embedder``) propagates for ``embedder_not_ready``; any other load failure
+        is ``embedder_load_failed``.
+        """
+        cache = self._embedder_cache
+        if cache is None:
+            logger.warning("explain: embedder cache absent — falling back to the global embedder")
+            return self._pipeline.global_embedder
+        try:
+            return await cache.get_or_load(active_model)
+        except EmbedderNotReadyError:
+            raise
+        except Exception as exc:
+            raise ServiceError(ServiceErrorKind.EMBEDDER_LOAD_FAILED) from exc
+
+
+def _stage_failure_args(error: ServiceError) -> tuple[object, ...]:
+    """The stage (the detail's first word) and the original exception (the cause), for the log line only."""
+    return (error.detail.split(" ", maxsplit=1)[0], error.__cause__)
+
+
+def _failure_logs(collection: str) -> FailureLogs:
+    """What ``explain`` logs for each failure kind: its own event texts, which the runbook quotes."""
+    return {
+        ServiceErrorKind.EXPLAIN_FAILED: FailureLogLine(
+            logging.ERROR, "explain failed for %r", args=(collection,), with_traceback=True
+        ),
+        ServiceErrorKind.EXPLAIN_STAGE_FAILED: FailureLogLine(
+            logging.WARNING, "explain stage %s failed: %s", args_from_error=_stage_failure_args, with_traceback=True
+        ),
+        ServiceErrorKind.EMBEDDER_NOT_READY: FailureLogLine(
+            logging.WARNING, "explain: embedder not ready — %s", args_from_error=cause_text
+        ),
+        ServiceErrorKind.METADATA_STORE_ERROR: FailureLogLine(
+            logging.ERROR,
+            "explain: meta lookup failed for %r: %s",
+            args=(collection,),
+            args_from_error=cause_type_name,
+            with_traceback=True,
+        ),
+        ServiceErrorKind.EMBEDDER_LOAD_FAILED: FailureLogLine(
+            logging.ERROR,
+            "explain: embedder load failed for %r: %s",
+            args=(collection,),
+            args_from_error=cause_type_name,
+            with_traceback=True,
+        ),
+    }
+
+
+def _build_outcome(
+    result: ExplainPipelineResult, *, rerank: bool, collection: str, embedding_model: str, hyde_applied: bool
+) -> ExplainOutcome:
+    sub_queries = result.rag_fusion_sub_query_results
+    return ExplainOutcome(
+        rerank=rerank,
+        routing=None,
+        collection=collection,
+        acl_filtered=result.acl_filtered,
+        results=tuple(ExplainHit(candidate, build_acl_gate(candidate)) for candidate in result.top_results),
+        near_misses=tuple(result.near_misses),
+        excluded_collections=tuple(result.excluded_collections),
+        embedding_model=embedding_model,
+        hyde_applied=hyde_applied,
+        stage_timings_ms=None,
+        rag_fusion_applied=result.rag_fusion_applied,
+        rag_fusion_queries_used=result.rag_fusion_queries_used,
+        rag_fusion_attempted=result.rag_fusion_attempted,
+        rag_fusion_failure_reason=result.rag_fusion_failure_reason,
+        rag_fusion_sub_queries=None if sub_queries is None else tuple(sub_queries),
+        graph_mode_applied=result.graph_mode_applied,
+        ppr_entities_matched=result.ppr_entities_matched,
+    )

@@ -1,15 +1,17 @@
-"""The services container: the one factory that builds a :class:`SearchService` for every adapter.
+"""The services container: the one factory per service that builds a :class:`SearchService` or an :class:`ExplainService`.
 
-There is no lifespan instance.  REST and the OpenAI shim build the service per request from ``request.app.state``
-(:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request).  The MCP
-factory (lazy build on its first ``search`` call, BE-15) calls the same factory from its own arguments
-(:func:`build_search_service`).  Every caller builds the same class, so there is one code path.
+There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
+(:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain service
+has the same per-request builder (:func:`build_explain_service_from_state`).  The MCP factory (lazy build on its first
+``search`` call, BE-15) calls the same factory from its own arguments (:func:`build_search_service`);
+:func:`build_explain_service` is its explain counterpart.  Every caller builds the same class, so there is one code path.
 """
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from archon_search.services.explain_service import ExplainService
 from archon_search.services.search_service import SearchService
 
 if TYPE_CHECKING:
@@ -59,4 +61,37 @@ def build_search_service_from_state(state: Any) -> SearchService:
         rag_fusion_generator=getattr(state, "rag_fusion_generator", None),
         telemetry_writer=getattr(state, "telemetry_writer", None),
         doc_id_hasher=getattr(state, "doc_id_hasher", None),
+    )
+
+
+def build_explain_service(
+    pipeline: SearchPipeline,
+    config: SearchConfig,
+    *,
+    embedder_cache: EmbedderCache | None = None,
+    hyde_generator: HyDEGenerator | None = None,
+    rag_fusion_generator: RAGFusionGenerator | None = None,
+) -> ExplainService:
+    """Build an :class:`ExplainService` from its collaborators."""
+    return ExplainService(
+        pipeline,
+        config,
+        embedder_cache=embedder_cache,
+        hyde_generator=hyde_generator,
+        rag_fusion_generator=rag_fusion_generator,
+    )
+
+
+def build_explain_service_from_state(state: Any) -> ExplainService:
+    """Build an :class:`ExplainService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``pipeline`` and ``config`` are required; the cache and the generators are optional and default to ``None`` when
+    absent from *state*.
+    """
+    return build_explain_service(
+        state.pipeline,
+        state.config,
+        embedder_cache=getattr(state, "embedder_cache", None),
+        hyde_generator=getattr(state, "hyde_generator", None),
+        rag_fusion_generator=getattr(state, "rag_fusion_generator", None),
     )

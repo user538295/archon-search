@@ -1,4 +1,4 @@
-"""The services container: one factory, one ``SearchService`` class, whichever adapter calls it."""
+"""The services container: one factory per service, one ``SearchService`` and one ``ExplainService`` class, whichever adapter calls it."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -8,9 +8,12 @@ import pytest
 
 from archon_search.config import SearchConfig
 from archon_search.services.container import (
+    build_explain_service,
+    build_explain_service_from_state,
     build_search_service,
     build_search_service_from_state,
 )
+from archon_search.services.explain_service import ExplainService
 from archon_search.services.search_service import SearchService
 
 
@@ -83,3 +86,55 @@ def test_state_without_pipeline_or_config_fails_loudly(missing: str) -> None:
     del attributes[missing]
     with pytest.raises(AttributeError):
         build_search_service_from_state(SimpleNamespace(**attributes))
+
+
+def _explain_collaborators() -> dict[str, MagicMock]:
+    return {
+        "embedder_cache": MagicMock(name="embedder_cache"),
+        "hyde_generator": MagicMock(name="hyde_generator"),
+        "rag_fusion_generator": MagicMock(name="rag_fusion_generator"),
+    }
+
+
+def test_container_builds_the_explain_service_per_call_from_state() -> None:
+    """Minimal, full and state-based wiring construct ``ExplainService`` with the same arguments; the state is read afresh."""
+    pipeline, config = MagicMock(), SearchConfig()
+    collaborators = _explain_collaborators()
+    state = SimpleNamespace(pipeline=pipeline, config=config, **collaborators)
+    with patch("archon_search.services.container.ExplainService") as service_class:
+        build_explain_service(pipeline, config)
+        build_explain_service(pipeline, config, **collaborators)
+        build_explain_service_from_state(state)
+    minimal_call, full_call, state_call = service_class.call_args_list
+    assert minimal_call.args == (pipeline, config)
+    assert minimal_call.kwargs == dict.fromkeys(collaborators)
+    assert full_call.args == (pipeline, config)
+    assert full_call.kwargs == collaborators
+    assert state_call == full_call
+
+    swapped_state = SimpleNamespace(pipeline=MagicMock(name="first"), config=SearchConfig())
+    first = build_explain_service_from_state(swapped_state)
+    swapped_pipeline, swapped_cache = MagicMock(name="second"), MagicMock()
+    swapped_state.pipeline = swapped_pipeline
+    swapped_state.embedder_cache = swapped_cache
+    second = build_explain_service_from_state(swapped_state)
+    assert type(first) is ExplainService
+    assert first._pipeline is not swapped_pipeline
+    assert first._embedder_cache is None
+    assert second._pipeline is swapped_pipeline
+    assert second._embedder_cache is swapped_cache
+
+
+def test_explain_state_without_optional_collaborators_builds_with_none() -> None:
+    service = build_explain_service_from_state(SimpleNamespace(pipeline=MagicMock(), config=SearchConfig()))
+    assert service._embedder_cache is None
+    assert service._hyde_generator is None
+    assert service._rag_fusion_generator is None
+
+
+@pytest.mark.parametrize("missing", ["pipeline", "config"])
+def test_explain_state_without_pipeline_or_config_fails_loudly(missing: str) -> None:
+    attributes = {"pipeline": MagicMock(), "config": SearchConfig()}
+    del attributes[missing]
+    with pytest.raises(AttributeError):
+        build_explain_service_from_state(SimpleNamespace(**attributes))
