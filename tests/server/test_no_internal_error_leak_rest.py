@@ -47,12 +47,12 @@ from archon_search.pipeline import (
     SearchPipelineResult,
 )
 from archon_search.server.app import create_app
-from archon_search.server.routes_explain import (
+from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
     ROUTING_UNAVAILABLE_CODE,
     ROUTING_UNAVAILABLE_DETAIL,
+    SEARCH_FAILED_DETAIL,
 )
-from archon_search.services.service_error import SEARCH_FAILED_DETAIL
 from tests._install_hint_leak import (
     assert_install_hint_logged_not_sent,
     patch_install_hint,

@@ -121,7 +121,6 @@ from archon_search.server.mcp_schemas import (
 )
 from archon_search.server.middleware_auth import APIKeyMiddleware
 from archon_search.server.routes_explain import (
-    EXPLAIN_FAILED_DETAIL,
     ExplainRequest,
     ExplainResponse,
     RoutingCandidate,
@@ -152,6 +151,7 @@ from archon_search.services.search_command import (
 )
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
+    EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
     INVALID_SCOPE_FILTER_CODE,

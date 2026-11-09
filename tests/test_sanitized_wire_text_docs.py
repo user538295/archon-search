@@ -19,6 +19,7 @@ from archon_search import parser as archon_parser
 from archon_search.jobs import maintenance_loop
 from archon_search.jobs import store as job_store
 from archon_search.server import _ingest_lock, routes_explain, routes_export
+from archon_search.services import service_error
 from archon_search.sync import (
     collection_drop_deferred_detail,
     collection_sync_busy_detail,
@@ -185,7 +186,7 @@ _CASES = [
         id="metadata-store-unavailable",
     ),
     pytest.param(
-        lambda: routes_explain.ROUTING_UNAVAILABLE_DETAIL,
+        lambda: service_error.ROUTING_UNAVAILABLE_DETAIL,
         "service unavailable: routing could not be completed",
         (_API_REFERENCE, _ERROR_STRATEGY),
         False,

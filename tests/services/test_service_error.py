@@ -17,10 +17,13 @@ from archon_search.pipeline import (
 )
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
+    EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
     INVALID_SCOPE_FILTER_CODE,
     RETRY_AFTER_SECONDS,
+    ROUTING_UNAVAILABLE_CODE,
+    ROUTING_UNAVAILABLE_DETAIL,
     SEARCH_FAILED_DETAIL,
     ServiceError,
     ServiceErrorKind,
@@ -37,6 +40,7 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE,
         ServiceErrorKind.INVALID_SCOPE_FILTER,
         ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT,
+        ServiceErrorKind.EXPLAIN_STAGE_FAILED,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -57,6 +61,12 @@ def test_kind_set_is_the_closed_plan_set() -> None:
         "timeout",
         "hyde_failed",
         "internal",
+        "explain_failed",
+        "explain_stage_failed",
+        "embedder_load_failed",
+        "routing_unavailable",
+        "graph_mode_multi_collection_unsupported",
+        "no_collections_available",
     }
 
 
@@ -84,6 +94,32 @@ def test_supplied_detail_kinds_carry_the_callers_built_text_and_need_one(kind: S
         ServiceError(kind)
 
 
+def test_the_explain_wire_constants_have_their_published_values() -> None:
+    assert EXPLAIN_FAILED_DETAIL == "explain failed"
+    assert ROUTING_UNAVAILABLE_DETAIL == "service unavailable: routing could not be completed"
+    assert ROUTING_UNAVAILABLE_CODE == "service_unavailable"
+
+
+def test_every_kind_has_a_code_and_a_telemetry_decision() -> None:
+    recorded = {kind for kind in ServiceErrorKind if _build(kind).telemetry is not None}
+    assert recorded == {
+        ServiceErrorKind.TIMEOUT,
+        ServiceErrorKind.INTERNAL,
+        ServiceErrorKind.HYDE_FAILED,
+        ServiceErrorKind.EMBEDDER_NOT_READY,
+        ServiceErrorKind.METADATA_STORE_ERROR,
+        ServiceErrorKind.EXPLAIN_FAILED,
+        ServiceErrorKind.EXPLAIN_STAGE_FAILED,
+        ServiceErrorKind.EMBEDDER_LOAD_FAILED,
+        ServiceErrorKind.ROUTING_UNAVAILABLE,
+    }
+    assert all(_build(kind).code for kind in ServiceErrorKind)
+
+
+def _build(kind: ServiceErrorKind) -> ServiceError:
+    return ServiceError(kind) if kind in _FIXED_DETAIL_KINDS else ServiceError(kind, "x")
+
+
 def test_str_of_the_error_is_its_fixed_detail() -> None:
     assert str(ServiceError(ServiceErrorKind.INTERNAL)) == SEARCH_FAILED_DETAIL
 
@@ -97,6 +133,15 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         (ServiceErrorKind.TIMEOUT, "timeout", "search timed out"),
         (ServiceErrorKind.HYDE_FAILED, INTERNAL_ERROR_CODE, SEARCH_FAILED_DETAIL),
         (ServiceErrorKind.INTERNAL, INTERNAL_ERROR_CODE, SEARCH_FAILED_DETAIL),
+        (ServiceErrorKind.EXPLAIN_FAILED, INTERNAL_ERROR_CODE, "explain failed"),
+        (ServiceErrorKind.EMBEDDER_LOAD_FAILED, INTERNAL_ERROR_CODE, "explain failed"),
+        (ServiceErrorKind.ROUTING_UNAVAILABLE, "service_unavailable", ROUTING_UNAVAILABLE_DETAIL),
+        (
+            ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED,
+            "graph_mode_multi_collection_unsupported",
+            "graph_mode is not supported with multi-collection fanout; use a single collection",
+        ),
+        (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, "not_found", "no collections available"),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -115,6 +160,7 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, "scope_filter_graph_mode_incompatible"),
         (ServiceErrorKind.INVALID_SCOPE_FILTER, INVALID_SCOPE_FILTER_CODE),
         (ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT, GRAPH_COMMUNITIES_NOT_BUILT_CODE),
+        (ServiceErrorKind.EXPLAIN_STAGE_FAILED, INTERNAL_ERROR_CODE),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(
@@ -152,10 +198,15 @@ def test_fanout_and_top_k_messages_are_byte_identical_to_the_adapters_today() ->
         (ServiceErrorKind.HYDE_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
         (ServiceErrorKind.EMBEDDER_NOT_READY, TelemetryOutcome(status="internal_error", error_kind="other")),
         (ServiceErrorKind.METADATA_STORE_ERROR, TelemetryOutcome(status="internal_error", error_kind="other")),
+        (ServiceErrorKind.EXPLAIN_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
+        (ServiceErrorKind.EXPLAIN_STAGE_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
+        (ServiceErrorKind.EMBEDDER_LOAD_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
+        (ServiceErrorKind.ROUTING_UNAVAILABLE, TelemetryOutcome(status="internal_error", error_kind="other")),
     ],
 )
 def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErrorKind, outcome: TelemetryOutcome) -> None:
-    assert ServiceError(kind).telemetry == outcome
+    error = ServiceError(kind) if kind in _FIXED_DETAIL_KINDS else ServiceError(kind, "x")
+    assert error.telemetry == outcome
 
 
 @pytest.mark.parametrize(
@@ -168,6 +219,8 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.INVALID_SCOPE_FILTER,
         ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT,
         ServiceErrorKind.NOT_FOUND,
+        ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED,
+        ServiceErrorKind.NO_COLLECTIONS_AVAILABLE,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:
@@ -192,6 +245,7 @@ _ADAPTER_SOURCES = ("mcp.py", "routes_search.py", "routes_explain.py", "app.py",
 _DUPLICATED_STRING_CONSTANTS = frozenset(
     {
         "collection not found",
+        ROUTING_UNAVAILABLE_DETAIL,
         "invalid_scope_filter",
         "graph_communities_not_built",
     }
@@ -200,6 +254,8 @@ _DUPLICATED_STRING_CONSTANTS = frozenset(
 _DUPLICATED_CODE_VALUES = frozenset({"internal_error"})
 # A bare "search failed" is also a log message (``logger.exception("search failed")``); every other use is wire text.
 _SEARCH_FAILED_WIRE_USE = re.compile(r'(?<!exception\()"search failed"')
+# Likewise a bare "explain failed" is also a log message (``logger.exception("explain failed")``).
+_EXPLAIN_FAILED_WIRE_USE = re.compile(r'(?<!exception\()"explain failed"')
 _DUPLICATED_FRAGMENTS = (
     '"Retry-After": "30"',
     '"Retry-After"] = "30"',
@@ -227,4 +283,5 @@ def test_adapters_keep_no_copy_of_the_wire_text_the_service_owns(name: str) -> N
     assert sorted(constants & _DUPLICATED_STRING_CONSTANTS) == []
     assert sorted(code_values & _DUPLICATED_CODE_VALUES) == []
     assert _SEARCH_FAILED_WIRE_USE.findall(source) == []
+    assert _EXPLAIN_FAILED_WIRE_USE.findall(source) == []
     assert [fragment for fragment in _DUPLICATED_FRAGMENTS if fragment in source] == []

@@ -30,7 +30,7 @@ from archon_search.pipeline import (
 from archon_search.reranker import Reranker
 from archon_search.router import MultiCollectionRouter
 from archon_search.server.app import create_app
-from archon_search.server.routes_explain import (
+from archon_search.services.service_error import (
     ROUTING_UNAVAILABLE_CODE,
     ROUTING_UNAVAILABLE_DETAIL,
 )

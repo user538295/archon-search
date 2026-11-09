@@ -24,6 +24,7 @@ from pydantic import ValidationError
 from archon_search.constants import DEFAULT_CONTEXT_WINDOW, TOP_K_MIN, VALID_GRAPH_MODES
 from archon_search.filters import SearchFilters
 from archon_search.services.service_error import (
+    GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL,
     INVALID_SEARCH_FILTERS_DETAIL,
     ServiceError,
     ServiceErrorKind,
@@ -42,9 +43,6 @@ _COLLECTION_NAME_EMPTY_DETAIL: Final[str] = "collection names must not be empty 
 _TOP_K_BELOW_MINIMUM_DETAIL: Final[str] = f"top_k must be at least {TOP_K_MIN}"
 _INVALID_GRAPH_MODE_DETAIL: Final[str] = f"graph_mode must be one of {list(VALID_GRAPH_MODES)!r}"
 _SCOPE_FILTER_GRAPH_MODE_DETAIL: Final[str] = "scope_filter is not supported with graph_mode"
-_PPR_WITH_COLLECTIONS_DETAIL: Final[str] = (
-    "graph_mode is not supported with multi-collection fanout; use a single collection"
-)
 _GRAPH_DISABLED_DETAIL: Final[str] = "graph_mode requires [graph] enabled=true in server config"
 
 
@@ -174,7 +172,7 @@ def normalize_search_command(
     if normalized.scope_filter is not None and normalized.graph_mode is not None:
         raise ServiceError(ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, _SCOPE_FILTER_GRAPH_MODE_DETAIL)
     if normalized.graph_mode == "ppr" and collections is not None:
-        raise ServiceError(ServiceErrorKind.VALIDATION, _PPR_WITH_COLLECTIONS_DETAIL)
+        raise ServiceError(ServiceErrorKind.VALIDATION, GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL)
     if normalized.graph_mode is not None and not graph_enabled:
         raise ServiceError(ServiceErrorKind.GRAPH_DISABLED, _GRAPH_DISABLED_DETAIL)
     return normalized

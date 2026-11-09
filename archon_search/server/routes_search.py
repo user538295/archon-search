@@ -137,6 +137,16 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             return JSONResponse({"detail": error.detail}, status_code=500)
         case ServiceErrorKind.INTERNAL:
             return PlainTextResponse(_PLAIN_500_BODY, status_code=500)
+        case (
+            ServiceErrorKind.EXPLAIN_FAILED
+            | ServiceErrorKind.EXPLAIN_STAGE_FAILED
+            | ServiceErrorKind.EMBEDDER_LOAD_FAILED
+            | ServiceErrorKind.ROUTING_UNAVAILABLE
+            | ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED
+            | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+        ):
+            # Only ``/explain`` raises these; the row exists so the table stays exhaustive (``assert_never``).
+            return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)
 

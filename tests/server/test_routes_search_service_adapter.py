@@ -28,9 +28,11 @@ from archon_search.services.search_command import SearchCommand
 from archon_search.services.search_service import AclGate, SearchHit, SearchOutcome
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
+    EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INVALID_SCOPE_FILTER_CODE,
     RETRY_AFTER_SECONDS,
+    ROUTING_UNAVAILABLE_DETAIL,
     SEARCH_FAILED_DETAIL,
     ServiceError,
     ServiceErrorKind,
@@ -41,6 +43,7 @@ _FACTORY = "archon_search.server.routes_search.build_search_service_from_state"
 _BODY = {"collection": "col", "query": "q"}
 _PLAIN_500_BODY = "Internal Server Error"
 _TIMEOUT_DETAIL = "Search timed out"
+_GRAPH_MULTI_DETAIL = "graph_mode is not supported with multi-collection fanout; use a single collection"
 
 
 def _app(*, authenticated: bool = True) -> FastAPI:
@@ -110,6 +113,7 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE: "scope filter text",
     ServiceErrorKind.INVALID_SCOPE_FILTER: "scope syntax text",
     ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT: "communities text",
+    ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
 }
 
 _ERROR_TABLE = [
@@ -150,6 +154,13 @@ _ERROR_TABLE = [
     (ServiceErrorKind.TIMEOUT, 504, {"detail": _TIMEOUT_DETAIL}),
     (ServiceErrorKind.HYDE_FAILED, 500, {"detail": SEARCH_FAILED_DETAIL}),
     (ServiceErrorKind.INTERNAL, 500, None),
+    # Q28: the explain-only kinds cannot be raised by /search; each answers as a JSON 500 with the kind's fixed detail.
+    (ServiceErrorKind.EXPLAIN_FAILED, 500, {"detail": EXPLAIN_FAILED_DETAIL}),
+    (ServiceErrorKind.EXPLAIN_STAGE_FAILED, 500, {"detail": _DETAIL_FOR_KIND[ServiceErrorKind.EXPLAIN_STAGE_FAILED]}),
+    (ServiceErrorKind.EMBEDDER_LOAD_FAILED, 500, {"detail": EXPLAIN_FAILED_DETAIL}),
+    (ServiceErrorKind.ROUTING_UNAVAILABLE, 500, {"detail": ROUTING_UNAVAILABLE_DETAIL}),
+    (ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED, 500, {"detail": _GRAPH_MULTI_DETAIL}),
+    (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}),
 ]
 
 

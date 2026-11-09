@@ -31,6 +31,21 @@ GRAPH_COMMUNITIES_NOT_BUILT_CODE: Final[str] = "graph_communities_not_built"
 SEARCH_FAILED_DETAIL: Final[str] = "search failed"
 INTERNAL_ERROR_CODE: Final[str] = "internal_error"
 
+# Wire-safe ``500`` detail for an unexpected explain failure; MCP ``explain`` sends the same constant.
+EXPLAIN_FAILED_DETAIL: Final[str] = "explain failed"
+# ``503`` body for a failed collectionless explain routing call: the cause can embed store paths or model internals,
+# so it is logged, never sent.
+ROUTING_UNAVAILABLE_DETAIL: Final[str] = "service unavailable: routing could not be completed"
+ROUTING_UNAVAILABLE_CODE: Final[str] = "service_unavailable"
+
+# ``graph_mode`` (any mode) with a ``collections`` list: explain rejects it, one name included.
+GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_CODE: Final[str] = "graph_mode_multi_collection_unsupported"
+GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL: Final[str] = (
+    "graph_mode is not supported with multi-collection fanout; use a single collection"
+)
+# The caller's namespace holds no collection for explain's centroid routing to choose from.
+NO_COLLECTIONS_AVAILABLE_DETAIL: Final[str] = "no collections available"
+
 NOT_FOUND_CODE: Final[str] = "not_found"
 COLLECTION_NOT_FOUND_DETAIL: Final[str] = "collection not found"
 
@@ -65,7 +80,7 @@ def context_window_exceeded_detail(context_window: int, context_window_max: int)
 
 
 class ServiceErrorKind(StrEnum):
-    """The closed set of failures a search service reports."""
+    """The closed set of failures the search and explain services report."""
 
     VALIDATION = "validation"
     INVALID_GRAPH_MODE = "invalid_graph_mode"
@@ -79,6 +94,12 @@ class ServiceErrorKind(StrEnum):
     TIMEOUT = "timeout"
     HYDE_FAILED = "hyde_failed"
     INTERNAL = "internal"
+    EXPLAIN_FAILED = "explain_failed"
+    EXPLAIN_STAGE_FAILED = "explain_stage_failed"
+    EMBEDDER_LOAD_FAILED = "embedder_load_failed"
+    ROUTING_UNAVAILABLE = "routing_unavailable"
+    GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED = "graph_mode_multi_collection_unsupported"
+    NO_COLLECTIONS_AVAILABLE = "no_collections_available"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -105,6 +126,12 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.TIMEOUT: TIMEOUT_CODE,
     ServiceErrorKind.HYDE_FAILED: INTERNAL_ERROR_CODE,
     ServiceErrorKind.INTERNAL: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.EXPLAIN_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.EXPLAIN_STAGE_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.EMBEDDER_LOAD_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.ROUTING_UNAVAILABLE: ROUTING_UNAVAILABLE_CODE,
+    ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED: GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_CODE,
+    ServiceErrorKind.NO_COLLECTIONS_AVAILABLE: NOT_FOUND_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -115,6 +142,11 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.TIMEOUT: SEARCH_TIMEOUT_DETAIL,
     ServiceErrorKind.HYDE_FAILED: SEARCH_FAILED_DETAIL,
     ServiceErrorKind.INTERNAL: SEARCH_FAILED_DETAIL,
+    ServiceErrorKind.EXPLAIN_FAILED: EXPLAIN_FAILED_DETAIL,
+    ServiceErrorKind.EMBEDDER_LOAD_FAILED: EXPLAIN_FAILED_DETAIL,
+    ServiceErrorKind.ROUTING_UNAVAILABLE: ROUTING_UNAVAILABLE_DETAIL,
+    ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED: GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL,
+    ServiceErrorKind.NO_COLLECTIONS_AVAILABLE: NO_COLLECTIONS_AVAILABLE_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.
@@ -124,11 +156,15 @@ _TELEMETRY: Final[dict[ServiceErrorKind, TelemetryOutcome]] = {
     ServiceErrorKind.HYDE_FAILED: _INTERNAL_OUTCOME,
     ServiceErrorKind.EMBEDDER_NOT_READY: _INTERNAL_OUTCOME,
     ServiceErrorKind.METADATA_STORE_ERROR: _INTERNAL_OUTCOME,
+    ServiceErrorKind.EXPLAIN_FAILED: _INTERNAL_OUTCOME,
+    ServiceErrorKind.EXPLAIN_STAGE_FAILED: _INTERNAL_OUTCOME,
+    ServiceErrorKind.EMBEDDER_LOAD_FAILED: _INTERNAL_OUTCOME,
+    ServiceErrorKind.ROUTING_UNAVAILABLE: _INTERNAL_OUTCOME,
 }
 
 
 class ServiceError(Exception):
-    """A search failure: ``kind``, a stable wire ``code`` and a sanitized ``detail``.
+    """A search or explain failure: ``kind``, a stable wire ``code`` and a sanitized ``detail``.
 
     Kinds with a fixed detail refuse a caller-supplied one; the other kinds require the caller's text, which the service
     builds from typed data and never from an exception's message.

@@ -36,6 +36,7 @@ from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
     INVALID_SCOPE_FILTER_CODE,
     RETRY_AFTER_SECONDS,
+    ROUTING_UNAVAILABLE_DETAIL,
     SEARCH_FAILED_DETAIL,
     ServiceError,
     ServiceErrorKind,
@@ -171,6 +172,7 @@ def test_swc_top_k_below_one_is_the_framework_list_and_above_the_maximum_is_the_
 _DETAIL_FOR_KIND = {
     ServiceErrorKind.VALIDATION: "validation text",
     ServiceErrorKind.INVALID_SCOPE_FILTER: "scope syntax text",
+    ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
 }
 
 _ERROR_TABLE = [
@@ -197,6 +199,18 @@ _ERROR_TABLE = [
     (ServiceErrorKind.TIMEOUT, 504, {"detail": _TIMEOUT_DETAIL}, None),
     (ServiceErrorKind.HYDE_FAILED, 500, {"detail": SEARCH_FAILED_DETAIL}, None),
     (ServiceErrorKind.INTERNAL, 500, "plain", None),
+    # Q28: rows for ``assert_never`` only; this route cannot raise the explain-only kinds (JSON 500, fixed detail).
+    (ServiceErrorKind.EXPLAIN_FAILED, 500, {"detail": "explain failed"}, None),
+    (ServiceErrorKind.EXPLAIN_STAGE_FAILED, 500, {"detail": "stage error: RuntimeError"}, None),
+    (ServiceErrorKind.EMBEDDER_LOAD_FAILED, 500, {"detail": "explain failed"}, None),
+    (ServiceErrorKind.ROUTING_UNAVAILABLE, 500, {"detail": ROUTING_UNAVAILABLE_DETAIL}, None),
+    (
+        ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED,
+        500,
+        {"detail": "graph_mode is not supported with multi-collection fanout; use a single collection"},
+        None,
+    ),
+    (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}, None),
 ]
 
 

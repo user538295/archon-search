@@ -340,7 +340,7 @@ _SERVER = f"{_PKG}/server"
 _ROUTES = f"{_PKG}.server.routes_"
 _ALLOWLIST: dict[Edge, str] = {
     Edge(f"{_SERVER}/_collection_job.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes error details and `_persist_job_status` from the jobs route",
-    Edge(f"{_SERVER}/mcp.py", f"{_ROUTES}explain", Scope.MODULE_LEVEL): "takes the explain models and `EXPLAIN_FAILED_DETAIL` from the explain route",
+    Edge(f"{_SERVER}/mcp.py", f"{_ROUTES}explain", Scope.MODULE_LEVEL): "takes the explain models from the explain route",
     Edge(f"{_SERVER}/mcp.py", f"{_ROUTES}export", Scope.MODULE_LEVEL): "takes `is_ingesting_cancel_leftover` from the export route",
     Edge(f"{_SERVER}/mcp.py", f"{_ROUTES}collections", Scope.FUNCTION_LOCAL): "takes `_all_collection_paths` from the collections route",
     Edge(f"{_SERVER}/routes_collections.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes job helpers and `IngestRequest` from the jobs route",

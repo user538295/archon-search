@@ -14,7 +14,7 @@ import logging
 import time
 from contextlib import ExitStack
 from time import monotonic
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
@@ -51,8 +51,11 @@ from archon_search.server.schemas import (
 from archon_search.services.request_hyde import RequestHyDE
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
+    EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INVALID_SCOPE_FILTER_CODE,
+    ROUTING_UNAVAILABLE_CODE,
+    ROUTING_UNAVAILABLE_DETAIL,
     fanout_exceeded_detail,
     top_k_exceeded_detail,
 )
@@ -73,13 +76,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Catch-all ``500`` ``detail``: the caught exception's message may embed internals, so
-# it goes to the server log only. MCP ``explain`` sends the same constant.
-EXPLAIN_FAILED_DETAIL: Final[str] = "explain failed"
-# ``503`` body for a failed collectionless routing call (no ``collection`` pinned): the cause can
-# embed store paths or model internals, so it is logged, never sent.
-ROUTING_UNAVAILABLE_DETAIL: Final[str] = "service unavailable: routing could not be completed"
-ROUTING_UNAVAILABLE_CODE: Final[str] = "service_unavailable"
 # OpenAPI ``500`` description: only the failures this route catches answer the JSON ``detail``;
 # anything it does not catch is a plain-text ``500`` — e.g. an embedder load failure. The one
 # exception is ``EmbedderNotReadyError``: the app-wide handler (server/app.py) answers it as a JSON ``503``.
