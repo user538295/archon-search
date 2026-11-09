@@ -269,7 +269,7 @@ flowchart LR
     - needs BE-12 · completes S56
     - Tests
         - #unit_test — `test_removed_engine_repo_guard.py`, `test_sanitized_wire_text_docs.py`, `test_mcp_tool_count_docs.py` (existing) — no unindexed `BREAKING.md` heading, the 65-heading allowlist pin still holds (rewording an annotated heading in place breaks it, so annotate by adding text), the routing detail is still quoted
-- [ ] **BE-15** — Add the third field-parity surface set in `tests/parity/field_parity.py` (`EXPLAIN_SURFACES`) with the `EXPLAIN_*` tables in `tests/parity/field_registry.py`: nine request fields across the command, REST, MCP and the CLI (`rerank` maps with `cli_option: "--no-rerank"`, accepted with no waiver, Q15); response leaves across the outcome, REST and MCP with a reasoned waiver for each service-only leaf; the MCP response model is the REST `ExplainResponse` #backend-role
+- [x] **BE-15** — Add the third field-parity surface set in `tests/parity/field_parity.py` (`EXPLAIN_SURFACES`) with the `EXPLAIN_*` tables in `tests/parity/field_registry.py`: nine request fields across the command, REST, MCP and the CLI (`rerank` maps with `cli_option: "--no-rerank"`, accepted with no waiver, Q15); response leaves across the outcome, REST and MCP with a reasoned waiver for each service-only leaf; the MCP response model is the REST `ExplainResponse` #backend-role
     - Frameworks & Drivers · 4.0h
     - needs BE-8, BE-12, FE-3 · completes C10, S46, S47
     - Tests

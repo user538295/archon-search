@@ -3,7 +3,8 @@
 ``field_parity.py`` holds the check (:func:`verify_request`, :func:`verify_response`) and the collectors that read the live
 schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. The contract is
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
-(search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``). The unit tests here run against synthetic
+(search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``) and ``03_explain-c10-field-parity.tsp``
+(explain, drafted in ``Documentation/Backlog/interface-parity/`` and moved to ``tsp_contract/`` at close-out: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """
@@ -17,6 +18,7 @@ import pytest
 from pydantic import BaseModel, Field
 
 from tests.parity.field_parity import (
+    EXPLAIN_SURFACES,
     SEARCH_SURFACES,
     SEARCH_WITH_CONTEXT_SURFACES,
     FieldParityFailure,
@@ -30,6 +32,8 @@ from tests.parity.field_parity import (
     verify_response,
 )
 from tests.parity.field_registry import (
+    EXPLAIN_REQUEST_FIELD_MAPPINGS,
+    EXPLAIN_RESPONSE_FIELD_MAPPINGS,
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
     SWC_REQUEST_FIELD_MAPPINGS,
@@ -697,3 +701,220 @@ def test_field_parity_fails_on_an_swc_field_missing_from_a_surface(
     assert verify_response(
         SWC_RESPONSE_FIELD_MAPPINGS, _without(swc_live_response_fields, Surface.REST, "results[].context_after[].acl")
     ) == [FieldParityFinding(_MISSING, Surface.REST, "results[].context_after[].acl")]
+
+
+# ---------------------------------------------------------------------------
+# One source leaf feeding several wire fields (a derived wire field, explain's ``score``)
+# ---------------------------------------------------------------------------
+
+_FEEDS_TWO: list[dict[str, Any]] = [
+    {"result_field": "rrf", "rest_field": ["breakdown.rrf", "score"], "mcp_field": ["breakdown.rrf", "score"]},
+]
+_FEEDS_TWO_LIVE: LiveFields = {
+    Surface.COMMAND: frozenset({"rrf"}),
+    Surface.REST: frozenset({"breakdown.rrf", "score"}),
+    Surface.MCP: frozenset({"breakdown.rrf", "score"}),
+}
+
+
+def test_a_source_leaf_that_feeds_several_wire_fields_passes_when_every_one_is_carried() -> None:
+    assert verify_response(_FEEDS_TWO, _FEEDS_TWO_LIVE) == []
+
+
+@pytest.mark.parametrize("surface", [Surface.REST, Surface.MCP])
+@pytest.mark.parametrize("name", ["breakdown.rrf", "score"])
+def test_a_source_leaf_fails_when_any_of_its_wire_fields_is_missing(surface: Surface, name: str) -> None:
+    assert verify_response(_FEEDS_TWO, _without(_FEEDS_TWO_LIVE, surface, name)) == [
+        FieldParityFinding(_MISSING, surface, "rrf")
+    ]
+
+
+def test_a_wire_field_named_by_no_row_is_unmapped_even_beside_a_multi_name_row() -> None:
+    assert verify_response(_FEEDS_TWO, _with(_FEEDS_TWO_LIVE, Surface.MCP, "extra")) == [
+        FieldParityFinding(_UNMAPPED, Surface.MCP, "extra")
+    ]
+
+
+def test_an_empty_name_list_carries_nothing() -> None:
+    rows = [{**_FEEDS_TWO[0], "rest_field": []}]
+    assert verify_response(rows, _FEEDS_TWO_LIVE)[0] == FieldParityFinding(_MISSING, Surface.REST, "rrf")
+
+
+# ---------------------------------------------------------------------------
+# Explain (plan C10): the same checker over the third surface set, its own mapping tables
+# ---------------------------------------------------------------------------
+
+_EXPLAIN_REQUEST_FIELDS = (
+    "query",
+    "collection",
+    "collections",
+    "top_k",
+    "rerank",
+    "hyde",
+    "rag_fusion",
+    "graph_mode",
+    "scope_filter",
+)
+# Independent oracle: the service-only leaves of the outcome, deliberately not imported from the import-free registry.
+_EXPLAIN_SERVICE_ONLY_WAIVERS = (
+    "results[].candidate.acl_source",
+    "results[].candidate.acl_sidecar_path",
+    "results[].candidate.acl_warning",
+    "results[].candidate.scopes",
+    "near_misses[].acl_source",
+    "near_misses[].acl_sidecar_path",
+    "near_misses[].acl_warning",
+    "near_misses[].scopes",
+    "near_misses[].text",
+    "near_misses[].graph_provenance.steps[].chunk_id",
+    "near_misses[].graph_provenance.steps[].community_id",
+    "near_misses[].graph_provenance.steps[].entity",
+    "near_misses[].graph_provenance.steps[].entity_id",
+    "near_misses[].graph_provenance.steps[].relationship",
+)
+
+
+@pytest.fixture(scope="module")
+def explain_live_request_fields() -> LiveFields:
+    return collect_request_fields(EXPLAIN_SURFACES)
+
+
+@pytest.fixture(scope="module")
+def explain_live_response_fields() -> LiveFields:
+    return collect_response_fields(EXPLAIN_SURFACES)
+
+
+def _mentions_substring(rows: list[dict[str, Any]], text: str) -> list[dict[str, Any]]:
+    return [row for row in rows if any(isinstance(value, str) and text in value for value in row.values())]
+
+
+@_LIVE_GROUP
+def test_explain_request_fields_map_across_command_rest_mcp_and_cli(explain_live_request_fields: LiveFields) -> None:
+    """S47: the nine request fields map with no waiver; ``rerank`` is the CLI's ``--no-rerank`` (Q15); no filters, no metadata flag, no ACL context."""
+    assert verify_request(EXPLAIN_REQUEST_FIELD_MAPPINGS, explain_live_request_fields, TRANSPORT_EXEMPTIONS) == []
+    assert explain_live_request_fields[Surface.COMMAND] == set(_EXPLAIN_REQUEST_FIELDS)
+    assert {row["command_field"] for row in EXPLAIN_REQUEST_FIELD_MAPPINGS} == set(_EXPLAIN_REQUEST_FIELDS)
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in EXPLAIN_REQUEST_FIELD_MAPPINGS)
+    assert _row(EXPLAIN_REQUEST_FIELD_MAPPINGS, "command_field", "rerank") == {
+        "command_field": "rerank",
+        "rest_field": "rerank",
+        "mcp_param": "rerank",
+        "cli_option": "--no-rerank",
+    }
+    for name in ("filters", "include_metadata", "acl_context"):
+        assert not any(name in field for live in explain_live_request_fields.values() for field in live), name
+        assert _mentions_substring(EXPLAIN_REQUEST_FIELD_MAPPINGS, name) == []
+
+
+@_LIVE_GROUP
+def test_explain_live_request_fields_are_flat_and_the_cli_collection_option_fills_both_selectors(
+    explain_live_request_fields: LiveFields,
+) -> None:
+    assert explain_live_request_fields[Surface.REST] == set(_EXPLAIN_REQUEST_FIELDS)
+    assert explain_live_request_fields[Surface.MCP] == set(_EXPLAIN_REQUEST_FIELDS)
+    assert explain_live_request_fields[Surface.CLI] == {
+        "query",
+        "--collection",
+        "--top-k",
+        "--no-rerank",
+        "--hyde",
+        "--rag-fusion",
+        "--graph-mode",
+        "--scope-filter",
+        "--json",
+        "--api-url",
+        "--api-key",
+    }
+    for field in ("collection", "collections"):
+        assert _row(EXPLAIN_REQUEST_FIELD_MAPPINGS, "command_field", field)["cli_option"] == "--collection"
+
+
+@_LIVE_GROUP
+def test_explain_mcp_response_model_is_the_rest_response_model() -> None:
+    """Q2: the surface set declares REST's ``ExplainResponse`` as the MCP tool's response model (this pins the declaration, not the tool body)."""
+    assert EXPLAIN_SURFACES.mcp_response is EXPLAIN_SURFACES.rest_response
+    assert EXPLAIN_SURFACES.mcp_tool == "explain"
+    assert EXPLAIN_SURFACES.cli_command == "explain"
+
+
+@_LIVE_GROUP
+def test_explain_response_leaves_match_outcome_rest_and_mcp_with_reasoned_waivers(
+    explain_live_response_fields: LiveFields,
+) -> None:
+    """S47: every outcome leaf maps to REST and MCP or carries a reasoned waiver; the render renames candidate to the wire's flat names."""
+    assert verify_response(EXPLAIN_RESPONSE_FIELD_MAPPINGS, explain_live_response_fields) == []
+    for row in EXPLAIN_RESPONSE_FIELD_MAPPINGS:
+        if "waived_surfaces" in row:
+            assert str(row.get("waiver_reason") or "").strip(), row["result_field"]
+    assert explain_live_response_fields[Surface.REST] == explain_live_response_fields[Surface.MCP]
+    row = _row(EXPLAIN_RESPONSE_FIELD_MAPPINGS, "result_field", "results[].candidate.doc_id")
+    assert row["rest_field"] == row["mcp_field"] == "results[].doc_id"
+    row = _row(EXPLAIN_RESPONSE_FIELD_MAPPINGS, "result_field", "near_misses[].score_breakdown.fts_rank")
+    assert row["rest_field"] == row["mcp_field"] == "near_misses[].breakdown.fts_rank"
+    row = _row(EXPLAIN_RESPONSE_FIELD_MAPPINGS, "result_field", "results[].acl_gate.warnings")
+    assert row["rest_field"] == row["mcp_field"] == "results[].acl_gate.warnings"
+
+
+@_LIVE_GROUP
+def test_explain_final_scores_are_wire_fields_derived_from_the_breakdown(explain_live_response_fields: LiveFields) -> None:
+    """The wire ``score`` of a result and of a near-miss is derived (reranker score, else RRF score): both breakdown rows feed it."""
+    for owner in ("results[]", "near_misses[]"):
+        assert f"{owner}.score" in explain_live_response_fields[Surface.REST]
+        assert f"{owner}.score" not in explain_live_response_fields[Surface.COMMAND]
+    for source, wire in (("results[].candidate", "results[]"), ("near_misses[]", "near_misses[]")):
+        for leaf in ("reranker_score", "rrf_score"):
+            row = _row(EXPLAIN_RESPONSE_FIELD_MAPPINGS, "result_field", f"{source}.score_breakdown.{leaf}")
+            assert row["rest_field"] == row["mcp_field"] == [f"{wire}.breakdown.{leaf}", f"{wire}.score"]
+
+
+@_LIVE_GROUP
+def test_explain_service_only_leaves_carry_waivers_with_a_reason(explain_live_response_fields: LiveFields) -> None:
+    """S47: each service-only leaf is waived on REST and MCP with its own reason, and no other row is a waiver."""
+    waived = {row["result_field"] for row in EXPLAIN_RESPONSE_FIELD_MAPPINGS if "waived_surfaces" in row}
+    assert waived == set(_EXPLAIN_SERVICE_ONLY_WAIVERS)
+    for path in _EXPLAIN_SERVICE_ONLY_WAIVERS:
+        row = _row(EXPLAIN_RESPONSE_FIELD_MAPPINGS, "result_field", path)
+        assert sorted(row["waived_surfaces"]) == ["mcp", "rest"], path
+        assert row["waiver_reason"].strip(), path
+        assert "rest_field" not in row and "mcp_field" not in row, path
+        assert path in explain_live_response_fields[Surface.COMMAND], path
+        assert path not in explain_live_response_fields[Surface.REST] | explain_live_response_fields[Surface.MCP], path
+
+
+@_LIVE_GROUP
+def test_field_parity_fails_on_an_unmapped_or_missing_explain_field(
+    explain_live_request_fields: LiveFields, explain_live_response_fields: LiveFields
+) -> None:
+    """The negative control (S47): a new field on any explain surface, a missing one, or a dropped row is a finding."""
+    assert verify_request(
+        EXPLAIN_REQUEST_FIELD_MAPPINGS, _with(explain_live_request_fields, Surface.REST, "filters.language"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_UNMAPPED, Surface.REST, "filters.language")]
+    assert verify_request(
+        EXPLAIN_REQUEST_FIELD_MAPPINGS, _with(explain_live_request_fields, Surface.CLI, "--extra"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_UNMAPPED, Surface.CLI, "--extra")]
+    assert verify_request(
+        EXPLAIN_REQUEST_FIELD_MAPPINGS, _without(explain_live_request_fields, Surface.CLI, "--no-rerank"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_MISSING, Surface.CLI, "rerank")]
+    assert verify_response(
+        EXPLAIN_RESPONSE_FIELD_MAPPINGS, _with(explain_live_response_fields, Surface.MCP, "results[].text_hash")
+    ) == [FieldParityFinding(_UNMAPPED, Surface.MCP, "results[].text_hash")]
+    assert verify_response(
+        EXPLAIN_RESPONSE_FIELD_MAPPINGS, _without(explain_live_response_fields, Surface.REST, "near_misses[].score")
+    ) == [
+        FieldParityFinding(_MISSING, Surface.REST, "near_misses[].score_breakdown.reranker_score"),
+        FieldParityFinding(_MISSING, Surface.REST, "near_misses[].score_breakdown.rrf_score"),
+    ]
+    dropped = [row for row in EXPLAIN_RESPONSE_FIELD_MAPPINGS if row["result_field"] != "routing.chosen_collection"]
+    assert verify_response(dropped, explain_live_response_fields) == [
+        FieldParityFinding(_UNMAPPED, Surface.COMMAND, "routing.chosen_collection"),
+        FieldParityFinding(_UNMAPPED, Surface.REST, "routing.chosen_collection"),
+        FieldParityFinding(_UNMAPPED, Surface.MCP, "routing.chosen_collection"),
+    ]
+
+
+@_LIVE_GROUP
+def test_explain_transport_options_are_exempt_only_through_the_exemption_set(explain_live_request_fields: LiveFields) -> None:
+    findings = verify_request(EXPLAIN_REQUEST_FIELD_MAPPINGS, explain_live_request_fields, {})
+
+    assert sorted(finding.field for finding in findings) == sorted(TRANSPORT_EXEMPTIONS["cli_options"])
+    assert {finding.surface for finding in findings} == {Surface.CLI}

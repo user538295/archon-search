@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search and search-with-context command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context and explain command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -8,7 +8,8 @@ protocol envelope and ignores a request ``top_k``), so no row maps it.
 The command carries two include-metadata flags: the top-level ``include_metadata`` reaches REST, MCP and the CLI, and
 ``filters.include_metadata`` reaches REST only (MCP and the CLI carry one flag each, which fills the top-level one).
 A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS``.
-The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set.
+The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set, and the
+``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice).
 """
 
 _ONE_INCLUDE_METADATA_FLAG = (
@@ -321,4 +322,158 @@ SWC_RESPONSE_FIELD_MAPPINGS = (
     ]
     + [{"result_field": field, "rest_field": field, "mcp_field": field} for field in _SWC_DERIVED_FIELDS]
     + [{"result_field": "include_metadata", "waived_surfaces": ["rest", "mcp"], "waiver_reason": _REQUEST_FLAG_NOT_ECHOED}]
+)
+
+
+# ---------------------------------------------------------------------------
+# Explain (plan C10 of the explain slice): its own tables, same shape. Nine request fields, no ``filters``, ``include_metadata``
+# or ``acl_context`` on any surface, so no request waiver. The MCP tool returns REST's ``ExplainResponse``, so the REST and MCP
+# response names are identical.
+# ---------------------------------------------------------------------------
+
+_EXPLAIN_RAW_ACL_PROVENANCE = (
+    "Raw stored ACL provenance: the responses show it only through results[].acl_gate (always built for a result)"
+)
+_EXPLAIN_NEAR_MISS_ACL_PROVENANCE = (
+    "Raw stored ACL provenance of a near-miss: near-misses carry their acl list and no gate; the responses show provenance "
+    "only through a result's results[].acl_gate"
+)
+_EXPLAIN_SCOPES_SERVICE_ONLY = (
+    "Scope tags of the stored row: a service-internal value that no explain response carries (results or near-misses)"
+)
+_EXPLAIN_NEAR_MISS_TEXT = "A near-miss is a cut candidate: the response carries its breakdown and metadata, never its text (S4)"
+_EXPLAIN_NEAR_MISS_GRAPH_PROVENANCE = (
+    "Graph traversal chain of a near-miss: the response shows it on results only, near-misses carry no graph_provenance"
+)
+
+# ``--collection`` fills ``collection`` (one value) or ``collections`` (several); ``--no-rerank`` is the inverse of ``rerank``:
+# the comparison is by option name only, so no waiver is needed (plan Q15).
+_EXPLAIN_REQUEST_FIELDS = (
+    ("query", "query", "query", "query"),
+    ("collection", "collection", "collection", "--collection"),
+    ("collections", "collections", "collections", "--collection"),
+    ("top_k", "top_k", "top_k", "--top-k"),
+    ("rerank", "rerank", "rerank", "--no-rerank"),
+    ("hyde", "hyde", "hyde", "--hyde"),
+    ("rag_fusion", "rag_fusion", "rag_fusion", "--rag-fusion"),
+    ("graph_mode", "graph_mode", "graph_mode", "--graph-mode"),
+    ("scope_filter", "scope_filter", "scope_filter", "--scope-filter"),
+)
+
+EXPLAIN_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": command, "rest_field": rest, "mcp_param": mcp, "cli_option": cli}
+    for command, rest, mcp, cli in _EXPLAIN_REQUEST_FIELDS
+]
+
+# The service's ``results[].candidate.*`` is the wire's flat ``results[].*``, its ``score_breakdown.*`` the wire's ``breakdown.*``;
+# the gate sits beside the candidate in the service and on the result on the wire. A near-miss is the candidate itself.
+_EXPLAIN_CANDIDATE_LEAVES = (
+    "doc_id",
+    "chunk_id",
+    "source_path",
+    "file_type",
+    "indexed_at",
+    "updated_at",
+    "ingested_by",
+    "language",
+    "metadata",
+    "acl",
+    "collection",
+)
+_EXPLAIN_RESULT_ONLY_LEAVES = ("text",)
+_EXPLAIN_ACL_PROVENANCE_LEAVES = ("acl_source", "acl_sidecar_path", "acl_warning")
+_EXPLAIN_BREAKDOWN_LEAVES = (
+    "vector_rank",
+    "vector_score",
+    "vector_score_kind",
+    "fts_rank",
+    "fts_score",
+    "fts_score_kind",
+    "reranker_score",
+    "rrf_score",
+)
+_EXPLAIN_GRAPH_STEP_LEAVES = ("entity", "entity_id", "relationship", "community_id", "chunk_id")
+_EXPLAIN_ACL_GATE_LEAVES = ("allowed_principals", "source", "sidecar_path", "warnings")
+_EXPLAIN_ROUTING_LEAVES = (
+    "invoked",
+    "chosen_collection",
+    "confidence_threshold",
+    "chosen_below_threshold",
+    "candidates[].collection",
+    "candidates[].centroid_score",
+)
+_EXPLAIN_DERIVED_FIELDS = (
+    "rerank",
+    "collection",
+    "acl_filtered",
+    "embedding_model",
+    "hyde_applied",
+    "stage_timings_ms",
+    "rag_fusion_applied",
+    "rag_fusion_queries_used",
+    "rag_fusion_attempted",
+    "rag_fusion_failure_reason",
+    "rag_fusion_sub_queries[].variant_index",
+    "rag_fusion_sub_queries[].result_count",
+    "rag_fusion_sub_queries[].top_doc_ids",
+    "graph_mode_applied",
+    "ppr_entities_matched",
+    "excluded_collections[].name",
+    "excluded_collections[].reason",
+)
+
+
+# The wire ``score`` is the reranker score when a reranker ran, else the RRF score (``_final_score`` in ``server/schemas.py``);
+# the service outcome has no such leaf, so both score leaves of the breakdown feed it as well as their own breakdown field.
+_EXPLAIN_SCORE_FEEDS = ("reranker_score", "rrf_score")
+
+# Service-only leaves, waived on REST and MCP with their reason (the thinner wire never carries them).
+_EXPLAIN_SERVICE_ONLY = (
+    [(f"results[].candidate.{leaf}", _EXPLAIN_RAW_ACL_PROVENANCE) for leaf in _EXPLAIN_ACL_PROVENANCE_LEAVES]
+    + [("results[].candidate.scopes", _EXPLAIN_SCOPES_SERVICE_ONLY)]
+    + [(f"near_misses[].{leaf}", _EXPLAIN_NEAR_MISS_ACL_PROVENANCE) for leaf in _EXPLAIN_ACL_PROVENANCE_LEAVES]
+    + [("near_misses[].scopes", _EXPLAIN_SCOPES_SERVICE_ONLY), ("near_misses[].text", _EXPLAIN_NEAR_MISS_TEXT)]
+    + [(f"near_misses[].graph_provenance.steps[].{leaf}", _EXPLAIN_NEAR_MISS_GRAPH_PROVENANCE) for leaf in _EXPLAIN_GRAPH_STEP_LEAVES]
+)
+
+EXPLAIN_RESPONSE_FIELD_MAPPINGS = (
+    [
+        {"result_field": f"results[].candidate.{leaf}", "rest_field": f"results[].{leaf}", "mcp_field": f"results[].{leaf}"}
+        for leaf in _EXPLAIN_CANDIDATE_LEAVES + _EXPLAIN_RESULT_ONLY_LEAVES
+    ]
+    + [
+        {"result_field": f"{source}.score_breakdown.{leaf}", "rest_field": names, "mcp_field": names}
+        for source, wire in (("results[].candidate", "results[]"), ("near_misses[]", "near_misses[]"))
+        for leaf in _EXPLAIN_BREAKDOWN_LEAVES
+        for names in ([f"{wire}.breakdown.{leaf}", f"{wire}.score"] if leaf in _EXPLAIN_SCORE_FEEDS else f"{wire}.breakdown.{leaf}",)
+    ]
+    + [
+        {
+            "result_field": f"results[].candidate.graph_provenance.steps[].{leaf}",
+            "rest_field": f"results[].graph_provenance.steps[].{leaf}",
+            "mcp_field": f"results[].graph_provenance.steps[].{leaf}",
+        }
+        for leaf in _EXPLAIN_GRAPH_STEP_LEAVES
+    ]
+    + [
+        {
+            "result_field": f"results[].acl_gate.{leaf}",
+            "rest_field": f"results[].acl_gate.{leaf}",
+            "mcp_field": f"results[].acl_gate.{leaf}",
+        }
+        for leaf in _EXPLAIN_ACL_GATE_LEAVES
+    ]
+    + [
+        {"result_field": f"near_misses[].{leaf}", "rest_field": f"near_misses[].{leaf}", "mcp_field": f"near_misses[].{leaf}"}
+        for leaf in _EXPLAIN_CANDIDATE_LEAVES
+    ]
+    + [
+        {"result_field": f"routing.{leaf}", "rest_field": f"routing.{leaf}", "mcp_field": f"routing.{leaf}"}
+        for leaf in _EXPLAIN_ROUTING_LEAVES
+    ]
+    + [{"result_field": field, "rest_field": field, "mcp_field": field} for field in _EXPLAIN_DERIVED_FIELDS]
+    + [
+        {"result_field": path, "waived_surfaces": ["rest", "mcp"], "waiver_reason": reason}
+        for path, reason in _EXPLAIN_SERVICE_ONLY
+    ]
 )

@@ -5,9 +5,10 @@ and the Click command's parameters; :func:`verify_response` compares the service
 response models (the CLI's ``--json`` prints the REST body, so the CLI has no response surface). Both return the
 :class:`FieldParityFinding` list; an empty list means parity holds. The collectors (:func:`collect_request_fields`,
 :func:`collect_response_fields`) read the live schemas of one :class:`FieldParitySurfaces` set (``SEARCH_SURFACES``,
-``SEARCH_WITH_CONTEXT_SURFACES``). The contracts are
-``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` and
-``tsp_contract/02_search_with_context-c10-field-parity.tsp``; the mapping data is ``field_registry.py``.
+``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``). The contracts are
+``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``,
+``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``03_explain-c10-field-parity.tsp`` (drafted in
+``Documentation/Backlog/interface-parity/``, moved to ``tsp_contract/`` at close-out); the mapping data is ``field_registry.py``.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -21,7 +22,9 @@ Mapping shape. A mapping is a plain dict (so a test can copy and mutate it), one
     {"result_field": "include_metadata", "rest_field": ..., "mcp_field": ...,
      "waived_surfaces": ["rest", "mcp"], "waiver_reason": "why"}
 
-``None`` or an absent name means the surface does not carry the field, which needs a waiver naming that surface. Any waiver key
+``None`` or an absent name means the surface does not carry the field, which needs a waiver naming that surface. A name may be a
+list when one source leaf feeds several wire fields (explain's ``score`` is derived from the breakdown): the surface carries the
+field only when it carries every name, and each name of the list counts as mapped. Any waiver key
 makes the row a waiver; it is invalid, and covers nothing, without a surface list or without a non-blank reason, and one
 surface it names is invalid when it is not a checked surface (``command``; ``cli`` on a response) or when it does carry the field.
 
@@ -56,6 +59,9 @@ from archon_search.server.routes_search_with_context import (
     SearchWithContextRequest,
     SearchWithContextResponse,
 )
+from archon_search.server.schemas import ExplainRequest, ExplainResponse
+from archon_search.services.explain_command import ExplainCommand
+from archon_search.services.explain_service import ExplainOutcome
 from archon_search.services.search_command import (
     SearchCommand,
     SearchWithContextCommand,
@@ -100,6 +106,16 @@ SEARCH_WITH_CONTEXT_SURFACES = FieldParitySurfaces(
     mcp_response=McpSearchWithContextResponse,
     cli_command="search-with-context",
 )
+# The MCP ``explain`` tool returns REST's ``ExplainResponse`` (plan Q2), so its response column reads the same model.
+EXPLAIN_SURFACES = FieldParitySurfaces(
+    command=ExplainCommand,
+    outcome=ExplainOutcome,
+    rest_request=ExplainRequest,
+    rest_response=ExplainResponse,
+    mcp_tool="explain",
+    mcp_response=ExplainResponse,
+    cli_command="explain",
+)
 
 
 class Surface(StrEnum):
@@ -141,7 +157,7 @@ _RESPONSE_KEYS = {"result_field": None, "rest_field": Surface.REST, "mcp_field":
 @dataclass(frozen=True)
 class _Mapping:
     source: str
-    names: Mapping[Surface, str | None]
+    names: Mapping[Surface, tuple[str, ...]]
     has_waiver: bool
     waived_surfaces: tuple[Surface, ...]
     waiver_reason: str | None
@@ -165,13 +181,20 @@ def _parsed_mappings(rows: Sequence[Mapping[str, Any]], keys: Mapping[str, Surfa
         parsed.append(
             _Mapping(
                 source=row[source_key],
-                names={surface: row.get(key) for key, surface in keys.items() if surface is not None},
+                names={surface: _parsed_names(row.get(key)) for key, surface in keys.items() if surface is not None},
                 has_waiver=not _COMMON_KEYS.isdisjoint(row),
                 waived_surfaces=tuple(_parsed_surface(value) for value in row.get("waived_surfaces") or ()),
                 waiver_reason=row.get("waiver_reason"),
             )
         )
     return parsed
+
+
+def _parsed_names(value: str | Sequence[str] | None) -> tuple[str, ...]:
+    """The wire names of one surface in a row: none, one name, or the list of names one source leaf feeds."""
+    if value is None:
+        return ()
+    return (value,) if isinstance(value, str) else tuple(value)
 
 
 def _parsed_surface(value: object) -> Surface:
@@ -182,8 +205,8 @@ def _parsed_surface(value: object) -> Surface:
 
 
 def _carries(mapping: _Mapping, surface: Surface, live: LiveFields) -> bool:
-    name = mapping.names[surface]
-    return name is not None and name in live[surface]
+    names = mapping.names[surface]
+    return bool(names) and all(name in live[surface] for name in names)
 
 
 def _checked_waiver(
@@ -226,7 +249,7 @@ def _verify(
             if surface not in covered and not _carries(mapping, surface, live)
         ]
     for surface in checked:
-        mapped = {mapping.names[surface] for mapping in mappings} - {None}
+        mapped = {name for mapping in mappings for name in mapping.names[surface]}
         findings += [
             FieldParityFinding(FieldParityFailure.UNMAPPED_SURFACE_FIELD, surface, name)
             for name in sorted(live[surface] - mapped - set(exempt.get(surface, ())))

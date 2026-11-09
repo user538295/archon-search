@@ -29,11 +29,16 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
+# ScoredSearchCandidate, ExcludedCollection, GraphMode and RagFusionSubQueryInfo are runtime imports on purpose: the field-parity
+# collector resolves the ExplainOutcome annotations with typing.get_type_hints, which needs them in the module globals.
+from archon_search._diagnostics import ScoredSearchCandidate
+from archon_search._types import ExcludedCollection
 from archon_search.config import resolve_active_model
 from archon_search.constants import SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS
+from archon_search.constants import GraphMode
 from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.observability import correlation_id as _correlation_id
-from archon_search.pipeline import ExplainStageError
+from archon_search.pipeline import ExplainStageError, RagFusionSubQueryInfo
 from archon_search.router import MultiCollectionRouter
 from archon_search.services.explain_command import (
     ExplainCommand,
@@ -60,17 +65,13 @@ from archon_search.telemetry.entry import EndpointKind, TelemetryEntry
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
-    from archon_search._diagnostics import ScoredSearchCandidate
-    from archon_search._types import ExcludedCollection
     from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
-    from archon_search.constants import GraphMode
     from archon_search.embedder import Embedder
     from archon_search.embedder_cache import EmbedderCache
     from archon_search.hyde import HyDEGenerator
     from archon_search.pipeline import (
         ExplainPipelineResult,
-        RagFusionSubQueryInfo,
         SearchPipeline,
     )
     from archon_search.rag_fusion import RAGFusionGenerator
