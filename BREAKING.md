@@ -8,6 +8,216 @@
 
 ## Changelog
 
+### [next release] — MCP `explain` on one or a routed collection: a failed collection-metadata lookup answers `metadata_store_error`, not `internal_error` (2026-11-09)
+
+**Surface**: the MCP `explain` tool on `/mcp`, with `collection` or with neither `collection` nor `collections` (the pinned and the routed paths). The fan-out path (`collections`) already answered this way and does not change.
+
+**What changed:**
+
+- **Before**: a failure of the collection lookup (`get_collection_meta`) or of the routing metadata listing (`get_all_collections_meta`) fell into the tool's catch-all and answered `{"error": "explain failed", "code": "internal_error"}`.
+- **New**: `ExplainService` maps both to the `metadata_store_error` kind: `{"error": "service unavailable: metadata store could not be reached", "code": "metadata_store_error"}`, the text and code REST `POST /explain` answers (as a `503` without a `Retry-After` header). The failure is still logged with its exception and recorded in telemetry as `internal_error`.
+- **Unchanged**: the cause is never copied into the wire text; an unknown collection is `not_found` (see the `not_found` entry of this release).
+
+**Migration**: an agent that retried or alerted on `internal_error` / `explain failed` for a metadata-store outage keys on `code == "metadata_store_error"` instead; treat it as retryable.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` routing failure answers `service_unavailable`, not `internal_error` (2026-11-09)
+
+**Surface**: the MCP `explain` tool on `/mcp` when neither `collection` nor `collections` is given (centroid routing).
+
+**What changed:**
+
+- **Before**: a failure while embedding the query for routing or ranking the collections by centroid fell into the tool's catch-all: `{"error": "explain failed", "code": "internal_error"}`.
+- **New**: the service maps it to `routing_unavailable`: `{"error": "service unavailable: routing could not be completed", "code": "service_unavailable"}`, REST's `503` body for the same failure. The cause is logged, never sent; the failure is recorded in telemetry as `internal_error`.
+- **Unchanged**: a namespace with no collection still answers `{"error": "no collections available", "code": "not_found"}`.
+
+**Migration**: an agent that handled routing failures under `internal_error` also accepts `code == "service_unavailable"` (retryable).
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` answers an unknown or invalid `collection` `not_found` with the fixed text `collection not found`; the name is no longer echoed (2026-11-09)
+
+**Surface**: the MCP `explain` tool on `/mcp` with `collection`. The REST side of the same change is the `404` entry of this release.
+
+**What changed:**
+
+- **Before**: an unknown pinned collection answered `{"error": "Collection 'name' not found", "code": "not_found"}`, echoing the caller's name; a name that is not a valid collection name (a space or `!`, a leading `_` or `-`, non-ASCII, more than 64 characters: `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`) reached the store, which refused it, and answered `{"error": "explain failed", "code": "internal_error"}`.
+- **New**: both answer `{"error": "collection not found", "code": "not_found"}`, the text `search` and `search_with_context` use. An invalid name is refused before any store call, so it is neither logged nor recorded as a failure. The name is never echoed.
+- **Unchanged**: the `collections` list (the fan-out path): an unknown name in it is excluded and reported in `excluded_collections`, not refused.
+
+**Migration**: an agent that parsed the collection name out of the `not_found` text must use the name it sent. An agent that treated `internal_error` as "invalid name" now sees `not_found`.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` has no default collection and no built-in config: without a server configuration it answers `explain failed` (2026-11-09)
+
+**Surface**: the MCP `explain` tool on `/mcp` when the MCP app is built without a configuration (`create_app` without `config`).
+
+**What changed:**
+
+- **Before**: with no configuration, a call without `collection` or `collections` explained the app's `default_collection`, and the tool built `SearchConfig()` defaults for its limits. The "A4 explain endpoint" entry's line "New `explain` MCP tool" said so.
+- **New**: the tool builds its service through its own lazy builder, built like `search`'s; with no configuration it logs the failure and answers `{"error": "explain failed", "code": "internal_error"}`. A call without a collection is routed (centroid routing) on a configured server; the default-collection fallback and the `SearchConfig()` defaults are gone.
+- **Unchanged**: the other MCP tools that take `default_collection` (the ingest and document tools).
+
+**Migration**: none on a configured server. An embedder that mounts `create_app(...)` without a configuration and calls `explain` must pass one.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` runs its input checks in REST's order, with the service's rules (2026-11-09)
+
+**Surface**: the MCP `explain` tool on `/mcp`: which error a call with several faults answers, and the strip of the query.
+
+**What changed:**
+
+- **Before**: the tool checked `top_k` above the maximum, `top_k` below 1, `graph_mode` value, the `[graph]` switch, `scope_filter` syntax, `scope_filter` with `graph_mode`, `graph_mode` with `collections`, `collection` with `collections`, the `collections` list, the fan-out limit and `rerank` off with several collections, then built a request model for the single and routed paths that checked the query and `collection`.
+- **New**: one normaliser runs REST's effective order, the first failure wins: the query (stripped, not blank), `collection` (stripped, not blank), `collections` (not empty, no blank name, duplicates removed in order), `top_k` at least 1, `graph_mode` value, `collection` with `collections`, `rerank` off with several collections, the fan-out limit, `top_k` above the maximum, `scope_filter` syntax, `scope_filter` with `graph_mode`, the `[graph]` switch, `graph_mode` with `collections`. A call that breaks two rules (for example `top_k` above the maximum with an invalid `graph_mode`) can answer the other code than before.
+- **Unchanged**: every code that exists today (`validation_error`, `invalid_graph_mode`, `graph_disabled`, `invalid_scope_filter`, `scope_filter_graph_mode_incompatible`, `graph_mode_multi_collection_unsupported`); no rule echoes the query.
+
+**Migration**: match on `code`, not on the order of the checks, when a call can break more than one rule.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` error texts are REST's, and the generic `invalid explain request` is the failing rule's own text (2026-11-09)
+
+**Surface**: the `error` text of the MCP `explain` tool for five faults; the codes do not change.
+
+**What changed:**
+
+- **Before**: `graph_disabled` was `graph_mode requires [graph] enabled=true`; `scope_filter_graph_mode_incompatible` was `scope_filter is not supported with graph_mode; use scope_filter without graph_mode or use graph_mode without scope_filter`; `graph_mode_multi_collection_unsupported` was `graph_mode is not supported with multi-collection fanout (collections parameter)`; a blank name in `collections` was `collection names must not be whitespace`; a rejected query or pinned `collection` on the single and routed paths was `invalid explain request`.
+- **New**: `graph_disabled` is `graph_mode requires [graph] enabled=true in server config`; `scope_filter_graph_mode_incompatible` is `scope_filter is not supported with graph_mode`; `graph_mode_multi_collection_unsupported` is `graph_mode is not supported with multi-collection fanout; use a single collection`; a blank name is `collection names must not be empty or whitespace`; a blank query is `query must not be empty` and a blank `collection` is `collection must not be empty` (`validation_error`): the service's own texts, the ones REST's `422` carries.
+- **Unchanged**: `graph_mode must be one of [...]` (`invalid_graph_mode`), `top_k must be at least 1` and every text that already matched REST; the query is never echoed.
+
+**Migration**: match on `code`, not on `error` text.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` over `collections` strips the query and rejects a blank one as `validation_error` (2026-11-09)
+
+**Surface**: the MCP `explain` tool on `/mcp` with `collections`.
+
+**What changed:**
+
+- **Before**: the fan-out path did not check the query: a blank query reached the pipeline, and a padded query was embedded as sent (the single and routed paths already stripped and rejected it).
+- **New**: the query is stripped and a blank one answers `{"error": "query must not be empty", "code": "validation_error"}` on every path.
+- **Unchanged**: the response of a non-blank query (the trace is the one of the stripped text).
+
+**Migration**: an agent that sent a blank query to a fan-out `explain` gets the error; a padded query returns the same trace as its stripped form.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` over `collections` records its successful calls in telemetry (2026-11-09)
+
+**Surface**: the telemetry entries of the MCP `explain` tool; no response field changes.
+
+**What changed:**
+
+- **Before**: a successful fan-out `explain` wrote no telemetry entry (the pinned and routed paths did).
+- **New**: it writes one `explain` entry (result count, latency, RAG Fusion flags) with an empty `collection`, the value REST has always recorded for a fan-out. Neither the query nor a document id is recorded.
+- **Unchanged**: the pinned and routed entries.
+
+**Migration**: none for clients. Operators reading telemetry see MCP fan-out explain calls that were absent.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` over `collections` returns `stage_timings_ms` when stage timings are enabled (2026-11-09)
+
+**Surface**: the MCP `explain` tool response and its `stage timings` log line on `/mcp` with `collections`.
+
+**What changed:**
+
+- **Before**: the fan-out response never carried `stage_timings_ms` and logged no stage timings.
+- **New**: with `[observability].stage_timings_enabled`, a fan-out call returns `stage_timings_ms` (including `total`) and logs the `stage timings` line with an empty `collection`, like REST. With the feature off the key stays omitted.
+- **Unchanged**: the pinned and routed responses.
+
+**Migration**: none; clients that validate the response against a closed schema accept `stage_timings_ms` on a fan-out response.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` fills `embedding_model` on every path (2026-11-09)
+
+**Surface**: the `embedding_model` field of the MCP `explain` response.
+
+**What changed:**
+
+- **Before**: the field was an empty string on every MCP path.
+- **New**: it is the collection's active model on a pinned or routed call and the configured `embedding_model` on a fan-out, the values REST returns.
+- **Unchanged**: the other response fields.
+
+**Migration**: none; a client that treated `""` as "unknown" can read the model.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — MCP `explain` records a fan-out metadata failure, a fan-out timeout and `embedder_not_ready` in telemetry (2026-11-09)
+
+**Surface**: the telemetry entries of the MCP `explain` tool; the wire answers do not change.
+
+**What changed:**
+
+- **Before**: the tool recorded an unexpected failure and a pipeline-stage failure on every path, and a metadata or embedder-load failure on the pinned and routed paths. It recorded nothing for a fan-out metadata failure, a fan-out timeout or an embedder that was not ready.
+- **New**: the service records one error entry under the label `explain` for each failure kind that is recorded: a fan-out metadata failure and `embedder_not_ready` as `internal_error` / `other`, a fan-out timeout as `timeout` / `timeout`. `not_found` and the validation kinds are not recorded.
+- **New, logs**: the explain failure lines and the `stage timings` line of the MCP tool are written by the logger `archon_search.services.explain_service` instead of `archon_search.server.mcp`, and the failure lines take REST's wording (for example `explain failed` becomes `explain failed for <collection>` on a pinned call); a log filter keyed on the old logger name or text must follow.
+- **Unchanged**: the query is never recorded or logged.
+
+**Migration**: none for clients. Operators reading telemetry see timeout calls and further failed calls for MCP `explain`.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — REST `POST /explain` records a fan-out timeout as `timeout`, and records `embedder_not_ready` and an embedder-load failure (2026-11-09)
+
+**Surface**: the telemetry entries of `POST /explain` (the CLI command `archon-search explain` reads the same entries through REST; the MCP tool's telemetry has its own entry); no status code or body changes.
+
+**What changed:**
+
+- **Before**: a fan-out timeout (`504`) was recorded `internal_error` / `other`. An embedder that was not ready (`503`, `Retry-After: 30`) or that failed to load (plain-text `500`) was not recorded, because the embedder was resolved before the route's `try` block.
+- **New**: a fan-out timeout is recorded `timeout` / `timeout`; `embedder_not_ready` and an embedder-load failure are recorded `internal_error` / `other`. Every other failure keeps its status.
+- **New, logs**: the explain log lines of REST (`explain stage ... failed`, `stage timings`) are written by the logger `archon_search.services.explain_service` instead of `archon_search.server.routes_explain`, with REST's wording; a log filter keyed on the old logger name must follow.
+- **Unchanged**: every status code, body and `Retry-After` of the failures above, and the OpenAPI snapshots; `not_found` is not recorded.
+
+**Migration**: none for clients. Operators reading telemetry for `/explain` see timeout calls under status `timeout` and more error entries.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — REST `POST /explain` with a `collection` that is not a valid collection name answers `404 collection not found`, not `503` (2026-11-09)
+
+**Surface**: REST `POST /explain` with the single-collection field `collection`; the server log. Clients that send a name that is not a valid collection name (a space or `!`, a leading `_` or `-`, non-ASCII, more than 64 characters: the rule is `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`), and any alert or retry rule keyed on the `503` this produced. The CLI command `archon-search explain` prints the REST error.
+
+**What changed:**
+
+- **Before**: the store refused the name with a `ValueError`, which the route reported as a store outage: `503` `{"detail": "service unavailable: metadata store could not be reached", "code": "metadata_store_error"}`, an error log line and an `internal_error` telemetry entry. The 2026-11-03 entry for `POST /search` said `POST /explain` was "still `503` for an invalid `collection`".
+- **New**: `404` `{"detail": "collection not found"}`, the answer for an unknown collection, before any store call; nothing is logged as a failure or recorded in telemetry. MCP `explain` answers `not_found` (see its entry).
+- **Unchanged**: the `collections` list (the multi-collection path) and the OpenAPI snapshots (the `404` is already declared).
+
+**Migration**: a client that retried the `503` for an invalid name stops retrying: the request can never succeed. An alert keyed on that `503` no longer fires for it.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `SearchPipeline` no longer holds the `search_with_context` context-window cap: `context_window_max` and `context_window_error` are removed, and `GET /status` reads the cap from `[search]` config (2026-11-08)
 
 **Surface**: the Python API of `archon_search.pipeline` (`SearchPipeline(context_window_max=...)`, `SearchPipeline.context_window_max`, `context_window_error`, and the `ValueError` `SearchPipeline.search_with_context` raised for an out-of-range `context_window`). No REST, MCP or CLI field changes.
@@ -259,7 +469,7 @@
 
 ### [next release] — MCP `search` has no default collection: `collection` or `collections` is required (2026-11-03)
 
-**Surface**: the MCP `search` tool on `/mcp`. Agents and scripts that call it with neither `collection` nor `collections`. `explain` and the other tools keep their default-collection fallback. **Superseded for `search_with_context` (2026-11-08)**: it has no default collection either; see the entry "MCP `search_with_context` has no default collection and no `graph_mode`" above.
+**Surface**: the MCP `search` tool on `/mcp`. Agents and scripts that call it with neither `collection` nor `collections`. `explain` and the other tools keep their default-collection fallback. **Superseded for `search_with_context` (2026-11-08)**: it has no default collection either; see the entry "MCP `search_with_context` has no default collection and no `graph_mode`" above. **Superseded for `explain` (2026-11-09)**: it has no default collection either (with no configuration it answers `explain failed`, and a call without a collection is routed); see the entry "MCP `explain` has no default collection and no built-in config: without a server configuration it answers `explain failed`" above.
 
 **What changed:**
 
@@ -310,7 +520,7 @@
 
 - **Order**: the filter arguments are validated first (`invalid search filters`; it used to be the last check, so a call with an invalid filter and another fault now answers `invalid search filters`), then the tool checks, in this order, the collection and query fields, a `top_k` below 1, `graph_mode` against its valid values, the collection selection (both, neither, an empty list, a blank name), the fan-out limit, a `top_k` above `[search].top_k_max`, the `scope_filter` syntax, `scope_filter` together with `graph_mode`, `ppr` with `collections`, and last whether `[graph]` is enabled. The first failure wins. It used to check `graph_mode` against the switch before the `scope_filter` rules, so a call that broke both answered `graph_disabled` and now answers the `scope_filter` code (pinned by `test_mcp_search_check_order_matches_rests`).
 - **Texts** (the codes are unchanged): a `graph_mode` on a server with `[graph]` off, `graph_mode requires [graph] enabled=true`, becomes `graph_mode requires [graph] enabled=true in server config` (`graph_disabled`). `scope_filter` with `graph_mode`, `scope_filter is not supported with graph_mode; use scope_filter without graph_mode or use graph_mode without scope_filter`, becomes `scope_filter is not supported with graph_mode` (`scope_filter_graph_mode_incompatible`). A blank name in `collections`, `collection names must not be whitespace`, becomes `collection names must not be empty or whitespace` (`validation_error`).
-- **Unchanged**: `explain` keeps its own checks and the old texts. **Superseded for `search_with_context` (2026-11-08)**: it now runs the service's checks (a blank query or collection is `validation_error`, a padded query and collection name are stripped); see the entry "MCP `search_with_context` runs the service's input checks in a fixed order" above.
+- **Unchanged**: `explain` keeps its own checks and the old texts. **Superseded for `search_with_context` (2026-11-08)**: it now runs the service's checks (a blank query or collection is `validation_error`, a padded query and collection name are stripped); see the entry "MCP `search_with_context` runs the service's input checks in a fixed order" above. **Superseded for `explain` (2026-11-09)**: it now runs the service's checks in REST's order with the service's texts; see the entries "MCP `explain` runs its input checks in REST's order, with the service's rules" and "MCP `explain` error texts are REST's, and the generic `invalid explain request` is the failing rule's own text" above.
 
 **Migration**: match on `code`, not on the `error` text. A client that matched one of the three old strings must follow the new text.
 
@@ -340,7 +550,7 @@
 
 **What changed:**
 
-- **New response fields**, so the field set equals REST's `SearchResponse`: `embedding_model` (the collection's active model on the single path, the configured model on the multi-collection path), `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted` and `applied_filters` (the filters as parsed, `null` when the call sent none). A result of `search` also gains `acl_gate`, `null` unless asked for. `explain` is unchanged. **Superseded for `search_with_context` (2026-11-08)**: its response gains the same fields and an `acl_gate` per hit behind its own `acl_context` argument; see the entry "MCP `search_with_context` is a thin adapter over `SearchService`: it takes `top_k`, `acl_context` and REST's response fields" above.
+- **New response fields**, so the field set equals REST's `SearchResponse`: `embedding_model` (the collection's active model on the single path, the configured model on the multi-collection path), `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted` and `applied_filters` (the filters as parsed, `null` when the call sent none). A result of `search` also gains `acl_gate`, `null` unless asked for. `explain` is unchanged. **Superseded for `search_with_context` (2026-11-08)**: its response gains the same fields and an `acl_gate` per hit behind its own `acl_context` argument; see the entry "MCP `search_with_context` is a thin adapter over `SearchService`: it takes `top_k`, `acl_context` and REST's response fields" above. **Superseded for `explain` (2026-11-09)**: its `embedding_model` is filled on every path and a fan-out response carries `stage_timings_ms` when stage timings are enabled; see the entries "MCP `explain` fills `embedding_model` on every path" and "MCP `explain` over `collections` returns `stage_timings_ms` when stage timings are enabled" above.
 - **New argument**: `acl_context` (boolean, default `false`). With `acl_context=true` each result carries `acl_gate`, its ACL provenance envelope, in REST's shape; without it `acl_gate` is `null` (pinned by `test_mcp_search_response_carries_rests_fields_and_per_result_acl_gate`).
 - **Tool description**: it now lists `ppr` among the `graph_mode` values and says that `collection` or `collections` is required.
 
@@ -384,7 +594,7 @@
 
 ### [next release] — REST `POST /search` with a `collection` that is not a valid collection name answers `404 collection not found`, not `503` (2026-11-03)
 
-**Surface**: REST `POST /search` with the single-collection field `collection`; the server log. Clients that send a name that is not a valid collection name (a space or `!`, a leading `_` or `-`, non-ASCII, more than 64 characters: the rule is `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`), and any alert or retry rule keyed on the `503` this produced. The `collections` list (the multi-collection path), and `POST /explain` (still `503` for an invalid `collection`) are unchanged in this release; the MCP `search` tool and the OpenAI-compatible shim change in their own entries of this release.
+**Surface**: REST `POST /search` with the single-collection field `collection`; the server log. Clients that send a name that is not a valid collection name (a space or `!`, a leading `_` or `-`, non-ASCII, more than 64 characters: the rule is `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`), and any alert or retry rule keyed on the `503` this produced. The `collections` list (the multi-collection path), and `POST /explain` (still `503` for an invalid `collection`) are unchanged in this release; the MCP `search` tool and the OpenAI-compatible shim change in their own entries of this release. **Superseded for `POST /explain` (2026-11-09)**: it now answers `404 collection not found` for an invalid `collection` too; see the entry "REST `POST /explain` with a `collection` that is not a valid collection name answers `404 collection not found`, not `503`" above.
 
 **What changed:**
 
@@ -1230,7 +1440,7 @@ On a refused value, `wizard` (before any download or config write, `--dry-run` t
 
 **Surface**: MCP tools `search` (single- and multi-collection) and `search_with_context` → the `error` field of `internal_error`, `validation_error` (filter arguments) and `schema_validation_error` responses; MCP tool `explain` → the `error` field of `schema_validation_error` responses.
 
-**What changed:** An unexpected pipeline failure returned `{"error": str(exc), "code": "internal_error"}`, leaking internals such as LanceDB's `Invalid input, No vector column found to match with the query vector dimension: 384`. It now returns the fixed `{"error": "search failed", "code": "internal_error"}`; the full exception is still logged server-side. A Pydantic `ValidationError` — whose text embeds the rejected input values — likewise no longer reaches the wire: an invalid filter argument returns `{"error": "invalid search filters", "code": "validation_error"}` and response-schema drift `{"error": "search response failed schema validation", "code": "schema_validation_error"}` (mirroring `explain`'s existing `"invalid explain request"`); MCP `explain`'s response-schema drift likewise answers `{"error": "explain response failed schema validation", "code": "schema_validation_error"}`. A failure while resolving HyDE (e.g. the embedding model failing to load) is no longer reported as a `validation_error` carrying its raw text but falls to the generic sanitized failure (`"search failed"` / `"explain failed"` on MCP, `500` on REST). Corrected 2026-11-01: the fixed missing-package texts this entry first introduced (`422` / `validation_error` `Install archon-search[hyde] to use HyDE` and `Install archon-search[rag_fusion] to use RAG Fusion`) no longer exist; a provider package that is missing after boot answers `hyde_applied: false` / `rag_fusion_applied: false` and logs the install command, and a package missing at startup stops the server (see "[next release] — HyDE, RAG Fusion and graph enrichment share one LLM client: a provider package that goes missing after boot no longer answers `422`; failures log one WARNING per process; `claude_cli` sends its prompt on standard input (2026-11-01)").
+**What changed:** An unexpected pipeline failure returned `{"error": str(exc), "code": "internal_error"}`, leaking internals such as LanceDB's `Invalid input, No vector column found to match with the query vector dimension: 384`. It now returns the fixed `{"error": "search failed", "code": "internal_error"}`; the full exception is still logged server-side. A Pydantic `ValidationError` — whose text embeds the rejected input values — likewise no longer reaches the wire: an invalid filter argument returns `{"error": "invalid search filters", "code": "validation_error"}` and response-schema drift `{"error": "search response failed schema validation", "code": "schema_validation_error"}` (mirroring `explain`'s existing `"invalid explain request"`); MCP `explain`'s response-schema drift likewise answers `{"error": "explain response failed schema validation", "code": "schema_validation_error"}`. A failure while resolving HyDE (e.g. the embedding model failing to load) is no longer reported as a `validation_error` carrying its raw text but falls to the generic sanitized failure (`"search failed"` / `"explain failed"` on MCP, `500` on REST). Corrected 2026-11-01: the fixed missing-package texts this entry first introduced (`422` / `validation_error` `Install archon-search[hyde] to use HyDE` and `Install archon-search[rag_fusion] to use RAG Fusion`) no longer exist; a provider package that is missing after boot answers `hyde_applied: false` / `rag_fusion_applied: false` and logs the install command, and a package missing at startup stops the server (see "[next release] — HyDE, RAG Fusion and graph enrichment share one LLM client: a provider package that goes missing after boot no longer answers `422`; failures log one WARNING per process; `claude_cli` sends its prompt on standard input (2026-11-01)"). **Superseded for the `"invalid explain request"` text (2026-11-09)**: MCP `explain` answers the failing rule's own text instead; see the entry "MCP `explain` error texts are REST's, and the generic `invalid explain request` is the failing rule's own text" above.
 
 **Migration**: clients that parsed the `error` text of these responses must key on `code` instead; the text carries no diagnostic detail any more — read the server log.
 
@@ -1636,7 +1846,7 @@ All three conditions are transient: the build continues in its worker thread, so
 
 **What changed:** Previously only `POST /search` mapped a wedged/still-loading embedder-cache load (`EmbedderNotReadyError`, raised when a deduplicated waiter blocks past `_LOAD_WAIT_TIMEOUT_SECONDS`=120s) to a clean 503. Every other surface that resolves an embedder let the exception fall into its generic `except Exception` handling: `/explain` and `/v1/chat/completions` fell through to FastAPI's default handler and returned a plain-text `500 Internal Server Error`; `routes_jobs.py`'s ingest/reindex tasks and `routes_export.py`'s import task left the job `FAILED` with `error=str(exc)` (leaking the exception class name, the timeout value, and the model name); the 5 embedder-resolving MCP tools (`search`, `search_with_context`, `explain`, `ingest_file`, `ingest_directory`) returned `{"error": str(exc), "code": "internal_error"}`.
 
-Now a single `@app.exception_handler(EmbedderNotReadyError)` in `create_app()` (`server/app.py`) covers every plain HTTP route without its own handling, returning `503` with `{"detail": "service unavailable: embedding model still loading", "code": "embedder_not_ready"}` and a `Retry-After: 30` header (or the OpenAI error envelope plus the same header under `/v1/*`; since 2026-11-03 the shim builds that answer itself from the search service's error, and the wire answer is unchanged) instead of a `500`. `routes_jobs.py`/`routes_export.py` job tasks now catch it explicitly and record the same sanitized `error` string instead of `str(exc)`, leaving the job `FAILED` (retryable — see the per-job-type retry rules in `Architecture/140_error_handling_strategy.md`). Each of the 5 MCP tools now catches it explicitly and returns `{"error": "service unavailable: embedding model still loading", "code": "embedder_not_ready"}` instead of `"internal_error"`. `routes_search.py`'s own local handler gained the same `Retry-After: 30` header and now also enqueues a telemetry entry (`from_error`, `status="internal_error"`, `error_kind="other"`) — previously this branch recorded nothing.
+Now a single `@app.exception_handler(EmbedderNotReadyError)` in `create_app()` (`server/app.py`) covers every plain HTTP route without its own handling, returning `503` with `{"detail": "service unavailable: embedding model still loading", "code": "embedder_not_ready"}` and a `Retry-After: 30` header (or the OpenAI error envelope plus the same header under `/v1/*`; since 2026-11-03 the shim builds that answer itself from the search service's error, and the wire answer is unchanged) instead of a `500`. `routes_jobs.py`/`routes_export.py` job tasks now catch it explicitly and record the same sanitized `error` string instead of `str(exc)`, leaving the job `FAILED` (retryable — see the per-job-type retry rules in `Architecture/140_error_handling_strategy.md`). Each of the 5 MCP tools now catches it explicitly and returns `{"error": "service unavailable: embedding model still loading", "code": "embedder_not_ready"}` instead of `"internal_error"`. `routes_search.py`'s own local handler gained the same `Retry-After: 30` header and now also enqueues a telemetry entry (`from_error`, `status="internal_error"`, `error_kind="other"`) — previously this branch recorded nothing. **Superseded (2026-11-09)**: the app-wide `@app.exception_handler(EmbedderNotReadyError)` is deleted; every route now answers the uniform `503` through its own mapping (`/explain` through `ExplainService`'s `embedder_not_ready` kind, same body and `Retry-After: 30`), so the wire answer is unchanged.
 
 Also new: `POST /search` now bounds its own wait on `embedder_cache.get_or_load()` with `_EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS` (`routes_search.py`), separately from the cache's own internal dedup-wait bound (`_LOAD_WAIT_TIMEOUT_SECONDS = 120s`, unchanged), so the request never holds the connection for up to 120s. **Superseded within this same unreleased window by the S299 entry above** — that bound is now `EMBEDDER_WARMUP_WAIT_SECONDS` = 0.5s and expiring it degrades the search to the FTS leg with a `200` rather than returning a 503. Only the cache-level `EmbedderNotReadyError` (a load wedged past the 120s dedup wait) produced the sanitized 503 + `Retry-After: 30` on `/search` after that; since 2026-11-03 the bound lives in the search service (`services/search_service.py`) and always pre-empts the 120s wait, so a search does not reach it with the shipped cache (the S299 entry has the details). No release ever shipped the intermediate 30s-then-503 behaviour, so there is nothing to migrate from it.
 
@@ -2470,7 +2680,7 @@ This is a **new optional field**; it does not appear on any other endpoint or MC
 **Change**: entirely additive — no existing API surface is modified.
 
 - **New `POST /explain` REST endpoint** — returns per-stage retrieval/reranking score breakdown plus optional routing decision. Authenticated identically to all other REST endpoints. All schemas use `extra="forbid"`; unknown request fields produce `422`.
-- **New `explain` MCP tool** (10th tool) — same response structure as REST; returns `ExplainResponse.model_dump(mode="json", exclude_none=False)`. When `config` is absent from `create_app`, collectionless calls fall back to `default_collection`.
+- **New `explain` MCP tool** (10th tool) — same response structure as REST; returns `ExplainResponse.model_dump(mode="json", exclude_none=False)`. When `config` is absent from `create_app`, collectionless calls fall back to `default_collection`. **Superseded (2026-11-09)**: the fallback is gone; see the entry "MCP `explain` has no default collection and no built-in config: without a server configuration it answers `explain failed`" above.
 - **New `EndpointKind.explain` enum value** in `telemetry/entry.py` — additive to the `StrEnum`; no existing `EndpointKind` value is changed or removed.
 - **New optional fields on `ScoredSearchCandidate`** (`_diagnostics.py`) — `acl: list[str] | None = None` plus A1/A2 metadata fields (`file_type`, `indexed_at`, `updated_at`, `ingested_by`, `language`, `metadata`). All defaulted; existing construction sites are unaffected.
 - **Determinism improvement on `MultiCollectionRouter.rank()`** — equal-similarity entries now have a stable ascending-`name` tie-break. Previously the order was undefined for tied scores. This is a determinism fix, not a breaking change; callers that relied on undefined ordering may observe a different (now stable) ordering.
