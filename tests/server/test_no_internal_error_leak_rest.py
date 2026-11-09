@@ -295,21 +295,25 @@ def test_multi_collection_metadata_lookup_error_answers_503_and_logs_traceback(
     assert_logged_with_traceback(caplog, LANCE_MSG)
 
 
-def test_explain_failure_outside_its_handlers_is_a_plain_text_500_without_telemetry(tmp_path: Path) -> None:
-    """``/explain`` loads the collection's embedder outside its try blocks: a failure there is
-    Starlette's plain-text 500 and records no telemetry entry (140_error_handling_strategy.md)."""
+def test_explain_embedder_load_failure_is_a_plain_text_500_and_records_one_internal_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A failed embedder load answers Starlette's plain-text 500 (no JSON detail, no cause) and is recorded once."""
     app, client = _wire_app(tmp_path)
     get_or_load = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
     app.state.embedder_cache.get_or_load = get_or_load
     writer = MagicMock()
     app.state.telemetry_writer = writer
 
-    response = client.post("/explain", json={"collection": "col", "query": "q"})
+    with caplog.at_level(logging.WARNING):
+        response = client.post("/explain", json={"collection": "col", "query": "q"})
 
     get_or_load.assert_awaited_once()
     assert response.status_code == _HTTP_INTERNAL_ERROR, response.text
     assert response.text == _STARLETTE_UNHANDLED_BODY
-    writer.enqueue.assert_not_called()
+    _assert_one_explain_internal_error_entry(writer)
+    assert LEAK_NEEDLE not in response.text, f"internal path leaked into the response: {response.text!r}"
+    assert_logged_with_traceback(caplog, LANCE_MSG)
 
 
 def test_search_hyde_runtime_error_with_failing_telemetry_still_answers_json_500(

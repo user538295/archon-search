@@ -4,9 +4,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import os
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
@@ -18,6 +21,7 @@ from archon_search._types import ChunkRecord
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.embedder import Embedder
+from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.jobs.store import JobStore
 from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_CODE,
@@ -25,6 +29,8 @@ from archon_search.pipeline import (
     CollectionNotFoundError,
     ExplainPipelineResult,
     ExplainStageError,
+    FanoutTimeoutError,
+    GraphCommunitiesNotBuiltError,
     SearchPipeline,
 )
 from archon_search.reranker import Reranker
@@ -2092,6 +2098,201 @@ def test_post_explain_multi_collection_fanout_timeout_returns_504(tmp_path: Path
 
     assert response.status_code == 504
     assert response.json()["detail"] == "Search timed out"
+
+
+# ---------------------------------------------------------------------------
+# BE-10 — the route is an adapter over ExplainService: one error table, one render
+# ---------------------------------------------------------------------------
+
+_GRAPH_COMMUNITIES_MISSING_DETAIL = (
+    "No community representatives found for collection 'col'. Run community detection first."
+)
+_NOT_READY_BODY = {"detail": "service unavailable: embedding model still loading", "code": "embedder_not_ready"}
+_METADATA_STORE_BODY = {"detail": "service unavailable: metadata store could not be reached", "code": "metadata_store_error"}
+_COLLECTION_META = CollectionMeta(name="col", namespace="default")
+
+
+def _app_with_pipeline(tmp_path: Path) -> tuple[Any, TestClient, MagicMock]:
+    """The app with a mock pipeline whose ``col`` collection exists, plus an embedder cache that serves a stub."""
+    app, client = _make_app(tmp_path)
+    pipeline = MagicMock()
+    pipeline.get_collection_meta = AsyncMock(return_value=_COLLECTION_META)
+    pipeline.get_all_collections_meta = AsyncMock(return_value=[_COLLECTION_META])
+    app.state.pipeline = pipeline
+    app.state.embedder_cache = MagicMock()
+    app.state.embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
+    return app, client, pipeline
+
+
+def test_explain_invalid_collection_name_is_404_with_no_store_call(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S11: ``bad name!`` is ``404 collection not found`` before any store call, neither logged nor recorded as a failure."""
+    app, client, pipeline = _app_with_pipeline(tmp_path)
+    writer = MagicMock()
+    app.state.telemetry_writer = writer
+
+    with caplog.at_level(logging.WARNING):
+        response = client.post("/explain", json={"query": "q", "collection": "bad name!"})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "collection not found"}
+    pipeline.get_collection_meta.assert_not_called()
+    writer.enqueue.assert_not_called()
+    assert [record for record in caplog.records if record.levelno >= logging.WARNING] == []
+
+
+def _break_embedder_cache(error: Exception) -> Callable[[MagicMock, MagicMock], None]:
+    def apply(_pipeline: MagicMock, app_state_cache: MagicMock) -> None:
+        app_state_cache.get_or_load = AsyncMock(side_effect=error)
+
+    return apply
+
+
+def _break_pipeline_explain(error: Exception) -> Callable[[MagicMock, MagicMock], None]:
+    def apply(pipeline: MagicMock, _cache: MagicMock) -> None:
+        pipeline.explain = AsyncMock(side_effect=error)
+
+    return apply
+
+
+def _break_collection_missing(pipeline: MagicMock, _cache: MagicMock) -> None:
+    pipeline.get_collection_meta = AsyncMock(return_value=None)
+
+
+def _break_all_meta_empty(pipeline: MagicMock, _cache: MagicMock) -> None:
+    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
+
+
+def _break_metadata_store(pipeline: MagicMock, _cache: MagicMock) -> None:
+    pipeline.get_collection_meta = AsyncMock(side_effect=RuntimeError("db boom"))
+
+
+def _break_routing_embed(pipeline: MagicMock, _cache: MagicMock) -> None:
+    pipeline.global_embedder.embed_one = AsyncMock(side_effect=RuntimeError("embed boom"))
+
+
+@pytest.mark.parametrize(
+    ("request_json", "break_it", "status", "body", "retry_after"),
+    [
+        pytest.param(
+            {"collection": "col", "scope_filter": "a*b"},
+            None,
+            400,
+            {"detail": {"code": "invalid_scope_filter", "message": "scope_filter wildcard '*' must appear only at the end of the string"}},
+            None,
+            id="invalid-scope-filter-400",
+        ),
+        pytest.param({}, _break_all_meta_empty, 404, {"detail": "no collections available"}, None, id="no-collections-404"),
+        pytest.param({"collection": "col"}, _break_collection_missing, 404, {"detail": "collection not found"}, None, id="not-found-404"),
+        pytest.param({"collection": "col"}, _break_metadata_store, 503, _METADATA_STORE_BODY, None, id="metadata-store-503"),
+        pytest.param(
+            {},
+            _break_routing_embed,
+            503,
+            {"detail": "service unavailable: routing could not be completed", "code": "service_unavailable"},
+            None,
+            id="service-unavailable-503",
+        ),
+        pytest.param(
+            {"collection": "col"},
+            _break_embedder_cache(EmbedderNotReadyError("slow load")),
+            503,
+            _NOT_READY_BODY,
+            "30",
+            id="embedder-not-ready-503-retry-after",
+        ),
+        pytest.param(
+            {"collections": ["a", "b"]}, _break_pipeline_explain(FanoutTimeoutError()), 504, {"detail": "Search timed out"}, None, id="timeout-504"
+        ),
+        pytest.param(
+            {"collection": "col"},
+            _break_pipeline_explain(ExplainStageError("store", RuntimeError("lance"))),
+            500,
+            {"detail": "store error: RuntimeError"},
+            None,
+            id="stage-500",
+        ),
+        pytest.param(
+            {"collection": "col"},
+            _break_pipeline_explain(RuntimeError("lance")),
+            500,
+            {"detail": "explain failed"},
+            None,
+            id="explain-failed-500",
+        ),
+        pytest.param(
+            {"collection": "col", "graph_mode": "global"},
+            _break_pipeline_explain(GraphCommunitiesNotBuiltError("col")),
+            422,
+            {"detail": {"code": "graph_communities_not_built", "message": _GRAPH_COMMUNITIES_MISSING_DETAIL}},
+            None,
+            id="communities-not-built-422",
+        ),
+    ],
+)
+def test_explain_rest_failure_statuses_and_bodies_are_unchanged(
+    tmp_path: Path,
+    request_json: dict[str, object],
+    break_it: Callable[[MagicMock, MagicMock], None] | None,
+    status: int,
+    body: dict[str, object],
+    retry_after: str | None,
+) -> None:
+    """S23, S25, S26, S27: each failure keeps its status, body and ``Retry-After`` (set for ``embedder_not_ready`` only)."""
+    app, client, pipeline = _app_with_pipeline(tmp_path)
+    app.state.config.graph.enabled = True
+    if break_it is not None:
+        break_it(pipeline, app.state.embedder_cache)
+
+    response = client.post("/explain", json={"query": "q", **request_json})
+
+    assert response.status_code == status, response.text
+    assert response.json() == body
+    assert response.headers.get("Retry-After") == retry_after
+
+
+@pytest.mark.parametrize(
+    ("request_json", "break_it", "status", "error_kind"),
+    [
+        pytest.param(
+            {"collections": ["a", "b"]}, _break_pipeline_explain(FanoutTimeoutError()), "timeout", "timeout", id="fanout-timeout"
+        ),
+        pytest.param(
+            {"collection": "col"},
+            _break_embedder_cache(EmbedderNotReadyError("slow load")),
+            "internal_error",
+            "other",
+            id="embedder-not-ready",
+        ),
+        pytest.param(
+            {"collection": "col"},
+            _break_embedder_cache(RuntimeError("weights missing")),
+            "internal_error",
+            "other",
+            id="embedder-load-failed",
+        ),
+    ],
+)
+def test_explain_rest_records_the_new_telemetry_statuses(
+    tmp_path: Path,
+    request_json: dict[str, object],
+    break_it: Callable[[MagicMock, MagicMock], None],
+    status: str,
+    error_kind: str,
+) -> None:
+    """S29: a fan-out timeout is recorded ``timeout``; a not-ready and a failed embedder load are now recorded once."""
+    app, client, pipeline = _app_with_pipeline(tmp_path)
+    writer = MagicMock()
+    app.state.telemetry_writer = writer
+    break_it(pipeline, app.state.embedder_cache)
+
+    response = client.post("/explain", json={"query": "q", **request_json})
+
+    assert response.status_code != 200
+    writer.enqueue.assert_called_once()
+    entry = writer.enqueue.call_args.args[0]
+    assert (entry.endpoint, entry.status, entry.error_kind) == ("explain", status, error_kind)
 
 
 # ---------------------------------------------------------------------------

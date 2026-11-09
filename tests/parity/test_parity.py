@@ -588,3 +588,16 @@ def test_registry_s2_row_names_the_service_method_and_three_live_identifiers_wit
         ("cli", "search-with-context"),
     }
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
+
+
+def test_registry_s3_row_names_the_explain_service_method_and_three_live_identifiers_with_no_pending_waiver() -> None:
+    """S46: the S3 row claims the service method and the three live identifiers; no claim is waived."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S3 "))
+
+    assert row["service_method"] == "ExplainService.explain"
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "POST /explain"),
+        ("mcp", "explain"),
+        ("cli", "explain"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]

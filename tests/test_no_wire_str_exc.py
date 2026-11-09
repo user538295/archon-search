@@ -189,8 +189,6 @@ _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     # explain has a single-collection and a multi-collection handler.
     (f"{_SERVER}/mcp.py", "explain", "GraphCommunitiesNotBuiltError", 1),
     (f"{_SERVER}/mcp.py", "explain", "GraphCommunitiesNotBuiltError", 2),
-    (f"{_SERVER}/routes_explain.py", "explain_endpoint", "GraphCommunitiesNotBuiltError", 1),
-    (f"{_SERVER}/routes_explain.py", "explain_endpoint", "GraphCommunitiesNotBuiltError", 2),
     # Fixed text: multi-collection explain needs rerank.
     (f"{_SERVER}/mcp.py", "explain", "ExplainMultiCollectionNoRerankError", 1),
     # Retryable store-lock timeout; the message carries only the timeout.

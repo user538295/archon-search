@@ -710,7 +710,7 @@ def test_explain_hyde_is_bounded_by_the_search_budget(tmp_path: Path, monkeypatc
     import asyncio
     import time
 
-    import archon_search.server.routes_explain as routes_explain_mod
+    import archon_search.services.explain_service as explain_service_mod
 
     generation_started = asyncio.Event()
 
@@ -720,7 +720,7 @@ def test_explain_hyde_is_bounded_by_the_search_budget(tmp_path: Path, monkeypatc
         raise AssertionError("the HyDE call was not cancelled by the search budget")
 
     _app, client, pipeline, _embedder = _hyde_explain_app(tmp_path, side_effect=_never_answers)
-    monkeypatch.setattr(routes_explain_mod, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
+    monkeypatch.setattr(explain_service_mod, "_SEARCH_TIMEOUT_SECONDS", _SHORT_SEARCH_BUDGET_SECONDS)
 
     started = time.monotonic()
     response = client.post("/explain", json={"collection": "col", "query": "test", "hyde": True})

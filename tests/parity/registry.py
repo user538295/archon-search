@@ -69,7 +69,7 @@ REGISTRY = [
     },
     {
         "name": "S3 Explain",
-        "service_method": None,
+        "service_method": "ExplainService.explain",
         "claims": [
             {
                 "surface": "rest",

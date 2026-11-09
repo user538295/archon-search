@@ -5,8 +5,8 @@ error into a wire form; so do the search-with-context ones. This scan keeps them
 validators, the request-scoped HyDE, the search budget or the telemetry entry factories, which ``SearchService`` owns
 (see :data:`FORBIDDEN_MODULES`).
 
-The scope differs per adapter. ``routes_search.py``, ``routes_search_with_context.py`` and the OpenAI shim's
-``routes_openai_shim.py`` are scanned whole-module: no import of a forbidden module anywhere in the file. ``mcp.py``
+The scope differs per adapter. ``routes_search.py``, ``routes_search_with_context.py``, ``routes_explain.py`` and the OpenAI
+shim's ``routes_openai_shim.py`` are scanned whole-module: no import of a forbidden module anywhere in the file. ``mcp.py``
 keeps its forbidden imports for ``explain``, so only the ``search`` and ``search_with_context`` tool bodies are scanned: the
 names one uses that resolve to a forbidden module (and any forbidden import written inside it). The boundary allowlist of
 ``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
@@ -43,8 +43,9 @@ _ROUTES_SEARCH = f"{_SERVER}/routes_search.py"
 _SHIM = f"{_SERVER}/routes_openai_shim.py"
 _MCP = f"{_SERVER}/mcp.py"
 _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
+_ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
 _MCP_SCANNED_TOOLS = ("search", "search_with_context")
-_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _SHIM)
+_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _SHIM)
 
 
 class ThinnessViolation(NamedTuple):
