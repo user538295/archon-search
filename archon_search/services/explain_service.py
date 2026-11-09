@@ -2,7 +2,8 @@
 
 An explain runs the canonical flow once: normalise and validate the :class:`ExplainCommand`, then (the pinned path) check the
 collection name and look the collection up in the caller's namespace, select its embedder through the cache, resolve HyDE
-and run ``SearchPipeline.explain``, deriving the response fields once.  Explain is a debugging tool, so a slow answer beats a
+and run ``SearchPipeline.explain``, deriving the response fields once.  A fan-out (``collections``) skips lookup and
+the cache: HyDE and the pipeline use the global embedder, and names the pipeline cannot use come back as excluded.  Explain is a debugging tool, so a slow answer beats a
 failure: the embedder wait has **no budget** (the cache call returns a lazy embedder at once, the first embed loads the weights
 and nothing here bounds it; a call that waits for another call's ``make_embedder`` gives up after the cache's own 120 s) and
 never degrades to keyword-only, and HyDE runs warm, capped only at its own 30 s.
@@ -46,6 +47,8 @@ from archon_search.services.service_steps import (
 from archon_search.telemetry.entry import EndpointKind
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable
+
     from archon_search._diagnostics import ScoredSearchCandidate
     from archon_search._types import ExcludedCollection
     from archon_search.config import SearchConfig
@@ -65,6 +68,9 @@ logger = logging.getLogger(__name__)
 
 # The telemetry label and the stage-timings ``endpoint`` of ``explain``.
 _ENDPOINT: Final = EndpointKind.explain
+
+# The ``collection`` of a fan-out outcome and the label of its stage-timings record: the call explains no single collection.
+_FANOUT_COLLECTION: Final = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,11 +147,11 @@ class ExplainService:
         self._rag_fusion_generator = rag_fusion_generator
 
     async def explain(self, command: ExplainCommand, caller: AuthIdentity) -> ExplainOutcome:
-        """Explain the collection *command* pins inside *caller*'s namespace.
+        """Explain the collection *command* pins, or fan out over its ``collections``, inside *caller*'s namespace.
 
         Raises :class:`ServiceError` for every failure; the exception that caused it is attached as ``__cause__`` and never
-        copied into the error's detail.  The kinds in :func:`_failure_logs` are logged here with their exception (the log,
-        unlike the wire, may carry the cause's text); ``not_found`` and the validation-class kinds are not.  An invalid
+        copied into the error's detail.  The kinds in :func:`_pinned_failure_logs` and ``_FANOUT_FAILURE_LOGS`` are logged
+        here with their exception (the log, unlike the wire, may carry the cause's text); ``not_found`` and the validation-class kinds are not.  An invalid
         collection name is ``not_found`` before any store call.
         """
         normalized = normalize_explain_command(
@@ -155,26 +161,74 @@ class ExplainService:
             graph_enabled=self._config.graph.enabled,
         )
         collection = normalized.collection
-        if collection is None:
-            raise NotImplementedError("explain without a pinned collection is not implemented yet")
-        return await self._explain_pinned(normalized, collection, caller.namespace)
+        if collection is not None:
+            return await self._timed(
+                self._run_pinned(normalized, collection, caller.namespace),
+                label=collection,
+                logs=_pinned_failure_logs(collection),
+            )
+        if normalized.collections is not None:
+            return await self._timed(
+                self._run_fanout(normalized, normalized.collections, caller.namespace),
+                label=_FANOUT_COLLECTION,
+                logs=_FANOUT_FAILURE_LOGS,
+            )
+        raise NotImplementedError("explain without a collection is not implemented yet")
 
-    async def _explain_pinned(self, command: ExplainCommand, collection: str, namespace: str) -> ExplainOutcome:
+    async def _timed(self, run: Awaitable[ExplainOutcome], *, label: str, logs: FailureLogs) -> ExplainOutcome:
+        """Run *run* under the stage timings, translating every failure to a :class:`ServiceError` logged under *logs*."""
         try:
             timed = await run_with_stage_timings(
                 logger,
                 enabled=self._config.observability.stage_timings_enabled,
                 endpoint=_ENDPOINT,
-                collection=collection,
-                run=map_failures(
-                    self._run_pinned(command, collection, namespace), fallback=ServiceErrorKind.EXPLAIN_FAILED
-                ),
+                collection=label,
+                run=map_failures(run, fallback=ServiceErrorKind.EXPLAIN_FAILED),
                 log_on_failure=False,
             )
         except ServiceError as error:
-            log_failure(logger, error, _failure_logs(collection))
+            log_failure(logger, error, logs)
             raise
         return replace(timed.result, stage_timings_ms=timed.stage_timings_ms)
+
+    async def _run_fanout(self, command: ExplainCommand, collections: tuple[str, ...], namespace: str) -> ExplainOutcome:
+        # A fan-out never goes through the embedder cache: the pipeline embeds with its global embedder and excludes every
+        # collection pinned to another model, so HyDE embeds with that embedder too (warm, as in the pinned path).
+        embedder = self._pipeline.global_embedder
+        hyde = await resolve_hyde(
+            command.query,
+            embedder,
+            hyde=command.hyde,
+            rag_fusion=command.rag_fusion,
+            graph_mode=command.graph_mode,
+            fts_only=False,
+            config=self._config,
+            generator=self._hyde_generator,
+            timeout=_SEARCH_TIMEOUT_SECONDS,
+            failure_kind=ServiceErrorKind.EXPLAIN_FAILED,
+        )
+        result = await _guard_stage(
+            self._pipeline.explain(
+                command.query,
+                collections=list(collections),
+                top_k=command.top_k,
+                rerank=command.rerank,
+                namespace=namespace,
+                query_vector=hyde.vector,
+                embedder=None,
+                rag_fusion=command.rag_fusion,
+                rag_fusion_generator=self._rag_fusion_generator,
+                rag_fusion_config=self._config.rag_fusion,
+                scope_filter=command.scope_filter,
+            )
+        )
+        return _build_outcome(
+            result,
+            rerank=command.rerank,
+            collection=_FANOUT_COLLECTION,
+            embedding_model=self._config.embedding_model,
+            hyde_applied=hyde.applied,
+        )
 
     async def _run_pinned(self, command: ExplainCommand, collection: str, namespace: str) -> ExplainOutcome:
         meta = await lookup_collection(self._pipeline, collection, namespace)
@@ -195,8 +249,8 @@ class ExplainService:
             timeout=_SEARCH_TIMEOUT_SECONDS,
             failure_kind=ServiceErrorKind.EXPLAIN_FAILED,
         )
-        try:
-            result = await self._pipeline.explain(
+        result = await _guard_stage(
+            self._pipeline.explain(
                 command.query,
                 collection,
                 top_k=command.top_k,
@@ -210,12 +264,7 @@ class ExplainService:
                 graph_mode=command.graph_mode,
                 scope_filter=command.scope_filter,
             )
-        except ExplainStageError as exc:
-            # Stage and exception type only: the original message could echo the query (e.g. an FTS error).  The original is
-            # the cause, so the failure log carries its traceback.
-            raise ServiceError(
-                ServiceErrorKind.EXPLAIN_STAGE_FAILED, f"{exc.stage} error: {type(exc.original).__name__}"
-            ) from exc.original
+        )
         return _build_outcome(
             result,
             rerank=command.rerank,
@@ -244,13 +293,27 @@ class ExplainService:
             raise ServiceError(ServiceErrorKind.EMBEDDER_LOAD_FAILED) from exc
 
 
+async def _guard_stage(explain: Awaitable[ExplainPipelineResult]) -> ExplainPipelineResult:
+    """Await a pipeline explain; a stage failure becomes ``explain_stage_failed`` with the stage and exception type only.
+
+    The original message could echo the query (e.g. an FTS error), so it stays out of the detail; it is the cause, so the
+    failure log carries its traceback.
+    """
+    try:
+        return await explain
+    except ExplainStageError as exc:
+        raise ServiceError(
+            ServiceErrorKind.EXPLAIN_STAGE_FAILED, f"{exc.stage} error: {type(exc.original).__name__}"
+        ) from exc.original
+
+
 def _stage_failure_args(error: ServiceError) -> tuple[object, ...]:
     """The stage (the detail's first word) and the original exception (the cause), for the log line only."""
     return (error.detail.split(" ", maxsplit=1)[0], error.__cause__)
 
 
-def _failure_logs(collection: str) -> FailureLogs:
-    """What ``explain`` logs for each failure kind: its own event texts, which the runbook quotes."""
+def _pinned_failure_logs(collection: str) -> FailureLogs:
+    """What a pinned ``explain`` logs for each failure kind: its own event texts, which the runbook quotes."""
     return {
         ServiceErrorKind.EXPLAIN_FAILED: FailureLogLine(
             logging.ERROR, "explain failed for %r", args=(collection,), with_traceback=True
@@ -276,6 +339,20 @@ def _failure_logs(collection: str) -> FailureLogs:
             with_traceback=True,
         ),
     }
+
+
+# A fan-out logs REST's own lines, which name no collection (the names are caller input and the log never carries them).
+_FANOUT_FAILURE_LOGS: Final[FailureLogs] = {
+    ServiceErrorKind.EXPLAIN_FAILED: FailureLogLine(
+        logging.ERROR, "multi-collection explain failed", with_traceback=True
+    ),
+    ServiceErrorKind.EXPLAIN_STAGE_FAILED: FailureLogLine(
+        logging.WARNING, "explain stage %s failed: %s", args_from_error=_stage_failure_args, with_traceback=True
+    ),
+    ServiceErrorKind.METADATA_STORE_ERROR: FailureLogLine(
+        logging.ERROR, "multi-collection explain: metadata lookup failed", with_traceback=True
+    ),
+}
 
 
 def _build_outcome(

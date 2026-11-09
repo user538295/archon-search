@@ -1,4 +1,4 @@
-"""``ExplainService.explain`` (pinned collection) on the real app: real store, real pipeline, real embedder stubs.
+"""``ExplainService.explain`` (pinned collection and fan-out) on the real app: real store, real pipeline, real embedder stubs.
 
 Run with:
     uv run pytest tests/integration/test_explain_service_real_app.py --no-cov
@@ -285,3 +285,105 @@ def test_explain_service_real_app_rerank_false_echoes_false_with_null_reranker_s
         assert outcome.rerank is False
         assert outcome.results
         assert all(hit.candidate.score_breakdown.reranker_score is None for hit in outcome.results)
+
+
+_SECOND_COLLECTION = "explain-wiki"
+_OTHER_MODEL = "some/other-model"
+_UNKNOWN_COLLECTION = "explain-unknown"
+_TINY_FANOUT_TIMEOUT_SECONDS = 1e-9
+
+
+def _ingest_second(client: Any, api_key: str, tmp_path: Path) -> None:
+    path = tmp_path / "wiki.txt"
+    path.write_text(_OTHER_DOCUMENT_TEXT)
+    ingest_file_via_path(client, _SECOND_COLLECTION, str(path), api_key=api_key)
+
+
+def _fanout_command(*names: str, **overrides: Any) -> ExplainCommand:
+    fields: dict[str, Any] = {"query": _QUERY, "collection": None, "collections": names, "top_k": _TOP_K}
+    fields.update(overrides)
+    return ExplainCommand(**fields)
+
+
+def test_explain_service_real_app_fanout_two_collections_one_on_another_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S3, S5: the matching collection serves, the one on another model and the unknown one are excluded."""
+    from dataclasses import replace
+
+    with make_real_app(tmp_path, monkeypatch) as (client, cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+        _ingest_second(client, api_key, tmp_path)
+        pipeline = client.app.state.pipeline
+        meta = client.portal.call(pipeline.get_collection_meta, _SECOND_COLLECTION)
+        client.portal.call(
+            client.app.state.search_store.update_collection_meta, replace(meta, active_embedding_model=_OTHER_MODEL)
+        )
+
+        outcome = _run(client, _fanout_command(_COLLECTION, _SECOND_COLLECTION, _UNKNOWN_COLLECTION))
+
+        assert outcome.collection == ""
+        assert outcome.routing is None
+        assert outcome.embedding_model == cfg.embedding_model
+        assert outcome.results
+        assert {hit.candidate.collection for hit in outcome.results} == {_COLLECTION}
+        assert {(e.name, e.reason) for e in outcome.excluded_collections} == {
+            (_SECOND_COLLECTION, "embedding_model_mismatch"),
+            (_UNKNOWN_COLLECTION, "not_found"),
+        }
+
+
+def test_explain_service_real_app_fanout_all_unknown_names_is_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S5."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+
+        failure = _failure(client, _fanout_command(_UNKNOWN_COLLECTION, "another-unknown"))
+
+        assert failure.kind is ServiceErrorKind.NOT_FOUND
+        assert _UNKNOWN_COLLECTION not in failure.detail
+
+
+def test_explain_service_real_app_fanout_of_another_namespace_is_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S5, S7: a collection of another namespace is unknown to the caller, so nothing leaks."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+        foreign = AuthIdentity(namespace="another-tenant", admin=False)
+        service = build_explain_service_from_state(client.app.state)
+
+        with pytest.raises(ServiceError) as caught:
+            client.portal.call(service.explain, _fanout_command(_COLLECTION), foreign)
+
+        assert caught.value.kind is ServiceErrorKind.NOT_FOUND
+
+
+def test_explain_service_real_app_fanout_timings_are_present_only_when_enabled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S3."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+
+        client.app.state.config.observability.stage_timings_enabled = False
+        assert _run(client, _fanout_command(_COLLECTION)).stage_timings_ms is None
+
+        client.app.state.config.observability.stage_timings_enabled = True
+        assert _run(client, _fanout_command(_COLLECTION)).stage_timings_ms is not None
+
+
+def test_explain_service_real_app_fanout_timeout_is_the_timeout_kind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S25: a fan-out budget no leg can meet."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+        _ingest_second(client, api_key, tmp_path)
+        monkeypatch.setattr(client.app.state.pipeline, "_fanout_timeout_seconds", _TINY_FANOUT_TIMEOUT_SECONDS)
+
+        failure = _failure(client, _fanout_command(_COLLECTION, _SECOND_COLLECTION))
+
+        assert failure.kind is ServiceErrorKind.TIMEOUT

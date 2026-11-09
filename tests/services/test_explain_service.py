@@ -1,5 +1,5 @@
-"""``ExplainService.explain`` on the pinned-collection path (unit): the outcome, the embedder wait and HyDE, every failure kind,
-the log lines explain keeps from REST, and the stage timings.  Fan-out, routing and telemetry are tested with their own tasks."""
+"""``ExplainService.explain`` on the pinned-collection and fan-out paths (unit): the outcome, the embedder wait and HyDE, every
+failure kind, the log lines explain keeps from REST, and the stage timings.  Routing and telemetry are tested with their own tasks."""
 from __future__ import annotations
 
 import asyncio
@@ -21,9 +21,12 @@ from archon_search.config import SearchConfig
 from archon_search.constants import SEARCH_TIMEOUT_SECONDS
 from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.pipeline import (
+    CollectionNotFoundError,
     ExplainPipelineResult,
     ExplainStageError,
+    FanoutTimeoutError,
     GraphCommunitiesNotBuiltError,
+    MetadataLookupError,
     RagFusionSubQueryInfo,
 )
 from archon_search.services import explain_service as explain_service_module
@@ -36,6 +39,7 @@ from archon_search.services.explain_service import (
 )
 from archon_search.services.search_budget import EMBEDDER_WARMUP_WAIT_SECONDS
 from archon_search.services.service_error import (
+    COLLECTION_NOT_FOUND_DETAIL,
     EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
@@ -669,3 +673,247 @@ async def test_explain_service_stage_timings_leave_the_hyde_generation_out_of_th
     assert outcome.hyde_applied is True
     assert outcome.stage_timings_ms is not None
     assert outcome.stage_timings_ms["total"] < _HYDE_DELAY_SECONDS * _MILLISECONDS_PER_SECOND
+
+
+_FANOUT = ("docs", "wiki")
+
+
+def _fanout_command(**overrides: Any) -> ExplainCommand:
+    fields: dict[str, Any] = {"query": _QUERY_TEXT, "collection": None, "collections": _FANOUT}
+    fields.update(overrides)
+    return ExplainCommand(**fields)
+
+
+async def test_explain_service_fanout_returns_empty_collection_null_routing_and_configured_model() -> None:
+    """S3: no cache call, no per-collection lookup; the pipeline gets the names, the namespace and no embedder."""
+    top = _candidate("top", acl=["a"], acl_source="sidecar")
+    near = _candidate("near")
+    pipeline = _pipeline(result=_result(top_results=[top], near_misses=[near]))
+    cache = _cache()
+
+    outcome = await _service(pipeline, cache=cache).explain(_fanout_command(top_k=2, scope_filter="docs/"), _CALLER)
+
+    assert outcome.collection == ""
+    assert outcome.routing is None
+    assert outcome.embedding_model == _GLOBAL_MODEL
+    assert outcome.results == (
+        ExplainHit(top, AclGate(allowed_principals=["a"], source="sidecar", sidecar_path=None, warnings=[])),
+    )
+    assert outcome.near_misses == (near,)
+    assert outcome.rerank is True
+    assert outcome.hyde_applied is False
+    assert outcome.stage_timings_ms is None
+    cache.get_or_load.assert_not_called()
+    pipeline.get_collection_meta.assert_not_called()
+    (call,) = pipeline.explain.await_args_list
+    assert call.args == (_QUERY_TEXT,)
+    assert call.kwargs["collections"] == list(_FANOUT)
+    assert call.kwargs["embedder"] is None
+    assert call.kwargs["query_vector"] is None
+    assert call.kwargs["namespace"] == _NAMESPACE
+    assert (call.kwargs["top_k"], call.kwargs["rerank"], call.kwargs["scope_filter"]) == (2, True, "docs/")
+    assert "graph_mode" not in call.kwargs
+
+
+async def test_explain_service_fanout_runs_hyde_on_the_cold_global_embedder_and_passes_its_vector() -> None:
+    """S3: a fan-out never uses the embedder cache; HyDE embeds warm on ``pipeline.global_embedder`` and the pipeline gets it."""
+    pipeline = _pipeline()
+    pipeline.global_embedder = _embedder(warm=False)
+    config = _config()
+    config.hyde.enabled = True
+    generator = stub_hyde_generator(return_value=_HYDE_VECTOR)
+    cache = _cache()
+
+    outcome = await _service(pipeline, cache=cache, config=config, hyde_generator=generator).explain(
+        _fanout_command(hyde=True), _CALLER
+    )
+
+    assert outcome.hyde_applied is True
+    generator.generate.assert_awaited_once()
+    assert pipeline.explain.await_args.kwargs["query_vector"] == _HYDE_VECTOR
+    cache.get_or_load.assert_not_called()
+
+
+async def test_explain_service_fanout_resolves_hyde_with_the_cap_read_at_call_time_and_passes_rag_fusion_through(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pipeline = _pipeline()
+    generator = MagicMock()
+    monkeypatch.setattr(explain_service_module, "_SEARCH_TIMEOUT_SECONDS", _PATCHED_HYDE_CAP_SECONDS)
+    config = _config()
+    with patch.object(explain_service_module, "resolve_hyde", wraps=explain_service_module.resolve_hyde) as spy:
+        await _service(pipeline, cache=_cache(), config=config, rag_fusion_generator=generator).explain(
+            _fanout_command(hyde=True, rag_fusion=True), _CALLER
+        )
+
+    (call,) = spy.await_args_list
+    assert call.args == (_QUERY_TEXT, pipeline.global_embedder)
+    assert call.kwargs["fts_only"] is False
+    assert call.kwargs["timeout"] == _PATCHED_HYDE_CAP_SECONDS
+    assert call.kwargs["failure_kind"] is ServiceErrorKind.EXPLAIN_FAILED
+    assert (call.kwargs["hyde"], call.kwargs["rag_fusion"], call.kwargs["graph_mode"]) == (True, True, None)
+    explain_kwargs = pipeline.explain.await_args.kwargs
+    assert explain_kwargs["rag_fusion"] is True
+    assert explain_kwargs["rag_fusion_generator"] is generator
+    assert explain_kwargs["rag_fusion_config"] is config.rag_fusion
+
+
+async def test_explain_service_fanout_excludes_unusable_names_and_serves_the_rest() -> None:
+    """S5: the pipeline's exclusions reach the outcome untouched."""
+    excluded = (
+        ExcludedCollection(name="wiki", reason="not_found"),
+        ExcludedCollection(name="other", reason="embedding_model_mismatch"),
+    )
+    pipeline = _pipeline(result=_result(excluded_collections=list(excluded)))
+
+    outcome = await _service(pipeline, cache=_cache()).explain(_fanout_command(), _CALLER)
+
+    assert outcome.excluded_collections == excluded
+    assert outcome.results
+
+
+async def test_explain_service_fanout_with_every_name_excluded_but_one_known_is_an_empty_success() -> None:
+    """S5: only the pipeline's every-name-unknown raise is ``not_found``; a model mismatch alone is an answer with no results."""
+    excluded = (
+        ExcludedCollection(name="docs", reason="embedding_model_mismatch"),
+        ExcludedCollection(name="wiki", reason="not_found"),
+    )
+    pipeline = _pipeline(result=_result(top_results=[], excluded_collections=list(excluded)))
+
+    outcome = await _service(pipeline, cache=_cache()).explain(_fanout_command(), _CALLER)
+
+    assert outcome.results == ()
+    assert outcome.excluded_collections == excluded
+
+
+async def test_explain_service_fanout_all_names_unknown_is_not_found_with_nothing_echoed(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """S6: the pipeline raises when every name is absent; the names stay out of the detail and the log."""
+    raised = CollectionNotFoundError(list(_FANOUT))
+    pipeline = _pipeline()
+    pipeline.explain = AsyncMock(side_effect=raised)
+
+    with caplog.at_level(logging.DEBUG, logger=_SERVICE_LOGGER):
+        failure = await _failure(_service(pipeline, cache=_cache()), _fanout_command())
+
+    assert failure.kind is ServiceErrorKind.NOT_FOUND
+    assert failure.detail == COLLECTION_NOT_FOUND_DETAIL
+    assert failure.__cause__ is raised
+    assert [r for r in caplog.records if r.name == _SERVICE_LOGGER] == []
+
+
+async def test_explain_service_fanout_timeout_is_the_timeout_kind() -> None:
+    """S25."""
+    raised = FanoutTimeoutError()
+    pipeline = _pipeline()
+    pipeline.explain = AsyncMock(side_effect=raised)
+
+    failure = await _failure(_service(pipeline, cache=_cache(), config=_config(stage_timings=True)), _fanout_command())
+
+    assert failure.kind is ServiceErrorKind.TIMEOUT
+    assert failure.__cause__ is raised
+
+
+@pytest.mark.parametrize(
+    ("error", "kind", "message"),
+    [
+        pytest.param(_PIPELINE_ERROR, ServiceErrorKind.EXPLAIN_FAILED, "multi-collection explain failed", id="unexpected"),
+        pytest.param(
+            MetadataLookupError(_STORE_ERROR),
+            ServiceErrorKind.METADATA_STORE_ERROR,
+            "multi-collection explain: metadata lookup failed",
+            id="metadata",
+        ),
+    ],
+)
+async def test_explain_service_fanout_failures_log_rests_lines_with_the_traceback(
+    error: Exception, kind: ServiceErrorKind, message: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Q7: the fan-out lines of REST survive; the query and the collection names are never logged."""
+    pipeline = _pipeline()
+    pipeline.explain = AsyncMock(side_effect=error)
+
+    with caplog.at_level(logging.DEBUG, logger=_SERVICE_LOGGER):
+        failure = await _failure(_service(pipeline, cache=_cache()), _fanout_command())
+
+    assert failure.kind is kind
+    assert failure.__cause__ is error
+    (record,) = [r for r in caplog.records if r.name == _SERVICE_LOGGER]
+    assert record.getMessage() == message
+    assert record.exc_info is not None
+    assert _QUERY_TEXT not in caplog.text
+    assert not any(name in caplog.text for name in _FANOUT)
+
+
+async def test_explain_service_fanout_stage_failure_keeps_stage_and_type_only(caplog: pytest.LogCaptureFixture) -> None:
+    pipeline = _pipeline()
+    pipeline.explain = AsyncMock(side_effect=ExplainStageError("reranker", _STAGE_ORIGINAL))
+
+    with caplog.at_level(logging.DEBUG, logger=_SERVICE_LOGGER):
+        failure = await _failure(_service(pipeline, cache=_cache()), _fanout_command())
+
+    assert failure.kind is ServiceErrorKind.EXPLAIN_STAGE_FAILED
+    assert failure.detail == "reranker error: RuntimeError"
+    assert failure.__cause__ is _STAGE_ORIGINAL
+    (record,) = [r for r in caplog.records if r.name == _SERVICE_LOGGER]
+    assert record.getMessage() == "explain stage reranker failed: fts index missing"
+
+
+async def test_explain_service_fanout_hyde_failure_is_explain_failed_and_logged(caplog: pytest.LogCaptureFixture) -> None:
+    """S21: a failing generator, not ``search failed``; the pipeline never runs."""
+    pipeline = _pipeline()
+    config = _config()
+    config.hyde.enabled = True
+    generator = stub_hyde_generator(side_effect=RuntimeError("provider down"))
+
+    with caplog.at_level(logging.DEBUG, logger=_SERVICE_LOGGER):
+        failure = await _failure(
+            _service(pipeline, cache=_cache(), config=config, hyde_generator=generator), _fanout_command(hyde=True)
+        )
+
+    assert failure.kind is ServiceErrorKind.EXPLAIN_FAILED
+    assert failure.detail == EXPLAIN_FAILED_DETAIL
+    pipeline.explain.assert_not_called()
+    (record,) = [r for r in caplog.records if r.name == _SERVICE_LOGGER]
+    assert record.getMessage() == "multi-collection explain failed"
+
+
+async def test_explain_service_fanout_without_a_cache_does_not_warn(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.DEBUG, logger=_SERVICE_LOGGER):
+        await _service(cache=None).explain(_fanout_command(), _CALLER)
+
+    assert [r for r in caplog.records if r.name == _SERVICE_LOGGER] == []
+
+
+async def test_explain_service_fanout_returns_stage_timings_with_an_empty_collection_label(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """S30: present when enabled, logged once with the empty collection label."""
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER):
+        outcome = await _service(cache=_cache(), config=_config(stage_timings=True)).explain(_fanout_command(), _CALLER)
+
+    assert outcome.stage_timings_ms is not None
+    (record,) = [r for r in caplog.records if getattr(r, "event_type", None) == "stage_timings"]
+    assert record.collection == ""
+    assert record.endpoint == "explain"
+    assert record.stage_timings_ms == outcome.stage_timings_ms
+
+
+async def test_explain_service_fanout_failed_run_logs_no_stage_timings(caplog: pytest.LogCaptureFixture) -> None:
+    """Q29."""
+    pipeline = _pipeline()
+    pipeline.explain = AsyncMock(side_effect=_PIPELINE_ERROR)
+
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER):
+        await _failure(_service(pipeline, cache=_cache(), config=_config(stage_timings=True)), _fanout_command())
+
+    assert [r for r in caplog.records if getattr(r, "event_type", None) == "stage_timings"] == []
+
+
+async def test_explain_service_fanout_does_not_swallow_cancelled_error() -> None:
+    pipeline = _pipeline()
+    pipeline.explain = AsyncMock(side_effect=asyncio.CancelledError())
+
+    with pytest.raises(asyncio.CancelledError):
+        await _service(pipeline, cache=_cache()).explain(_fanout_command(), _CALLER)
