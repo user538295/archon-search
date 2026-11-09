@@ -42,7 +42,7 @@
 
 ### [next release] — MCP `explain` answers an unknown or invalid `collection` `not_found` with the fixed text `collection not found`; the name is no longer echoed (2026-11-09)
 
-**Surface**: the MCP `explain` tool on `/mcp` with `collection`. The REST side of the same change is the `404` entry of this release.
+**Surface**: the MCP `explain` tool on `/mcp` with `collection`. The REST side of the same change is the `404` entry of this release: a name that is not a valid collection name is `not_found` on MCP and `404 collection not found` on REST.
 
 **What changed:**
 
@@ -321,7 +321,7 @@
 
 ### [next release] — RAG Fusion failures set `expansion_warning` (`"RAG Fusion timed out"` or `"RAG Fusion expansion failed"`); it was `null` (2026-11-04)
 
-**Surface**: REST `POST /search` and `POST /explain`, MCP `search`, `search_with_context` and `explain`, and the CLI `archon-search search` (`SearchService` answers `search` (**and, since 2026-11-08, `search_with_context`**), the pipeline answers `explain` and, until then, `search_with_context`; both use the same pipeline code, so they change together); `RAGFusionGenerator.generate_variants` in `archon_search/rag_fusion.py`. **Behaviour only: no response field was added, removed or retyped, so `GET /openapi.json` needs no regeneration.**
+**Surface**: REST `POST /search` and `POST /explain`, MCP `search`, `search_with_context` and `explain`, and the CLI `archon-search search` (`SearchService` answers `search` (**and, since 2026-11-08, `search_with_context`**), the pipeline answers `explain` and, until then, `search_with_context`; both use the same pipeline code, so they change together); `RAGFusionGenerator.generate_variants` in `archon_search/rag_fusion.py`. **Behaviour only: no response field was added, removed or retyped, so `GET /openapi.json` needs no regeneration.** **Superseded for `explain` (2026-11-09)**: `ExplainService` answers `explain` on REST and MCP (the CLI reaches it through REST); it reuses the same pipeline code, so the change still applies to it.
 
 **What changed:**
 
@@ -1866,7 +1866,7 @@ Also new: `POST /search` now bounds its own wait on `embedder_cache.get_or_load(
 
 ### [next release] — `[search].fanout_leg_trim` and `fanout_timeout_seconds` are now enforced on the server (2026-08-07)
 
-**What changed:** `create_app` (`archon_search/server/app.py`) built its `SearchPipeline` without passing `max_fanout`, `fanout_leg_trim`, or `fanout_timeout_seconds`, so the pipeline always used the `SearchPipeline.__init__` defaults (8 / 40 / 30.0) no matter what `[search]` contained. All three are now forwarded. `fanout_leg_trim` and `fanout_timeout_seconds` are genuinely read by the pipeline, so operator values take effect for the first time. `max_fanout` is forwarded for parity with the `create_pipeline` factory, but fan-out breadth remains enforced solely in the route and MCP handlers (`routes_search.py`, `routes_explain.py`, `routes_openai_shim.py`, `mcp.py`) which read `config.max_fanout` directly — `SearchPipeline._max_fanout` is not read anywhere, so nothing changes for that key.
+**What changed:** `create_app` (`archon_search/server/app.py`) built its `SearchPipeline` without passing `max_fanout`, `fanout_leg_trim`, or `fanout_timeout_seconds`, so the pipeline always used the `SearchPipeline.__init__` defaults (8 / 40 / 30.0) no matter what `[search]` contained. All three are now forwarded. `fanout_leg_trim` and `fanout_timeout_seconds` are genuinely read by the pipeline, so operator values take effect for the first time. `max_fanout` is forwarded for parity with the `create_pipeline` factory, but fan-out breadth remains enforced solely in the route and MCP handlers (`routes_search.py`, `routes_explain.py`, `routes_openai_shim.py`, `mcp.py`) which read `config.max_fanout` directly — `SearchPipeline._max_fanout` is not read anywhere, so nothing changes for that key. **Superseded for `explain` (2026-11-09)**: its breadth check now runs in `ExplainService`'s normaliser, shared by `POST /explain` and the MCP tool.
 
 **Why:** The keys were parsed, validated, and documented in `archon-search.toml.example` and `Documentation/Architecture/210_performance_and_scalability.md`, but were inert on the server path. Operators tuning fan-out latency or recall saw no effect.
 
@@ -1890,7 +1890,7 @@ Also new: `POST /search` now bounds its own wait on `embedder_cache.get_or_load(
 
 ### [next release] — `ErrorDetail` gains optional `code` field; 503 meta-lookup responses now include `code` (2026-07-21)
 
-**What changed:** `ErrorDetail` (the Pydantic schema used by documented 4xx/5xx responses on `POST /search`, `POST /explain`, and several other endpoints) gains an optional `code: string | null` field. `POST /search` and `POST /explain` 503 responses for `MetadataLookupError` failures now include `"code": "metadata_store_error"` and a more specific `detail` message. The MCP `search` and `explain` tools similarly use `code: "metadata_store_error"` (previously `"internal_error"`) for `MetadataLookupError` failures. The routing-failure 503 in the collectionless `POST /explain` path uses `"code": "service_unavailable"`.
+**What changed:** `ErrorDetail` (the Pydantic schema used by documented 4xx/5xx responses on `POST /search`, `POST /explain`, and several other endpoints) gains an optional `code: string | null` field. `POST /search` and `POST /explain` 503 responses for `MetadataLookupError` failures now include `"code": "metadata_store_error"` and a more specific `detail` message. The MCP `search` and `explain` tools similarly use `code: "metadata_store_error"` (previously `"internal_error"`) for `MetadataLookupError` failures. The routing-failure 503 in the collectionless `POST /explain` path uses `"code": "service_unavailable"`. **Corrected (2026-11-09)**: the MCP `explain` tool answered `metadata_store_error` only on the multi-collection path; the pinned and routed paths answered `internal_error` until the entry "MCP `explain` on one or a routed collection: a failed collection-metadata lookup answers `metadata_store_error`, not `internal_error`" above.
 
 **Why:** Clients benefit from a machine-readable error code to distinguish error categories without parsing the `detail` string.
 
@@ -2635,7 +2635,7 @@ Both changes are **additive and backward-compatible**. Existing consumers of `GE
 
 **Surface**: REST `POST /explain` (additive new field), MCP `explain` tool (additive new field in returned dict).
 
-**Change**: When `[observability].stage_timings_enabled = true` (the default), the `ExplainResponse` returned by `POST /explain` and the `explain` MCP tool gains a `stage_timings_ms: dict[str, float]` field containing per-stage blocked-coroutine wall times in milliseconds. When `stage_timings_enabled = false`, the field is absent entirely (not `null`).
+**Change**: When `[observability].stage_timings_enabled = true` (the default), the `ExplainResponse` returned by `POST /explain` and the `explain` MCP tool gains a `stage_timings_ms: dict[str, float]` field containing per-stage blocked-coroutine wall times in milliseconds. When `stage_timings_enabled = false`, the field is absent entirely (not `null`). **Superseded for the MCP `explain` tool (2026-11-09)**: a call over `collections` returned no `stage_timings_ms` until the entry "MCP `explain` over `collections` returns `stage_timings_ms` when stage timings are enabled" above.
 
 This is a **new optional field**; it does not appear on any other endpoint or MCP tool.
 

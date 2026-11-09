@@ -285,7 +285,7 @@ flowchart LR
         - #e2e_test — `test_e2e_explain_fanout_has_empty_collection_null_routing_and_stage_timings` (S3)
         - #e2e_test — `test_e2e_explain_top_k_one_returns_near_misses_without_text_or_acl_gate_on_every_interface` (S4)
         - #e2e_test — `test_e2e_explain_cli_human_mode_exits_zero_with_clean_output` — result lines match `_RESULT_LINE`, no escape characters, empty stderr, and the `--json` stdout parses with `json.loads`
-- [ ] **T-3** — Review the change inventory and the agent experience by hand #tester-role
+- [x] **T-3** — Review the change inventory and the agent experience by hand #tester-role
     - — · 2.0h
     - needs BE-14, T-2 · completes S56, S59
     - Tests
