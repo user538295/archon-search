@@ -136,7 +136,7 @@ flowchart LR
 
 ### Phase 2 · Wait out a cold start from the terminal *(an operator who runs `explain` right after a server start is told to keep waiting, and told plainly when the CLI gives up)*
 
-- [ ] **FE-4** — Add the wait-notice context manager to `cli/_helpers.py` (an `Event` and `join`, not `threading.Timer.cancel()`, so the notice can never appear after the call ended; the delay is a named constant in `constants.py` read at call time, so a test can patch it), wire it into `cli/explain.py`, and add the read-timeout message `No answer after 155 s. The server may still be loading models. Run again.` formatted from the constant (`:g` or `int()`, not `155.0`); a connect timeout still means the server is not running; one stderr line `Still working. Explain can take 2 minutes or more on a cold start.` after about 5 s #frontend-role
+- [x] **FE-4** — Add the wait-notice context manager to `cli/_helpers.py` (an `Event` and `join`, not `threading.Timer.cancel()`, so the notice can never appear after the call ended; the delay is a named constant in `constants.py` read at call time, so a test can patch it), wire it into `cli/explain.py`, and add the read-timeout message `No answer after 155 s. The server may still be loading models. Run again.` formatted from the constant (`:g` or `int()`, not `155.0`); a connect timeout still means the server is not running; one stderr line `Still working. Explain can take 2 minutes or more on a cold start.` after about 5 s #frontend-role
     - Presentation · 4.0h
     - needs FE-3 · completes C8, S40, S41
     - Tests

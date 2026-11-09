@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import sys
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from contextlib import contextmanager
 import click
 import httpx
 
+from archon_search import constants
 from archon_search.config import ConfigError
 from archon_search.constants import EMBED_WAIT_SECONDS, INGEST_LOCK_TIMEOUT_S
 from archon_search.key_manager import load_key
@@ -54,6 +56,35 @@ _LOCK_WAITING_REQUEST_TIMEOUT_S = INGEST_LOCK_TIMEOUT_S + _LOCK_WAIT_RESPONSE_MA
 # httpx timeout of PUT /collections/{name}/description: the route embeds the new text (up to EMBED_WAIT_SECONDS, a cold
 # embedder load included) BEFORE it takes the collection lock, so it can take that long on top of the lock wait.
 _DESCRIPTION_SET_REQUEST_TIMEOUT_S = EMBED_WAIT_SECONDS + _LOCK_WAITING_REQUEST_TIMEOUT_S
+
+
+@contextmanager
+def _wait_notice(message: str) -> Iterator[None]:
+    """Print *message* once on stderr if the block is still running after ``CLI_WAIT_NOTICE_DELAY_SECONDS``.
+
+    The block's exit (return, ``SystemExit``, ``KeyboardInterrupt`` or any exception) takes a lock, sets an event and
+    joins the notice thread; the thread checks the event under the same lock before it prints. So a line is never
+    printed after the block has ended, and one already being printed finishes first.
+    """
+    delay = constants.CLI_WAIT_NOTICE_DELAY_SECONDS  # the module attribute, read at call time so a test can patch it
+    done = threading.Event()
+    lock = threading.Lock()
+
+    def notify() -> None:
+        if done.wait(delay):
+            return
+        with lock:
+            if not done.is_set():
+                click.echo(message, err=True)
+
+    thread = threading.Thread(target=notify, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        with lock:
+            done.set()
+        thread.join()
 
 
 @contextmanager

@@ -131,6 +131,10 @@ CLI_EXPLAIN_REQUEST_TIMEOUT_SECONDS: Final[float] = (
     EMBED_WAIT_SECONDS + SEARCH_TIMEOUT_SECONDS + CLI_EXPLAIN_REQUEST_TIMEOUT_MARGIN_SECONDS
 )
 
+# Seconds a blocking CLI call may run before ``_wait_notice`` prints its one stderr line (C8). Read at call time, so a
+# test can patch it.
+CLI_WAIT_NOTICE_DELAY_SECONDS: Final[float] = 5.0
+
 # 409 ``detail`` of ``POST /collections/{name}/describe`` while descriptions are not configured: it says how to set one
 # up, so a client prints it as it is (S32). No job exists then. Shared by the route and the CLI, which tells the two
 # 409 bodies apart by comparing ``detail``.

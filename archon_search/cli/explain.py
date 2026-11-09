@@ -18,6 +18,7 @@ from archon_search.cli._helpers import (
     _resolve_api_key,
     _result_line,
     _send_or_exit,
+    _wait_notice,
 )
 from archon_search.constants import (
     CLI_EXPLAIN_REQUEST_TIMEOUT_SECONDS,
@@ -33,6 +34,8 @@ _RANK_KEYS = ("vector_rank", "fts_rank")
 _KIND_KEYS = ("vector_score_kind", "fts_score_kind")
 _CANDIDATE_TEXT_KEYS = ("collection", "source_path", "text")
 _FLAG_KEYS = ("rerank", "hyde_applied", "rag_fusion_applied", "acl_filtered")
+_WAIT_NOTICE = "Still working. Explain can take 2 minutes or more on a cold start."
+_STOP_MESSAGE = "No answer after {seconds:g} s. The server may still be loading models. Run again."
 
 
 def _is_number_or_null(value: object) -> bool:
@@ -222,6 +225,21 @@ def _echo_human(payload: dict) -> None:
         click.echo(f"Applied: {', '.join(flags)}")
 
 
+def _post_explain(base_url: str, key: str, body: dict) -> httpx.Response:
+    """POST *body* with the wait notice shown while it runs; a read timeout prints the stop message and exits 1."""
+    try:
+        with _wait_notice(_WAIT_NOTICE):
+            return httpx.post(
+                f"{base_url}/explain",
+                json=body,
+                headers={"Authorization": f"Bearer {key}"},
+                timeout=CLI_EXPLAIN_REQUEST_TIMEOUT_SECONDS,
+            )
+    except httpx.ReadTimeout:
+        click.echo(_STOP_MESSAGE.format(seconds=CLI_EXPLAIN_REQUEST_TIMEOUT_SECONDS), err=True)
+        raise SystemExit(1)
+
+
 @click.command("explain")
 @click.argument("query")
 @click.option(
@@ -292,15 +310,7 @@ def explain(
         scope_filter=scope_filter,
     )
 
-    resp = _send_or_exit(
-        base_url,
-        lambda: httpx.post(
-            f"{base_url}/explain",
-            json=body,
-            headers={"Authorization": f"Bearer {key}"},
-            timeout=CLI_EXPLAIN_REQUEST_TIMEOUT_SECONDS,
-        ),
-    )
+    resp = _send_or_exit(base_url, lambda: _post_explain(base_url, key, body))
     if resp.status_code != 200:
         click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
