@@ -2,8 +2,8 @@
   "version": 1,
   "id": "03-EXPL",
   "name": "S3 Explain on one shared service",
-  "description": "Explain moves onto one ExplainService shared by REST and MCP (REST wire shape frozen) and gains a CLI command showing score breakdown, routing and near-misses, with a wait notice and a longer timeout; MCP converges on REST but keeps its error codes.",
-  "effort": "Wide cross-layer change: new service with steps extracted from search, five new error kinds in two exhaustive tables, schemas moved under a frozen OpenAPI snapshot, MCP cutover with pinned tests rewritten, new CLI with timer notice, parity guards, many docs. No storage. Three REST risks open.",
+  "description": "Explain moves onto one ExplainService shared by REST and MCP (REST wire frozen, an invalid collection name now 404) and gains a CLI command with score breakdown, routing, near-misses, a wait notice and a longer timeout; MCP converges on REST but keeps its error codes.",
+  "effort": "Wide cross-layer change: new service with steps extracted from search, six new error kinds in two exhaustive tables, schemas moved under a frozen OpenAPI snapshot, atomic REST and MCP cutovers with many pinned tests rewritten, new CLI with timer notice, parity guards, many docs. No storage.",
   "status": "estimated",
   "storyPoints": 20,
   "updatedStoryPoints": null,
@@ -16,9 +16,9 @@
   },
   "updatedBy": null,
   "plan": {
-    "phases": null,
-    "tasks": null,
-    "estimatedHours": null
+    "phases": 6,
+    "tasks": 28,
+    "estimatedHours": 111.5
   },
   "git": {
     "commits": 2,
@@ -42,7 +42,8 @@
   "sources": {
     "docs": [
       "Documentation/Backlog/interface-parity/03_explain-brief.md",
-      "Documentation/Backlog/interface-parity/03_explain-team-plan.md"
+      "Documentation/Backlog/interface-parity/03_explain-team-plan.md",
+      "Documentation/Backlog/interface-parity/03_explain-tasks.md"
     ],
     "commits": [
       "9ed11b74b62382ab683b1d91f50c645806cb0282",
