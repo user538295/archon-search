@@ -162,8 +162,8 @@ class MetadataLookupError(Exception):
 
 
 # Wire-facing body for a failed collection-metadata lookup: the REST 503 ``detail`` + ``code`` for
-# ``MetadataLookupError`` and for the ``POST /search`` / ``POST /explain`` routes' own meta lookups,
-# and the MCP ``error`` + ``code`` for ``MetadataLookupError`` and for the ``search`` and ``explain`` tools' own meta lookups
+# ``MetadataLookupError`` and for the metadata lookups of the search and explain services (``ServiceErrorKind.METADATA_STORE_ERROR``),
+# and the MCP ``error`` + ``code`` for the same failures
 # (another MCP tool's own meta lookup failing answers ``internal_error``). The cause can embed store paths, so it is logged, never sent.
 METADATA_STORE_UNAVAILABLE_DETAIL: Final[str] = "service unavailable: metadata store could not be reached"
 METADATA_STORE_UNAVAILABLE_CODE: Final[str] = "metadata_store_error"
@@ -176,7 +176,7 @@ FILE_SIZE_UNKNOWN_TEMPLATE: Final[str] = "Cannot determine file size for {path}"
 class RagFusionSubQueryInfo:
     """Pipeline-internal type for per-sub-query RAG Fusion result info.
 
-    Route handlers map this to the Pydantic ``RagFusionSubQueryResult`` schema by field name.
+    ``render_explain_outcome`` (``server/schemas.py``) maps this to the Pydantic ``RagFusionSubQueryResult`` schema by field name.
     variant_index=0 is the original query; 1..N are LLM-generated variants.
     """
 
@@ -210,8 +210,8 @@ class ExplainMultiCollectionNoRerankError(Exception):
 class ExplainStageError(Exception):
     """A pipeline stage (store / reranker) failed during explain.
 
-    Carries the stage name so the route layer can surface a stage-specific
-    500 detail without re-implementing the pipeline or inspecting tracebacks.
+    Carries the stage name so ``ExplainService`` can map it to the stage-specific
+    500 detail (``<stage> error: <Type>``) without re-implementing the pipeline or inspecting tracebacks.
     """
 
     def __init__(self, stage: str, original: Exception) -> None:
@@ -2305,7 +2305,7 @@ class SearchPipeline:
 
         Pass ``collections`` (instead of ``collection``) to explain a multi-collection
         fan-out: legs are merged, ACL-filtered, and reranked as a single pool, with
-        per-collection provenance preserved on each candidate.  The route layer resolves
+        per-collection provenance preserved on each candidate.  ``ExplainService`` resolves
         routing before calling this method, so exactly one of ``collection`` /
         ``collections`` must be supplied.  Requested names absent from the namespace are
         reported in ``excluded_collections`` with ``reason="not_found"`` and never fail the

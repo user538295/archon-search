@@ -50,7 +50,9 @@ _MILLISECONDS_PER_SECOND: Final = 1000.0
 
 @dataclass(frozen=True, slots=True)
 class AclGate:
-    """The ACL provenance envelope of one hit, built once here and only when ``acl_context`` was requested.
+    """The ACL provenance envelope of one hit, built once here.
+
+    A search hit carries it only when ``acl_context`` was requested; an explain result always carries it.
 
     ``allowed_principals`` is ``None`` when no ACL applies to the chunk; ``source`` is ``None`` when no provenance is stored
     or the stored value is not one of ``VALID_ACL_SOURCES``; ``warnings`` is always a list.

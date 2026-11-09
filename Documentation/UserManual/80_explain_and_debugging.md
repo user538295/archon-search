@@ -106,7 +106,7 @@ The response (`ExplainResponse`) has two result lists plus context:
 - `routing` — the routing decision, or `null` when a collection was pinned.
 - `acl_filtered` — `true` if any candidate was dropped by ACL (near-miss counts are computed *after* ACL filtering).
 - `excluded_collections` — `[{name, reason}]`, populated only on a multi-collection fan-out. `reason` is `embedding_model_mismatch` (the collection's stored embedding model differs from the live embedder) or `not_found` (the name does not exist in your namespace). A single unknown name never fails the request: the valid legs still run and the unknown one is reported here. You only get a `404` when **every** requested name is unknown. (This differs from `/search`, where any unknown name is a `404`.)
-- `rerank`, `embedding_model`, `hyde_applied`, `rag_fusion_applied`, `graph_mode_applied`, `stage_timings_ms`, `ppr_entities_matched`.
+- `collection` (the chosen collection; empty for a fan-out), `rerank`, `embedding_model`, `hyde_applied`, `rag_fusion_applied`, `rag_fusion_queries_used`, `rag_fusion_attempted`, `rag_fusion_failure_reason`, `rag_fusion_sub_queries`, `graph_mode_applied`, `stage_timings_ms`, `ppr_entities_matched`.
 
 ### The per-stage breakdown
 
