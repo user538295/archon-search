@@ -1,5 +1,5 @@
 // C2 — ServiceError kinds for explain and the explain normaliser (Use Cases; the adapters' error tables read it).
-// ADR 20 does not mention explain's errors: reusing ServiceError and extending the closed ServiceErrorKind set for explain is THIS plan's decision (plan Q11), recorded in the new ADR 20 Amendment. The six kinds below are the ONLY additions; the existing twelve keep their codes, fixed details and telemetry. Each new kind is added to the two exhaustive REST tables (routes_search.py and routes_search_with_context.py end with assert_never) and pinned in tests/services/test_service_error.py; tests/server/test_routes_search_service_adapter.py line 157 asserts its table covers exactly set(ServiceErrorKind), so it gains the six rows.
+// ADR 20 does not mention explain's errors: reusing ServiceError and extending the closed ServiceErrorKind set for explain is THIS plan's decision (plan Q11), recorded in the new ADR 20 Amendment. The six kinds below are the ONLY additions; the existing twelve keep their codes, fixed details and telemetry. Each new kind is added to the three exhaustive REST tables (the match ending in assert_never in server/routes_search.py, server/routes_search_with_context.py and server/routes_explain.py) and pinned in tests/services/test_service_error.py; tests/server/test_routes_search_service_adapter.py (line 169) asserts its table covers exactly set(ServiceErrorKind), so it gains the six rows.
 namespace ExplainServiceErrorContract;
 
 // Existing kinds explain also raises (unchanged): validation, invalid_graph_mode, graph_disabled, scope_filter_graph_mode_incompatible, invalid_scope_filter, graph_communities_not_built, not_found, metadata_store_error, embedder_not_ready, timeout.
@@ -32,7 +32,7 @@ model KindWire {
   telemetry?: string;
 }
 
-// The ORDER of validation is the effective order REST applies today (roadmap D10: REST is the reference; "service order is canonical" as in S1). REST validates in three phases (routes_explain.py): the request model's FIELD rules (lines 299-338; the framework reports every failing field rule at once, the service reports the first), then the model rules (340-349), then the handler body (496-534). The service runs the same rules in the same sequence; the first failing rule wins:
+// ORDER of validation is the effective order REST applies (roadmap D10: REST is the reference; "service order is canonical" as in S1). REST validates in three phases: the request model's FIELD rules (server/schemas.py ExplainRequest: the framework reports every failing field rule at once, the service reports the first), then its model rule (the after-validator), then the handler body, whose rules now live in services/explain_command.py normalize_explain_command. The service runs the same rules in the same sequence; the first failing rule wins:
 //   1. query: strip, non-empty                      -> validation            (field rule)
 //   2. collection / collections: strip, non-blank names, de-duplicate (order kept), non-empty list -> validation   (field rules)
 //   3. top_k below 1                                 -> validation ("top_k must be at least 1")   (field rule, Field(ge=1))
@@ -45,7 +45,7 @@ model KindWire {
 //  10. scope_filter with graph_mode                  -> scope_filter_graph_mode_incompatible ("scope_filter is not supported with graph_mode")
 //  11. graph_mode while [graph].enabled is false     -> graph_disabled ("graph_mode requires [graph] enabled=true in server config")
 //  12. graph_mode with collections (any mode)        -> graph_mode_multi_collection_unsupported
-// Neither collection nor collections is NOT an error: it selects centroid routing. REST keeps its request model for rules 1-6 (framework 422 list, frozen OpenAPI), whose validators call the same normaliser rules so the texts live once (the S2 _call_normaliser pattern). MCP's texts for rules 11, 10 and 12 and for a whitespace collection name change to these REST texts, and its generic "invalid explain request" (mcp.py line 936, rules 1-3) becomes the failing rule's own fixed text (BREAKING.md texts entry, plan Q22); its rule 4 text "graph_mode must be one of [...]" is already the service's string (search_command.py line 43), so it does not change.
+// Neither collection nor collections is NOT an error: it selects centroid routing. REST keeps its request model for rules 1-6 (framework 422 list, frozen OpenAPI). Rules 1, 2, 5 and 6 call the normaliser (normalize_query, normalize_collection, dedupe_collections, check_explain_selection, via _call_normaliser, the S2 pattern), so those texts live once. Rules 3 and 4 are Pydantic constraints in server/schemas.py ExplainRequest (Field(ge=1) on top_k, the GraphMode type); normalize_explain_command repeats them for MCP and the CLI with the texts TOP_K_BELOW_MINIMUM_DETAIL and INVALID_GRAPH_MODE_DETAIL (services/search_command.py). MCP's texts for rules 11, 10 and 12 and for a whitespace collection name change to these REST texts, and its generic "invalid explain request" for a rejected query or pinned collection (rules 1-2) becomes the failing rule's own fixed text (BREAKING.md texts entry, plan Q22); its rules 3 and 4 texts ("top_k must be at least 1", "graph_mode must be one of [...]", INVALID_GRAPH_MODE_DETAIL at services/search_command.py line 44) already were the service's strings, so they do not change.
 model ExplainValidationOrder {
   steps: string[];
 }
@@ -57,7 +57,7 @@ model ExplainValidationOrder {
 //   EmbedderNotReadyError (the cache call on the pinned and routed paths; it cannot occur on a fan-out, which never uses the cache, plan Q5) -> embedder_not_ready
 //   any other failure while loading the collection's embedder -> embedder_load_failed
 //   GraphCommunitiesNotBuiltError                -> graph_communities_not_built (text rendered from the typed collection; identical to str(exc), checked in pipeline.py)
-//   ExplainMultiCollectionNoRerankError          -> validation (defensive; the normaliser rejects first; no str(exc))
+//   ExplainMultiCollectionNoRerankError          -> NOT mapped (map_failures in services/service_steps.py has no branch; it would fall to explain_failed). Unreachable: normalize_explain_command rejects rerank=false with several collections first (rule 6).
 //   ExplainStageError                            -> explain_stage_failed
 //   any other Exception                          -> explain_failed
 model PipelineFailureMapping {

@@ -23,11 +23,12 @@ model ExplainCommand {
   // At most one of `collection` or `collections`; NEITHER is valid and means centroid routing (unlike search, which requires one).
   collection?: string;
   collections?: string[];
-  // Default 5, the explain default: never `top_k_return`. The CLI omits the key and REST/MCP apply 5 when the field is absent.
-  top_k: int32;
-  rerank: boolean;
-  hyde: boolean;
-  rag_fusion: boolean;
+  // Default 5 (EXPLAIN_TOP_K_DEFAULT in services/explain_command.py), the explain default: never `top_k_return`. The CLI omits the key and REST/MCP apply 5 when the field is absent.
+  top_k: int32 = 5;
+  // Defaults of services/explain_command.py ExplainCommand: rerank true, hyde false, rag_fusion false.
+  rerank: boolean = true;
+  hyde: boolean = false;
+  rag_fusion: boolean = false;
   // A plain string, one of GraphMode; a value outside the set is the invalid_graph_mode ServiceError.
   graph_mode?: string;
   scope_filter?: string;
@@ -47,15 +48,16 @@ model AclGate {
   warnings: string[];
 }
 
+// Required-nullable in archon_search/_diagnostics.py SearchScoreBreakdown (no defaults): every key is always present on the dataclass, `null` when the stage did not rank the candidate. Only rrf_score is non-null.
 model ScoreBreakdown {
-  vector_rank?: int32;
-  vector_score?: float64;
-  vector_score_kind?: string;
-  fts_rank?: int32;
-  fts_score?: float64;
-  fts_score_kind?: string;
+  vector_rank: int32 | null;
+  vector_score: float64 | null;
+  vector_score_kind: string | null;
+  fts_rank: int32 | null;
+  fts_score: float64 | null;
+  fts_score_kind: string | null;
   rrf_score: float64;
-  reranker_score?: float64;
+  reranker_score: float64 | null;
 }
 
 model TraversalStep {
@@ -64,6 +66,10 @@ model TraversalStep {
   relationship?: string;
   community_id?: string;
   chunk_id?: string;
+}
+
+model GraphProvenance {
+  steps: TraversalStep[];
 }
 
 // The core candidate (archon_search/_diagnostics.ScoredSearchCandidate), carried raw. Adapters render their wire schema from it; the raw ACL provenance (acl_source, acl_sidecar_path, acl_warning) reaches the wire only through ExplainHit.acl_gate (C10 waives the three on REST and MCP).
@@ -81,7 +87,8 @@ model Candidate {
   ingested_by: string;
   language: string;
   metadata: Record<string>;
-  graph_provenance?: TraversalStep[];
+  // archon_search/_diagnostics.GraphProvenance{steps: TraversalStep[]}; null on the non-graph path. An empty steps list is surfaced as-is.
+  graph_provenance?: GraphProvenance;
   scopes?: string[];
   acl_source?: string;
   acl_sidecar_path?: string;

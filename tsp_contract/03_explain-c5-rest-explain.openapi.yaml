@@ -6,7 +6,14 @@ tags: []
 paths:
   /explain:
     post:
-      operationId: Explain_explain
+      operationId: explain_endpoint_explain_post
+      description: |-
+        Return the per-stage retrieval/reranking trace for a query, plus the
+        routing decision when no collection is pinned.
+
+        503 is reserved for meta-lookup / router failures (mirrors A3's /search
+        taxonomy); pipeline-stage failures (store / reranker) surface as 500 with a
+        stage-specific detail. The query is never echoed in the response or telemetry.
       parameters: []
       responses:
         '200':
@@ -33,7 +40,7 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/HttpValidationList'
+                  - $ref: '#/components/schemas/HTTPValidationError'
                   - $ref: '#/components/schemas/ErrorDetail'
                   - $ref: '#/components/schemas/CodedErrorDetail'
         '500':
@@ -213,8 +220,12 @@ components:
           type: boolean
           default: false
         graph_mode:
-          allOf:
-            - $ref: '#/components/schemas/GraphMode'
+          type: string
+          enum:
+            - naive
+            - local
+            - global
+            - ppr
           nullable: true
         scope_filter:
           type: string
@@ -284,8 +295,12 @@ components:
             $ref: '#/components/schemas/RagFusionSubQueryResult'
           nullable: true
         graph_mode_applied:
-          allOf:
-            - $ref: '#/components/schemas/GraphMode'
+          type: string
+          enum:
+            - naive
+            - local
+            - global
+            - ppr
           nullable: true
         ppr_entities_matched:
           type: integer
@@ -398,13 +413,6 @@ components:
           format: double
           nullable: true
       additionalProperties: false
-    GraphMode:
-      type: string
-      enum:
-        - naive
-        - local
-        - global
-        - ppr
     GraphProvenanceResponse:
       type: object
       required:
@@ -415,15 +423,13 @@ components:
           items:
             $ref: '#/components/schemas/TraversalStepResponse'
       additionalProperties: false
-    HttpValidationList:
+    HTTPValidationError:
       type: object
-      required:
-        - detail
       properties:
         detail:
           type: array
           items:
-            $ref: '#/components/schemas/ValidationItem'
+            $ref: '#/components/schemas/ValidationError'
     RagFusionSubQueryResult:
       type: object
       required:
@@ -498,7 +504,7 @@ components:
           type: string
           nullable: true
       additionalProperties: false
-    ValidationItem:
+    ValidationError:
       type: object
       required:
         - loc
@@ -516,3 +522,7 @@ components:
           type: string
         type:
           type: string
+        input: {}
+        ctx:
+          type: object
+          additionalProperties: {}

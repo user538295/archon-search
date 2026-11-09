@@ -302,7 +302,7 @@ flowchart LR
     - Use Cases · 5.0h
     - needs BE-11, BE-13, BE-14, BE-15, FE-4 · completes S57
     - Tests
-- [ ] **BE-18** — Move the draft contract files of this slice (`03_explain-c*.tsp` in this folder and the one in `api-contracts/`) to `tsp_contract/` with the emitted `.openapi.yaml` beside them, as root `CLAUDE.md` prescribes; compile the core files with `tsp compile --no-emit` and the REST file with the `@typespec/openapi3` emitter (TypeSpec 1.17.0); check the emitted component names against the real snapshots (the S2 draft had mismatched names) #backend-role
+- [x] **BE-18** — Move the draft contract files of this slice (`03_explain-c*.tsp` in this folder and the one in `api-contracts/`) to `tsp_contract/` with the emitted `.openapi.yaml` beside them, as root `CLAUDE.md` prescribes; compile the core files with `tsp compile --no-emit` and the REST file with the `@typespec/openapi3` emitter (TypeSpec 1.17.0); check the emitted component names against the real snapshots (the S2 draft had mismatched names) #backend-role
     - Frameworks & Drivers · 2.5h
     - needs BE-13 · completes C1, C2, C3, C4, C5, C6, C7, C8, C9, C10
     - Tests

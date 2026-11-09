@@ -3,21 +3,17 @@ import "@typespec/openapi";
 
 using Http;
 using OpenAPI;
-
+// Regenerate the .openapi.yaml beside this file with TypeSpec 1.17.0. TypeSpec resolves @typespec/http from the .tsp file's own folder, so copy this file into Documentation/Backlog/interface-parity/api-contracts/ (its package.json and node_modules hold @typespec/compiler, @typespec/http, @typespec/openapi3; tsp_contract/ has none of its own), run there: tsp compile 03_explain-c5-rest-explain.tsp --emit @typespec/openapi3 --output-dir <tmp>, copy <tmp>/@typespec/openapi3/openapi.yaml back as 03_explain-c5-rest-explain.openapi.yaml and delete the copy.
 // C5 — REST POST /explain (client <-> server). The seam the new CLI `explain` command consumes. STANDING contract: the route is rewritten as a thin adapter over ExplainService but its wire shape does NOT change (request and response schemas, status codes, Retry-After, OpenAPI shape). This file documents the existing frozen shape; both OpenAPI snapshots (tests/contract/openapi_snapshot.json and tests/server/openapi_snapshot.json) stay byte-identical, which is the check that nothing moved.
-// The documented component names, `additionalProperties: false` on the request and response models, operationId (explain_endpoint_explain_post, so the function keeps its name) and the handler docstring (published as the operation description, so it is kept verbatim) are the Pydantic ones; this TypeSpec rendering is logical and does not reproduce titles or the Pydantic anyOf spelling.
-// Decided (plan Q4, Q5, Q8): an invalid collection name now answers 404 collection not found, not 503 (explain's lookup keeps search's name check; the 404 response is already modelled below); EmbedderNotReadyError cannot be raised inside the route's try block (the cache call is before it, the fan-out never uses the cache), so there is no 500 -> 503 change; an embedder-load failure keeps its plain-text 500 through the embedder_load_failed kind (plan Q11, modelled below as its own text/plain error); the other REST change is telemetry (a fan-out timeout is recorded `timeout`; embedder_not_ready and an embedder-load failure are now recorded), which is not part of this wire contract. No model below changes.
+// The documented component names, `additionalProperties: false` on the request and response models, operationId (explain_endpoint_explain_post, set below with @operationId so the function keeps its name) and the handler docstring (published as the operation description, set below with @doc, kept verbatim) are the Pydantic ones. This TypeSpec rendering is logical: it does not reproduce titles or the Pydantic anyOf spelling (the 422 anyOf order differs from the snapshots: here HTTPValidationError, ErrorDetail, CodedErrorDetail; there HTTPValidationError, CodedErrorDetail, ErrorDetail), and the `format: int32` / `format: double` annotations in the yaml are TypeSpec's. The snapshots do not declare the text/plain 500 or the 503 Retry-After header (the route's responses= mapping has neither); this file models both because they are real behaviour of the route (routes_explain.py _error_response).
+// Decided (plan Q4, Q8; Q5 is withdrawn): an invalid collection name now answers 404 collection not found, not 503 (explain's lookup keeps search's name check; the 404 response is already modelled below); the service owns the embedder-cache call (ExplainService._select_embedder), and the REST table maps the embedder_not_ready kind to 503 with Retry-After 30 (routes_explain.py _error_response; the fan-out never uses the cache); an embedder-load failure for any other reason keeps its plain-text 500 through the embedder_load_failed kind (plan Q11, modelled below as its own text/plain error); the other REST change is telemetry (a fan-out timeout is recorded `timeout`; embedder_not_ready and an embedder-load failure are now recorded), which is not part of this wire contract. No model below changes.
 @service(#{ title: "Archon Search REST explain (S3, unchanged wire shape)" })
 namespace ExplainRestApi;
 
-enum GraphMode {
-  naive,
-  local,
-  global,
-  ppr,
-}
+// Inlined as an `enum` list on the wire, not a named component (the snapshots have no GraphMode schema).
+alias GraphMode = "naive" | "local" | "global" | "ppr";
 
-// Cross-field rules the request model enforces (framework 422 list): query and collection stripped and non-blank; collections non-empty with non-blank names, de-duplicated; collection and collections never both; collections with more than one distinct name need rerank true. Neither collection nor collections = centroid routing. Limits checked by the handler against the operator's config: fan-out count above max_fanout and top_k above top_k_max (422 plain detail); there is no static maximum in the schema.
+// Cross-field rules the request model enforces (framework 422 list): query and collection stripped and non-blank; collections non-empty with non-blank names, de-duplicated; collection and collections never both; collections with more than one distinct name need rerank true. Neither collection nor collections = centroid routing. Limits are checked against the operator's config in services/explain_command.py normalize_explain_command, not in the route: fan-out count above max_fanout and top_k above top_k_max (422 plain detail); there is no static maximum in the schema.
 @extension("additionalProperties", false)
 model ExplainRequest {
   query: string;
@@ -176,14 +172,17 @@ model CodedErrorDetail {
   detail: CodedErrorMessage;
 }
 
-model ValidationItem {
+// Component names are FastAPI's own (ValidationError, HTTPValidationError), as the snapshots publish them.
+model ValidationError {
   loc: (string | int32)[];
   msg: string;
   type: string;
+  input?: unknown;
+  ctx?: Record<unknown>;
 }
 
-model HttpValidationList {
-  detail: ValidationItem[];
+model HTTPValidationError {
+  detail?: ValidationError[];
 }
 
 model Ok {
@@ -209,7 +208,7 @@ model CollectionNotFound {
 @error
 model Unprocessable {
   @statusCode _: 422;
-  @body body: HttpValidationList | ErrorDetail | CodedErrorDetail;
+  @body body: HTTPValidationError | ErrorDetail | CodedErrorDetail;
 }
 
 // JSON detail "<stage> error: <ExceptionType>" for a pipeline-stage failure, or "explain failed" for a HyDE or pipeline failure.
@@ -244,5 +243,14 @@ model FanoutTimedOut {
 
 @route("/explain")
 interface Explain {
+  @operationId("explain_endpoint_explain_post")
+  @doc("""
+    Return the per-stage retrieval/reranking trace for a query, plus the
+    routing decision when no collection is pinned.
+
+    503 is reserved for meta-lookup / router failures (mirrors A3's /search
+    taxonomy); pipeline-stage failures (store / reranker) surface as 500 with a
+    stage-specific detail. The query is never echoed in the response or telemetry.
+    """)
   @post explain(@body body: ExplainRequest): Ok | ScopeFilterInvalid | CollectionNotFound | Unprocessable | ExplainFailed | InternalServerErrorPlainText | ServiceUnavailable | FanoutTimedOut;
 }
