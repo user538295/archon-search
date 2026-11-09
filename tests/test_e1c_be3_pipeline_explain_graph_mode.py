@@ -22,7 +22,7 @@ from archon_search._diagnostics import (
     TraversalStep,
 )
 from archon_search.pipeline import ExplainPipelineResult, SearchPipeline
-from archon_search.server.routes_explain import ExplainResult
+from archon_search.server.schemas import ExplainResult
 
 # ---------------------------------------------------------------------------
 # Helpers

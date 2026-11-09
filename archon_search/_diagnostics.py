@@ -20,7 +20,7 @@ class TraversalStep:
     ``chunk_id`` must be set — degenerate steps (all three null) are
     semantically meaningless.  The constraint is enforced at the Pydantic
     response-model layer (``TraversalStepResponse`` in
-    ``archon_search.server.routes_explain``), not here, so the dataclass
+    ``archon_search.server.schemas``), not here, so the dataclass
     itself is constraint-free.
 
     Attributes:

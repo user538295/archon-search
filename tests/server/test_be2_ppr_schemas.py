@@ -12,8 +12,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from archon_search.server.routes_explain import ExplainRequest, ExplainResponse
 from archon_search.server.routes_search import SearchRequest, SearchResponse
+from archon_search.server.schemas import ExplainRequest, ExplainResponse
 
 # ---------------------------------------------------------------------------
 # SearchRequest

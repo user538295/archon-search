@@ -174,7 +174,7 @@ def test_explain_rerank_false_multi_collections_is_422_rest() -> None:
     """rerank=False with >1 collection → ValidationError at the request schema."""
     import pydantic
 
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     with pytest.raises(pydantic.ValidationError):
         ExplainRequest(query="q", collections=["a", "b"], rerank=False)
@@ -182,7 +182,7 @@ def test_explain_rerank_false_multi_collections_is_422_rest() -> None:
 
 def test_explain_rerank_false_single_collection_is_valid() -> None:
     """rerank=False is allowed for a single pinned collection and a single-item list."""
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     req1 = ExplainRequest(query="q", collection="x", rerank=False)
     assert req1.collection == "x"
@@ -194,7 +194,7 @@ def test_explain_both_collection_and_collections_is_422() -> None:
     """Supplying both collection and collections → ValidationError."""
     import pydantic
 
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     with pytest.raises(pydantic.ValidationError):
         ExplainRequest(query="q", collection="x", collections=["y"])
@@ -202,7 +202,7 @@ def test_explain_both_collection_and_collections_is_422() -> None:
 
 def test_explain_neither_collection_nor_collections_is_valid() -> None:
     """Neither set stays valid (routing mode)."""
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     req = ExplainRequest(query="q")
     assert req.collection is None
@@ -211,7 +211,7 @@ def test_explain_neither_collection_nor_collections_is_valid() -> None:
 
 def test_explain_collections_dedup_before_rerank_guard() -> None:
     """['a','a'] dedups to ['a'] (len 1), so rerank=False stays valid."""
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     req = ExplainRequest(query="q", collections=["a", "a"], rerank=False)
     assert req.collections == ["a"]
@@ -221,7 +221,7 @@ def test_explain_collections_blank_item_is_422() -> None:
     """A blank collection name in the list → ValidationError."""
     import pydantic
 
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     with pytest.raises(pydantic.ValidationError):
         ExplainRequest(query="q", collections=["a", "  "])
@@ -229,7 +229,7 @@ def test_explain_collections_blank_item_is_422() -> None:
 
 def test_explain_result_carries_collection() -> None:
     """ExplainResult.from_candidate populates collection from the candidate."""
-    from archon_search.server.routes_explain import ExplainResult
+    from archon_search.server.schemas import ExplainResult
 
     cand = _make_scored_candidate(0)  # collection="docs"
     out = ExplainResult.from_candidate(cand)
@@ -238,7 +238,7 @@ def test_explain_result_carries_collection() -> None:
 
 def test_explain_near_miss_carries_collection() -> None:
     """ExplainNearMiss.from_candidate populates collection from the candidate."""
-    from archon_search.server.routes_explain import ExplainNearMiss
+    from archon_search.server.schemas import ExplainNearMiss
 
     cand = _make_scored_candidate(1)  # collection="docs"
     out = ExplainNearMiss.from_candidate(cand)
@@ -2101,7 +2101,7 @@ def test_post_explain_multi_collection_fanout_timeout_returns_504(tmp_path: Path
 
 def test_explain_result_language_field_three_state(tmp_path: Path) -> None:
     """ExplainResult.language carries 'fr' for tagged, '' for untagged (not None)."""
-    from archon_search.server.routes_explain import ExplainNearMiss, ExplainResult
+    from archon_search.server.schemas import ExplainNearMiss, ExplainResult
 
     # Tagged candidate → language is "fr"
     tagged_cand = ScoredSearchCandidate(

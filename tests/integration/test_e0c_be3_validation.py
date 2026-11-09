@@ -39,7 +39,7 @@ def test_search_request_top_k_has_no_static_upper_bound() -> None:
 
 def test_explain_request_top_k_has_no_static_upper_bound() -> None:
     """ExplainRequest(top_k=500) must parse cleanly — le=100 bound removed from Field."""
-    from archon_search.server.routes_explain import ExplainRequest
+    from archon_search.server.schemas import ExplainRequest
 
     req = ExplainRequest(top_k=500, collection="c", query="q")
     assert req.top_k == 500

@@ -6,7 +6,8 @@ from pydantic import ValidationError
 
 from archon_search._diagnostics import ScoredSearchCandidate, SearchScoreBreakdown
 from archon_search.pipeline import ExplainPipelineResult
-from archon_search.server.routes_explain import (
+from archon_search.server.schemas import (
+    AclGateSchema,
     ExplainNearMiss,
     ExplainRequest,
     ExplainResponse,
@@ -14,7 +15,6 @@ from archon_search.server.routes_explain import (
     RoutingCandidate,
     RoutingExplain,
 )
-from archon_search.server.schemas import AclGateSchema
 
 
 def _breakdown(*, rrf: float = 0.03, reranker: float | None = None) -> SearchScoreBreakdown:

@@ -43,7 +43,7 @@ def test_explainPipelineResult_pprEntitiesMatched_canBeSet() -> None:
 def test_explainResponse_fromPipelineResult_pprFieldsPopulated() -> None:
     """ExplainResponse.from_pipeline_result passes ppr_entities_matched through."""
     from archon_search.pipeline import ExplainPipelineResult
-    from archon_search.server.routes_explain import ExplainResponse
+    from archon_search.server.schemas import ExplainResponse
 
     pipeline_result = ExplainPipelineResult(
         top_results=[],
@@ -67,7 +67,7 @@ def test_explainResponse_fromPipelineResult_pprFieldsPopulated() -> None:
 def test_explainResponse_fromPipelineResult_pprNoneByDefault() -> None:
     """ExplainResponse.from_pipeline_result leaves ppr_entities_matched=None when not passed."""
     from archon_search.pipeline import ExplainPipelineResult
-    from archon_search.server.routes_explain import ExplainResponse
+    from archon_search.server.schemas import ExplainResponse
 
     pipeline_result = ExplainPipelineResult(
         top_results=[], near_misses=[], acl_filtered=False

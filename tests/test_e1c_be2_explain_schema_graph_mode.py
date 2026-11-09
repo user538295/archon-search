@@ -25,7 +25,7 @@ from archon_search._diagnostics import (
     TraversalStep,
 )
 from archon_search.pipeline import ExplainPipelineResult
-from archon_search.server.routes_explain import (
+from archon_search.server.schemas import (
     ExplainRequest,
     ExplainResponse,
     ExplainResult,

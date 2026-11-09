@@ -120,16 +120,14 @@ from archon_search.server.mcp_schemas import (
     McpSearchWithContextResponse,
 )
 from archon_search.server.middleware_auth import APIKeyMiddleware
-from archon_search.server.routes_explain import (
-    ExplainRequest,
-    ExplainResponse,
-    RoutingCandidate,
-    RoutingExplain,
-)
 from archon_search.server.routes_export import is_ingesting_cancel_leftover
 from archon_search.server.schemas import (
     AclGateSchema,
     ContextChunkSchema,
+    ExplainRequest,
+    ExplainResponse,
+    RoutingCandidate,
+    RoutingExplain,
     blank_unrequested_metadata,
 )
 from archon_search.services.authz import (

@@ -70,7 +70,7 @@ from archon_search.server.mcp_schemas import (
     IngestResultSchema,
     McpSearchResultSchema,
 )
-from archon_search.server.routes_explain import ExplainResponse
+from archon_search.server.schemas import ExplainResponse
 from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
     INVALID_SEARCH_FILTERS_DETAIL,

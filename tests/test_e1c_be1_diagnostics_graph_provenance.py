@@ -4,8 +4,8 @@ Tests target:
 - ``archon_search._diagnostics.TraversalStep`` (dataclass)
 - ``archon_search._diagnostics.GraphProvenance`` (dataclass)
 - ``archon_search._diagnostics.ScoredSearchCandidate.graph_provenance`` field
-- ``archon_search.server.routes_explain.TraversalStepResponse`` (Pydantic model with validator)
-- ``archon_search.server.routes_explain.GraphProvenanceResponse`` (Pydantic model)
+- ``archon_search.server.schemas.TraversalStepResponse`` (Pydantic model with validator)
+- ``archon_search.server.schemas.GraphProvenanceResponse`` (Pydantic model)
 
 Unit tests cover S10 (all-null optionals rejected) and valid construction variants.
 """
@@ -20,7 +20,7 @@ from archon_search._diagnostics import (
     SearchScoreBreakdown,
     TraversalStep,
 )
-from archon_search.server.routes_explain import (
+from archon_search.server.schemas import (
     GraphProvenanceResponse,
     TraversalStepResponse,
 )

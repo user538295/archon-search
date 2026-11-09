@@ -19,7 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from archon_search.pipeline import ExplainPipelineResult
-from archon_search.server.routes_explain import ExplainNearMiss
+from archon_search.server.schemas import ExplainNearMiss
 from tests._graph_engine_stub import install_graph_engine_stub
 from tests._hyde_stubs import rest_hyde_generating
 

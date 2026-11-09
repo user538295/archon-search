@@ -10,8 +10,8 @@ from pydantic import ValidationError
 from archon_search import constants
 from archon_search._types import SearchResult
 from archon_search.server import mcp, routes_explain, routes_search
-from archon_search.server.routes_explain import ExplainRequest, ExplainResult
 from archon_search.server.routes_search import SearchRequest
+from archon_search.server.schemas import ExplainRequest, ExplainResult
 from archon_search.services import search_budget, search_service
 
 _REST_GRAPH_MODE_ENUM = ["naive", "local", "global", "ppr"]
