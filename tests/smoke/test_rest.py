@@ -330,15 +330,17 @@ _RECURSION_GUARD_ENV = "_ARCHON_E2E_SUBPROCESS"
 # - 1 leidenalg/gliner importorskip: test_e2e_graph_build_communities_wait_against_server
 # - 1 smoke_server_graph_enabled consumer in test_conftest.py (same importorskip)
 # - 5 SMOKE_NO_TIMING-gated tests (skipped only when that env var is set)
-# Measured on a machine with graph extras installed (T-2, after the search-with-context tests landed): 72 passed,
-# 1 skipped, 1 xpassed. Conservative floor of 59 guards against a subset-collection regression that silently drops
-# > 13 tests while tolerating the environment-dependent skips above (graph extra absent, timing tests gated).
-_EXPECTED_MIN_PASSED = 59
+# - 1 opt-in test_e2e_explain_cli_stop_message_against_a_hung_server (skipped unless ARCHON_SEARCH_RUN_EXPLAIN_STOP_SMOKE=1)
+# Measured on a machine with graph extras installed (T-2 of the explain slice, after the explain end-to-end tests
+# landed): the outer lane reports 80 passed, 1 skipped, 1 xpassed, so the child run (which also skips this test) passes 79.
+# Conservative floor of 71 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 79, one beyond the 7 env-dependent skips)
+# while tolerating the environment-dependent skips above (graph extra absent, timing tests gated).
+_EXPECTED_MIN_PASSED = 71
 
 # Child budget: fixture startup (90s per health/ready poll phase + 60s ingest job poll,
-# tests/smoke/conftest.py) plus ~75 tests, several of which spawn their own
+# tests/smoke/conftest.py) plus ~80 tests, several of which spawn their own
 # `uv run archon-search` subprocess (each paying its own cold-start cost).
-# Measured wall-clock on this machine (T-2): ~101s. 480s leaves ample margin while
+# Measured wall-clock on this machine (T-2 of the explain slice): ~114s. 480s leaves ample margin while
 # staying under the 600s foreground Bash ceiling this test may run inside.
 _CHILD_SUITE_TIMEOUT_S = 480
 
@@ -384,7 +386,8 @@ def test_full_smoke_suite_passes() -> None:
     - ``test_collection_info_no_repr`` (S4) passes: it reports neither ``XFAIL``
       nor ``FAILED`` (bug-007 is fixed and its ``xfail`` marker is gone);
     - the ``test_top_k.py`` tests ran: the module name appears in the output;
-    - the three cross-interface ``test_e2e_swc_*`` tests of ``test_search_with_context.py`` each report PASSED.
+    - the three cross-interface ``test_e2e_swc_*`` tests of ``test_search_with_context.py`` each report PASSED;
+    - the five ``test_e2e_explain_*`` tests of ``test_explain.py`` each report PASSED.
     """
     child_env = {
         **os.environ,
@@ -461,4 +464,14 @@ def test_full_smoke_suite_passes() -> None:
     ):
         assert re.search(rf"{swc_test}\w*\s+PASSED", output), (
             f"positive control failed: {swc_test} did not report PASSED in the output:\n{output}"
+        )
+    for explain_test in (
+        "test_e2e_explain_pinned_same_answer_on_rest_mcp_and_cli_json",
+        "test_e2e_explain_routed_returns_routing_on_every_interface",
+        "test_e2e_explain_fanout_has_empty_collection_null_routing_and_stage_timings",
+        "test_e2e_explain_top_k_one_returns_near_misses_without_text_or_acl_gate_on_every_interface",
+        "test_e2e_explain_cli_human_mode_exits_zero_with_clean_output",
+    ):
+        assert re.search(rf"{explain_test}\w*\s+PASSED", output), (
+            f"positive control failed: {explain_test} did not report PASSED in the output:\n{output}"
         )
