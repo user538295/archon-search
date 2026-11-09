@@ -64,3 +64,6 @@
 - **[2026-10-21] (×1) branch integration**: parallel fix branches each add `BREAKING.md` + NR-index rows with the same NR-n — renumber once at merge (cross-refs, count prose); regen OpenAPI snapshots, never hand-merge; merged imports can vanish.
 - **[2026-11-01] (×1) LLM sizing detail (manual runs T-2/T-7)**: Ollama estimate used gpt2 tokens x 1.2 margin and under-counted digit/emoji runs (8ccfd37f); llama_cpp budget ignored chat-template framing until `/apply-template` was used (54f1fd86); a thinking model spent the whole 1024-token answer reserve thinking (DESCRIPTION_THINKING_HEADROOM_TOKENS, 76a3336d).
 - **[2026-11-01] (×1) request lifetime detail**: /search and /explain kept calling the provider after the client left (237c8657); MCP search tools after the stream closed (48f48d96); MCP sessions were not tied to their credential (573cdfc3); the unraisable-exception flake was a pooled SDK client closing on a dead loop (ddf9429e, 0b9c72ea plugin names the leaking test).
+
+## Compacted from learnings.md 2026-11-09 (plan/task authoring entry folded into the authoring+cutover entry)
+- **[2026-08-24] (×3) plan/task authoring**: a fix in the body but not the Decisions table / mermaid / doc-checklist is the top defect — sweep all 8 surfaces + the `.tsp`. `#team` gate → agent-runnable findings; never flip the box.

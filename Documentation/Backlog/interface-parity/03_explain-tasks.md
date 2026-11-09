@@ -311,7 +311,7 @@ flowchart LR
     - needs BE-16, BE-17, BE-18 · completes S57
     - Tests
         - #manual_test — Stale-claim searches — case-insensitive greps over `Documentation/`, `README.md` and `archon-search.toml.example` (excluding `BREAKING.md`, the ADRs, `Backlog/` and `Completed/`, which legitimately hold the old text): "explain" with no CLI command, MCP "no entry" for a successful multi-collection explain (`UserManual/120_telemetry.md` line 37), `routes_explain` as the schema home, "explain is unchanged", "keeps its default-collection fallback", "still 503 for an invalid collection"; record the result in the Close-out note (non-automatable: the history files legitimately contain the old text, so a scripted check would need an exclusion list) (S57)
-- [ ] **T-5** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-5** — Project close-out & acceptance fact-check #tester-role
     - — · 4.0h
     - needs BE-15, BE-18, T-2, T-3, T-4 · completes (acceptance gate), S58
     - Tests
