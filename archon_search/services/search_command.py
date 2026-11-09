@@ -36,14 +36,14 @@ from archon_search.services.validators import validate_scope_filter
 
 _QUERY_EMPTY_DETAIL: Final[str] = "query must not be empty"
 _COLLECTION_EMPTY_DETAIL: Final[str] = "collection must not be empty"
-_COLLECTION_AND_COLLECTIONS_DETAIL: Final[str] = "supply either collection or collections, not both"
+COLLECTION_AND_COLLECTIONS_DETAIL: Final[str] = "supply either collection or collections, not both"
 _COLLECTION_MISSING_DETAIL: Final[str] = "supply either collection or collections"
-_COLLECTIONS_EMPTY_DETAIL: Final[str] = "collections must not be empty"
-_COLLECTION_NAME_EMPTY_DETAIL: Final[str] = "collection names must not be empty or whitespace"
-_TOP_K_BELOW_MINIMUM_DETAIL: Final[str] = f"top_k must be at least {TOP_K_MIN}"
-_INVALID_GRAPH_MODE_DETAIL: Final[str] = f"graph_mode must be one of {list(VALID_GRAPH_MODES)!r}"
-_SCOPE_FILTER_GRAPH_MODE_DETAIL: Final[str] = "scope_filter is not supported with graph_mode"
-_GRAPH_DISABLED_DETAIL: Final[str] = "graph_mode requires [graph] enabled=true in server config"
+COLLECTIONS_EMPTY_DETAIL: Final[str] = "collections must not be empty"
+COLLECTION_NAME_EMPTY_DETAIL: Final[str] = "collection names must not be empty or whitespace"
+TOP_K_BELOW_MINIMUM_DETAIL: Final[str] = f"top_k must be at least {TOP_K_MIN}"
+INVALID_GRAPH_MODE_DETAIL: Final[str] = f"graph_mode must be one of {list(VALID_GRAPH_MODES)!r}"
+SCOPE_FILTER_GRAPH_MODE_DETAIL: Final[str] = "scope_filter is not supported with graph_mode"
+GRAPH_DISABLED_DETAIL: Final[str] = "graph_mode requires [graph] enabled=true in server config"
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,9 +139,9 @@ def normalize_request_shape(command: SearchCommand) -> SearchCommand:
     collection = normalize_collection(command.collection)
     query = normalize_query(command.query)
     if command.top_k is not None and command.top_k < TOP_K_MIN:
-        raise ServiceError(ServiceErrorKind.VALIDATION, _TOP_K_BELOW_MINIMUM_DETAIL)
+        raise ServiceError(ServiceErrorKind.VALIDATION, TOP_K_BELOW_MINIMUM_DETAIL)
     if command.graph_mode is not None and command.graph_mode not in VALID_GRAPH_MODES:
-        raise ServiceError(ServiceErrorKind.INVALID_GRAPH_MODE, _INVALID_GRAPH_MODE_DETAIL)
+        raise ServiceError(ServiceErrorKind.INVALID_GRAPH_MODE, INVALID_GRAPH_MODE_DETAIL)
     collections = select_collections(collection, command.collections)
     return replace(command, query=query, collection=collection, collections=collections)
 
@@ -170,11 +170,11 @@ def normalize_search_command(
     if scope_filter_error is not None:
         raise ServiceError(ServiceErrorKind.INVALID_SCOPE_FILTER, scope_filter_error)
     if normalized.scope_filter is not None and normalized.graph_mode is not None:
-        raise ServiceError(ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, _SCOPE_FILTER_GRAPH_MODE_DETAIL)
+        raise ServiceError(ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, SCOPE_FILTER_GRAPH_MODE_DETAIL)
     if normalized.graph_mode == "ppr" and collections is not None:
         raise ServiceError(ServiceErrorKind.VALIDATION, GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL)
     if normalized.graph_mode is not None and not graph_enabled:
-        raise ServiceError(ServiceErrorKind.GRAPH_DISABLED, _GRAPH_DISABLED_DETAIL)
+        raise ServiceError(ServiceErrorKind.GRAPH_DISABLED, GRAPH_DISABLED_DETAIL)
     return normalized
 
 
@@ -197,7 +197,7 @@ def normalize_search_with_context_command(
     top_k = command.top_k
     if top_k is not None:
         if top_k < TOP_K_MIN:
-            raise ServiceError(ServiceErrorKind.VALIDATION, _TOP_K_BELOW_MINIMUM_DETAIL)
+            raise ServiceError(ServiceErrorKind.VALIDATION, TOP_K_BELOW_MINIMUM_DETAIL)
         if top_k > top_k_max:
             raise ServiceError(ServiceErrorKind.VALIDATION, top_k_exceeded_detail(top_k, top_k_max))
     context_window = DEFAULT_CONTEXT_WINDOW if command.context_window is None else command.context_window
@@ -230,18 +230,23 @@ def normalize_collection(collection: str | None) -> str | None:
 def select_collections(collection: str | None, collections: Sequence[str] | None) -> tuple[str, ...] | None:
     """Validate that exactly one selection is given; return the stripped, de-duplicated names."""
     if collection is not None and collections is not None:
-        raise ServiceError(ServiceErrorKind.VALIDATION, _COLLECTION_AND_COLLECTIONS_DETAIL)
+        raise ServiceError(ServiceErrorKind.VALIDATION, COLLECTION_AND_COLLECTIONS_DETAIL)
     if collection is None and collections is None:
         raise ServiceError(ServiceErrorKind.VALIDATION, _COLLECTION_MISSING_DETAIL)
+    return dedupe_collections(collections)
+
+
+def dedupe_collections(collections: Sequence[str] | None) -> tuple[str, ...] | None:
+    """The stripped names without duplicates, order kept; ``None`` stays ``None``; an empty list or a blank name is a ``validation`` error."""
     if collections is None:
         return None
     if not collections:
-        raise ServiceError(ServiceErrorKind.VALIDATION, _COLLECTIONS_EMPTY_DETAIL)
+        raise ServiceError(ServiceErrorKind.VALIDATION, COLLECTIONS_EMPTY_DETAIL)
     deduped: list[str] = []
     for name in collections:
         stripped = name.strip()
         if not stripped:
-            raise ServiceError(ServiceErrorKind.VALIDATION, _COLLECTION_NAME_EMPTY_DETAIL)
+            raise ServiceError(ServiceErrorKind.VALIDATION, COLLECTION_NAME_EMPTY_DETAIL)
         if stripped not in deduped:
             deduped.append(stripped)
     return tuple(deduped)
