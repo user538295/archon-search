@@ -15,18 +15,24 @@ Every failure is a :class:`ServiceError`; nothing transport-specific is accepted
 logged here with its exception, under explain's own event texts, because a :class:`ServiceError` carries none.  The stage timings span the
 whole flow (lookup, embedder load, pipeline) with HyDE paused and come back in the outcome.
 
+The outcome is recorded once through the existing ``TelemetryEntry`` factories under the label ``explain`` (no query, no doc ids,
+``collection`` empty for a fan-out): a success, a timeout and every internal failure; validation errors, ``not_found`` and
+communities-not-built are not recorded, and a writer failure never breaks the response.
+
 The service returns raw pipeline candidates plus the derived fields in an :class:`ExplainOutcome`; each adapter renders its own
 wire schema from it.
 """
 from __future__ import annotations
 
 import logging
+import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
 from archon_search.config import resolve_active_model
 from archon_search.constants import SEARCH_TIMEOUT_SECONDS as _SEARCH_TIMEOUT_SECONDS
 from archon_search.embedder_cache import EmbedderNotReadyError
+from archon_search.observability import correlation_id as _correlation_id
 from archon_search.pipeline import ExplainStageError
 from archon_search.router import MultiCollectionRouter
 from archon_search.services.explain_command import (
@@ -41,13 +47,15 @@ from archon_search.services.service_steps import (
     build_acl_gate,
     cause_text,
     cause_type_name,
-    log_failure,
+    elapsed_ms,
+    enqueue,
     lookup_collection,
     map_failures,
+    report_failure,
     resolve_hyde,
     run_with_stage_timings,
 )
-from archon_search.telemetry.entry import EndpointKind
+from archon_search.telemetry.entry import EndpointKind, TelemetryEntry
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -67,6 +75,7 @@ if TYPE_CHECKING:
     )
     from archon_search.rag_fusion import RAGFusionGenerator
     from archon_search.services.authz import AuthIdentity
+    from archon_search.telemetry.writer import TelemetryWriter
 
 logger = logging.getLogger(__name__)
 
@@ -146,12 +155,14 @@ class ExplainService:
         embedder_cache: EmbedderCache | None = None,
         hyde_generator: HyDEGenerator | None = None,
         rag_fusion_generator: RAGFusionGenerator | None = None,
+        telemetry_writer: TelemetryWriter | None = None,
     ) -> None:
         self._pipeline = pipeline
         self._config = config
         self._embedder_cache = embedder_cache
         self._hyde_generator = hyde_generator
         self._rag_fusion_generator = rag_fusion_generator
+        self._telemetry_writer = telemetry_writer
 
     async def explain(self, command: ExplainCommand, caller: AuthIdentity) -> ExplainOutcome:
         """Explain the collection *command* pins, fan out over its ``collections``, or route to one, inside *caller*'s namespace.
@@ -161,6 +172,7 @@ class ExplainService:
         here with their exception (the log, unlike the wire, may carry the cause's text); ``not_found`` and the validation-class kinds are not.  An invalid
         collection name is ``not_found`` before any store call.
         """
+        request_start = time.monotonic()
         normalized = normalize_explain_command(
             command,
             max_fanout=self._config.max_fanout,
@@ -173,26 +185,36 @@ class ExplainService:
                 self._run_pinned(normalized, collection, caller.namespace),
                 label=collection,
                 logs=_pinned_failure_logs(collection),
+                request_start=request_start,
             )
         if normalized.collections is not None:
             return await self._timed(
                 self._run_fanout(normalized, normalized.collections, caller.namespace),
                 label=_FANOUT_COLLECTION,
                 logs=_FANOUT_FAILURE_LOGS,
+                request_start=request_start,
             )
         routed_logs = _RoutedFailureLogs()
         return await self._timed(
             self._run_routed(normalized, caller.namespace, routed_logs),
             label=lambda outcome: outcome.collection,
             logs=routed_logs.lines,
+            request_start=request_start,
         )
 
     async def _timed(
-        self, run: Awaitable[ExplainOutcome], *, label: str | Callable[[ExplainOutcome], str], logs: FailureLogs
+        self,
+        run: Awaitable[ExplainOutcome],
+        *,
+        label: str | Callable[[ExplainOutcome], str],
+        logs: FailureLogs,
+        request_start: float,
     ) -> ExplainOutcome:
         """Run *run* under the stage timings, translating every failure to a :class:`ServiceError` logged under *logs*.
 
-        *label* is the collection the timings record names: a name, or a callable of the outcome for a routed run.
+        *label* is the collection the timings record names: a name, or a callable of the outcome for a routed run.  The
+        outcome is recorded once, measured from *request_start*: a success, and every failure kind that is recorded
+        (``timeout`` and the internal kinds; ``not_found`` and communities-not-built are not).
         """
         try:
             timed = await run_with_stage_timings(
@@ -204,9 +226,26 @@ class ExplainService:
                 log_on_failure=False,
             )
         except ServiceError as error:
-            log_failure(logger, error, logs)
+            report_failure(logger, self._telemetry_writer, _ENDPOINT, error, logs, elapsed_ms(request_start))
             raise
-        return replace(timed.result, stage_timings_ms=timed.stage_timings_ms)
+        outcome = replace(timed.result, stage_timings_ms=timed.stage_timings_ms)
+        self._record_success(outcome, elapsed_ms(request_start))
+        return outcome
+
+    def _record_success(self, outcome: ExplainOutcome, latency_ms: float) -> None:
+        """Enqueue the ``explain`` entry: the collection (empty for a fan-out) and the counts only, never the query or doc ids."""
+        enqueue(
+            logger,
+            self._telemetry_writer,
+            lambda: TelemetryEntry.from_explain_result(
+                collection=outcome.collection,
+                result_count=len(outcome.results),
+                latency_ms=latency_ms,
+                correlation_id=_correlation_id.get(),
+                rag_fusion_applied=outcome.rag_fusion_applied,
+                rag_fusion_queries_used=outcome.rag_fusion_queries_used,
+            ),
+        )
 
     async def _run_fanout(self, command: ExplainCommand, collections: tuple[str, ...], namespace: str) -> ExplainOutcome:
         # A fan-out never goes through the embedder cache: the pipeline embeds with its global embedder and excludes every

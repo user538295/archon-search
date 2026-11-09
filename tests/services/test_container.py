@@ -93,6 +93,7 @@ def _explain_collaborators() -> dict[str, MagicMock]:
         "embedder_cache": MagicMock(name="embedder_cache"),
         "hyde_generator": MagicMock(name="hyde_generator"),
         "rag_fusion_generator": MagicMock(name="rag_fusion_generator"),
+        "telemetry_writer": MagicMock(name="telemetry_writer"),
     }
 
 
@@ -130,6 +131,7 @@ def test_explain_state_without_optional_collaborators_builds_with_none() -> None
     assert service._embedder_cache is None
     assert service._hyde_generator is None
     assert service._rag_fusion_generator is None
+    assert service._telemetry_writer is None
 
 
 @pytest.mark.parametrize("missing", ["pipeline", "config"])

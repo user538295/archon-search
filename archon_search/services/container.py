@@ -71,6 +71,7 @@ def build_explain_service(
     embedder_cache: EmbedderCache | None = None,
     hyde_generator: HyDEGenerator | None = None,
     rag_fusion_generator: RAGFusionGenerator | None = None,
+    telemetry_writer: TelemetryWriter | None = None,
 ) -> ExplainService:
     """Build an :class:`ExplainService` from its collaborators."""
     return ExplainService(
@@ -79,13 +80,14 @@ def build_explain_service(
         embedder_cache=embedder_cache,
         hyde_generator=hyde_generator,
         rag_fusion_generator=rag_fusion_generator,
+        telemetry_writer=telemetry_writer,
     )
 
 
 def build_explain_service_from_state(state: Any) -> ExplainService:
     """Build an :class:`ExplainService` from an application state object (``request.app.state``), read afresh on every call.
 
-    ``pipeline`` and ``config`` are required; the cache and the generators are optional and default to ``None`` when
+    ``pipeline`` and ``config`` are required; the cache, the generators and the writer are optional and default to ``None`` when
     absent from *state*.
     """
     return build_explain_service(
@@ -94,4 +96,5 @@ def build_explain_service_from_state(state: Any) -> ExplainService:
         embedder_cache=getattr(state, "embedder_cache", None),
         hyde_generator=getattr(state, "hyde_generator", None),
         rag_fusion_generator=getattr(state, "rag_fusion_generator", None),
+        telemetry_writer=getattr(state, "telemetry_writer", None),
     )

@@ -6,6 +6,7 @@ Run with:
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -418,3 +419,25 @@ def test_explain_service_real_app_routed_in_an_empty_namespace_is_no_collections
         failure = _failure(client, _command(collection=None))
 
         assert failure.kind is ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+
+
+def test_explain_service_real_app_writes_one_jsonl_entry_without_the_query(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S28, S29: one entry per call under the label ``explain``; the entry holds no query text."""
+    with make_real_app(tmp_path, monkeypatch, telemetry_enabled=True) as (client, cfg, api_key):
+        _ingest(client, api_key, tmp_path)
+        _run(client, _command())
+        assert _failure(client, _command(collection="missing-docs")).kind is ServiceErrorKind.NOT_FOUND
+        client.app.state.pipeline.explain = AsyncMock(side_effect=RuntimeError(_QUERY))
+        assert _failure(client, _command()).kind is ServiceErrorKind.EXPLAIN_FAILED
+
+    lines = [
+        line for path in Path(cfg.telemetry.log_dir).glob("*.jsonl") for line in path.read_text().splitlines() if line.strip()
+    ]
+    entries = [json.loads(line) for line in lines if json.loads(line)["endpoint"] == "explain"]
+    assert [(e["status"], e["collection"] if e["status"] == "ok" else None) for e in entries] == [
+        ("ok", _COLLECTION),
+        ("internal_error", None),
+    ]
+    assert all(_QUERY not in line for line in lines)
