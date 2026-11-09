@@ -3,27 +3,45 @@
   "id": "02-SWC",
   "name": "S2 Search with context on one shared service",
   "description": "Search with context moves onto one SearchService method shared with search, adds a REST route and a CLI command, rewrites the MCP tool as a thin adapter, and moves the context-window cap from the pipeline to config.",
-  "effort": "Wide cross-layer change: service extraction, new REST route, new CLI command, MCP cutover with many pinning tests rewritten, cap removal, parity guards, many docs. No storage or migration. Risks: atomic cutover commits and shared-step extraction that must not change search.",
-  "status": "estimated",
+  "effort": "Wide cross-layer change: service extraction, new REST route, new CLI command, MCP cutover with many pinning tests rewritten, cap removal, parity guards, many docs. Delivered as planned; an intermittent test leak from another feature was also root-caused.",
+  "status": "delivered",
   "storyPoints": 20,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 20,
   "estimatedAt": "2026-11-07",
   "estimatedBy": {
     "harness": "omp",
     "models": null
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
   "plan": {
     "phases": 7,
     "tasks": 29,
     "estimatedHours": 127.5
   },
   "git": {
-    "commits": 0,
-    "linesAdded": 0,
-    "linesRemoved": 0
+    "commits": 29,
+    "linesAdded": 6544,
+    "linesRemoved": 1486
   },
-  "usage": null,
+  "usage": {
+    "matchedBy": "implement",
+    "sessions": 1,
+    "agentTimeMinutes": 374,
+    "tokens": {
+      "input": 595095,
+      "output": 1525107,
+      "reasoning": 0,
+      "cacheRead": 241616627,
+      "cacheWrite": 8470701,
+      "total": 252207530
+    },
+    "costUsd": 74.49
+  },
   "sources": {
     "docs": [
       "Documentation/Backlog/interface-parity/02_search_with_context-brief.md",
@@ -31,7 +49,71 @@
       "Documentation/Backlog/interface-parity/02_search_with_context-team-plan.md",
       "Documentation/Backlog/interface-parity/02_search_with_context-tasks.md"
     ],
-    "commits": [],
-    "sessions": []
+    "commits": [
+      "e86744a8a406a717fa2ef2acb6b892584b36062d",
+      "473dd0d2acb12ba4c4140b4ad501335a784225c4",
+      "0a03531f2787b08866f05c4dcf08d9320ff3b89e",
+      "a5c9648dee4244c22b55d9b834d77796798464d9",
+      "3c245707ff8d83054cf8c355e6430233f55fc009",
+      "ae0af2cafa46236d287bcc8823f855700aa4e000",
+      "2f4cb2aaa3b6ad0c8b04cc1813974420f479f9b7",
+      "e00317c0ab01aa56c559c70378457cd09810bd8e",
+      "a712e1a124a4f67c4f2de608fa3e3d81f3dd31f7",
+      "873a806e098eee61ef70f247e6544da8a60d7302",
+      "095369e20a840d37404a6d4d9822a98dcaac3829",
+      "58739374e5a6253bbe6162e028f8641df1821b8b",
+      "48aae5225f2974f4e61ba0222add2581ba31459c",
+      "f6b58da8b7f66c01c2a880f147abd2ceda94a829",
+      "af1ca86b30fb43a1bef3f916f0708e37ec267ff3",
+      "c2a394c5095c762b9d9ebf2165e317f10e037406",
+      "71309782dd4d8cffb359860adf9d76a42be62388",
+      "5eea43fe54c52ff015745166736abc1890f303f6",
+      "fcea066ae0cf0de14e6e54f77a1365882e34e7f9",
+      "318a25817b71f42062f3e743c0c5ae88d7fa3a57",
+      "254f033b3a73de1ab9ad59b6f1231abbd2244df3",
+      "0accc56d7ffffe2f53a7303ab58526d9d3b24b5c",
+      "e0ff4111e15968b4c1547ea10cee432f4c002e1b",
+      "98e06f045f0bfbddd906b1c0a86840a27e98ef10",
+      "da6ee8554572550eaed012f169af5613e8577ab8",
+      "727257027f4759883f7cbeb2b62aa04f77f70ac7",
+      "ee03dd52181c2d1de711f73e5ad495facb06e66c",
+      "a81f309dc5572373e69f31db021168efa27a3dd9",
+      "91cb7c61f134629556f9c6f03b4528d2fcee171c"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1bc15-e140-72e4-9b7b-cf55c8e87068",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-08T16-55-12-960Z_01a1bc15-e140-72e4-9b7b-cf55c8e87068.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-08_16-55-12_01a1bc15-e140-72e4-9b7b-cf55c8e87068.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-08T16:55:31+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "before prompt 2"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-08T16:56:25+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/02_search_with_context-tasks.md"
+          }
+        ],
+        "agentTimeMinutes": 374,
+        "tokens": {
+          "input": 595095,
+          "output": 1525107,
+          "reasoning": 0,
+          "cacheRead": 241616627,
+          "cacheWrite": 8470701,
+          "total": 252207530
+        },
+        "costUsd": 74.49
+      }
+    ]
   }
 }

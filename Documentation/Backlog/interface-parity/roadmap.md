@@ -39,6 +39,7 @@ The contract every slice follows is [Brief 00](./00_service_layer_foundation_bri
 - **D7** (2026-10-30): One brief per slice, written just-in-time. Brief 00 is the contract; later briefs reference it.
 - **D8** (2026-10-30): Authorization is enforced once, inside the service. Adapters pass the caller identity.
 - **D9** (2026-11-01): Agents (MCP) get no tool to rewrite a collection's description; they can only set or clear one by hand. The description feature's own plan chose this (ADR 19 lists a describe MCP tool as out of scope). The parity registry carries a permanent waiver for it.
+- **D10** (2026-11-09): S3 widened from "CLI new" to full convergence of explain onto one `ExplainService`. REST behaviour is the reference; MCP keeps its specific error codes and its never-echo-the-query rule. The REST 422 query echo is fixed for every route in its own slice (X1), not in S3.
 
 ## Slices
 
@@ -52,7 +53,7 @@ Legend: **converge** = the feature already exists on all three interfaces and mo
 
 - [x] **S1 Search (pilot)**: CLI new; MCP gains `acl_context` and `top_k`; REST, MCP and the OpenAI shim move onto the service. [Brief](./01_search_brief.md), [Plan](./01_search-team-plan.md), [Tasks](./01_search-tasks.md)
 - [x] **S2 Search with context**: REST new; CLI new; MCP converges (required collection, bounded wait, 30-second budget). [Brief](./02_search_with_context-brief.md), [Plan](./02_search_with_context-team-plan.md), [Tasks](./02_search_with_context-tasks.md)
-- [ ] **S3 Explain**: CLI new.
+- [ ] **S3 Explain**: CLI new; REST and MCP converge onto one `ExplainService` (MCP follows REST, keeps its specific error codes). [Brief](./03_explain-brief.md)
 - [ ] **S4 Route**: MCP new; CLI new.
 
 ### Phase B — Jobs and keys
@@ -65,7 +66,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 
 ### Phase C — Collections
 
-- [ ] **S8 List collections**: converge (REST merges config-path collections, MCP does not).
+- [ ] **S8 List collections**: converge (REST merges config-path collections, MCP does not). - What does the "merges config-path collections"?
 - [ ] **S9 Collection info**: converge; REST route for all-collection metadata (`get_collections_meta`).
 - [ ] **S10 List documents**: converge (cursor, total, 404); CLI new.
 - [ ] **S11 Delete document**: REST new; CLI new.
@@ -99,6 +100,10 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 - [ ] **S30 Graph impact**: converge; CLI new.
 - [ ] **S31 Graph rebuild communities**: MCP new.
 - [ ] **S32 Graph view and view-token**: CLI `graph view`; MCP waived (D4).
+
+### Cross-cutting fixes
+
+- [ ] **X1 Validation errors never echo the query**: REST's default 422 handler returns the rejected value in `input`, which for model-level errors is the whole request body including the query (verified for `POST /explain`; every other route shares the handler, so check each route that has a model-level validator). One handler for every route; a `BREAKING.md` entry for the 422 body shape. Plan after S3.
 
 ### Close-out
 

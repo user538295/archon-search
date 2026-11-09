@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "id": null,
+  "name": "S3 Explain on one shared service",
+  "description": "Explain moves onto one ExplainService shared by REST and MCP, gains a CLI command showing score breakdown, routing and near-misses with a wait notice and longer timeout; MCP converges on REST behaviour but keeps its error codes.",
+  "effort": "Wide cross-layer change: service extraction from two duplicated implementations, MCP cutover with many behaviour changes and pinning tests rewritten, new CLI command with rich rendering and wait notice, schema relocation, parity guards, many docs. No storage.",
+  "status": "estimated",
+  "storyPoints": 20,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2026-11-09",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": null,
+    "tasks": null,
+    "estimatedHours": null
+  },
+  "git": {
+    "commits": 0,
+    "linesAdded": 0,
+    "linesRemoved": 0
+  },
+  "usage": null,
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/03_explain-brief.md"
+    ],
+    "commits": [],
+    "sessions": []
+  }
+}
