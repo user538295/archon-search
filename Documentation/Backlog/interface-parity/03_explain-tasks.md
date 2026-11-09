@@ -294,7 +294,7 @@ flowchart LR
 
 ### Phase 5 · Close-out *(documentation is split into three tasks so each can be reviewed; create-tasks rule 7 allows only Kickoff and Close-out as non-slice phases)*
 
-- [ ] **BE-16** — Update the architecture and ADR docs per the plan's Documentation update list: ADR 20 (a new dated Amendment: the explain service, the six kinds, the schema move, the deleted allowlist edge, the deleted aliases, the deleted app-wide handler, and that explain has no 30 s search budget; line 99 stays), `Documentation/Architecture/` 110, 120, 140, 520, 600, 990 (the explain-page row, the interface-parity row, and the `Last reviewed` and `Next review` dates of every doc this slice edits), 210, 160, 200, and a re-check of 150 #backend-role
+- [x] **BE-16** — Update the architecture and ADR docs per the plan's Documentation update list: ADR 20 (a new dated Amendment: the explain service, the six kinds, the schema move, the deleted allowlist edge, the deleted aliases, the deleted app-wide handler, and that explain has no 30 s search budget; line 99 stays), `Documentation/Architecture/` 110, 120, 140, 520, 600, 990 (the explain-page row, the interface-parity row, and the `Last reviewed` and `Next review` dates of every doc this slice edits), 210, 160, 200, and a re-check of 150 #backend-role
     - Use Cases · 4.0h
     - needs BE-11, BE-13, BE-14, BE-15, FE-4 · completes S57
     - Tests
