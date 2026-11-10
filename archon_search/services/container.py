@@ -12,6 +12,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from archon_search.services.explain_service import ExplainService
+from archon_search.services.route_service import RouteService
 from archon_search.services.search_service import SearchService
 
 if TYPE_CHECKING:
@@ -98,3 +99,16 @@ def build_explain_service_from_state(state: Any) -> ExplainService:
         rag_fusion_generator=getattr(state, "rag_fusion_generator", None),
         telemetry_writer=getattr(state, "telemetry_writer", None),
     )
+
+
+def build_route_service(pipeline: SearchPipeline, config: SearchConfig) -> RouteService:
+    """Build a :class:`RouteService` from its collaborators."""
+    return RouteService(pipeline, config)
+
+
+def build_route_service_from_state(state: Any) -> RouteService:
+    """Build a :class:`RouteService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``pipeline`` and ``config`` are required.
+    """
+    return build_route_service(state.pipeline, state.config)

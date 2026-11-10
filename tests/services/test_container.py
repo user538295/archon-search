@@ -10,10 +10,13 @@ from archon_search.config import SearchConfig
 from archon_search.services.container import (
     build_explain_service,
     build_explain_service_from_state,
+    build_route_service,
+    build_route_service_from_state,
     build_search_service,
     build_search_service_from_state,
 )
 from archon_search.services.explain_service import ExplainService
+from archon_search.services.route_service import RouteService
 from archon_search.services.search_service import SearchService
 
 
@@ -140,3 +143,32 @@ def test_explain_state_without_pipeline_or_config_fails_loudly(missing: str) -> 
     del attributes[missing]
     with pytest.raises(AttributeError):
         build_explain_service_from_state(SimpleNamespace(**attributes))
+
+
+def test_container_builds_the_route_service_per_call_from_state() -> None:
+    """State-based wiring constructs ``RouteService`` with the same arguments as the direct builder; the state is read afresh."""
+    pipeline, config = MagicMock(), SearchConfig()
+    with patch("archon_search.services.container.RouteService") as service_class:
+        build_route_service(pipeline, config)
+        build_route_service_from_state(SimpleNamespace(pipeline=pipeline, config=config))
+    direct_call, state_call = service_class.call_args_list
+    assert direct_call.args == (pipeline, config)
+    assert state_call == direct_call
+
+    swapped_state = SimpleNamespace(pipeline=MagicMock(name="first"), config=SearchConfig())
+    first = build_route_service_from_state(swapped_state)
+    swapped_pipeline = MagicMock(name="second")
+    swapped_state.pipeline = swapped_pipeline
+    second = build_route_service_from_state(swapped_state)
+    assert type(first) is RouteService
+    assert first is not second
+    assert first._pipeline is not swapped_pipeline
+    assert second._pipeline is swapped_pipeline
+
+
+@pytest.mark.parametrize("missing", ["pipeline", "config"])
+def test_route_state_without_pipeline_or_config_fails_loudly(missing: str) -> None:
+    attributes = {"pipeline": MagicMock(), "config": SearchConfig()}
+    del attributes[missing]
+    with pytest.raises(AttributeError):
+        build_route_service_from_state(SimpleNamespace(**attributes))
