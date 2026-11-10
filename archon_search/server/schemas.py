@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         ExplainOutcome,
         RoutingRecord,
     )
+    from archon_search.services.route_service import RouteOutcome
     from archon_search.services.search_service import SearchHit, SearchWithContextHit
     from archon_search.services.service_steps import AclGate
 
@@ -1438,4 +1439,17 @@ def render_explain_outcome(outcome: ExplainOutcome) -> ExplainResponse:
         rag_fusion_sub_queries=sub_queries,
         graph_mode_applied=outcome.graph_mode_applied,
         ppr_entities_matched=outcome.ppr_entities_matched,
+    )
+
+
+def render_route_outcome(outcome: RouteOutcome) -> RouteResponse:
+    """The one render from a route outcome to the route response, called by REST and MCP.
+
+    Every field maps one to one; a null ``pre_context`` stays null.
+    """
+    return RouteResponse(
+        pre_context=outcome.pre_context,
+        pinned_names=outcome.pinned_names,
+        routable_names=outcome.routable_names,
+        decomposer_invoked=outcome.decomposer_invoked,
     )

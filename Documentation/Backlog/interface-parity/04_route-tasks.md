@@ -228,7 +228,7 @@ flowchart LR
         - #unit_test — `test_route_service_telemetry_writer_failure_never_breaks_the_call_and_none_records_nothing` — one warning with the exception type, no error log (S22)
         - #unit_test — `test_route_service_never_puts_a_sentinel_query_in_an_entry_or_a_log_line` — success, validation, timeout and failure (S15)
         - #integration_test — `test_route_service_real_app_writes_one_jsonl_entry_without_the_query` — `telemetry_enabled=True` (S19)
-- [ ] **BE-8** — Add `render_route_outcome` to `server/schemas.py` beside `render_explain_outcome` (C9): one render from `RouteOutcome` to `RouteResponse` that REST and MCP both call; `RouteOutcome` imported under `TYPE_CHECKING` as `ExplainOutcome` is #backend-role
+- [x] **BE-8** — Add `render_route_outcome` to `server/schemas.py` beside `render_explain_outcome` (C9): one render from `RouteOutcome` to `RouteResponse` that REST and MCP both call; `RouteOutcome` imported under `TYPE_CHECKING` as `ExplainOutcome` is #backend-role
     - Interface Adapters · 1.0h
     - needs BE-4, BE-6 · completes C9
     - Tests
