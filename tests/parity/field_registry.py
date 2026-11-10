@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context and explain command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain and route command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -9,7 +9,7 @@ The command carries two include-metadata flags: the top-level ``include_metadata
 ``filters.include_metadata`` reaches REST only (MCP and the CLI carry one flag each, which fills the top-level one).
 A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS``.
 The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set, and the
-``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice).
+``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice).
 """
 
 _ONE_INCLUDE_METADATA_FLAG = (
@@ -477,3 +477,26 @@ EXPLAIN_RESPONSE_FIELD_MAPPINGS = (
         for path, reason in _EXPLAIN_SERVICE_ONLY
     ]
 )
+
+
+# ---------------------------------------------------------------------------
+# Route (plan C10 of the route slice): its own tables, same shape. Two request fields (``slots`` is the CLI's ``--slots``) and
+# four response leaves, no waiver on any surface. The MCP tool returns REST's ``RouteResponse``, so the REST and MCP names are
+# identical.
+# ---------------------------------------------------------------------------
+
+_ROUTE_REQUEST_FIELDS = (
+    ("query", "query", "query", "query"),
+    ("slots", "slots", "slots", "--slots"),
+)
+
+ROUTE_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": command, "rest_field": rest, "mcp_param": mcp, "cli_option": cli}
+    for command, rest, mcp, cli in _ROUTE_REQUEST_FIELDS
+]
+
+_ROUTE_RESPONSE_LEAVES = ("pre_context", "pinned_names", "routable_names", "decomposer_invoked")
+
+ROUTE_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": leaf, "rest_field": leaf, "mcp_field": leaf} for leaf in _ROUTE_RESPONSE_LEAVES
+]

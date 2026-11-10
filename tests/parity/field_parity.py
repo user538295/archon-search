@@ -5,9 +5,9 @@ and the Click command's parameters; :func:`verify_response` compares the service
 response models (the CLI's ``--json`` prints the REST body, so the CLI has no response surface). Both return the
 :class:`FieldParityFinding` list; an empty list means parity holds. The collectors (:func:`collect_request_fields`,
 :func:`collect_response_fields`) read the live schemas of one :class:`FieldParitySurfaces` set (``SEARCH_SURFACES``,
-``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``). The contracts are
+``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``, ``ROUTE_SURFACES``). The contracts are
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``,
-``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp``; the mapping
+``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``Documentation/Backlog/interface-parity/04_route-c10-field-parity.tsp``; the mapping
 data is ``field_registry.py``.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
@@ -59,9 +59,16 @@ from archon_search.server.routes_search_with_context import (
     SearchWithContextRequest,
     SearchWithContextResponse,
 )
-from archon_search.server.schemas import ExplainRequest, ExplainResponse
+from archon_search.server.schemas import (
+    ExplainRequest,
+    ExplainResponse,
+    RouteRequest,
+    RouteResponse,
+)
 from archon_search.services.explain_command import ExplainCommand
 from archon_search.services.explain_service import ExplainOutcome
+from archon_search.services.route_command import RouteCommand
+from archon_search.services.route_service import RouteOutcome
 from archon_search.services.search_command import (
     SearchCommand,
     SearchWithContextCommand,
@@ -115,6 +122,16 @@ EXPLAIN_SURFACES = FieldParitySurfaces(
     mcp_tool="explain",
     mcp_response=ExplainResponse,
     cli_command="explain",
+)
+# The MCP ``route`` tool returns REST's ``RouteResponse`` (plan Q5), so its response column reads the same model.
+ROUTE_SURFACES = FieldParitySurfaces(
+    command=RouteCommand,
+    outcome=RouteOutcome,
+    rest_request=RouteRequest,
+    rest_response=RouteResponse,
+    mcp_tool="route",
+    mcp_response=RouteResponse,
+    cli_command="route",
 )
 
 

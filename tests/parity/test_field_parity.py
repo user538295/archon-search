@@ -4,7 +4,8 @@
 schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. The contract is
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
 (search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``) and ``tsp_contract/03_explain-c10-field-parity.tsp``
-(explain: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``). The unit tests here run against synthetic
+(explain: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``) and ``tsp_contract/04_route-c10-field-parity.tsp``
+(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """
@@ -19,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from tests.parity.field_parity import (
     EXPLAIN_SURFACES,
+    ROUTE_SURFACES,
     SEARCH_SURFACES,
     SEARCH_WITH_CONTEXT_SURFACES,
     FieldParityFailure,
@@ -36,6 +38,8 @@ from tests.parity.field_registry import (
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
+    ROUTE_REQUEST_FIELD_MAPPINGS,
+    ROUTE_RESPONSE_FIELD_MAPPINGS,
     SWC_REQUEST_FIELD_MAPPINGS,
     SWC_RESPONSE_FIELD_MAPPINGS,
     TRANSPORT_EXEMPTIONS,
@@ -918,3 +922,85 @@ def test_explain_transport_options_are_exempt_only_through_the_exemption_set(exp
 
     assert sorted(finding.field for finding in findings) == sorted(TRANSPORT_EXEMPTIONS["cli_options"])
     assert {finding.surface for finding in findings} == {Surface.CLI}
+
+
+# ---------------------------------------------------------------------------
+# Route (plan C10 of the route slice): the same checker over the fourth surface set, its own mapping tables
+# ---------------------------------------------------------------------------
+
+_ROUTE_REQUEST_FIELDS = ("query", "slots")
+_ROUTE_RESPONSE_LEAVES = ("pre_context", "pinned_names", "routable_names", "decomposer_invoked")
+
+
+@pytest.fixture(scope="module")
+def route_live_request_fields() -> LiveFields:
+    return collect_request_fields(ROUTE_SURFACES)
+
+
+@pytest.fixture(scope="module")
+def route_live_response_fields() -> LiveFields:
+    return collect_response_fields(ROUTE_SURFACES)
+
+
+@_LIVE_GROUP
+def test_route_request_fields_map_across_command_rest_mcp_and_cli(route_live_request_fields: LiveFields) -> None:
+    """S37: ``query`` and ``slots`` map with no waiver; ``slots`` is the CLI's ``--slots``; the MCP tool and REST carry the same two."""
+    assert verify_request(ROUTE_REQUEST_FIELD_MAPPINGS, route_live_request_fields, TRANSPORT_EXEMPTIONS) == []
+    assert route_live_request_fields[Surface.COMMAND] == set(_ROUTE_REQUEST_FIELDS)
+    assert route_live_request_fields[Surface.REST] == set(_ROUTE_REQUEST_FIELDS)
+    assert route_live_request_fields[Surface.MCP] == set(_ROUTE_REQUEST_FIELDS)
+    assert route_live_request_fields[Surface.CLI] == {"query", "--slots", "--json", "--api-url", "--api-key"}
+    assert {row["command_field"] for row in ROUTE_REQUEST_FIELD_MAPPINGS} == set(_ROUTE_REQUEST_FIELDS)
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in ROUTE_REQUEST_FIELD_MAPPINGS)
+    assert _row(ROUTE_REQUEST_FIELD_MAPPINGS, "command_field", "slots") == {
+        "command_field": "slots",
+        "rest_field": "slots",
+        "mcp_param": "slots",
+        "cli_option": "--slots",
+    }
+
+
+@_LIVE_GROUP
+def test_route_surface_set_names_the_route_tool_command_and_the_shared_response_model() -> None:
+    """Q5: the MCP tool returns REST's ``RouteResponse``; ``RouteOutcome``'s annotations resolve through ``typing.get_type_hints``."""
+    import typing
+
+    assert ROUTE_SURFACES.mcp_response is ROUTE_SURFACES.rest_response
+    assert ROUTE_SURFACES.mcp_tool == "route"
+    assert ROUTE_SURFACES.cli_command == "route"
+    assert set(typing.get_type_hints(ROUTE_SURFACES.outcome)) == set(_ROUTE_RESPONSE_LEAVES)
+
+
+@_LIVE_GROUP
+def test_route_response_leaves_match_outcome_rest_and_mcp_without_waivers(route_live_response_fields: LiveFields) -> None:
+    """S37: the four leaves are identical on the outcome, REST and MCP, and no row is a waiver."""
+    assert verify_response(ROUTE_RESPONSE_FIELD_MAPPINGS, route_live_response_fields) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert route_live_response_fields[surface] == set(_ROUTE_RESPONSE_LEAVES), surface
+    assert {row["result_field"] for row in ROUTE_RESPONSE_FIELD_MAPPINGS} == set(_ROUTE_RESPONSE_LEAVES)
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in ROUTE_RESPONSE_FIELD_MAPPINGS)
+    for leaf in _ROUTE_RESPONSE_LEAVES:
+        assert _row(ROUTE_RESPONSE_FIELD_MAPPINGS, "result_field", leaf) == {
+            "result_field": leaf,
+            "rest_field": leaf,
+            "mcp_field": leaf,
+        }
+
+
+@_LIVE_GROUP
+def test_field_parity_fails_on_an_unmapped_or_missing_route_field(
+    route_live_request_fields: LiveFields, route_live_response_fields: LiveFields
+) -> None:
+    """The negative control (S37): an extra or missing field on any route surface, or a dropped row, is a finding."""
+    assert verify_request(
+        ROUTE_REQUEST_FIELD_MAPPINGS, _with(route_live_request_fields, Surface.MCP, "top_k"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_UNMAPPED, Surface.MCP, "top_k")]
+    assert verify_request(
+        ROUTE_REQUEST_FIELD_MAPPINGS, _without(route_live_request_fields, Surface.CLI, "--slots"), TRANSPORT_EXEMPTIONS
+    ) == [FieldParityFinding(_MISSING, Surface.CLI, "slots")]
+    assert verify_response(
+        ROUTE_RESPONSE_FIELD_MAPPINGS, _with(route_live_response_fields, Surface.REST, "extra")
+    ) == [FieldParityFinding(_UNMAPPED, Surface.REST, "extra")]
+    assert verify_response(
+        ROUTE_RESPONSE_FIELD_MAPPINGS, _without(route_live_response_fields, Surface.MCP, "pre_context")
+    ) == [FieldParityFinding(_MISSING, Surface.MCP, "pre_context")]

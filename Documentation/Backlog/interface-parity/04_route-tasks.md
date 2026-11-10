@@ -272,7 +272,7 @@ flowchart LR
     - needs BE-10 · completes S41
     - Tests
         - #unit_test — `test_removed_engine_repo_guard.py`, `test_sanitized_wire_text_docs.py`, `test_mcp_tool_count_docs.py` (existing) — every `BREAKING.md` heading has an index row (`test_breaking_md_headings_have_index_rows`), the 65-heading allowlist pin still holds, no old heading is reworded
-- [ ] **BE-13** — Add the fourth field-parity surface set in `tests/parity/field_parity.py` (`ROUTE_SURFACES`: command `RouteCommand`, outcome `RouteOutcome`, REST models, MCP tool `route` with the REST `RouteResponse`, CLI command `route`) and the `ROUTE_REQUEST_FIELD_MAPPINGS` and `ROUTE_RESPONSE_FIELD_MAPPINGS` tables in `tests/parity/field_registry.py` (`query` and `slots` with `--slots` on the CLI; four response leaves; no waiver); finalise the registry row test so "S4 Route" names `RouteService.route`, claims `POST /route`, MCP `route` and CLI `route` with both waivers gone #backend-role
+- [x] **BE-13** — Add the fourth field-parity surface set in `tests/parity/field_parity.py` (`ROUTE_SURFACES`: command `RouteCommand`, outcome `RouteOutcome`, REST models, MCP tool `route` with the REST `RouteResponse`, CLI command `route`) and the `ROUTE_REQUEST_FIELD_MAPPINGS` and `ROUTE_RESPONSE_FIELD_MAPPINGS` tables in `tests/parity/field_registry.py` (`query` and `slots` with `--slots` on the CLI; four response leaves; no waiver); finalise the registry row test so "S4 Route" names `RouteService.route`, claims `POST /route`, MCP `route` and CLI `route` with both waivers gone #backend-role
     - Frameworks & Drivers · 3.5h
     - needs BE-6, BE-10, FE-3 · completes C10, S36, S37
     - Tests
