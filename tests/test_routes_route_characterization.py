@@ -1,9 +1,8 @@
 """Characterization tests for POST /route (04-ROUTE BE-1).
 
-Pins the REST behaviour that must survive the extraction of the handler into ``RouteService``
-(S7, S8, S13, S14, S16, S18, S20, S21, S23, S24), written against the original handler and through
-its HTTP surface. The patch target is the module-level seam of the service (``route_service._build_router``);
-BE-9 moved it there from the old handler and nothing else here changed.
+Pins the REST behaviour of ``POST /route`` through its HTTP surface (S7, S8, S13, S14, S16, S18, S20, S21, S23, S24).
+The tests were written first, against the handler as it was before ``RouteService`` existed, and run unchanged against
+the adapter and the service now; the patch target is the service's module-level seam (``route_service._build_router``).
 """
 from __future__ import annotations
 

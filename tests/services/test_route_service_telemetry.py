@@ -33,6 +33,8 @@ from tests.services.test_route_service import (
 _SERVICE_LOGGER = "archon_search.services.route_service"
 _SENTINEL = "SENTINEL-query-7f3a-never-logged"
 _EXCEPTION_TEXT = "boom-internal-detail"
+_MILLISECONDS_PER_SECOND = 1000.0
+_CLOCK_TOLERANCE = 0.8
 _CORRELATION_ID = "corr-route-1"
 _ROUTING_LIMIT_FOR_TIMEOUT = 0.05
 _PINNED_PATH = "/data/pinned-docs"
@@ -145,23 +147,21 @@ async def test_route_service_validation_is_recorded_by_the_service_not_by_the_er
 async def test_route_service_stage_timings_cover_listing_router_build_and_wait_with_a_null_collection(
     scenario: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """S21: one record, endpoint ``route``, collection null, a ``total`` that covers the listing and the router build."""
+    """S21: one record, endpoint ``route``, collection null, a ``total`` that covers the listing (slow in every scenario)."""
     delay = 0.05
+    failures: dict[str, BaseException] = {"timeout": TimeoutError(), "internal": RuntimeError(_EXCEPTION_TEXT)}
 
     async def slow_listing(_namespace: str) -> list[Any]:
         await asyncio.sleep(delay)
+        if scenario in failures:
+            raise failures[scenario]
         return _meta_with_pinned()
 
     pipeline = _pipeline()
     pipeline.get_all_collections_meta = slow_listing
-    fake = _fake_router()
-    if scenario == "timeout":
-        pipeline = _failing_pipeline(TimeoutError())
-    elif scenario == "internal":
-        pipeline = _failing_pipeline(RuntimeError(_EXCEPTION_TEXT))
     service = _service(pipeline, writer=None, config=_config(stage_timings=True))
 
-    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER), _patched_router(fake):
+    with caplog.at_level(logging.INFO, logger=_SERVICE_LOGGER), _patched_router(_fake_router()):
         if scenario == "success":
             await service.route(RouteCommand(query=_SENTINEL), _CALLER)
         else:
@@ -171,8 +171,8 @@ async def test_route_service_stage_timings_cover_listing_router_build_and_wait_w
     assert record.endpoint == "route"  # type: ignore[attr-defined]
     assert record.collection is None  # type: ignore[attr-defined]
     total = record.stage_timings_ms["total"]  # type: ignore[attr-defined]
-    if scenario == "success":
-        assert total >= delay * 1000.0 * 0.8
+    # The listing's own sleep is inside ``total`` in every outcome; the clock may read a little under the nominal delay.
+    assert total >= delay * _MILLISECONDS_PER_SECOND * _CLOCK_TOLERANCE
 
 
 async def test_route_service_stage_timings_are_off_when_the_feature_is_off(caplog: pytest.LogCaptureFixture) -> None:
@@ -221,7 +221,7 @@ async def test_route_service_telemetry_writer_failure_never_breaks_the_call_and_
 async def test_route_service_never_puts_a_sentinel_query_in_an_entry_or_a_log_line(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """S15: success, validation, timeout and failure; every entry and every log record (message and traceback) is clean."""
+    """S15: success, validation, timeout and failure; every entry and every log line is clean (the fixed-text failures here carry no query)."""
     writer = MagicMock()
     config = _config(stage_timings=True)
     slow = _fake_router()
@@ -243,6 +243,28 @@ async def test_route_service_never_puts_a_sentinel_query_in_an_entry_or_a_log_li
     formatted = logging.Formatter()
     assert _SENTINEL not in caplog.text
     assert all(_SENTINEL not in formatted.format(r) for r in caplog.records)
+
+
+async def test_route_service_keeps_an_exception_that_embeds_the_query_out_of_entries_and_messages_not_the_traceback(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """S15 as the plan's Q25 can meet it: the query is never a log argument and never in an entry.
+
+    The failure is logged with its traceback (Q25, S18), and a traceback prints ``str(exc)``; so an underlying library
+    that puts the query into its own exception message is the one way it can reach a log, and only through ``exc_info``.
+    The record's message (the exception type only) and the telemetry entry stay clean.
+    """
+    writer = MagicMock()
+    leaking = RuntimeError(f"upstream failed for query: {_SENTINEL}")
+
+    with caplog.at_level(logging.DEBUG, logger=_SERVICE_LOGGER), _patched_router(_fake_router()):
+        await _failure(_service(_failing_pipeline(leaking), writer=writer))
+
+    (record,) = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert record.getMessage() == "route handler failed: RuntimeError"
+    assert record.args == ("RuntimeError",)
+    assert all(_SENTINEL not in e.model_dump_json() for e in _entries(writer))
+    assert _SENTINEL in logging.Formatter().formatException(record.exc_info)  # type: ignore[arg-type]
 
 
 async def test_route_service_telemetry_jsonl_never_contains_the_query(tmp_path: Path) -> None:

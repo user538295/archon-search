@@ -23,14 +23,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from archon_search.constants import ROUTING_TIMEOUT_SECONDS as _ROUTING_TIMEOUT_SECONDS
-from archon_search.embedder import Embedder, ModelEmbedder
 from archon_search.observability import correlation_id as _correlation_id
 from archon_search.router import MultiCollectionRouter
-from archon_search.services.route_command import (
-    RouteCommand,
-    check_route_query,
-    check_route_slots,
-)
+from archon_search.services.route_command import ROUTE_RULES, RouteCommand, RouteRule
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.services.service_steps import (
     FailureLogLine,
@@ -50,10 +45,9 @@ from archon_search.telemetry.entry import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
+    from archon_search.embedder import Embedder
     from archon_search.pipeline import SearchPipeline
     from archon_search.services.authz import AuthIdentity
     from archon_search.telemetry.writer import TelemetryWriter
@@ -62,8 +56,14 @@ logger = logging.getLogger(__name__)
 
 _ENDPOINT: Final = EndpointKind.route
 
+_RULE_ERROR_KINDS: Final = {
+    RouteRule.EMPTY_QUERY: ErrorKind.empty_query,
+    RouteRule.SLOTS_OUT_OF_RANGE: ErrorKind.slot_out_of_range,
+}
+
 # An internal error keeps REST's line (the exception type in the message) and now carries the traceback; a timeout and a
-# validation error log nothing.  The query is never an argument.
+# validation error log nothing.  The query is never an argument.  The traceback prints ``str(exc)``, so a query reaches
+# a log only if an underlying library puts it in its own exception message (Q25 requires the traceback).
 _FAILURE_LOGS: Final[FailureLogs] = {
     ServiceErrorKind.ROUTE_FAILED: FailureLogLine(
         level=logging.ERROR,
@@ -91,7 +91,7 @@ class RouteOutcome:
 def _build_router(
     config: SearchConfig,
     shortlist_size: int,
-    embedder: Embedder | None = None,
+    embedder: Embedder,
     initial_metadata: list[CollectionMeta] | None = None,
 ) -> MultiCollectionRouter:
     """Build a MultiCollectionRouter from config. Extracted for test injection.
@@ -100,9 +100,6 @@ def _build_router(
     caller's namespace-scoped meta rows directly instead of issuing a self-call
     HTTP fetch (which posts to the bare REST root, not ``/mcp``, and returns []).
     """
-    if embedder is None:
-        backend = ModelEmbedder(config.embedding_model, device=config.device)
-        embedder = Embedder(backend)
     search_url = f"http://{config.host}:{config.port}"
     return MultiCollectionRouter(
         search_url=search_url,
@@ -151,27 +148,26 @@ class RouteService:
         return timed.result
 
     def _validate(self, command: RouteCommand, request_start: float) -> None:
-        """Run REST's two checks in order; a failure is recorded by the rule that failed (never by its text) and re-raised."""
-        self._checked(lambda: check_route_query(command.query), ErrorKind.empty_query, request_start)
-        self._checked(lambda: check_route_slots(command.slots), ErrorKind.slot_out_of_range, request_start)
+        """Run REST's checks in their shared order; a failure is recorded by the rule that failed (never its text) and re-raised."""
+        for rule, check in ROUTE_RULES:
+            try:
+                check(command)
+            except ServiceError:
+                self._record_validation_error(rule, elapsed_ms(request_start))
+                raise
 
-    def _checked(self, check: Callable[[], None], error_kind: ErrorKind, request_start: float) -> None:
-        try:
-            check()
-        except ServiceError:
-            latency_ms = elapsed_ms(request_start)
-            enqueue(
-                logger,
-                self._telemetry_writer,
-                lambda: TelemetryEntry.from_error(
-                    endpoint=_ENDPOINT,
-                    status=Status.validation_error,
-                    error_kind=error_kind,
-                    latency_ms=latency_ms,
-                    correlation_id=_correlation_id.get(),
-                ),
-            )
-            raise
+    def _record_validation_error(self, rule: RouteRule, latency_ms: float) -> None:
+        enqueue(
+            logger,
+            self._telemetry_writer,
+            lambda: TelemetryEntry.from_error(
+                endpoint=_ENDPOINT,
+                status=Status.validation_error,
+                error_kind=_RULE_ERROR_KINDS[rule],
+                latency_ms=latency_ms,
+                correlation_id=_correlation_id.get(),
+            ),
+        )
 
     def _record_success(self, outcome: RouteOutcome, latency_ms: float) -> None:
         """Enqueue the ``route`` entry: pinned names then routable names and the decomposer flag, never the query."""

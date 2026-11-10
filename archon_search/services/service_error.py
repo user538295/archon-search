@@ -84,7 +84,7 @@ def context_window_exceeded_detail(context_window: int, context_window_max: int)
 
 
 class ServiceErrorKind(StrEnum):
-    """The closed set of failures the search and explain services report."""
+    """The closed set of failures the search, explain and route services report."""
 
     VALIDATION = "validation"
     INVALID_GRAPH_MODE = "invalid_graph_mode"
@@ -176,7 +176,7 @@ _TELEMETRY: Final[dict[ServiceErrorKind, TelemetryOutcome]] = {
 
 
 class ServiceError(Exception):
-    """A search or explain failure: ``kind``, a stable wire ``code`` and a sanitized ``detail``.
+    """A search, explain or route failure: ``kind``, a stable wire ``code`` and a sanitized ``detail``.
 
     Kinds with a fixed detail refuse a caller-supplied one; the other kinds require the caller's text, which the service
     builds from typed data and never from an exception's message.

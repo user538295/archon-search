@@ -240,7 +240,7 @@ def test_route_handler_query_text_never_in_factory_args() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_route_handler_no_entries_when_writer_none() -> None:
+def test_route_handler_answers_each_outcome_with_its_status_when_no_writer_is_configured() -> None:
     app = _make_test_app(writer=None)
 
     fake_router = _FakeColRouter(pre_context="ctx", routable=[], decomposer=False)

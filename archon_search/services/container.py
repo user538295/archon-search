@@ -1,10 +1,12 @@
-"""The services container: the one factory per service that builds a :class:`SearchService` or an :class:`ExplainService`.
+"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService` or a :class:`RouteService`.
 
 There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
-(:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain service
-has the same per-request builder (:func:`build_explain_service_from_state`).  The MCP factory (lazy build on its first
-``search`` call, BE-15) calls the same factory from its own arguments (:func:`build_search_service`);
-:func:`build_explain_service` is its explain counterpart.  Every caller builds the same class, so there is one code path.
+(:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain and
+route services have the same per-request builders (:func:`build_explain_service_from_state`,
+:func:`build_route_service_from_state`).  The MCP factory (lazy build on its first ``search`` call, BE-15) calls the same
+factory from its own arguments (:func:`build_search_service`); :func:`build_explain_service` and
+:func:`build_route_service` are its explain and route counterparts.  Every caller builds the same class, so there is one
+code path.
 """
 
 from __future__ import annotations

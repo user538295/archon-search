@@ -12,7 +12,9 @@ Nothing here imports a transport (``fastapi``, ``fastmcp``, ``click``): a failur
 """
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
+from enum import Enum
 from typing import Final
 
 from archon_search.services.search_command import QUERY_EMPTY_DETAIL
@@ -45,8 +47,22 @@ def check_route_slots(slots: int | None) -> None:
         raise ServiceError(ServiceErrorKind.VALIDATION, SLOTS_BELOW_MINIMUM_DETAIL)
 
 
+class RouteRule(Enum):
+    """The two validation rules, so a caller can tell which one failed without reading its text."""
+
+    EMPTY_QUERY = "empty_query"
+    SLOTS_OUT_OF_RANGE = "slot_out_of_range"
+
+
+# REST's order: the one place it is written.  ``normalize_route_command`` and the service both walk it.
+ROUTE_RULES: Final[tuple[tuple[RouteRule, Callable[[RouteCommand], None]], ...]] = (
+    (RouteRule.EMPTY_QUERY, lambda command: check_route_query(command.query)),
+    (RouteRule.SLOTS_OUT_OF_RANGE, lambda command: check_route_slots(command.slots)),
+)
+
+
 def normalize_route_command(command: RouteCommand) -> RouteCommand:
     """Return *command* unchanged after the blank-query check and then the ``slots`` check, or raise ``ServiceError``."""
-    check_route_query(command.query)
-    check_route_slots(command.slots)
+    for _rule, check in ROUTE_RULES:
+        check(command)
     return command

@@ -294,7 +294,7 @@ def test_jsonl_key_set_equals_documented_schema(tmp_path: Path) -> None:
 def test_handler_does_not_leak_query_text_into_log(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Sentinel query text must not appear in any JSONL file or archon.search log message.
+    """Sentinel query text must not appear in any JSONL file or archon_search log message.
 
     Exercises both a search call (via MCP tool) and a route call (via HTTP), per
     the acceptance criteria requirement to issue both types of call with the sentinel.
@@ -322,7 +322,7 @@ def test_handler_does_not_leak_query_text_into_log(
             await mcp_app.tools["search"](query=SENTINEL, collection="col1")
             await mcp_app.tools["search_with_context"](query=SENTINEL, collection="col1")
 
-    with caplog.at_level(logging.WARNING, logger="archon.search"):
+    with caplog.at_level(logging.WARNING, logger="archon_search"):
         # raise_server_exceptions=False so internal errors return 500 instead of
         # propagating as Python exceptions and short-circuiting the test.
         key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
@@ -341,8 +341,8 @@ def test_handler_does_not_leak_query_text_into_log(
                 resp = client.post("/route", json={"query": SENTINEL})
             assert resp.status_code == 200
 
-            # Route internal error path — router raises unexpectedly (500)
-            crash_router = _FakeColRouter(raise_on_get=RuntimeError("disk error"))
+            # Route internal error path — router raises unexpectedly (500) with a message that embeds the query
+            crash_router = _FakeColRouter(raise_on_get=RuntimeError(f"disk error for query: {SENTINEL}"))
             with patch(
                 "archon_search.services.route_service._build_router", return_value=crash_router
             ):
@@ -362,16 +362,18 @@ def test_handler_does_not_leak_query_text_into_log(
             f"Sentinel found in log file {f.name}: {content[:200]}"
         )
 
-    # (b) Sentinel must not appear in any logger MESSAGE from archon.search.
+    # (b) Sentinel must not appear in any logger MESSAGE from archon_search.
     # We check record.getMessage() (the format string with args substituted) —
     # not caplog.text — because exc_info tracebacks may contain the sentinel by
     # design (the exception's own message echoes the input). The relevant privacy
     # invariant is: the developer never writes logger.xxx(f"... {query} ...").
+    # The route failure line below proves the check sees the real loggers (it is not vacuous).
+    assert any(r.getMessage() == "route handler failed: RuntimeError" for r in caplog.records)
     for record in caplog.records:
-        if record.name.startswith("archon.search"):
+        if record.name.startswith("archon_search"):
             msg = record.getMessage()
             assert SENTINEL not in msg, (
-                f"Sentinel found in archon.search log message: {msg!r}"
+                f"Sentinel found in archon_search log message: {msg!r}"
             )
 
 
@@ -405,7 +407,7 @@ def test_handler_does_not_leak_query_text_via_exception_message(
 
             mcp_app = mcp_module.create_app(err_pipeline, "col1", writer=writer, config=SearchConfig())
 
-            with caplog.at_level(logging.ERROR, logger="archon.search"):
+            with caplog.at_level(logging.ERROR, logger="archon_search"):
                 # Raises internally; tool catches and enqueues an error entry
                 await mcp_app.tools["search"](query=SENTINEL, collection="col1")
                 await mcp_app.tools["search_with_context"](query=SENTINEL, collection="col1")
@@ -421,14 +423,14 @@ def test_handler_does_not_leak_query_text_via_exception_message(
             f"Sentinel found in log file {f.name}: {content[:200]}"
         )
 
-    # (b) Sentinel must not appear in any archon.search log MESSAGE
+    # (b) Sentinel must not appear in any archon_search log MESSAGE
     # (The exception traceback WILL contain the sentinel — that is expected and
     # acceptable; the privacy invariant is about the MESSAGE field, not exc_info.)
     for record in caplog.records:
-        if record.name.startswith("archon.search"):
+        if record.name.startswith("archon_search"):
             msg = record.getMessage()
             assert SENTINEL not in msg, (
-                f"Sentinel found in archon.search log message: {msg!r}"
+                f"Sentinel found in archon_search log message: {msg!r}"
             )
 
 
