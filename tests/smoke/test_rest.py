@@ -331,18 +331,18 @@ _RECURSION_GUARD_ENV = "_ARCHON_E2E_SUBPROCESS"
 # - 1 smoke_server_graph_enabled consumer in test_conftest.py (same importorskip)
 # - 5 SMOKE_NO_TIMING-gated tests (skipped only when that env var is set)
 # - 1 opt-in test_e2e_explain_cli_stop_message_against_a_hung_server (skipped unless ARCHON_SEARCH_RUN_EXPLAIN_STOP_SMOKE=1)
-# Measured on a machine with graph extras installed (T-2 of the explain slice, after the explain end-to-end tests
-# landed): the outer lane reports 80 passed, 1 skipped, 1 xpassed, so the child run (which also skips this test) passes 79.
-# Conservative floor of 71 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 79, one beyond the 7 env-dependent skips)
+# Measured on a machine with graph extras installed (T-3 of the route slice, after the route end-to-end tests
+# landed): the child run (which skips this test and the graph-extra test) reports 85 passed, 2 skipped, 1 xpassed.
+# Conservative floor of 77 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 85, one beyond the 7 env-dependent skips)
 # while tolerating the environment-dependent skips above (graph extra absent, timing tests gated).
-_EXPECTED_MIN_PASSED = 71
+_EXPECTED_MIN_PASSED = 77
 
 # Child budget: fixture startup (90s per health/ready poll phase + 60s ingest job poll,
 # tests/smoke/conftest.py) plus ~80 tests, several of which spawn their own
 # `uv run archon-search` subprocess (each paying its own cold-start cost).
-# Measured wall-clock on this machine (T-2 of the explain slice): ~114s. 480s leaves ample margin while
-# staying under the 600s foreground Bash ceiling this test may run inside.
-_CHILD_SUITE_TIMEOUT_S = 480
+# Measured wall-clock on this machine (T-3 of the route slice, with the ~35 s hung-server route test): ~170s. 520s adds
+# ~40s to the previous 480s for that test and stays under the 600s foreground Bash ceiling this test may run inside.
+_CHILD_SUITE_TIMEOUT_S = 520
 
 
 @pytest.mark.skipif(
@@ -387,7 +387,8 @@ def test_full_smoke_suite_passes() -> None:
       nor ``FAILED`` (bug-007 is fixed and its ``xfail`` marker is gone);
     - the ``test_top_k.py`` tests ran: the module name appears in the output;
     - the three cross-interface ``test_e2e_swc_*`` tests of ``test_search_with_context.py`` each report PASSED;
-    - the five ``test_e2e_explain_*`` tests of ``test_explain.py`` each report PASSED.
+    - the five ``test_e2e_explain_*`` tests of ``test_explain.py`` each report PASSED;
+    - the six ``test_e2e_route_*`` tests of ``test_route.py`` each report PASSED.
     """
     child_env = {
         **os.environ,
@@ -474,4 +475,16 @@ def test_full_smoke_suite_passes() -> None:
     ):
         assert re.search(rf"{explain_test}\w*\s+PASSED", output), (
             f"positive control failed: {explain_test} did not report PASSED in the output:\n{output}"
+        )
+    for route_test in (
+        "test_e2e_route_cli_human_mode_exits_zero_with_clean_output",
+        "test_e2e_route_cli_json_stdout_parses_and_has_the_four_fields",
+        "test_e2e_route_cli_prints_the_read_timeout_line_against_a_hung_server",
+        "test_e2e_route_cli_prints_the_server_504_message_and_the_hint",
+        "test_e2e_route_same_four_fields_on_rest_mcp_and_cli_json",
+        "test_e2e_route_blank_query_and_slots_zero_are_rejected_on_every_interface",
+    ):
+        # The two fake-server tests are parametrised, so their node id carries a ``[True]``/``[False]`` suffix.
+        assert re.search(rf"{route_test}(\[[^\]]*\])?\s+PASSED", output), (
+            f"positive control failed: {route_test} did not report PASSED in the output:\n{output}"
         )

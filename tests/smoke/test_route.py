@@ -7,19 +7,24 @@ a fixed winner, order or null-versus-block.
 
 from __future__ import annotations
 
+import gc
 import json
 import subprocess
 import sys
 import threading
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
 
 import httpx
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 
 from archon_search.constants import CLI_ROUTE_REQUEST_TIMEOUT_SECONDS
 from tests._threaded_http import serving_in_thread
-from tests.smoke.conftest import SmokeServer
+from tests.smoke.conftest import SmokeServer, _seed_corpus
 from tests.smoke.test_cli_explain import _run_cli
 from tests.smoke.test_cli_search import _ESCAPE_CHARACTER
 
@@ -185,3 +190,119 @@ def test_e2e_route_cli_prints_the_server_504_message_and_the_hint(fake_route_ser
     assert completed.returncode == 1, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
     assert completed.stdout == ""
     assert completed.stderr.splitlines() == [f"Error: {_TIMED_OUT_DETAIL}", _RUN_AGAIN_HINT]
+
+
+_PINNED_COLLECTION = "smoke"
+_SECOND_COLLECTION = "smoke_route"
+_MCP_CALL_TIMEOUT_S = CLI_ROUTE_REQUEST_TIMEOUT_SECONDS
+_SECOND_COLLECTION_DOCS = {
+    "alpha.txt": "Vector indexes store dense embeddings so that nearest neighbour lookups stay fast on large corpora.",
+    "beta.txt": "A reranker rescoring step reorders the retrieved passages with a cross encoder for better precision.",
+}
+_BLANK_QUERY = "   "
+_BLANK_QUERY_MESSAGE = "query must not be empty"  # REST text of the service's blank-query rule
+_SLOTS_MESSAGE = "slots must be >= 1"  # REST text of the service's slots rule
+_VALIDATION_CODE = "validation_error"
+
+
+def _headers(smoke_server: SmokeServer) -> dict[str, str]:
+    return {"Authorization": f"Bearer {smoke_server.api_key}"}
+
+
+@pytest.fixture(scope="module")
+def second_collection(smoke_server: SmokeServer, tmp_path_factory: pytest.TempPathFactory) -> str:
+    """Seed ``smoke_route`` (the collection name is the directory's basename) beside the session's ``smoke``."""
+    corpus_dir: Path = tmp_path_factory.mktemp(_SECOND_COLLECTION, numbered=False)
+    for filename, text in _SECOND_COLLECTION_DOCS.items():
+        (corpus_dir / filename).write_text(text)
+    _seed_corpus(
+        smoke_server.base_url, smoke_server.api_key, corpus_dir, smoke_server.proc, collection=_SECOND_COLLECTION
+    )
+    return _SECOND_COLLECTION
+
+
+def _rest_route(smoke_server: SmokeServer, body: dict[str, Any]) -> httpx.Response:
+    return httpx.post(
+        f"{smoke_server.base_url}/route", json=body, headers=_headers(smoke_server), timeout=_HTTP_TIMEOUT_S
+    )
+
+
+async def _mcp_route(smoke_server: SmokeServer, arguments: dict[str, Any]) -> dict[str, Any]:
+    transport = StreamableHttpTransport(f"{smoke_server.base_url}/mcp/", headers=_headers(smoke_server))
+    async with Client(transport, timeout=_MCP_CALL_TIMEOUT_S, init_timeout=_MCP_CALL_TIMEOUT_S) as mcp:
+        result = await mcp.call_tool("route", arguments, raise_on_error=False)
+    gc.collect()
+    payload = result.structured_content
+    assert payload is not None, result
+    return payload
+
+
+def _seeded_collection_clears_the_confidence_threshold(smoke_server: SmokeServer, collection: str) -> None:
+    """Measure, through ``/explain`` routing, that the seeded collection's centroid score clears the threshold."""
+    response = httpx.post(
+        f"{smoke_server.base_url}/explain",
+        json={"query": _QUERY},
+        headers=_headers(smoke_server),
+        timeout=_HTTP_TIMEOUT_S,
+    )
+    assert response.status_code == 200, response.text
+    routing = response.json()["routing"]
+    assert routing is not None, response.text
+    scores = {candidate["collection"]: candidate["centroid_score"] for candidate in routing["candidates"]}
+    score = scores.get(collection)
+    assert score is not None, scores
+    assert score >= routing["confidence_threshold"], (score, routing["confidence_threshold"], scores)
+
+
+async def test_e2e_route_same_four_fields_on_rest_mcp_and_cli_json(smoke_server, second_collection) -> None:
+    """S1: ``POST /route``, the MCP ``route`` tool and ``route --json`` return one body of four fields."""
+    _warm_up(smoke_server)
+    # The routable names depend on which smoke modules ran before, so no fixed winner, order or null-versus-block is
+    # asserted; the seeded name is asserted only after its score is measured above the threshold.
+    _seeded_collection_clears_the_confidence_threshold(smoke_server, second_collection)
+
+    rest_response = _rest_route(smoke_server, {"query": _QUERY})
+    assert rest_response.status_code == 200, rest_response.text
+    rest = rest_response.json()
+    mcp = await _mcp_route(smoke_server, {"query": _QUERY})
+    cli_run = _route(smoke_server, "--json")
+    assert cli_run.returncode == 0, f"stdout={cli_run.stdout!r} stderr={cli_run.stderr!r}"
+    cli = json.loads(cli_run.stdout)
+
+    assert set(rest) == _RESPONSE_KEYS
+    assert rest == mcp == cli
+    assert rest["pinned_names"] == []
+    assert isinstance(rest["routable_names"], list)
+    assert all(isinstance(name, str) for name in rest["routable_names"])
+    assert isinstance(rest["decomposer_invoked"], bool)
+    assert rest["pre_context"] is None or isinstance(rest["pre_context"], str)
+    assert (rest["pre_context"] is None) == (not rest["decomposer_invoked"])
+    assert second_collection in rest["routable_names"]
+
+
+async def test_e2e_route_blank_query_and_slots_zero_are_rejected_on_every_interface(smoke_server) -> None:
+    """S7, S8: a blank query and ``slots`` 0 are REST 400, MCP ``validation_error`` and CLI exit 1 with the message."""
+    rest_blank = _rest_route(smoke_server, {"query": _BLANK_QUERY})
+    rest_slots = _rest_route(smoke_server, {"query": _QUERY, "slots": 0})
+    assert rest_blank.status_code == 400
+    assert rest_blank.json() == {"detail": _BLANK_QUERY_MESSAGE}
+    assert rest_slots.status_code == 400
+    assert rest_slots.json() == {"detail": _SLOTS_MESSAGE}
+
+    mcp_blank = await _mcp_route(smoke_server, {"query": _BLANK_QUERY})
+    mcp_slots = await _mcp_route(smoke_server, {"query": _QUERY, "slots": 0})
+    assert mcp_blank == {"error": _BLANK_QUERY_MESSAGE, "code": _VALIDATION_CODE}
+    assert mcp_slots == {"error": _SLOTS_MESSAGE, "code": _VALIDATION_CODE}
+
+    cli_slots = _route(smoke_server, "--slots", "0", "--json")
+    assert (cli_slots.returncode, cli_slots.stdout) == (1, "")
+    assert _SLOTS_MESSAGE in cli_slots.stderr
+    cli_blank = _run_cli(
+        [
+            "uv", "run", "archon-search", "route", _BLANK_QUERY,
+            "--api-url", smoke_server.base_url, "--api-key", smoke_server.api_key, "--json",
+        ],
+        timeout=_CLI_RUN_TIMEOUT_S,
+    )  # fmt: skip
+    assert (cli_blank.returncode, cli_blank.stdout) == (1, "")
+    assert _BLANK_QUERY_MESSAGE in cli_blank.stderr
