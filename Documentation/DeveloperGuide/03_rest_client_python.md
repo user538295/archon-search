@@ -1,7 +1,7 @@
 **Purpose**: Show concrete, copy-paste-correct `httpx` calls against the `archon-search` REST surface, with verified request and response shapes.
 **Audience**: Python engineers integrating `archon-search` from another process.
 **Status**: Draft
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
 
 # REST Client — Python (`httpx`)
 
@@ -211,11 +211,12 @@ r.raise_for_status()
 #  "decomposer_invoked": false}
 ```
 
-`slots` is optional; when omitted, `[routing] shortlist_size` is used. Errors (exact `detail` strings from `routes_route.py`):
+`slots` is optional; when omitted, `[routing].routing_shortlist_size` is used. Errors (exact `detail` strings from the route service, `services/route_command.py` and `services/service_error.py`; the MCP `route` tool and `archon-search route` answer the same texts):
 
 - `400 {"detail": "query must not be empty"}` — empty/whitespace `query`.
 - `400 {"detail": "slots must be >= 1"}` — `slots` provided and `< 1`.
 - `504 {"detail": "routing timed out"}` — after a 30 s routing timeout.
+- `500` with the **plain-text** body `Internal Server Error` — any other failure; there is no `detail` key, so branch on the status code before calling `r.json()`.
 
 ## Removing a collection
 

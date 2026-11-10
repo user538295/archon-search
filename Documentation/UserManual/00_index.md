@@ -1,7 +1,7 @@
 **Purpose**: Table of contents and reading order for the archon-search User Manual.
 **Audience**: End users / operators running archon-search on their own machine.
 **Status**: Stable
-**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
+**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
 
 # archon-search User Manual
 
@@ -31,7 +31,7 @@ If you are new, work top to bottom — each step builds on the previous one:
 | [40_running_the_server.md](40_running_the_server.md) | Start/stop/status, `serve` vs `start`, bind address, and reaching the endpoints. |
 | [50_ingestion_and_collections.md](50_ingestion_and_collections.md) | Ingest files and directories; collections, pinned collections, sync vs ingest vs reindex; size and path limits and how to let a team (non-admin) key ingest by path with `[ingest].allowed_roots`. |
 | [55_chunk_metadata_and_enrichment.md](55_chunk_metadata_and_enrichment.md) | What metadata each chunk carries, where it comes from, and how to backfill it. |
-| [60_searching.md](60_searching.md) | Hybrid search over `/search`, `/search-with-context`, `/route`, filters, HyDE/RAG-Fusion, MCP, and the `archon-search search` and `search-with-context` CLI commands. |
+| [60_searching.md](60_searching.md) | Hybrid search over `/search`, `/search-with-context`, `/route`, filters, HyDE/RAG-Fusion, MCP, and the `archon-search search`, `search-with-context` and `route` CLI commands. |
 | [65_graph_search.md](65_graph_search.md) | The GraphRAG subsystem — entity graph, the four `graph_mode` paths, synonyms, graph viewer. |
 | [70_code_graph_and_impact.md](70_code_graph_and_impact.md) | Index source into a def/ref graph and ask "what breaks if I change this symbol?". |
 | [80_explain_and_debugging.md](80_explain_and_debugging.md) | Use `POST /explain`, the `explain` MCP tool or `archon-search explain` to see per-stage provenance and tune routing, reranking, and scoring. |

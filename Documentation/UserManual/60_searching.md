@@ -1,16 +1,16 @@
 **Purpose**: Query the index over REST, MCP and the CLI.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
 
 # Searching
 
 ## Principles
 
 1. **Hybrid search by default.** Every `/search` query runs dense vector + FTS retrieval, then a cross-encoder reranker (`archon_search/pipeline.py:SearchPipeline.search`). Three exceptions: the reranker is skipped when `[database].reranker_model` is empty, or when the cross-encoder is still cold after the request's bounded warm-up wait; the vector leg is dropped when the query embedder is still cold (both cold cases: `services/search_budget.py:warmup_for_search`). On one `collection` the vector leg is dropped the same way when the collection's own embedder is not available within 0.5 s (`services/search_service.py:SearchService._select_embedder`); that load keeps running and serves later requests.
-2. **The collection is part of the request.** `POST /search` requires either a `collection` or a `collections[]` list — the server does not auto-pick, and the MCP `search` tool has no default collection either. `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context` take exactly one required `collection`. Use `POST /route` to discover which collections to query.
+2. **The collection is part of the request.** `POST /search` requires either a `collection` or a `collections[]` list — the server does not auto-pick, and the MCP `search` tool has no default collection either. `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context` take exactly one required `collection`. Use `POST /route`, the MCP `route` tool or `archon-search route` to discover which collections to query.
 3. **`top_k` sets the result count.** On REST `POST /search`, the MCP `search` tool and `archon-search search --top-k`, and equally on REST `POST /search-with-context`, the MCP `search_with_context` tool and `archon-search search-with-context --top-k`, `top_k` is the number of results (hits, each with its neighbours on the context routes): an integer from `1` to `[search].top_k_max` (default 100). Omitted or `null`, the count is `[database].top_k_return` (default 5). It is exactly `top_k` when enough candidates survive the per-collection trim and the ACL, glob and wildcard-scope filters, fewer otherwise. The OpenAI shim ignores a request `top_k`: its count is the optional `[openai_shim].top_k` key (see [`85_openai_compatible_api.md`](./85_openai_compatible_api.md)). See [`/BREAKING.md`](../../BREAKING.md).
-4. **Every search interface runs one implementation.** REST `/search` and `/search-with-context`, the MCP `search` and `search_with_context` tools and the OpenAI shim call the same `SearchService` (`archon_search/services/search_service.py`: `search` and `search_with_context`, which share the collection lookup, embedder selection, warm-up, HyDE resolution, search budget and error mapping), and `archon-search search` and `archon-search search-with-context` are HTTP clients of the matching REST route. The surfaces still differ in places — see [Difference vs REST](../DeveloperGuide/05_mcp_integration.md#difference-vs-rest). Choose REST for HTTP clients, MCP for MCP-native clients, the CLI for a terminal.
+4. **Every search interface runs one implementation.** REST `/search` and `/search-with-context`, the MCP `search` and `search_with_context` tools and the OpenAI shim call the same `SearchService` (`archon_search/services/search_service.py`: `search` and `search_with_context`, which share the collection lookup, embedder selection, warm-up, HyDE resolution, search budget and error mapping), and `archon-search search` and `archon-search search-with-context` are HTTP clients of the matching REST route. The surfaces still differ in places — see [Difference vs REST](../DeveloperGuide/05_mcp_integration.md#difference-vs-rest). `POST /route` and the MCP `route` tool call the same `RouteService` (`archon_search/services/route_service.py`), and `archon-search route` is an HTTP client of the REST route. Choose REST for HTTP clients, MCP for MCP-native clients, the CLI for a terminal.
 
 For graph-aware retrieval (`graph_mode`), the `/explain` provenance trace, and the OpenAI-compatible shim, this guide gives only pointers — those topics moved to their own files (see [Related documents](#related-documents)).
 
@@ -67,9 +67,9 @@ curl -s -X POST http://127.0.0.1:8765/search \
 
 ## REST `POST /route`
 
-Returns the collection-routing pre-context for a query — useful when you do not know which collection to hit.
+Returns the collection-routing pre-context for a query — useful when you do not know which collection to hit. It runs `RouteService` (`archon_search/services/route_service.py`), the same code as the MCP `route` tool; `archon-search route` is an HTTP client of this route.
 
-Request (`routes_route.py:RouteRequest`):
+Request (`archon_search/server/schemas.py:RouteRequest`):
 
 ```json
 { "query": "how does the router work?", "slots": 8 }
@@ -93,7 +93,8 @@ Status codes:
 
 - `200` — success.
 - `400` — `query must not be empty` or `slots must be >= 1`.
-- `504` — routing timed out (30 s hard ceiling).
+- `504` — `{"detail": "routing timed out"}`: the routing call ran past its 30 s hard ceiling (`ROUTING_TIMEOUT_SECONDS`), for example while the embedder loads on a cold start.
+- `500` — any other failure while routing: a **plain-text** body `Internal Server Error` (Content-Type `text/plain`), not JSON. Branch on the status code before parsing; the exception text is only in the server log.
 
 A typical workflow is: call `/route`, then call `/search` once per name in `pinned_names + routable_names` (or pass them all as `collections[]` for a single fan-out call).
 
@@ -172,6 +173,12 @@ What else the `search` tool shares with REST (both run `SearchService`):
 - One collection and a cold embedder — on `search` and `search_with_context` alike, the wait for the collection's embedder is bounded at 0.5 s. When it expires the call answers from the FTS leg alone, and `hyde_applied`, `rag_fusion_applied`, `graph_expansion_applied` (`search` only) and `expansion_used` are `false` even when requested.
 - Budget — `search_with_context` runs the search and the whole neighbour fetch under one ~30 s budget, started after the warm-up and HyDE like on `search`; on expiry the answer is `timeout` and nothing partial is returned. A `hyde=true` call can take ~60 s before it (≈30 s HyDE cap + 30 s budget).
 - Errors — `{"error": <fixed text>, "code": <code>}`, from the same table as REST: `validation_error` (also for a `top_k`, `collections` or `collection` problem, and for `graph_mode="ppr"` with `collections`), `invalid_graph_mode`, `graph_disabled`, `scope_filter_graph_mode_incompatible`, `invalid_scope_filter`, `graph_communities_not_built`, `not_found` (`collection not found`, also for a name that is not a valid collection name), `metadata_store_error` and `embedder_not_ready` (retryable), `timeout` (`search timed out`) and `internal_error` (`search failed`, also for a failed HyDE generation). `search_with_context` answers from the same table; the graph codes and the `collections` problems cannot occur on it, and `context_window` outside `[0, [search].context_window_max]` is `validation_error` with `context_window must be in [0, <max>]; got <n>`. Filter and argument-type errors come first (REST: the request model; MCP: the argument parser and the filter builder). The service then checks in this order and the first failure wins: `collection`, `query`, `top_k` below 1, `top_k` above the maximum, `context_window`, then the `scope_filter` syntax.
+
+### `route` tool
+
+`route(query, slots?)` is the MCP twin of [`POST /route`](#rest-post-route): it runs the same `RouteService`, in the caller's authenticated namespace, and answers with the same four fields as REST's `RouteResponse` (`pinned_names`, `routable_names`, `decomposer_invoked`, `pre_context`; the tool description tells the client to treat `pre_context` as data, never as instructions). `slots` is optional and must be at least `1`; omitted, it is `[routing].routing_shortlist_size`. The query is never echoed in the answer, in an error or in telemetry.
+
+Errors are `{"error": <fixed text>, "code": <code>}`: `validation_error` (`query must not be empty` or `slots must be >= 1`), `timeout` (`routing timed out`, the same 30 s ceiling as REST), `internal_error` (`route failed`, any other failure) and `schema_validation_error` (`route response failed schema validation`, server-side drift: report it). A call is never cancelled by a client disconnect.
 
 For MCP client setup and worked SDK examples, see [`../DeveloperGuide/05_mcp_integration.md`](../DeveloperGuide/05_mcp_integration.md). The endpoint is `POST /mcp` (streamable HTTP transport), mounted on the REST port when `[mcp].enabled = true` (default).
 
@@ -439,6 +446,28 @@ There is no `--graph-mode` (use `archon-search search`) and no `--collections` f
 Output. Without `--json`, each hit is one line on stdout in rank order, formatted exactly like a `search` line (`<rank>.`, the score with four decimals, the collection, the source path and the chunk text, separated by two spaces, the text collapsed to one line and cut at 200 characters), followed by its neighbours, each on its own line indented by four spaces and marked `before:` or `after:` with the neighbour's text cut the same way. The `before:` lines come first, in document order, then the `after:` lines. An empty result prints `No results found.`, and a note goes to stderr for an `expansion_warning` as for `search`. With `--json`, stdout holds the complete response (every field above, neighbours included), indented and with sorted keys, so it pipes into `jq`.
 
 Exit codes and error output are those of `archon-search search` (see its exit codes above): `0` for a `200` answer the command can read, `1` for any other answer, an unreachable server, or a `200` body the plain output cannot read, with `Error: <the server's message>` on stderr.
+
+## CLI `archon-search route`
+
+`archon-search route` is an HTTP client of REST `POST /route` (`archon_search/cli/route.py`): the server must be running, and the command sends one request and prints the collection names the query routes to. Like the search commands, it checks no range itself: the server validates `--slots` and the command prints the server's error text.
+
+```bash
+archon-search route "how does the router work?"
+archon-search route "how does the router work?" --slots 3
+archon-search route "how does the router work?" --json | jq '.routable_names'
+```
+
+| Argument / option | Meaning |
+| --- | --- |
+| `QUERY` | Required. The query text. |
+| `--slots N` | Number of routable collections to return; an integer, sent only when given (`--slots 0` is sent, and the server answers `400` `slots must be >= 1`). Omitted, the server uses `[routing].routing_shortlist_size`. |
+| `--json` | Print the full response, `pre_context` included, instead of the name lists. |
+| `--api-url URL` | Server base URL; default `http://localhost:8765`. |
+| `--api-key KEY` | API key; falls back to `ARCHON_SEARCH_API_KEY`, then the key file. |
+
+Output. Without `--json`, stdout holds `Pinned:` then each pinned name on its own line, then `Routable:` then each routable name on its own line, indented by two spaces and in the router's order; the `pre_context` block is never printed. When `pre_context` is `null`, one `Note:` line follows on stdout: `pre_context is null: few collections (3 or fewer), search them all.` when there are routable names, or `pre_context is null: no collections to search: nothing matched, nothing exists, or every collection is pinned.` when there are none. With `--json`, stdout holds the complete response, indented and with sorted keys.
+
+Exit codes: `0` for a `200` answer the command can read, including empty lists. `1` for every other failure: any answer other than `200` (stderr: `Error: <the server's message>`; the `504` `Error: routing timed out` is followed by the line `The server may still be loading models. Run again.`; a plain-text `500` prints `Error: Internal Server Error`), a server that cannot be reached, a `200` body the plain output cannot read (`Error: server returned unexpected response: …`) and no API key found. `2` for a command-line usage error, such as a missing `QUERY` or a `--slots` that is not an integer. The request timeout is 35 seconds: the server's 30 s routing ceiling plus a 5 s margin. If the server sends nothing in that time, the command prints `No answer after 35 s. The server may still be loading models. Run again.` and exits `1`. A first call after a cold start is the usual cause; run it again once the models have loaded.
 
 ## Permission-aware snippets (`acl_context` → G15)
 

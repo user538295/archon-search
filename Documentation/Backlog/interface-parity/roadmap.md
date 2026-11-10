@@ -54,7 +54,7 @@ Legend: **converge** = the feature already exists on all three interfaces and mo
 - [x] **S1 Search (pilot)**: CLI new; MCP gains `acl_context` and `top_k`; REST, MCP and the OpenAI shim move onto the service. [Brief](./01_search_brief.md), [Plan](./01_search-team-plan.md), [Tasks](./01_search-tasks.md)
 - [x] **S2 Search with context**: REST new; CLI new; MCP converges (required collection, bounded wait, 30-second budget). [Brief](./02_search_with_context-brief.md), [Plan](./02_search_with_context-team-plan.md), [Tasks](./02_search_with_context-tasks.md)
 - [x] **S3 Explain**: CLI new; REST and MCP converge onto one `ExplainService` (MCP follows REST, keeps its specific error codes). [Brief](./03_explain-brief.md), [Plan](./03_explain-team-plan.md), [Tasks](./03_explain-tasks.md)
-- [ ] **S4 Route**: MCP new; CLI new; REST converges onto one `RouteService` (REST wire unchanged). [Brief](./04_route-brief.md)
+- [x] **S4 Route**: MCP new; CLI new; REST converges onto one `RouteService` (REST wire unchanged). [Brief](./04_route-brief.md), [Plan](./04_route-team-plan.md), [Tasks](./04_route-tasks.md)
 
 ### Phase B — Jobs and keys
 

@@ -1,8 +1,8 @@
 **Purpose**: Get a new contributor from a fresh clone to a running, queryable `archon-search` server in under ten minutes.
 **Audience**: Developers onboarding to the project; medior-level Python familiarity assumed.
 **Status**: Draft
-**Last reviewed**: 2026-11-03
-**Next review**: 2027-02-03
+**Last reviewed**: 2026-11-10
+**Next review**: 2027-02-10
 
 # Quick Start
 
@@ -34,7 +34,7 @@ uv sync --dev
 
 ## 2. Run the Server
 
-`archon-search` (entry point `archon_search.cli.main:main`) is a Click **command group** with subcommands (`wizard`, `install`, `uninstall`, `start`, `stop`, `serve`, `status`, `ingest`, `sync`, `collection`, `config`, `key`, `graph`, `jobs`, `export`, `import`, `backup`, `maintenance`, `search`, `search-with-context`, `explain`; `archon-search --help` lists them). Invoking `uv run archon-search` with no subcommand prints the Click help and exits — it does **not** start the server.
+`archon-search` (entry point `archon_search.cli.main:main`) is a Click **command group** with subcommands (`wizard`, `install`, `uninstall`, `start`, `stop`, `serve`, `status`, `ingest`, `sync`, `collection`, `config`, `key`, `graph`, `jobs`, `export`, `import`, `backup`, `maintenance`, `search`, `search-with-context`, `explain`, `route`; `archon-search --help` lists them). Invoking `uv run archon-search` with no subcommand prints the Click help and exits — it does **not** start the server.
 
 For a foreground developer run, use `serve` (or the module entry point, `uv run python -m archon_search.server`):
 

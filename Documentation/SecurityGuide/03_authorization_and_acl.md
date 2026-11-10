@@ -1,8 +1,8 @@
 **Purpose**: Document how `archon-search` authorizes access to indexed content, what the per-chunk ACL does, and what it does not.
 **Audience**: Security engineers, IT admins, integrators planning multi-namespace deployments.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-05-20
+**Last reviewed**: 2026-11-10
+**Next review**: 2027-06-05
 
 # Authorization and ACL
 
@@ -117,7 +117,7 @@ The ACL surface is narrower than its name suggests. It does **not**:
   - `POST /collections/{name}/export` is different: another namespace's collection answers `409` `collection_unavailable` (MCP `export_collection`: `code: "collection_unavailable"`), not 404; only a name that exists nowhere answers 404 (MCP `not_found`). The status code therefore differs from the 404 of `DELETE` and `GET`.
   - `GET /indexing-state` is filtered to the caller's namespace (`routes_state.py`).
   - `GET /status` is filtered to the caller's namespace (`routes_status.py`).
-  - `POST /route` filters routing candidates to the caller's namespace (`routes_route.py`).
+  - `POST /route` and the MCP `route` tool filter routing candidates to the caller's namespace (`RouteService`, `services/route_service.py`: it lists the collections of the caller's namespace and routes only over those).
   - `/jobs/{job_id}` returns 404 when the job's namespace differs from the caller's (`routes_jobs.py`).
 
   `/telemetry/*` is not namespace-filtered, so it is **admin-only**: a namespaced (non-admin) key gets `403`. The other admin-only routes are listed in [`02_authentication_and_keys.md`](./02_authentication_and_keys.md#admin-scope).

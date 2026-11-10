@@ -1,8 +1,8 @@
 **Purpose**: Document the practical capacity envelope of a single-process `archon-search` deployment and the cost surfaces that bend that envelope.
 **Audience**: SREs and sysadmins sizing or scaling `archon-search` on a single host.
 **Status**: Draft
-**Last reviewed**: 2026-11-08
-**Next review**: 2027-11-08
+**Last reviewed**: 2026-11-10
+**Next review**: 2027-11-10
 
 # Capacity and Performance
 
@@ -181,7 +181,7 @@ All knobs live in `archon-search.toml`; `archon-search.toml.example` is the cano
 **Routing (`[routing]`)**
 
 - `routing_shortlist_size` (8). Maximum collections the router considers.
-- `routing_confidence_threshold` (0.30). Below this, `MultiCollectionRouter.rank` returns `[]`; any "fallback to pinned collections" happens upstream in `routes_route.py`, not in the router.
+- `routing_confidence_threshold` (0.30). Below this, `MultiCollectionRouter.rank` returns `[]`; any "fallback to pinned collections" happens upstream in `RouteService` (`services/route_service.py`), not in the router.
 - `routing_strategy` (`centroid`; also `hybrid`) and `routing_description_weight` (0.3, used by the hybrid strategy).
 
 **Ingest (`[ingest]`)**

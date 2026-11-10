@@ -1,7 +1,7 @@
 **Purpose**: Diagnose common runtime failures.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-08 / **Next review**: 2027-11-08
+**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
 
 # Troubleshooting
 
@@ -73,9 +73,9 @@ Symptoms: `archon-search collection list` shows no growth in `chunks=`, `GET /st
 
 The other search interfaces answer the same error class in their own shape. `POST /search-with-context` answers the same `503` (no `Retry-After`). The MCP `search` tool answers `{"error": "service unavailable: metadata store could not be reached", "code": "metadata_store_error"}` for one `collection` and for `collections` alike, and the MCP `search_with_context` tool answers it for its one `collection`. The OpenAI shim answers `503` in the OpenAI envelope (`{"error": {"message": "Service temporarily unavailable.", "type": "server_error", …}}`, no `metadata_store_error` code) when the lookup of the one collection fails, and also when the lookup of the namespace's collection list fails for the model `archon-search`. `archon-search search` prints the REST answer as `Error: <detail>` and exits `1`. With telemetry on, a failed metadata lookup is recorded as an `internal_error` entry on REST, MCP and the shim, for one collection and for `collections` alike; the one exception is the shim's own failed lookup of the namespace's collection list, which is only logged. The cause is in the server log on every interface.
 
-## Symptom: 504 from `/route`
+## Symptom: 504 from `/route` (MCP `timeout`)
 
-`/route` has a hard timeout (~30 s). A 504 means routing did not complete in time — typically model load on the first request after start, or contention from concurrent ingest. Retry; if persistent, check CPU pressure. #Unverified (tuning guidance is operational)
+`/route` has a hard timeout (~30 s). A 504 means routing did not complete in time — typically model load on the first request after start, or contention from concurrent ingest. Retry; if persistent, check CPU pressure. The MCP `route` tool answers the same failure as `{"error": "routing timed out", "code": "timeout"}`. `archon-search route` prints the server's `Error: routing timed out` followed by `The server may still be loading models. Run again.`, and prints that same hint after its own `No answer after 35 s.` line when the server sends nothing within its 35 s limit; run the command again once the models have loaded. #Unverified (tuning guidance is operational)
 
 ## Symptom: install hangs at health check
 

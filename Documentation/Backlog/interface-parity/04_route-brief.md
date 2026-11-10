@@ -29,9 +29,9 @@ The same query returns the same `routable_names`, `pinned_names`, `pre_context` 
 
 ## In Scope
 
-- `RouteService.route` with its own command and outcome types. It reuses the shared pieces of S1-S3 (error translation, stage timings, collection lookup) and does not copy them. Telemetry label stays `route`.
+- `RouteService.route` with its own command and outcome types. It reuses the shared pieces of S1-S3 (the `ServiceError` type and its wire text, stage timings, the failure-log and telemetry steps) and does not copy them; the namespace's collections come through the pipeline, not a collection lookup (plan Q10). Telemetry label stays `route`.
 - `POST /route` rewritten as an adapter with no change in wire behaviour, schema or OpenAPI shape; `RouteRequest` and `RouteResponse` move out of `routes_route.py` into the shared schema home so MCP never imports a route module.
-- New MCP tool `route`, an adapter over the service (23 tools after this slice).
+- New MCP tool `route`, an adapter over the service (23 tools after this slice, 19 without a key store).
 - New CLI command `route` in its own module, an HTTP client of `POST /route`, with its own request-timeout constant and its own message for a read timeout.
 - Parity registry row (service method set, both waivers removed), field-level parity mapping, adapter-thinness test extended to `route`, characterization tests for the REST behaviour that stays, docs (`UserManual/60_searching.md` gets MCP and CLI sections; `600_api_reference_or_public_interface.md`, `520_api_design_and_contracts.md`, `AGENTS.md`, `README.md`, `DeveloperGuide/05_mcp_integration.md` and every page that says "REST-only: `/route`" or "22 tools"), `BREAKING.md` entry for the new MCP tool, a smoke run through the real server on all three interfaces.
 
@@ -51,7 +51,7 @@ The same query returns the same `routable_names`, `pinned_names`, `pre_context` 
 - **MCP and CLI return everything REST returns** (chosen over names only): one contract; the text block is what an agent injects into its prompt. The CLI prints names and flags by default and the full body with `--json`.
 - **Keep REST's input rules** (chosen over a `slots` cap): blank query and `slots < 1` rejected, 30-second limit, no upper bound on `slots`, no `BREAKING.md` entry for REST (the `500`'s extra headers are additive and not breaking, plan Q25).
 - **MCP follows the S3 pattern for errors and the no-echo rule**: a rejected query is never echoed; codes follow the service's error table; the exact code names are fixed in the plan.
-- **Separate CLI module and command**, flag `--slots` in the REST field name, `--json`, `--api-url`, `--api-key`, no range checks in the CLI (the server answers), exit code 1 for every failure.
+- **Separate CLI module and command**, flag `--slots` in the REST field name, `--json`, `--api-url`, `--api-key`, no range checks in the CLI (the server answers), exit code 1 for every failure the CLI handles (a Click usage error, such as a non-integer `--slots`, exits 2; plan Q17).
 
 ## Edge Cases & Constraints
 
@@ -62,7 +62,7 @@ The same query returns the same `routable_names`, `pinned_names`, `pre_context` 
 - **Collections without a centroid or with another embedding model**: unscored, placed last by name, as today.
 - **`pre_context` is text for a language model and is built from document-derived descriptions** (escaped by the router's `_render_description`): the CLI's text mode never prints it (`--json` carries it, as data) and the MCP description tells agents to treat it as data.
 - **Telemetry**: success, validation error, timeout and internal error are recorded on every interface; MCP records nothing today because it has no tool. The structural no-raw-query invariant is untouched.
-- **Counts that change**: the MCP tool count goes from 22 to 23 in `AGENTS.md`, `README.md`, `DeveloperGuide/05_mcp_integration.md`, `520_api_design_and_contracts.md`, `tests/test_readme_contract.py` and `tests/integration/test_mcp_slice1_be3.py`.
+- **Counts that change**: the MCP tool count goes from 22 to 23 (19 always registered, up from 18) in `AGENTS.md`, `README.md`, `DeveloperGuide/05_mcp_integration.md`, `520_api_design_and_contracts.md`, `tests/test_readme_contract.py` and `tests/integration/test_mcp_slice1_be3.py`.
 - **Duplicate `RouteResponse`**: a same-shaped dataclass sits in `types.py` (used by `tests/test_types.py` only); the plan removes or renames it so the name has one meaning.
 - **Old tests** that patch `_build_router` in `routes_route.py` are re-pointed at the service seam, not re-pinned.
 

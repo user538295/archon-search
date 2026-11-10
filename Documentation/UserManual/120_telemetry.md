@@ -1,7 +1,7 @@
 **Purpose**: Enable, inspect, and reason about local query telemetry.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
+**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
 
 # Telemetry
 
@@ -35,7 +35,7 @@ The entries:
 - `search` and `search_multi` — recorded by `SearchService` (`archon_search/services/search_service.py`), the one implementation behind every search interface: REST `POST /search`, the MCP `search` tool and the OpenAI shim's `POST /v1/chat/completions` (`archon-search search` goes through REST). A successful single-collection search writes one `search` entry (the collection and the result document ids); a successful `collections` search, and the shim's `archon-search` model, write one `search_multi` entry (the requested names, `fanout_count`, `excluded_count` and `result_count`, no document ids). A timeout writes a `search` entry with status `timeout` and error kind `timeout`; a failed metadata lookup, an embedder that is not ready, a failed HyDE generation and any unexpected failure write a `search` entry with status `internal_error` and error kind `other`. A request refused before the search (an invalid parameter, an unknown collection, a graph-mode error) writes nothing. The shim's own failed collection-list lookup is logged, not recorded.
 - `search_with_context` — recorded by `SearchService.search_with_context` (`archon_search/services/search_service.py`), under its own label, on every interface: REST `POST /search-with-context`, the MCP `search_with_context` tool (`archon-search search-with-context` goes through REST). A success writes one entry (the collection and the hit document ids, never neighbour ids); a timeout writes status `timeout` with error kind `timeout`; a failed metadata lookup, an embedder that is not ready, a failed HyDE generation and any other unexpected failure write an `internal_error` entry. Validation failures, a collection that is not found and an invalid `scope_filter` write nothing.
 - `explain` — recorded by `ExplainService` (`archon_search/services/explain_service.py`), under its own label, on every interface: REST `POST /explain` and the MCP `explain` tool (`archon-search explain` goes through REST). A success writes one `ok` entry for a pinned collection, for a routed call (the chosen collection) and for a `collections` fan-out (with `collection` set to the empty string). A fan-out timeout writes status `timeout`; a failed metadata lookup, an embedder that is not ready, an embedder load failure, a routing failure, a pipeline-stage failure and any other unexpected failure write an `internal_error` entry. Validation failures, an invalid `scope_filter`, a `graph_mode` error (graph disabled, combined with `scope_filter`, or with a `collections` list), a collection that is not found (and the 404 of a routed call in an empty namespace) and a graph whose communities are not built write nothing.
-- `route` — instrumented in the **REST** endpoint (`archon_search/server/routes_route.py`).
+- `route` — recorded by `RouteService` (`archon_search/services/route_service.py`), so a REST `POST /route`, an MCP `route` call and `archon-search route` (an HTTP client of the REST route) all write it. A success records the pinned names, then the routable names, and the decomposer flag, never the query; a blank query or `slots` below 1 writes a `validation_error` entry with error kind `empty_query` or `slot_out_of_range`.
 
 ### `export_enabled` coercion
 
