@@ -99,12 +99,8 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S4",
-                },
+                "identifier": "route",
+                "waiver": None,
             },
             {
                 "surface": "cli",

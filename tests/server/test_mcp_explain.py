@@ -106,10 +106,10 @@ async def _build_real_pipeline(tmp_path: Path, config: SearchConfig) -> SearchPi
 
 
 def test_mcp_app_registers_explain_tool() -> None:
-    """The MCP app registers `explain`; the total without a key store is 18 (16 earlier tools + 2 description tools, BE-32)."""
+    """The MCP app registers `explain`; the total without a key store is 19 (17 earlier tools + 2 description tools, BE-32)."""
     app = _make_mcp_app(MagicMock())
     assert "explain" in app.tools
-    assert len(app.tools) == 18
+    assert len(app.tools) == 19
 
 
 @pytest.mark.asyncio

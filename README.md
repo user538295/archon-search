@@ -211,11 +211,12 @@ Breaking changes to REST or MCP land in [`BREAKING.md`](BREAKING.md), not buried
 
 ## MCP tools
 
-Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 18 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 22 total (`archon_search/server/mcp.py`):
+Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 19 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 23 total (`archon_search/server/mcp.py`):
 
 - `search` — hybrid vector + FTS search; returns `{"results": [...], "acl_filtered": bool}`
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
 - `explain` — per-stage retrieval/reranking trace plus routing decision (mirrors `POST /explain` and `archon-search explain`)
+- `route` — pick the collections to search for a query: pinned names, routable names and a `pre_context` block for a decomposing model (mirrors `POST /route` and `archon-search route`)
 - `ingest_file` — index a single file into a collection
 - `ingest_directory` — recursively index a directory
 - `list_collections` — list collection names

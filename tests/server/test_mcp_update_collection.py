@@ -80,19 +80,19 @@ def _make_config(collections: list[str] | None = None) -> Any:
 
 
 # ---------------------------------------------------------------------------
-# Test: tool count is 18 without a key store
+# Test: tool count is 19 without a key store
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_tool_count_is_18_without_key_store() -> None:
-    """create_app must register exactly 18 tools without a key store (16 earlier tools + 2 description tools, BE-32)."""
+def test_mcp_tool_count_is_19_without_key_store() -> None:
+    """create_app must register exactly 19 tools without a key store (17 earlier tools + 2 description tools, BE-32)."""
     pipeline = MagicMock()
     pipeline.store = MagicMock()
 
     job_store = MagicMock()
 
     app = _make_mcp_app(pipeline, job_store=job_store)
-    assert len(app.tools) == 18, f"Expected 18 tools, got {len(app.tools)}: {list(app.tools)}"
+    assert len(app.tools) == 19, f"Expected 19 tools, got {len(app.tools)}: {list(app.tools)}"
 
 
 # ---------------------------------------------------------------------------

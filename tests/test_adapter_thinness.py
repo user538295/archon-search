@@ -45,7 +45,7 @@ _MCP = f"{_SERVER}/mcp.py"
 _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
 _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
 _ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
-_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain")
+_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route")
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _SHIM)
 
 
@@ -250,6 +250,10 @@ def create_app():
         return await service.explain(query)
 
     @app.tool()
+    async def route(query):
+        return await service.route(query)
+
+    @app.tool()
     async def ingest_file(query):
         hyde = RequestHyDE()
         budget = SearchBudget()
@@ -294,13 +298,22 @@ def test_thinness_scan_flags_a_forbidden_import_in_the_explain_tool_body(tmp_pat
     assert found == {ThinnessViolation(_MCP, f"{_PKG}.telemetry.entry", "function explain")}
 
 
+def test_thinness_scan_flags_a_forbidden_import_in_the_route_tool_body(tmp_path: Path) -> None:
+    tool = _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN.replace(
+        "return await service.route(query)", "return TelemetryEntry, await service.route(query)"
+    )
+    found = scan_adapters(_make_tree(tmp_path, {_MCP: tool}))
+    assert found == {ThinnessViolation(_MCP, f"{_PKG}.telemetry.entry", "function route")}
+
+
 def test_thinness_scan_flags_the_swc_tool_calling_a_helper_that_uses_a_forbidden_module(tmp_path: Path) -> None:
     source = (
         "from archon_search.services.validators import validate_top_k\n\n\n"
         "def _check(q):\n    return validate_top_k(q)\n\n\n"
         "def create_app():\n    async def search(q):\n        return q\n\n"
         "    async def search_with_context(q):\n        return _check(q)\n\n"
-        "    async def explain(q):\n        return q\n"
+        "    async def explain(q):\n        return q\n\n"
+        "    async def route(q):\n        return q\n"
     )
     found = scan_adapters(_make_tree(tmp_path, {_MCP: source}))
     assert found == {ThinnessViolation(_MCP, "helper _check", "function search_with_context")}
@@ -416,4 +429,14 @@ def test_thinness_scan_refuses_an_mcp_module_without_the_explain_tool(tmp_path: 
         "    async def search_with_context(q):\n        return q\n"
     )
     with pytest.raises(LookupError, match="exactly one function named 'explain'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+def test_thinness_scan_refuses_an_mcp_module_without_the_route_tool(tmp_path: Path) -> None:
+    source = (
+        "def create_app():\n    async def search(q):\n        return q\n\n"
+        "    async def search_with_context(q):\n        return q\n\n"
+        "    async def explain(q):\n        return q\n"
+    )
+    with pytest.raises(LookupError, match="exactly one function named 'route'"):
         scan_adapters(_make_tree(tmp_path, {_MCP: source}))
