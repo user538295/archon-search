@@ -248,7 +248,7 @@ def enqueue(log: logging.Logger, writer: TelemetryWriter | None, build_entry: Ca
 
 
 def log_stage_timings(
-    log: logging.Logger, recorder: StageRecorder | None, started: float, endpoint: EndpointKind, collection: str
+    log: logging.Logger, recorder: StageRecorder | None, started: float, endpoint: EndpointKind, collection: str | None
 ) -> dict[str, float] | None:
     """Close *recorder*'s ``total`` since *started* (a ``perf_counter()`` value), log the timings and return them.
 
@@ -284,14 +284,15 @@ async def run_with_stage_timings[T](
     *,
     enabled: bool,
     endpoint: EndpointKind,
-    collection: str | Callable[[T], str],
+    collection: str | None | Callable[[T], str],
     run: Awaitable[T],
     log_on_failure: bool,
 ) -> StageTimed[T]:
     """Await *run* under a stage recorder when *enabled*, log its timings and return them with the result.
 
-    *collection* is the label of the log record: a name, or a callable of the result for a run that only learns its
-    collection on the way (a routed explain).  A run that raises an ``Exception`` logs its timings only when
+    *collection* is the label of the log record: a name, ``None`` for an endpoint with no collection (route), or a
+    callable of the result for a run that only learns its collection on the way (a routed explain).  A run that raises
+    an ``Exception`` logs its timings only when
     *log_on_failure* (the exception propagates either way); a callable label cannot name a failed run, so it needs
     ``log_on_failure=False``.
     """
@@ -303,7 +304,7 @@ async def run_with_stage_timings[T](
         try:
             result = await run
         except Exception:
-            if log_on_failure and isinstance(collection, str):
+            if log_on_failure and not callable(collection):
                 log_stage_timings(log, recorder, stages_start, endpoint, collection)
             raise
         label = collection(result) if callable(collection) else collection

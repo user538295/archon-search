@@ -187,7 +187,7 @@ flowchart LR
         - #unit_test — `test_the_route_wire_constants_have_their_published_values` — beside `test_the_explain_wire_constants_have_their_published_values`
         - #integration_test — `test_error_table_covers_every_service_error_kind` — in `tests/server/test_routes_search_service_adapter.py` line 168 and `tests/server/test_routes_explain_service_adapter.py` line 136 (existing, rewritten): the `{row[0] ...} == set(ServiceErrorKind)` checks gain two rows each
         - #integration_test — `test_routes_search_with_context_error_table` (existing, rewritten) — two rows added for `assert_never`; the file has no kind-coverage assertion
-- [ ] **BE-3** — Let the shared stage-timing helpers in `services/service_steps.py` admit a null label: `log_stage_timings` and `run_with_stage_timings` take `str | None`, and the failure-path check at line 306 `isinstance(collection, str)` becomes `not callable(collection)` so a null label still logs the partial timings of a failed run (the guard at line 298 for a callable label is unchanged) #backend-role
+- [x] **BE-3** — Let the shared stage-timing helpers in `services/service_steps.py` admit a null label: `log_stage_timings` and `run_with_stage_timings` take `str | None`, and the failure-path check at line 306 `isinstance(collection, str)` becomes `not callable(collection)` so a null label still logs the partial timings of a failed run (the guard at line 298 for a callable label is unchanged) #backend-role
     - Use Cases · 1.5h
     - needs K1 · completes C3, S21
     - Tests

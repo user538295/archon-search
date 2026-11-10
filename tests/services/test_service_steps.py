@@ -576,6 +576,30 @@ async def test_stage_timing_wrapper_logs_a_failure_only_when_asked_and_reraises(
     assert len(caplog.records) == expected_records
 
 
+@pytest.mark.parametrize("fails", [False, True], ids=["success", "failed_run"])
+async def test_stage_timing_wrapper_logs_a_null_label_on_success_and_on_a_failed_run(
+    caplog: pytest.LogCaptureFixture, fails: bool
+) -> None:
+    run = _raising(RuntimeError("stage")) if fails else _returning("answer")
+
+    with caplog.at_level(logging.INFO, logger=_LOGGER_NAME):
+        if fails:
+            with pytest.raises(RuntimeError):
+                await run_with_stage_timings(
+                    _LOG, enabled=True, endpoint=EndpointKind.route, collection=None, run=run, log_on_failure=True
+                )
+        else:
+            timed = await run_with_stage_timings(
+                _LOG, enabled=True, endpoint=EndpointKind.route, collection=None, run=run, log_on_failure=True
+            )
+            assert timed.stage_timings_ms is not None
+
+    (record,) = caplog.records
+    assert record.collection is None
+    assert record.endpoint == "route"
+    assert "total" in record.stage_timings_ms
+
+
 async def test_stage_timing_wrapper_names_the_collection_from_the_result_when_given_a_callable(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
