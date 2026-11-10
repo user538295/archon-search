@@ -308,7 +308,7 @@ flowchart LR
     - Frameworks & Drivers · 5.0h
     - needs BE-11, BE-12, BE-13, FE-4 · completes S41
     - Tests
-- [ ] **BE-17** — Move the draft contract files of this slice (the nine `04_route-c*.tsp` in this folder and `04_route-c5-rest-route.tsp` with its `.openapi.yaml` in `api-contracts/`) to `tsp_contract/`, as root `CLAUDE.md` prescribes; compile the core files with `tsp compile --no-emit` and the REST file with the `@typespec/openapi3` emitter (TypeSpec 1.17.0, from `api-contracts/`, the only place with `node_modules`); check the emitted component names against the real snapshots; rewrite the `c5` regenerate comment as `tsp_contract/03_explain-c5-rest-explain.tsp` does; re-point every link to the moved files in the plan, the brief and this file #backend-role
+- [x] **BE-17** — Move the draft contract files of this slice (the nine `04_route-c*.tsp` in this folder and `04_route-c5-rest-route.tsp` with its `.openapi.yaml` in `api-contracts/`) to `tsp_contract/`, as root `CLAUDE.md` prescribes; compile the core files with `tsp compile --no-emit` and the REST file with the `@typespec/openapi3` emitter (TypeSpec 1.17.0, from `api-contracts/`, the only place with `node_modules`); check the emitted component names against the real snapshots; rewrite the `c5` regenerate comment as `tsp_contract/03_explain-c5-rest-explain.tsp` does; re-point every link to the moved files in the plan, the brief and this file #backend-role
     - Frameworks & Drivers · 2.5h
     - needs BE-13 · completes C1, C2, C3, C4, C5, C6, C7, C8, C9, C10
     - Tests

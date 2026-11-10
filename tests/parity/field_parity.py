@@ -7,7 +7,7 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 :func:`collect_response_fields`) read the live schemas of one :class:`FieldParitySurfaces` set (``SEARCH_SURFACES``,
 ``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``, ``ROUTE_SURFACES``). The contracts are
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``,
-``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``Documentation/Backlog/interface-parity/04_route-c10-field-parity.tsp``; the mapping
+``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``tsp_contract/04_route-c10-field-parity.tsp``; the mapping
 data is ``field_registry.py``.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's

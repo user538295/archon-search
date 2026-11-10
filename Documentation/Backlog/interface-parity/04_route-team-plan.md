@@ -404,34 +404,34 @@ sequenceDiagram
 
 Boundaries where roles must agree. **Logical, not code.** Changing one requires team agreement. **Tooling used: TypeSpec 1.17.0.** The internal seams (C1–C4, C9), the MCP tool seam (C6: JSON-RPC tool calls, not REST routes, so no OpenAPI, as in [01_search-c6-mcp-search-tool.tsp](./01_search-c6-mcp-search-tool.tsp)), the CLI seams (C7, C8) and the parity check (C10) are core-construct `.tsp` files beside this plan, each compiled clean with `tsp compile <file> --no-emit`. The one HTTP seam, REST `POST /route` (C5), is a TypeSpec HTTP service in [api-contracts/](./api-contracts) with an emitted `.openapi.yaml` (compiled clean with the `@typespec/openapi3` emitter). C5 changes nothing on the wire: the OpenAPI snapshots, not the emitted YAML, are the byte-level check; the YAML is a logical rendering that also shows the `400`, `504` and plain-text `500` the snapshots do not declare. All files move to `tsp_contract/` at close-out.
 
-**C1 — Route command, outcome and service**  *(Interface Adapters ↔ Use Cases)* — [04_route-c1-route-service.tsp](./04_route-c1-route-service.tsp)
+**C1 — Route command, outcome and service**  *(Interface Adapters ↔ Use Cases)* — [04_route-c1-route-service.tsp](../../../tsp_contract/04_route-c1-route-service.tsp)
 One operation: the service takes a command and a resolved caller and returns an outcome. The command carries REST's two field names (`query`, `slots`); `slots` omitted means the configured `routing_shortlist_size`. The outcome is REST's four fields and nothing else. The flow runs in a fixed order (blank query, `slots`, collection listing, pinned filter, one rank under the limit, outcome, telemetry), the query reaches the router exactly as sent, and failures are `ServiceError` only.
 
-**C2 — ServiceError kinds and the route validation rules**  *(Use Cases, read by every adapter's error table)* — [04_route-c2-service-error-and-validation.tsp](./04_route-c2-service-error-and-validation.tsp)
+**C2 — ServiceError kinds and the route validation rules**  *(Use Cases, read by every adapter's error table)* — [04_route-c2-service-error-and-validation.tsp](../../../tsp_contract/04_route-c2-service-error-and-validation.tsp)
 `VALIDATION` is reused (REST's route table maps it to 400, not the 422 the other routes use); two new kinds, `ROUTING_TIMED_OUT` (code `timeout`, `routing timed out`) and `ROUTE_FAILED` (code `internal_error`, `route failed`), each with its REST status or plain-text 500, MCP code and telemetry outcome. The two validation rules, their order and texts, and the telemetry `error_kind` each records. The new kinds add two unreachable rows (one per kind) to each of the three exhaustive adapter tables (`routes_search.py`, `routes_search_with_context.py`, `routes_explain.py`, each ending in `assert_never`); `routes_openai_shim.py` ends in `case _` with no `assert_never` and needs none. `routes_route.py`'s own table is exhaustive in the same form (three live rows, the other kinds as unreachable rows, `assert_never`), not three rows and a fallback: a `case _` would silently turn a future kind into a plain 500.
 
-**C3 — Shared steps and the router source**  *(Use Cases internal; Use Cases ↔ core)* — [04_route-c3-shared-steps-and-router-source.tsp](./04_route-c3-shared-steps-and-router-source.tsp)
+**C3 — Shared steps and the router source**  *(Use Cases internal; Use Cases ↔ core)* — [04_route-c3-shared-steps-and-router-source.tsp](../../../tsp_contract/04_route-c3-shared-steps-and-router-source.tsp)
 Which S1–S3 steps route reuses (failure log and telemetry, stage timings with a null label that its failure-path check also admits), which it does not (`lookup_collection`, the stripping normaliser, `map_failures`), where the collections and the embedder come from (the pipeline), the one-router-per-call seam with today's keyword arguments, the timeout rule that matches today's handler (`TimeoutError` caught first, then a catch-all), the timed run (listing, router build and `wait_for` together, as today's recorder spans the whole try) and the failure log (with its traceback, never the query: Q25).
 
-**C4 — Route telemetry**  *(Use Cases ↔ telemetry writer)* — [04_route-c4-telemetry.tsp](./04_route-c4-telemetry.tsp)
+**C4 — Route telemetry**  *(Use Cases ↔ telemetry writer)* — [04_route-c4-telemetry.tsp](../../../tsp_contract/04_route-c4-telemetry.tsp)
 Label `route`, one record per outcome written by the service on every interface, never the query; the status and `error_kind` per outcome, equal to what REST records today; stage timings as a log record (`collection` null) on success, timeout and internal error only.
 
-**C5 — REST `POST /route`**  *(client ↔ server; the seam the CLI uses; unchanged)* — [04_route-c5-rest-route.tsp](./api-contracts/04_route-c5-rest-route.tsp), [04_route-c5-rest-route.openapi.yaml](./api-contracts/04_route-c5-rest-route.openapi.yaml)
+**C5 — REST `POST /route`**  *(client ↔ server; the seam the CLI uses; unchanged)* — [04_route-c5-rest-route.tsp](../../../tsp_contract/04_route-c5-rest-route.tsp), [04_route-c5-rest-route.openapi.yaml](../../../tsp_contract/04_route-c5-rest-route.openapi.yaml)
 The existing request and response models and the status map: 200; 400 `{"detail"}` for a blank query or `slots < 1`; 422 FastAPI's default list; 504 `{"detail": "routing timed out"}`; a plain-text 500 `Internal Server Error` for any other failure (the adapter returns a `PlainTextResponse`, as explain does: the same status, `text/plain` and body as the re-raise today, plus the request-id and CORS headers every other answer carries; the service logs the failure with its traceback: Q25); no `Retry-After`, no 503. The emitted YAML is a logical rendering, not a replacement for the snapshots.
 
-**C6 — MCP `route` tool**  *(client ↔ server over MCP)* — [04_route-c6-mcp-route-tool.tsp](./04_route-c6-mcp-route-tool.tsp)
+**C6 — MCP `route` tool**  *(client ↔ server over MCP)* — [04_route-c6-mcp-route-tool.tsp](../../../tsp_contract/04_route-c6-mcp-route-tool.tsp)
 Arguments `query` and optional `slots`; response equal to REST's body; errors as `{error, code}` with the four codes fixed here: `validation_error` (blank query, `slots < 1`), `timeout` (`routing timed out`), `internal_error` (`route failed`, also without a configuration) and `schema_validation_error` (kept for `route` as the framework-uniform guard every MCP tool with a Pydantic response has, Q2); registered before the key-store gate; not in the disconnect-cancel set.
 
-**C7 — CLI `route`**  *(Presentation ↔ REST over HTTP)* — [04_route-c7-cli-route.tsp](./04_route-c7-cli-route.tsp)
+**C7 — CLI `route`**  *(Presentation ↔ REST over HTTP)* — [04_route-c7-cli-route.tsp](../../../tsp_contract/04_route-c7-cli-route.tsp)
 The positional query and `--slots`, request-body building, the human output (names one per line, the null-`pre_context` note in its two cases, the block never printed), `--json`, exit code 1 for every handled failure (a 504 prints the server's message and the run-again hint) and Click's exit 2 for usage errors.
 
-**C8 — Routing time limit and CLI request timeout**  *(Use Cases ↔ Presentation, through `constants.py`)* — [04_route-c8-routing-limit-and-cli-timeout.tsp](./04_route-c8-routing-limit-and-cli-timeout.tsp)
+**C8 — Routing time limit and CLI request timeout**  *(Use Cases ↔ Presentation, through `constants.py`)* — [04_route-c8-routing-limit-and-cli-timeout.tsp](../../../tsp_contract/04_route-c8-routing-limit-and-cli-timeout.tsp)
 `ROUTING_TIMEOUT_SECONDS` 30.0 replaces the handler's literal; the CLI request timeout is the limit plus a named 5 s margin (35 s); the pin test; the read-timeout message and the 504's run-again hint (one constant); the rewritten TODO pointer.
 
-**C9 — Shared route wire-schema module**  *(Interface Adapters ↔ Interface Adapters)* — [04_route-c9-shared-route-schemas.tsp](./04_route-c9-shared-route-schemas.tsp)
+**C9 — Shared route wire-schema module**  *(Interface Adapters ↔ Interface Adapters)* — [04_route-c9-shared-route-schemas.tsp](../../../tsp_contract/04_route-c9-shared-route-schemas.tsp)
 `RouteRequest` and `RouteResponse` move verbatim to `schemas.py`; one render from the service outcome that REST and MCP both call; the `types.py` duplicate is deleted.
 
-**C10 — Field-level parity for route**  *(test-side)* — [04_route-c10-field-parity.tsp](./04_route-c10-field-parity.tsp)
+**C10 — Field-level parity for route**  *(test-side)* — [04_route-c10-field-parity.tsp](../../../tsp_contract/04_route-c10-field-parity.tsp)
 A fourth surface set and mapping tables: two request fields across the service command, REST, MCP and the CLI; four response leaves across the outcome, REST and MCP; no waiver.
 
 ---
