@@ -157,7 +157,7 @@ flowchart LR
         - #unit_test — `test_route_504_prints_the_server_message_then_the_run_again_hint` — `Error: routing timed out` first, the same hint text as the read-timeout line second, exit 1 (S16, S32)
         - #unit_test — `test_route_connect_timeout_still_means_the_server_is_not_running` — the `/ready` probe fails, the shared not-running text prints
         - #integration_test — `test_cli_route_read_timeout_over_a_real_socket` — new `tests/integration/test_cli_route_read_timeout_socket.py`; `tests._uvicorn_server.serving` on a bare `FastAPI` whose `POST /route` sleeps, `keep_loopback_out_of_proxies`, the constant patched to 0.3 (the bridge cannot raise `ReadTimeout`)
-- [ ] **T-2** — Prove the slow-server path against a real CLI subprocess and the cold start by hand: a purpose-built fake `/route` server on `serving_in_thread` (a copy of the `/explain` fake of `tests/smoke/test_cli_explain.py` with the path changed; `_run_cli` is imported unchanged), added to `tests/smoke/test_route.py` #tester-role
+- [x] **T-2** — Prove the slow-server path against a real CLI subprocess and the cold start by hand: a purpose-built fake `/route` server on `serving_in_thread` (a copy of the `/explain` fake of `tests/smoke/test_cli_explain.py` with the path changed; `_run_cli` is imported unchanged), added to `tests/smoke/test_route.py` #tester-role
     - — · 4.0h
     - needs FE-4, T-1 · completes S16, S17, S32
     - Tests
