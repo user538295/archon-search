@@ -2,8 +2,8 @@
   "version": 1,
   "id": "04-ROUTE",
   "name": "S4 Route on one shared service",
-  "description": "Route moves onto one RouteService shared by REST and MCP with the REST wire frozen, plus a new MCP route tool and a new CLI route command; two new service error kinds, a named routing limit, parity and guard test updates, and a wide documentation sweep.",
-  "effort": "Cross-layer: new service and command, REST cutover under frozen OpenAPI snapshots with characterization tests first, six test files repointed, schemas moved, shared timing helper widened, new kinds in every exhaustive error table, one MCP tool, one CLI command. No storage. Risk: byte-equal REST.",
+  "description": "Move collection routing onto one RouteService shared by REST, a new MCP route tool and a new CLI route command. The REST wire stays unchanged; parity registry waivers are removed.",
+  "effort": "Service extraction behind a REST route that must not change on the wire, plus one new MCP tool and one new CLI command. No storage change. Six old test files re-pointed, tool counts and many docs updated. Risk: REST parity, timeout and error mapping.",
   "status": "estimated",
   "storyPoints": 13,
   "updatedStoryPoints": null,
@@ -21,30 +21,33 @@
     "estimatedHours": null
   },
   "git": {
-    "commits": 0,
-    "linesAdded": 0,
-    "linesRemoved": 0
+    "commits": 2,
+    "linesAdded": 1330,
+    "linesRemoved": 7
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 1,
-    "agentTimeMinutes": 8,
+    "sessions": 3,
+    "agentTimeMinutes": 87,
     "tokens": {
-      "input": 4990,
-      "output": 48036,
+      "input": 108563,
+      "output": 910435,
       "reasoning": 0,
-      "cacheRead": 5045326,
-      "cacheWrite": 450449,
-      "total": 5548801
+      "cacheRead": 159375923,
+      "cacheWrite": 5388339,
+      "total": 165783260
     },
-    "costUsd": 2.8
+    "costUsd": 46.81
   },
   "sources": {
     "docs": [
       "Documentation/Backlog/interface-parity/04_route-brief.md",
       "Documentation/Backlog/interface-parity/04_route-team-plan.md"
     ],
-    "commits": [],
+    "commits": [
+      "ca7aa6bdbee0704bdc73b2bd2975103e624273b9",
+      "769af60809229acd9c8c4c3bf637cbe4cdc38a18"
+    ],
     "sessions": [
       {
         "harness": "omp",
@@ -59,55 +62,169 @@
             "number": 1,
             "at": "2026-11-09T20:14:51+00:00",
             "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
-            "reason": "user-assigned: first prompt of the S4 brief session"
+            "reason": "before prompt 2"
           },
           {
             "number": 2,
             "at": "2026-11-10T07:50:12+00:00",
             "text": "Follow the S1-S3 pattern. B: Build a RouteService. Q1A, Q2A",
-            "reason": "follows prompt 1"
+            "reason": "writes Documentation/Backlog/interface-parity/04_route-brief.md"
           },
           {
             "number": 3,
             "at": "2026-11-10T08:24:22+00:00",
             "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 2"
           },
           {
             "number": 4,
             "at": "2026-11-10T08:24:43+00:00",
             "text": "update session log in estimate json",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 2"
           },
           {
             "number": 5,
             "at": "2026-11-10T08:28:24+00:00",
             "text": "You wrote me this: 🤖 This session (01a1c1f1-6f1e-77dc-9749-a",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 2"
           },
           {
             "number": 6,
             "at": "2026-11-10T08:34:51+00:00",
             "text": "The very first prompt referred to this brief, but it was the",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 2"
           },
           {
             "number": 7,
             "at": "2026-11-10T08:35:04+00:00",
             "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
-            "reason": "follows prompt 1"
+            "reason": "made 1 of its commits"
           }
         ],
         "agentTimeMinutes": 8,
         "tokens": {
-          "input": 4990,
-          "output": 48036,
+          "input": 4998,
+          "output": 50414,
           "reasoning": 0,
-          "cacheRead": 5045326,
-          "cacheWrite": 450449,
-          "total": 5548801
+          "cacheRead": 5659174,
+          "cacheWrite": 455830,
+          "total": 6170416
         },
-        "costUsd": 2.8
+        "costUsd": 2.9
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c4b8-6b84-70b9-9a0d-e2984b3270e6",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T09-09-42-916Z_01a1c4b8-6b84-70b9-9a0d-e2984b3270e6.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_09-09-42_01a1c4b8-6b84-70b9-9a0d-e2984b3270e6.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T09:11:48+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "names Documentation/Backlog/interface-parity/04_route-brief.md; writes Documentation/Backlog/interface-parity/04_route-brief.md, Documentation/Backlog/interface-parity/04_route-team-plan.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T09:40:19+00:00",
+            "text": "fix teh json estimate renming",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T09:41:36+00:00",
+            "text": "sorry, keep the \"04-route\"",
+            "reason": "writes Documentation/Backlog/interface-parity/04_route-team-plan.md"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-10T09:42:19+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 3"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-10T09:42:36+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "made 1 of its commits"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-10T09:43:26+00:00",
+            "text": "update the estimate json",
+            "reason": "follows prompt 5"
+          }
+        ],
+        "agentTimeMinutes": 26,
+        "tokens": {
+          "input": 17878,
+          "output": 233964,
+          "reasoning": 0,
+          "cacheRead": 31087895,
+          "cacheWrite": 1315595,
+          "total": 32655332
+        },
+        "costUsd": 10.75
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c4da-e661-7775-b805-bf4a03103305",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T09-47-22-593Z_01a1c4da-e661-7775-b805-bf4a03103305.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_09-47-22_01a1c4da-e661-7775-b805-bf4a03103305.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T09:48:57+00:00",
+            "text": "/iterative-review both files with 3 cycles: @Documentation/B",
+            "reason": "names Documentation/Backlog/interface-parity/04_route-team-plan.md; writes Documentation/Backlog/interface-parity/04_route-team-plan.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T10:41:52+00:00",
+            "text": "Is there any open questions?",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T10:42:43+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-10T10:56:58+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-10T10:59:33+00:00",
+            "text": "did you save the tokens too?",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-10T13:07:43+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 1"
+          }
+        ],
+        "agentTimeMinutes": 53,
+        "tokens": {
+          "input": 85687,
+          "output": 626057,
+          "reasoning": 0,
+          "cacheRead": 122628854,
+          "cacheWrite": 3616914,
+          "total": 126957512
+        },
+        "costUsd": 33.16
       }
     ]
   }
