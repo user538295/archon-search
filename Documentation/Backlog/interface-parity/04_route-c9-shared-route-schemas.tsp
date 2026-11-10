@@ -6,7 +6,7 @@ namespace RouteSchemasContract;
 
 model RouteRequest {
   query: string;
-  slots?: int32 | null;
+  slots?: integer | null;
 }
 
 model RouteResponse {

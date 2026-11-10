@@ -24,7 +24,7 @@ model RouteTelemetryRecord {
 }
 
 // Same values REST records today (routes_route.py:149-211): success ok with the names and flag; validation_error with empty_query or slot_out_of_range; timeout/timeout; internal_error/other.
-// Stage timings (config.observability.stage_timings_enabled) are a log record, not telemetry: event stage_timings, endpoint route, collection null, key `total` plus the stages recorded; emitted on success, timeout and internal error, not on a validation error (C3).
+// Stage timings (config.observability.stage_timings_enabled) are a log record, not telemetry: event stage_timings, endpoint route, collection null, key `total` plus the stages recorded; emitted on success, timeout and internal error, not on a validation error (C3); the timed run is the collection listing, the router build and the embedding wait together, so `total` covers the listing and a failed listing still emits the record.
 model RouteStageTimingsLogRecord {
   endpoint: string;
   collection: null;

@@ -76,7 +76,6 @@ components:
           type: string
         slots:
           type: integer
-          format: int32
           nullable: true
     RouteResponse:
       type: object
@@ -112,7 +111,6 @@ components:
             anyOf:
               - type: string
               - type: integer
-                format: int32
         msg:
           type: string
         type:
