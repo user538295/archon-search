@@ -3,10 +3,10 @@
   "id": "03-EXPL",
   "name": "S3 Explain on one shared service",
   "description": "Explain moves onto one ExplainService shared by REST and MCP (REST wire frozen, an invalid collection name now 404) and gains a CLI command with score breakdown, routing, near-misses, a wait notice and a longer timeout; MCP converges on REST but keeps its error codes.",
-  "effort": "Wide cross-layer change: new service with steps extracted from search, six new error kinds in two exhaustive tables, schemas moved under a frozen OpenAPI snapshot, atomic REST and MCP cutovers with many pinned tests rewritten, new CLI with timer notice, parity guards, many docs. No storage.",
-  "status": "estimated",
+  "effort": "Wide cross-layer change: new service with steps extracted from search, six new error kinds in two exhaustive tables, schemas moved under a frozen OpenAPI snapshot, atomic REST and MCP cutovers, many pinned tests rewritten, new CLI with timer notice, parity guards, many docs. No storage.",
+  "status": "delivered",
   "storyPoints": 20,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 20,
   "estimatedAt": "2026-11-09",
   "estimatedBy": {
     "harness": "omp",
@@ -14,30 +14,35 @@
       "anthropic/claude-sonnet-5-5"
     ]
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
   "plan": {
     "phases": 6,
     "tasks": 28,
     "estimatedHours": 111.5
   },
   "git": {
-    "commits": 4,
-    "linesAdded": 2823,
-    "linesRemoved": 134
+    "commits": 33,
+    "linesAdded": 12037,
+    "linesRemoved": 2596
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 5,
-    "agentTimeMinutes": 109,
+    "sessions": 7,
+    "agentTimeMinutes": 583,
     "tokens": {
-      "input": 119219,
-      "output": 1197890,
+      "input": 687913,
+      "output": 4440210,
       "reasoning": 0,
-      "cacheRead": 170531902,
-      "cacheWrite": 6681801,
-      "total": 178530812
+      "cacheRead": 760745087,
+      "cacheWrite": 25993435,
+      "total": 791866645
     },
-    "costUsd": 56.0
+    "costUsd": 225.83
   },
   "sources": {
     "docs": [
@@ -49,7 +54,36 @@
       "9ed11b74b62382ab683b1d91f50c645806cb0282",
       "b04b62f97d270a23ebc5474f3f7e0b18707b8522",
       "7b55e0ff19358780cc301bb7078ae63fe07c3be8",
-      "93e86d79c535e01b3e28eff70f12fa16b6a6b10b"
+      "93e86d79c535e01b3e28eff70f12fa16b6a6b10b",
+      "9ef5f2337605b334fdf65831143ee95d129dff4e",
+      "12eb8166847da8965c0ef2d534d162075ec96d6b",
+      "04deb1a50d60fc11734f0abf3efbbb905b4f164d",
+      "4e427df0ff2ac42f079725072f141ecc240791bb",
+      "1526dfada91ad114ca1825b4d9fbbb538847e8da",
+      "15c89fc540936a60409900ec9979c0aa4f1fa37b",
+      "e7ec3409b547c78a3e24b3072e7a346863b9b612",
+      "2157c408c2606d953befcb261aa209bd564e2e3b",
+      "c6e3ec1d3b8a1d296e9c850a014f0b1a2ba50306",
+      "79f11ab6cf5897366ec73d1d34052a8e8eff485f",
+      "12f4258ae4c1abb5cbd1ba016adc14a426b2f604",
+      "d048387e792b50c0e73b2f5a2b4d093792f4989c",
+      "ced90a807a198bddc4bf6c486f4ed07937a9f364",
+      "f0ae43ddb55ee04f71a6160df658d98117f62c56",
+      "28b197b7e6972ec96b5cb949513bd56a7c748a5d",
+      "66978f639aa7e941ae94280021aeac836111693d",
+      "357e7e61f7bd6da4f2035772bb540f410439c0a8",
+      "fb5949540325b182d05084957d5edaef2e37c885",
+      "c3c9fd8d156e084d78b5d65140f7417d4ac31f34",
+      "7c706ed9bf28ba04c82c1faccab0540ba3a3e780",
+      "4e6f5f5b5fc45e297e35b51b2459b3ec7988939d",
+      "7abc8cc75d809037ffd227fd81c56b4b80a3b0de",
+      "1a72d9f3e07a233820da1fabeef2661c0afa720e",
+      "3a711b2ba6325a7c39b8f61d4e3c793e89b0ba21",
+      "082a94728df244987069e0dbc22ed26399a06af8",
+      "45c5aa7c54466bbe2b86cf7d43e989567cba0961",
+      "d20bd5f1ab485cdbf8f14481dd2c0902d1ee050f",
+      "c30c9f0d3c2815afb57be6938bee227d182879ab",
+      "bd2bb9d53e56ab2904e6325c4c59796eaf44b8c8"
     ],
     "sessions": [
       {
@@ -294,18 +328,120 @@
             "at": "2026-11-09T13:48:50+00:00",
             "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
             "reason": "made 1 of its commits"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-09T14:08:13+00:00",
+            "text": "You've made a mistake. You added prompts to the first sessio",
+            "reason": "follows prompt 4"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-09T14:09:16+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 4"
+          },
+          {
+            "number": 7,
+            "at": "2026-11-09T14:09:45+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 4"
           }
         ],
-        "agentTimeMinutes": 18,
+        "agentTimeMinutes": 19,
         "tokens": {
-          "input": 9912,
-          "output": 185139,
+          "input": 9942,
+          "output": 190968,
           "reasoning": 0,
-          "cacheRead": 34114722,
-          "cacheWrite": 1148027,
-          "total": 35457800
+          "cacheRead": 35961007,
+          "cacheWrite": 1171500,
+          "total": 37333417
         },
-        "costUsd": 9.87
+        "costUsd": 10.21
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c0a4-efcf-768f-b31b-857be1968576",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-09T14-09-57-199Z_01a1c0a4-efcf-768f-b31b-857be1968576.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-09_14-09-57_01a1c0a4-efcf-768f-b31b-857be1968576.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-09T14:11:38+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/03_explain-tasks.md"
+          }
+        ],
+        "agentTimeMinutes": 0,
+        "tokens": {
+          "input": 0,
+          "output": 0,
+          "reasoning": 0,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "total": 0
+        },
+        "costUsd": 0.0
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c0b0-35c0-7043-b361-f20302662355",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-09T14-22-16-000Z_01a1c0b0-35c0-7043-b361-f20302662355.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-09_14-22-16_01a1c0b0-35c0-7043-b361-f20302662355.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-09T14:22:27+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/03_explain-tasks.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-09T20:14:18+00:00",
+            "text": "don't forget to update the roadmap.md with the links to the",
+            "reason": "made 5 of its commits"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T07:51:25+00:00",
+            "text": "fix the links and the tale Q26 and the wordings",
+            "reason": "follows prompt 2"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-10T07:54:19+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "made 1 of its commits"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-10T07:54:44+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 4"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-10T07:55:56+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 4"
+          }
+        ],
+        "agentTimeMinutes": 473,
+        "tokens": {
+          "input": 568664,
+          "output": 3236491,
+          "reasoning": 0,
+          "cacheRead": 588366900,
+          "cacheWrite": 19288161,
+          "total": 611460216
+        },
+        "costUsd": 169.49
       }
     ]
   }
