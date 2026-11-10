@@ -1,7 +1,7 @@
 ---
 feature: Route on one shared service across REST, MCP and CLI
 plan: 04_route-team-plan.md
-status: draft        # draft → in-progress → done
+status: done         # draft → in-progress → done
 ---
 
 # 04-ROUTE · Route on one shared service across REST, MCP and CLI — Task Breakdown

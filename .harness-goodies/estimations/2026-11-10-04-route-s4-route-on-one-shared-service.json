@@ -3,39 +3,42 @@
   "id": "04-ROUTE",
   "name": "S4 Route on one shared service",
   "description": "Move collection routing onto one RouteService shared by REST, a new MCP route tool and a new CLI route command. The REST wire stays unchanged; parity registry waivers are removed.",
-  "effort": "Service extraction behind a REST route that must not change on the wire, plus one new MCP tool and one new CLI command in five slices. No storage change. Six old test files re-pointed, tool counts pinned in many tests, many docs, a smoke module. Risk: REST parity, timeout and error mapping.",
-  "status": "estimated",
+  "effort": "Service extraction behind a REST route that kept its wire, plus one new MCP tool and one new CLI command in five slices. No storage change. Six old test files re-pointed, tool counts pinned in many tests and docs, a smoke module. Parity and error mapping held.",
+  "status": "delivered",
   "storyPoints": 20,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 20,
   "estimatedAt": "2026-11-10",
   "estimatedBy": {
     "harness": "omp",
     "models": null
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": null
+  },
   "plan": {
     "phases": 6,
     "tasks": 28,
     "estimatedHours": 99.0
   },
   "git": {
-    "commits": 2,
-    "linesAdded": 1330,
-    "linesRemoved": 7
+    "commits": 30,
+    "linesAdded": 5316,
+    "linesRemoved": 661
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 4,
-    "agentTimeMinutes": 109,
+    "sessions": 6,
+    "agentTimeMinutes": 290,
     "tokens": {
-      "input": 113166,
-      "output": 1113995,
+      "input": 488119,
+      "output": 1787177,
       "reasoning": 0,
-      "cacheRead": 204810519,
-      "cacheWrite": 6656004,
-      "total": 212693684
+      "cacheRead": 332178797,
+      "cacheWrite": 10795735,
+      "total": 345249828
     },
-    "costUsd": 58.47
+    "costUsd": 95.25
   },
   "sources": {
     "docs": [
@@ -45,7 +48,35 @@
     ],
     "commits": [
       "ca7aa6bdbee0704bdc73b2bd2975103e624273b9",
-      "769af60809229acd9c8c4c3bf637cbe4cdc38a18"
+      "769af60809229acd9c8c4c3bf637cbe4cdc38a18",
+      "83d852d51aed64ae2ffd32f8997179109541f81b",
+      "8828df8622ec9dda34af0a9a02976f9f1d7c6cf3",
+      "3a6ab11577102614f9fe173ddefd02ca04a093f7",
+      "1bbd3e0e5400e82a157a895d929b0dab9f5d1af6",
+      "bdccddfe08fd6b25b42597dc0dbc5380b697d972",
+      "0d3276b7088486b9d503abab3856c9d1e339eb03",
+      "4ea0192b7fc738b561ffa1cc22fd1c2ac1850c0f",
+      "c509652d2cea062f486b1173c0dd3fab75b9f61c",
+      "10b9ecd386e0766e61ed38fe38591fa267fb76af",
+      "0c4f5c6004c0b11072307efbffc7ee7fffac4ade",
+      "52845736d520ca1b431dd2ebd37e4ce86e3133db",
+      "9d1331b1b8ead9994b69edd514c5ef457fbcc915",
+      "cbf32af93ca81339bf4514677ff94f8f4a59284c",
+      "1367bcf0dbc5d6f1c734fc987f6bb720de29368d",
+      "efc310a9b7bf4774236d373d2780c95440ae8345",
+      "c38f8703727d48a0a196b50060d52362f41ce5bc",
+      "1902c76cbd45918e3aaca16424e8b2347a210b80",
+      "8ffc8452f9ceb81e4bc55b96e60f6f8166b516b8",
+      "7be0bbf764e9dbd36f6b34896e350c4c15b4629f",
+      "04657d0eb3bba40503dfa709cb553e83769616c6",
+      "b1099dbc28ffc18aca26123e2b8695b4eba35f53",
+      "70378434b7332e54cfe1e41647f7faaa69f1faa4",
+      "34525128b929b29985eb611c3f2e632b3eb479b5",
+      "1361bc2ef09d2c5ae14020100574a0fca5feb3d2",
+      "6369e7b4ba83d9137cdaab3c383479ff6f1d2520",
+      "4961caedadc6b5cc220a5ed2185e5fc1529d6c67",
+      "1b10cc1e5e3f89827bef96d3a86866e05b0b1bd8",
+      "c73a0447868ec23e187f47c2d3b75e91a329069f"
     ],
     "sessions": [
       {
@@ -269,18 +300,120 @@
             "at": "2026-11-10T15:18:23+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
             "reason": "follows prompt 2"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-10T15:19:36+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 2"
           }
         ],
-        "agentTimeMinutes": 19,
+        "agentTimeMinutes": 20,
         "tokens": {
-          "input": 4587,
-          "output": 201544,
+          "input": 4597,
+          "output": 203904,
           "reasoning": 0,
-          "cacheRead": 44075912,
-          "cacheWrite": 1247398,
-          "total": 45529441
+          "cacheRead": 45247978,
+          "cacheWrite": 1266264,
+          "total": 46722743
         },
-        "costUsd": 11.42
+        "costUsd": 11.64
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c610-876b-7273-9bc7-fe538537ecb5",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T15-25-34-443Z_01a1c610-876b-7273-9bc7-fe538537ecb5.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_15-25-34_01a1c610-876b-7273-9bc7-fe538537ecb5.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T15:25:39+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "before prompt 2"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T15:26:07+00:00",
+            "text": "open it",
+            "reason": "made 1 of its commits"
+          }
+        ],
+        "agentTimeMinutes": 0,
+        "tokens": {
+          "input": 12,
+          "output": 542,
+          "reasoning": 0,
+          "cacheRead": 175074,
+          "cacheWrite": 27352,
+          "total": 202980
+        },
+        "costUsd": 0.13
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c60f-a4f4-7614-b2f5-b5db095b101a",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T15-24-36-468Z_01a1c60f-a4f4-7614-b2f5-b5db095b101a.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_15-24-36_01a1c60f-a4f4-7614-b2f5-b5db095b101a.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T15:25:21+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/04_route-tasks.md; writes Documentation/Backlog/interface-parity/04_route-tasks.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T18:34:52+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T18:36:03+00:00",
+            "text": "fix Frontmatter status: draft",
+            "reason": "writes Documentation/Backlog/interface-parity/04_route-tasks.md"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-10T18:36:47+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "follows prompt 3"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-10T18:41:01+00:00",
+            "text": "B",
+            "reason": "follows prompt 3"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-10T18:41:12+00:00",
+            "text": "Spawn agetn to fix Option B",
+            "reason": "follows prompt 3"
+          },
+          {
+            "number": 7,
+            "at": "2026-11-10T19:11:18+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 3"
+          }
+        ],
+        "agentTimeMinutes": 180,
+        "tokens": {
+          "input": 374931,
+          "output": 670280,
+          "reasoning": 0,
+          "cacheRead": 126021138,
+          "cacheWrite": 4093513,
+          "total": 131159862
+        },
+        "costUsd": 36.43
       }
     ]
   }
