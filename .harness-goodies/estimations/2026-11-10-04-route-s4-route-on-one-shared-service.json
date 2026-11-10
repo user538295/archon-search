@@ -3,22 +3,20 @@
   "id": "04-ROUTE",
   "name": "S4 Route on one shared service",
   "description": "Move collection routing onto one RouteService shared by REST, a new MCP route tool and a new CLI route command. The REST wire stays unchanged; parity registry waivers are removed.",
-  "effort": "Service extraction behind a REST route that must not change on the wire, plus one new MCP tool and one new CLI command. No storage change. Six old test files re-pointed, tool counts and many docs updated. Risk: REST parity, timeout and error mapping.",
+  "effort": "Service extraction behind a REST route that must not change on the wire, plus one new MCP tool and one new CLI command in five slices. No storage change. Six old test files re-pointed, tool counts pinned in many tests, many docs, a smoke module. Risk: REST parity, timeout and error mapping.",
   "status": "estimated",
-  "storyPoints": 13,
+  "storyPoints": 20,
   "updatedStoryPoints": null,
   "estimatedAt": "2026-11-10",
   "estimatedBy": {
     "harness": "omp",
-    "models": [
-      "anthropic/claude-sonnet-5-5"
-    ]
+    "models": null
   },
   "updatedBy": null,
   "plan": {
-    "phases": null,
-    "tasks": null,
-    "estimatedHours": null
+    "phases": 6,
+    "tasks": 28,
+    "estimatedHours": 99.0
   },
   "git": {
     "commits": 2,
@@ -27,22 +25,23 @@
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 3,
-    "agentTimeMinutes": 87,
+    "sessions": 4,
+    "agentTimeMinutes": 109,
     "tokens": {
-      "input": 108563,
-      "output": 910435,
+      "input": 113166,
+      "output": 1113995,
       "reasoning": 0,
-      "cacheRead": 159375923,
-      "cacheWrite": 5388339,
-      "total": 165783260
+      "cacheRead": 204810519,
+      "cacheWrite": 6656004,
+      "total": 212693684
     },
-    "costUsd": 46.81
+    "costUsd": 58.47
   },
   "sources": {
     "docs": [
       "Documentation/Backlog/interface-parity/04_route-brief.md",
-      "Documentation/Backlog/interface-parity/04_route-team-plan.md"
+      "Documentation/Backlog/interface-parity/04_route-team-plan.md",
+      "Documentation/Backlog/interface-parity/04_route-tasks.md"
     ],
     "commits": [
       "ca7aa6bdbee0704bdc73b2bd2975103e624273b9",
@@ -213,18 +212,75 @@
             "at": "2026-11-10T13:07:43+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
             "reason": "follows prompt 1"
+          },
+          {
+            "number": 7,
+            "at": "2026-11-10T13:42:15+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 8,
+            "at": "2026-11-10T13:42:45+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 1"
           }
         ],
-        "agentTimeMinutes": 53,
+        "agentTimeMinutes": 56,
         "tokens": {
-          "input": 85687,
-          "output": 626057,
+          "input": 85703,
+          "output": 628073,
           "reasoning": 0,
-          "cacheRead": 122628854,
-          "cacheWrite": 3616914,
-          "total": 126957512
+          "cacheRead": 123987538,
+          "cacheWrite": 3637181,
+          "total": 128338495
         },
-        "costUsd": 33.16
+        "costUsd": 33.4
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c5bf-fa7b-7078-8431-8539ea9b7557",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T13-57-35-483Z_01a1c5bf-fa7b-7078-8431-8539ea9b7557.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_13-57-35_01a1c5bf-fa7b-7078-8431-8539ea9b7557.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T13:57:40+00:00",
+            "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
+            "reason": "names Documentation/Backlog/interface-parity/04_route-team-plan.md; writes Documentation/Backlog/interface-parity/04_route-tasks.md, Documentation/Backlog/interface-parity/04_route-team-plan.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T15:15:10+00:00",
+            "text": "I don't think all of them are real questions. Don't ask ques",
+            "reason": "writes Documentation/Backlog/interface-parity/04_route-tasks.md"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T15:17:44+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 2"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-10T15:18:23+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 2"
+          }
+        ],
+        "agentTimeMinutes": 19,
+        "tokens": {
+          "input": 4587,
+          "output": 201544,
+          "reasoning": 0,
+          "cacheRead": 44075912,
+          "cacheWrite": 1247398,
+          "total": 45529441
+        },
+        "costUsd": 11.42
       }
     ]
   }
