@@ -172,3 +172,12 @@ def test_route_state_without_pipeline_or_config_fails_loudly(missing: str) -> No
     del attributes[missing]
     with pytest.raises(AttributeError):
         build_route_service_from_state(SimpleNamespace(**attributes))
+
+
+def test_route_service_from_state_carries_the_telemetry_writer_and_none_when_absent() -> None:
+    writer = MagicMock()
+    pipeline, config = MagicMock(), SearchConfig()
+    with_writer = build_route_service_from_state(SimpleNamespace(pipeline=pipeline, config=config, telemetry_writer=writer))
+    without = build_route_service_from_state(SimpleNamespace(pipeline=pipeline, config=config))
+    assert with_writer._telemetry_writer is writer
+    assert without._telemetry_writer is None

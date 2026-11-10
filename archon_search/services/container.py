@@ -101,14 +101,16 @@ def build_explain_service_from_state(state: Any) -> ExplainService:
     )
 
 
-def build_route_service(pipeline: SearchPipeline, config: SearchConfig) -> RouteService:
+def build_route_service(
+    pipeline: SearchPipeline, config: SearchConfig, *, telemetry_writer: TelemetryWriter | None = None
+) -> RouteService:
     """Build a :class:`RouteService` from its collaborators."""
-    return RouteService(pipeline, config)
+    return RouteService(pipeline, config, telemetry_writer=telemetry_writer)
 
 
 def build_route_service_from_state(state: Any) -> RouteService:
     """Build a :class:`RouteService` from an application state object (``request.app.state``), read afresh on every call.
 
-    ``pipeline`` and ``config`` are required.
+    ``pipeline`` and ``config`` are required; a missing ``telemetry_writer`` means telemetry is off.
     """
-    return build_route_service(state.pipeline, state.config)
+    return build_route_service(state.pipeline, state.config, telemetry_writer=getattr(state, "telemetry_writer", None))

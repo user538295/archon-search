@@ -5,6 +5,7 @@ Run with:
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -124,3 +125,22 @@ def test_route_service_real_app_more_than_three_collections_builds_the_block(
         assert outcome.decomposer_invoked is True
         assert sorted(outcome.routable_names) == sorted((*_COLLECTIONS, *extra))
         assert isinstance(build_route_service_from_state(client.app.state), RouteService)
+
+
+def test_route_service_real_app_writes_one_jsonl_entry_without_the_query(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S19: with telemetry on, one ``route`` entry per call: pinned then routable names, never the query."""
+    with make_real_app(tmp_path, monkeypatch, telemetry_enabled=True) as (client, cfg, api_key):
+        _ingest_all(client, api_key, tmp_path)
+        outcome = _run(client)
+
+    lines = [
+        line for path in Path(cfg.telemetry.log_dir).glob("*.jsonl") for line in path.read_text().splitlines() if line.strip()
+    ]
+    entries = [json.loads(line) for line in lines if json.loads(line)["endpoint"] == "route"]
+    (entry,) = entries
+    assert entry["status"] == "ok"
+    assert entry["collections"] == outcome.pinned_names + outcome.routable_names
+    assert entry["decomposer_invoked"] is outcome.decomposer_invoked
+    assert all(_QUERY not in line for line in lines)
