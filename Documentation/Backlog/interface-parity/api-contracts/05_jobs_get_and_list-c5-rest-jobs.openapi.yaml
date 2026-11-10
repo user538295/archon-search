@@ -1,0 +1,205 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST jobs read (S5)
+  version: 0.0.0
+tags: []
+paths:
+  /jobs:
+    get:
+      operationId: Jobs_list
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: kind
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: source
+          in: query
+          required: false
+          schema:
+            type: array
+            items:
+              type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            format: int32
+            minimum: 1
+            maximum: 200
+            default: 50
+          explode: false
+        - name: cursor
+          in: query
+          required: false
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobListResponse'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/HttpValidationList'
+                  - $ref: '#/components/schemas/ErrorDetail'
+  /jobs/{job_id}:
+    get:
+      operationId: Jobs_get
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    HttpValidationList:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationItem'
+    JobListResponse:
+      type: object
+      required:
+        - items
+        - next_cursor
+        - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobResponse'
+        next_cursor:
+          type: string
+          nullable: true
+        total:
+          type: integer
+          format: int32
+    JobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - created_at
+        - updated_at
+        - namespace
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        result:
+          anyOf:
+            - type: string
+            - type: object
+              additionalProperties: {}
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        namespace:
+          type: string
+        progress:
+          type: object
+          additionalProperties: {}
+          nullable: true
+        source:
+          type: string
+          default: user
+        source_path:
+          type: string
+          default: ''
+        collection:
+          type: string
+          default: ''
+        retry_count:
+          type: integer
+          format: int32
+          default: 0
+        output_path:
+          type: string
+          nullable: true
+        archive_path:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          nullable: true
+        migrations_applied:
+          type: array
+          items:
+            type: string
+          nullable: true
+        backup_confirmed:
+          type: boolean
+          nullable: true
+        job_type:
+          type: string
+          default: ingest
+    ValidationItem:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+                format: int32
+        msg:
+          type: string
+        type:
+          type: string

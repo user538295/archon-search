@@ -1,0 +1,96 @@
+import "@typespec/http";
+
+using Http;
+
+// C5 — REST GET /jobs and GET /jobs/{job_id} (client <-> server). The seam the CLI uses.
+// Both handlers become adapters over JobsService (C1). The wire shapes of the 200 answers (JobResponse, JobListResponse) do not change.
+// Deltas of this slice (all recorded in BREAKING.md): GET /jobs answers 422 {"detail": "<text>"} for an unknown status, kind or source and for a cursor that matches no job (it used to answer an empty list, or restart at page 1); kind accepts community_rebuild and metadata_reindex; GET /jobs declares the new 422 body in OpenAPI, so both openapi_snapshot.json files change. GET /jobs/{job_id} is unchanged on the wire (404 {"detail": "Job not found"} for an unknown id and another namespace's job alike).
+// The framework's own 422 for a limit outside 1 to 200 stays (the Query bounds stay on the handler); the service checks the range too, for MCP.
+@service(#{ title: "Archon Search REST jobs read (S5)" })
+namespace JobsRestApi;
+
+// Free-form text for a rejected-filter 422 and the 404 detail; the allowed-values texts are fixed in C2.
+model ErrorDetail {
+  detail: string;
+  code?: string | null;
+}
+
+model ValidationItem {
+  loc: (string | int32)[];
+  msg: string;
+  type: string;
+}
+
+// The framework's request-validation body (list-shaped detail), used for a limit outside 1 to 200.
+model HttpValidationList {
+  detail: ValidationItem[];
+}
+
+model JobResponse {
+  job_id: string;
+  // PENDING, QUEUED, RUNNING, DONE, FAILED, FAILED_EXPIRED, CANCELLED or CANCELLING.
+  status: string;
+  created_at: string;
+  updated_at: string;
+  result?: string | Record<unknown> | null;
+  error?: string | null;
+  `namespace`: string;
+  progress?: Record<unknown> | null;
+  // user, backup or maintenance.
+  source?: string = "user";
+  source_path?: string = "";
+  collection?: string = "";
+  retry_count?: int32 = 0;
+  output_path?: string | null;
+  archive_path?: string | null;
+  // The per-class kind enum value: set for migration, sync and metadata_reindex jobs only. NOT the job_type the `kind` filter matches.
+  kind?: string | null;
+  migrations_applied?: string[] | null;
+  backup_confirmed?: boolean | null;
+  // What the `kind` filter matches: ingest, reindex, delete, export, import, migration, community_rebuild, sync, metadata_reindex or description.
+  job_type?: string = "ingest";
+}
+
+model JobListResponse {
+  items: JobResponse[];
+  // The job_id of the last item of this page when more remain, else null.
+  next_cursor: string | null;
+  total: int32;
+}
+
+model JobsPage {
+  @statusCode _: 200;
+  @body body: JobListResponse;
+}
+
+model JobOk {
+  @statusCode _: 200;
+  @body body: JobResponse;
+}
+
+@error
+model JobNotFound {
+  @statusCode _: 404;
+  @body body: ErrorDetail;
+}
+
+// Two body shapes: the framework list (limit outside 1 to 200) and the string detail the service's validation texts use (unknown status, kind, source or cursor).
+@error
+model Unprocessable {
+  @statusCode _: 422;
+  @body body: HttpValidationList | ErrorDetail;
+}
+
+@route("/jobs")
+interface Jobs {
+  // status, kind and source repeat (?status=DONE&status=FAILED); matching is case-insensitive. Newest first; total counts before paging.
+  @get list(
+    @query(#{ explode: true }) status?: string[],
+    @query(#{ explode: true }) kind?: string[],
+    @query(#{ explode: true }) source?: string[],
+    @query @minValue(1) @maxValue(200) limit?: int32 = 50,
+    @query cursor?: string,
+  ): JobsPage | Unprocessable;
+
+  @route("/{job_id}") @get get(@path job_id: string): JobOk | JobNotFound;
+}

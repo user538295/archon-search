@@ -1,0 +1,90 @@
+{
+  "version": 1,
+  "id": "05-JOBS",
+  "name": "S5 Jobs get and list on one shared service",
+  "description": "Job reads move onto one JobsService shared by REST, two new MCP tools (list and get) and the CLI. Fixes list filters, cursor handling and the kind table, removes the duplicate jobs status command and retargets every hint to jobs show.",
+  "effort": "Service extraction behind two working REST routes, two new MCP tools, CLI options added and one command removed, one new error kind touching every exhaustive error table. No storage change. Risks: REST behaviour change, hints and docs quoting the old command, tool counts pinned in tests, smoke run.",
+  "status": "estimated",
+  "storyPoints": 8,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2026-11-10",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": null,
+    "tasks": null,
+    "estimatedHours": null
+  },
+  "git": {
+    "commits": 0,
+    "linesAdded": 0,
+    "linesRemoved": 0
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 1,
+    "agentTimeMinutes": 3,
+    "tokens": {
+      "input": 898,
+      "output": 22457,
+      "reasoning": 0,
+      "cacheRead": 2316250,
+      "cacheWrite": 224331,
+      "total": 2563936
+    },
+    "costUsd": 1.36
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md",
+      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+    ],
+    "commits": [],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c6f7-1eb5-75cb-9181-760de36b99e3",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T19-37-26-453Z_01a1c6f7-1eb5-75cb-9181-760de36b99e3.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_19-37-26_01a1c6f7-1eb5-75cb-9181-760de36b99e3.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T19:38:02+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 2"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T19:46:28+00:00",
+            "text": "Go with recommendations",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T20:00:42+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md"
+          }
+        ],
+        "agentTimeMinutes": 3,
+        "tokens": {
+          "input": 898,
+          "output": 22457,
+          "reasoning": 0,
+          "cacheRead": 2316250,
+          "cacheWrite": 224331,
+          "total": 2563936
+        },
+        "costUsd": 1.36
+      }
+    ]
+  }
+}
