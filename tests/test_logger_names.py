@@ -81,3 +81,25 @@ def test_no_bad_logger_names_in_archon_search():
             if _BAD_PATTERN.search(line):
                 violations.append(f"{py_file}:{lineno}: {line.strip()}")
     assert not violations, "Bad logger names found:\n" + "\n".join(violations)
+
+
+# Tests must capture/compare the real logger "archon_search"; the dotted name never matches a record.
+# The macOS label "com.archon.search" is not a logger name and is not matched.
+_BAD_TEST_LOGGER_USE = re.compile(r"""(?:logger\s*=|\.name\s*==)\s*['"]archon\.search['"]""")
+
+
+def test_guard_detects_dotted_name_in_test_log_capture():
+    assert _BAD_TEST_LOGGER_USE.search('caplog.at_level(logging.ERROR, logger="archon.search")')
+    assert _BAD_TEST_LOGGER_USE.search('if record.name == "archon.search":')
+    assert not _BAD_TEST_LOGGER_USE.search('plist = "com.archon.search.plist"')
+
+
+def test_no_dotted_logger_name_in_tests():
+    violations = []
+    for py_file in sorted(Path(__file__).parent.rglob("*.py")):
+        if py_file == Path(__file__):
+            continue
+        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), 1):
+            if _BAD_TEST_LOGGER_USE.search(line):
+                violations.append(f"{py_file}:{lineno}: {line.strip()}")
+    assert not violations, "Use logger 'archon_search', not 'archon.search':\n" + "\n".join(violations)

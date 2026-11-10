@@ -316,7 +316,7 @@ def test_search_store_exception_returns_500(tmp_path: Path, caplog: pytest.LogCa
     app, client = _make_app(tmp_path)
     app.state.pipeline = _make_pipeline_mock(search_raises=RuntimeError("db failure"))
 
-    with caplog.at_level(logging.ERROR, logger="archon.search"):
+    with caplog.at_level(logging.ERROR, logger="archon_search"):
         response = client.post("/search", json={"collection": "col", "query": "test"})
 
     assert response.status_code == 500

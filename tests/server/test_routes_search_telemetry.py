@@ -177,12 +177,14 @@ def test_pipeline_failure_logs_structured_event_type(caplog: pytest.LogCaptureFi
     assert error_records[0].event_type == "search_pipeline_failure"
     assert error_records[0].exc_info is not None
 
-    # Privacy check: sentinel must not appear in any log message under archon.search
+    # Privacy check: sentinel must not appear in any log message under the archon_search logger tree
     sentinel = "SENTINEL_QUERY_PRIVACY_CHECK_XYZ"
-    for record in caplog.records:
-        if record.name == "archon.search":
-            assert sentinel not in record.message
-            assert sentinel not in record.getMessage()
+    app_records = [r for r in caplog.records if r.name.startswith("archon_search")]
+    assert app_records, "no archon_search records captured; the privacy check would be vacuous"
+    for record in app_records:
+        assert sentinel not in record.message
+        assert sentinel not in record.getMessage()
+    assert sentinel not in caplog.text
 
 
 # ---------------------------------------------------------------------------

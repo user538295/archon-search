@@ -386,7 +386,7 @@ def test_handler_does_not_leak_query_text_via_exception_message(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """When the pipeline raises an exception whose message contains the sentinel,
-    the sentinel must still not appear in JSONL or in archon.search log messages.
+    the sentinel must still not appear in JSONL or in archon_search log messages.
 
     This proves the error-path factory uses error_kind="other" (a closed Literal)
     rather than str(exc) — so no user-input-echoing data reaches the JSONL line.

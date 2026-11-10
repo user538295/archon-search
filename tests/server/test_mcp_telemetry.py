@@ -79,7 +79,7 @@ async def test_search_tool_logs_error_entry_on_exception(caplog: pytest.LogCaptu
         app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
 
-        with caplog.at_level(logging.ERROR, logger="archon.search"):
+        with caplog.at_level(logging.ERROR, logger="archon_search"):
             await search_fn(query="boom test", collection=_COLLECTION)
 
     writer.enqueue.assert_called_once()
@@ -236,7 +236,7 @@ async def test_search_with_context_tool_logs_error_entry_on_exception(
         app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
 
-        with caplog.at_level(logging.ERROR, logger="archon.search"):
+        with caplog.at_level(logging.ERROR, logger="archon_search"):
             await swc_fn(query="boom test", collection="col")
 
     writer.enqueue.assert_called_once()

@@ -126,14 +126,14 @@ class TestPruneOnce:
         assert not old_file.exists()
 
     def test_pruner_oserror_on_unlink_is_caught_and_logged(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-        """OSError during unlink is caught, WARNING logged via archon.search, count not incremented."""
+        """OSError during unlink is caught, WARNING logged via archon_search, count not incremented."""
         import logging
         today = date(2025, 6, 15)
         _make_file(tmp_path, today - timedelta(days=60))
         pruner = Pruner(tmp_path, retention_days=30)
         with (
             unittest.mock.patch.object(Path, "unlink", side_effect=OSError("permission denied")),
-            caplog.at_level(logging.WARNING, logger="archon.search"),
+            caplog.at_level(logging.WARNING, logger="archon_search"),
         ):
             count = pruner.prune_once(now=today)
         assert count == 0
