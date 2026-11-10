@@ -139,7 +139,7 @@ flowchart LR
         - #integration_test — `test_cli_route_human_mode_against_the_real_app_exits_zero` — names print, stderr empty; an empty namespace prints the null note
         - #integration_test — `test_cli_route_four_collections_json_has_the_block_and_human_mode_does_not` — more than 3 routable collections give a non-null `pre_context` under `--json` and no block in the human output (S29)
         - #unit_test — `test_parity_passes_on_live_surfaces` (existing) — the live CLI command is claimed; `tests/test_layer_import_boundary.py` and `tests/test_cli_startup_latency.py` (existing) — `cli/route.py` imports only `cli/_helpers`, `constants`, `click`, `httpx` and the standard library
-- [ ] **T-1** — Prove the command against a real server in the smoke lane: create `tests/smoke/test_route.py` (module carries the `smoke_e2e` xdist group) with the CLI human-mode and `--json` tests on `smoke_server`, and review the terminal output by hand #tester-role
+- [x] **T-1** — Prove the command against a real server in the smoke lane: create `tests/smoke/test_route.py` (module carries the `smoke_e2e` xdist group) with the CLI human-mode and `--json` tests on `smoke_server`, and review the terminal output by hand #tester-role
     - — · 3.0h
     - needs FE-3 · completes S29, S30
     - Tests
