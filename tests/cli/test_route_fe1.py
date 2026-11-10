@@ -91,7 +91,7 @@ def _answer(status: int, *, json: Any = None, text: str | None = None):
             _answer(422, json={"detail": [{"loc": ["body", "query"], "msg": "Field required"}]}),
             "Error: query: Field required\n",
         ),
-        (_answer(504, json={"detail": "routing timed out"}), "Error: routing timed out\n"),
+        (_answer(504, json={"detail": "routing timed out"}), "Error: routing timed out\nThe server may still be loading models. Run again.\n"),
         (_answer(500, json={"detail": "route failed"}), "Error: route failed\n"),
         (_answer(500, text="Internal Server Error"), "Error: Internal Server Error\n"),
         (_answer(401), None),

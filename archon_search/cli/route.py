@@ -21,6 +21,9 @@ _INDENT = "  "
 _PINNED_HEADING = "Pinned:"
 _ROUTABLE_HEADING = "Routable:"
 _NOTE_FEW_COLLECTIONS = "Note: few collections (3 or fewer), search them all."
+_RUN_AGAIN_HINT = "The server may still be loading models. Run again."
+_READ_TIMEOUT_MESSAGE = "No answer after {seconds:g} s. " + _RUN_AGAIN_HINT
+_GATEWAY_TIMEOUT_STATUS = 504
 _NOTE_NO_COLLECTIONS = "Note: no collections to search: nothing matched, nothing exists, or every collection is pinned."
 
 
@@ -66,12 +69,17 @@ def _echo_human(payload: dict) -> None:
 
 
 def _post_route(base_url: str, key: str, body: dict) -> httpx.Response:
-    return httpx.post(
-        f"{base_url}/route",
-        json=body,
-        headers={"Authorization": f"Bearer {key}"},
-        timeout=CLI_ROUTE_REQUEST_TIMEOUT_SECONDS,
-    )
+    """POST *body*; a read timeout prints the stop line with the run-again hint and exits 1."""
+    try:
+        return httpx.post(
+            f"{base_url}/route",
+            json=body,
+            headers={"Authorization": f"Bearer {key}"},
+            timeout=CLI_ROUTE_REQUEST_TIMEOUT_SECONDS,
+        )
+    except httpx.ReadTimeout:
+        click.echo(_READ_TIMEOUT_MESSAGE.format(seconds=CLI_ROUTE_REQUEST_TIMEOUT_SECONDS), err=True)
+        raise SystemExit(1)
 
 
 @click.command("route")
@@ -103,6 +111,8 @@ def route(query: str, slots: int | None, json_flag: bool, api_url: str, api_key:
     resp = _send_or_exit(base_url, lambda: _post_route(base_url, key, body))
     if resp.status_code != 200:
         click.echo(_error_message(resp), err=True)
+        if resp.status_code == _GATEWAY_TIMEOUT_STATUS:
+            click.echo(_RUN_AGAIN_HINT, err=True)
         raise SystemExit(1)
 
     try:

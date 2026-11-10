@@ -149,7 +149,7 @@ flowchart LR
 
 ### Phase 2 · Handle a slow or cold routing call from the terminal *(an operator whose call hits the 30 s routing limit, or a cold start, is told to run it again, and told plainly when the CLI gives up waiting)*
 
-- [ ] **FE-4** — Add to `cli/route.py` a `_post_route` wrapper that catches only `httpx.ReadTimeout` (so a `ConnectTimeout` still reaches `_send_or_exit` as "server not running"), one private run-again hint constant used by both messages, the read-timeout line formatted from `CLI_ROUTE_REQUEST_TIMEOUT_SECONDS` with `:g` (prints `35`, not `35.0`) and the hint appended after the server's message for any 504 answer (S32: "a 504 body prints the server's message followed by the run-again hint"). No wait notice: the longest wait is 35 s #frontend-role
+- [x] **FE-4** — Add to `cli/route.py` a `_post_route` wrapper that catches only `httpx.ReadTimeout` (so a `ConnectTimeout` still reaches `_send_or_exit` as "server not running"), one private run-again hint constant used by both messages, the read-timeout line formatted from `CLI_ROUTE_REQUEST_TIMEOUT_SECONDS` with `:g` (prints `35`, not `35.0`) and the hint appended after the server's message for any 504 answer (S32: "a 504 body prints the server's message followed by the run-again hint"). No wait notice: the longest wait is 35 s #frontend-role
     - Presentation · 3.0h
     - needs FE-3 · completes C7, C8, S16, S32
     - Tests
