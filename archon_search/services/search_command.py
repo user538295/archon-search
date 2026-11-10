@@ -34,7 +34,7 @@ from archon_search.services.service_error import (
 )
 from archon_search.services.validators import validate_scope_filter
 
-_QUERY_EMPTY_DETAIL: Final[str] = "query must not be empty"
+QUERY_EMPTY_DETAIL: Final[str] = "query must not be empty"
 _COLLECTION_EMPTY_DETAIL: Final[str] = "collection must not be empty"
 COLLECTION_AND_COLLECTIONS_DETAIL: Final[str] = "supply either collection or collections, not both"
 _COLLECTION_MISSING_DETAIL: Final[str] = "supply either collection or collections"
@@ -213,7 +213,7 @@ def normalize_query(query: str) -> str:
     """The stripped query; an empty or blank one is a ``validation`` error (one of the rules REST's request model calls)."""
     stripped = query.strip()
     if not stripped:
-        raise ServiceError(ServiceErrorKind.VALIDATION, _QUERY_EMPTY_DETAIL)
+        raise ServiceError(ServiceErrorKind.VALIDATION, QUERY_EMPTY_DETAIL)
     return stripped
 
 
