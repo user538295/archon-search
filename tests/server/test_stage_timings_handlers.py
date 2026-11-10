@@ -276,7 +276,7 @@ def test_search_emits_partial_stage_timings_on_timeout(
 
 
 def test_route_emits_partial_stage_timings_on_timeout(caplog: pytest.LogCaptureFixture) -> None:
-    """On asyncio.TimeoutError from route handler, stage_timings log record is still emitted
+    """On asyncio.TimeoutError from RouteService, stage_timings log record is still emitted
     with at least the 'route' stage (completed before timeout) and 'total' key."""
     fake_router = _FakeColRouter(
         pre_context="ctx",

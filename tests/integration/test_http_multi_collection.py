@@ -247,7 +247,7 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
     """POST /route returns 200 with a hybrid router; both ingested collections appear in routable_names.
 
     Verifies the hybrid routing config is wired end-to-end through the HTTP layer:
-    - _build_router is called exactly once by the route handler (confirmed via call_count).
+    - _build_router is called exactly once by RouteService (confirmed via call_count).
     - The returned RouteResponse has the correct shape.
     - Both ingested collections appear in routable_names (Tier 1: ≤3 routable, all returned).
     - decomposer_invoked is False (Tier 1 does not invoke the decomposer).
@@ -263,7 +263,7 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
     initial_metadata from the real store to avoid the network hop.
 
     Note: cfg.routing_strategy is NOT set here because _build_router is fully replaced by
-    the patch — the config's routing_strategy field is never read by the route handler
+    the patch — the config's routing_strategy field is never read by RouteService
     during this test. The strategy="hybrid" is injected directly by _patched_build_router.
     """
     doc_a = tmp_path / "route_corpus_a.md"
@@ -314,7 +314,7 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
                 headers=_auth(api_key),
             )
 
-        # Confirm the route handler actually called _build_router
+        # Confirm RouteService actually called _build_router
         assert mock_build_router.call_count == 1, (
             f"expected _build_router to be called exactly once, "
             f"got call_count={mock_build_router.call_count}"

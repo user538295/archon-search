@@ -312,7 +312,7 @@ flowchart LR
     - Frameworks & Drivers · 2.5h
     - needs BE-13 · completes C1, C2, C3, C4, C5, C6, C7, C8, C9, C10
     - Tests
-- [ ] **T-5** — Review the docs for stale claims by hand #tester-role
+- [x] **T-5** — Review the docs for stale claims by hand #tester-role
     - — · 2.0h
     - needs BE-15, BE-16, BE-17 · completes S41
     - Tests
