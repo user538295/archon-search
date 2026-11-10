@@ -23,6 +23,7 @@ _REFUSED_TOOLS = [
     ("get_collection_meta", {"name": "docs"}),
     ("list_documents", {"collection": "docs"}),
     ("search", {"query": "x"}),
+    ("route", {"query": "x"}),
     ("delete_document", {"doc_id": "d", "collection": "docs"}),
     ("ingest_file", {"path": "/tmp/x.md", "collection": "docs"}),
 ]

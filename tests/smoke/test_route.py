@@ -1,8 +1,11 @@
-"""Smoke tests: ``archon-search route`` run as a real subprocess against a real server (S29, S30).
+"""Smoke tests for ``route`` against a real ``archon-search serve`` subprocess, over REST, MCP and the CLI.
 
-``smoke_server`` (``tests/smoke/conftest.py``) runs a real ``archon-search serve`` subprocess. Other smoke modules leave
-their own collections in the namespace, so the tests derive every expected line from the ``--json`` run and never assert
-a fixed winner, order or null-versus-block.
+Scenarios: S1 (one four-field body on REST, MCP and ``--json``), S7 and S8 (blank query, ``slots`` 0), S16 and S32
+(the CLI's 504 and read-timeout lines, against a fake server), S29 and S30 (human and ``--json`` output).
+
+``smoke_server`` (``tests/smoke/conftest.py``) runs the real server. Other smoke modules leave their own collections in
+the namespace, so the tests derive every expected line from the ``--json`` run and never assert a fixed winner, order or
+null-versus-block.
 """
 
 from __future__ import annotations
@@ -192,6 +195,8 @@ def test_e2e_route_cli_prints_the_server_504_message_and_the_hint(fake_route_ser
     assert completed.stderr.splitlines() == [f"Error: {_TIMED_OUT_DETAIL}", _RUN_AGAIN_HINT]
 
 
+#: Larger than any namespace the smoke modules build, so the top-N never cuts the seeded name.
+_LARGE_SLOTS = 50
 _PINNED_COLLECTION = "smoke"
 _SECOND_COLLECTION = "smoke_route"
 _MCP_CALL_TIMEOUT_S = CLI_ROUTE_REQUEST_TIMEOUT_SECONDS
@@ -261,11 +266,11 @@ async def test_e2e_route_same_four_fields_on_rest_mcp_and_cli_json(smoke_server,
     # asserted; the seeded name is asserted only after its score is measured above the threshold.
     _seeded_collection_clears_the_confidence_threshold(smoke_server, second_collection)
 
-    rest_response = _rest_route(smoke_server, {"query": _QUERY})
+    rest_response = _rest_route(smoke_server, {"query": _QUERY, "slots": _LARGE_SLOTS})
     assert rest_response.status_code == 200, rest_response.text
     rest = rest_response.json()
-    mcp = await _mcp_route(smoke_server, {"query": _QUERY})
-    cli_run = _route(smoke_server, "--json")
+    mcp = await _mcp_route(smoke_server, {"query": _QUERY, "slots": _LARGE_SLOTS})
+    cli_run = _route(smoke_server, "--json", "--slots", str(_LARGE_SLOTS))
     assert cli_run.returncode == 0, f"stdout={cli_run.stdout!r} stderr={cli_run.stderr!r}"
     cli = json.loads(cli_run.stdout)
 
