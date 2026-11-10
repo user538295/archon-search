@@ -38,6 +38,10 @@ EXPLAIN_FAILED_DETAIL: Final[str] = "explain failed"
 ROUTING_UNAVAILABLE_DETAIL: Final[str] = "service unavailable: routing could not be completed"
 ROUTING_UNAVAILABLE_CODE: Final[str] = "service_unavailable"
 
+# Wire-safe texts for ``POST /route`` and the MCP ``route`` tool: a routing call that exceeded its limit, and any other failure.
+ROUTING_TIMED_OUT_DETAIL: Final[str] = "routing timed out"
+ROUTE_FAILED_DETAIL: Final[str] = "route failed"
+
 # ``graph_mode`` (any mode) with a ``collections`` list: explain rejects it, one name included.
 GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_CODE: Final[str] = "graph_mode_multi_collection_unsupported"
 GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL: Final[str] = (
@@ -100,6 +104,8 @@ class ServiceErrorKind(StrEnum):
     ROUTING_UNAVAILABLE = "routing_unavailable"
     GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED = "graph_mode_multi_collection_unsupported"
     NO_COLLECTIONS_AVAILABLE = "no_collections_available"
+    ROUTING_TIMED_OUT = "routing_timed_out"
+    ROUTE_FAILED = "route_failed"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -132,6 +138,8 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.ROUTING_UNAVAILABLE: ROUTING_UNAVAILABLE_CODE,
     ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED: GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_CODE,
     ServiceErrorKind.NO_COLLECTIONS_AVAILABLE: NOT_FOUND_CODE,
+    ServiceErrorKind.ROUTING_TIMED_OUT: TIMEOUT_CODE,
+    ServiceErrorKind.ROUTE_FAILED: INTERNAL_ERROR_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -147,6 +155,8 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.ROUTING_UNAVAILABLE: ROUTING_UNAVAILABLE_DETAIL,
     ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED: GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED_DETAIL,
     ServiceErrorKind.NO_COLLECTIONS_AVAILABLE: NO_COLLECTIONS_AVAILABLE_DETAIL,
+    ServiceErrorKind.ROUTING_TIMED_OUT: ROUTING_TIMED_OUT_DETAIL,
+    ServiceErrorKind.ROUTE_FAILED: ROUTE_FAILED_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.
@@ -160,6 +170,8 @@ _TELEMETRY: Final[dict[ServiceErrorKind, TelemetryOutcome]] = {
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: _INTERNAL_OUTCOME,
     ServiceErrorKind.EMBEDDER_LOAD_FAILED: _INTERNAL_OUTCOME,
     ServiceErrorKind.ROUTING_UNAVAILABLE: _INTERNAL_OUTCOME,
+    ServiceErrorKind.ROUTING_TIMED_OUT: _TIMEOUT_OUTCOME,
+    ServiceErrorKind.ROUTE_FAILED: _INTERNAL_OUTCOME,
 }
 
 

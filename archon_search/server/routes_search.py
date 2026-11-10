@@ -144,8 +144,10 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.ROUTING_UNAVAILABLE
             | ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED
             | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+            | ServiceErrorKind.ROUTING_TIMED_OUT
+            | ServiceErrorKind.ROUTE_FAILED
         ):
-            # Only ``/explain`` raises these; the row exists so the table stays exhaustive (``assert_never``).
+            # Only ``/explain`` and ``/route`` raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

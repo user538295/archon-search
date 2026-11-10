@@ -162,6 +162,8 @@ _ERROR_TABLE = [
     (ServiceErrorKind.ROUTING_UNAVAILABLE, 500, {"detail": ROUTING_UNAVAILABLE_DETAIL}),
     (ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED, 500, {"detail": _GRAPH_MULTI_DETAIL}),
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}),
+    (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}),
+    (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}),
 ]
 
 

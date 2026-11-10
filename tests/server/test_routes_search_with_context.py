@@ -211,6 +211,8 @@ _ERROR_TABLE = [
         None,
     ),
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}, None),
+    (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}, None),
+    (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}, None),
 ]
 
 

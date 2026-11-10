@@ -130,6 +130,8 @@ _ERROR_TABLE = [
     (ServiceErrorKind.EMBEDDER_LOAD_FAILED, 500, None),
     (ServiceErrorKind.HYDE_FAILED, 500, {"detail": "search failed"}),
     (ServiceErrorKind.INTERNAL, 500, {"detail": "search failed"}),
+    (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}),
+    (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}),
 ]
 
 

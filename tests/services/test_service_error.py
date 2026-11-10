@@ -22,6 +22,8 @@ from archon_search.services.service_error import (
     INTERNAL_ERROR_CODE,
     INVALID_SCOPE_FILTER_CODE,
     RETRY_AFTER_SECONDS,
+    ROUTE_FAILED_DETAIL,
+    ROUTING_TIMED_OUT_DETAIL,
     ROUTING_UNAVAILABLE_CODE,
     ROUTING_UNAVAILABLE_DETAIL,
     SEARCH_FAILED_DETAIL,
@@ -67,6 +69,8 @@ def test_kind_set_is_the_closed_plan_set() -> None:
         "routing_unavailable",
         "graph_mode_multi_collection_unsupported",
         "no_collections_available",
+        "routing_timed_out",
+        "route_failed",
     }
 
 
@@ -100,6 +104,11 @@ def test_the_explain_wire_constants_have_their_published_values() -> None:
     assert ROUTING_UNAVAILABLE_CODE == "service_unavailable"
 
 
+def test_the_route_wire_constants_have_their_published_values() -> None:
+    assert ROUTING_TIMED_OUT_DETAIL == "routing timed out"
+    assert ROUTE_FAILED_DETAIL == "route failed"
+
+
 def test_every_kind_has_a_code_and_a_telemetry_decision() -> None:
     recorded = {kind for kind in ServiceErrorKind if _build(kind).telemetry is not None}
     assert recorded == {
@@ -112,6 +121,8 @@ def test_every_kind_has_a_code_and_a_telemetry_decision() -> None:
         ServiceErrorKind.EXPLAIN_STAGE_FAILED,
         ServiceErrorKind.EMBEDDER_LOAD_FAILED,
         ServiceErrorKind.ROUTING_UNAVAILABLE,
+        ServiceErrorKind.ROUTING_TIMED_OUT,
+        ServiceErrorKind.ROUTE_FAILED,
     }
     assert all(_build(kind).code for kind in ServiceErrorKind)
 
@@ -142,6 +153,8 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
             "graph_mode is not supported with multi-collection fanout; use a single collection",
         ),
         (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, "not_found", "no collections available"),
+        (ServiceErrorKind.ROUTING_TIMED_OUT, "timeout", "routing timed out"),
+        (ServiceErrorKind.ROUTE_FAILED, INTERNAL_ERROR_CODE, "route failed"),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -202,6 +215,8 @@ def test_fanout_and_top_k_messages_are_byte_identical_to_the_adapters_today() ->
         (ServiceErrorKind.EXPLAIN_STAGE_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
         (ServiceErrorKind.EMBEDDER_LOAD_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
         (ServiceErrorKind.ROUTING_UNAVAILABLE, TelemetryOutcome(status="internal_error", error_kind="other")),
+        (ServiceErrorKind.ROUTING_TIMED_OUT, TelemetryOutcome(status="timeout", error_kind="timeout")),
+        (ServiceErrorKind.ROUTE_FAILED, TelemetryOutcome(status="internal_error", error_kind="other")),
     ],
 )
 def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErrorKind, outcome: TelemetryOutcome) -> None:

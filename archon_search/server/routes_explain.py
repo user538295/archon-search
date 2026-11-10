@@ -84,8 +84,8 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             return JSONResponse({"detail": error.detail}, status_code=500)
         case ServiceErrorKind.EMBEDDER_LOAD_FAILED:
             return PlainTextResponse(_PLAIN_500_BODY, status_code=500)
-        case ServiceErrorKind.HYDE_FAILED | ServiceErrorKind.INTERNAL:
-            # Explain never raises these (its steps fall back to ``explain_failed``); the row keeps the table exhaustive.
+        case ServiceErrorKind.HYDE_FAILED | ServiceErrorKind.INTERNAL | ServiceErrorKind.ROUTING_TIMED_OUT | ServiceErrorKind.ROUTE_FAILED:
+            # Explain never raises these (its steps fall back to ``explain_failed``; only ``/route`` raises the last two); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)
