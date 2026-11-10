@@ -1,0 +1,119 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST route (S4, unchanged wire shape)
+  version: 0.0.0
+tags: []
+paths:
+  /route:
+    post:
+      operationId: route_route_post
+      description: |-
+        Route a query to the appropriate search collections.
+
+        Returns the pre_context block to inject before route_task(), along with
+        the resolved pinned and routable collection names and a flag indicating
+        whether the decomposer will be invoked.
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RouteResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '500':
+          description: Server error
+          content:
+            text/plain:
+              schema:
+                type: string
+        '504':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RouteRequest'
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationErrorItem'
+    RouteRequest:
+      type: object
+      required:
+        - query
+      properties:
+        query:
+          type: string
+        slots:
+          type: integer
+          format: int32
+          nullable: true
+    RouteResponse:
+      type: object
+      required:
+        - pre_context
+        - pinned_names
+        - routable_names
+        - decomposer_invoked
+      properties:
+        pre_context:
+          type: string
+          nullable: true
+        pinned_names:
+          type: array
+          items:
+            type: string
+        routable_names:
+          type: array
+          items:
+            type: string
+        decomposer_invoked:
+          type: boolean
+    ValidationErrorItem:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+                format: int32
+        msg:
+          type: string
+        type:
+          type: string

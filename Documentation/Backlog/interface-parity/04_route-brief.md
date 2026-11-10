@@ -98,4 +98,5 @@ Build it now, while S1-S3 are fresh. The MCP tool and the CLI command are small;
 
 ## References
 
+- **Team plan:** [04_route-team-plan.md](./04_route-team-plan.md)
 - **Roadmap:** [roadmap.md](./roadmap.md), slice S4

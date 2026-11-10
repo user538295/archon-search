@@ -2,10 +2,10 @@
   "version": 1,
   "id": "04-ROUTE",
   "name": "S4 Route on one shared service",
-  "description": "Route moves onto one RouteService shared by REST and MCP (REST wire unchanged) and gains a new MCP route tool and a new CLI route command returning pinned and routable collection names, the text block and the decomposer flag.",
-  "effort": "Moderate cross-layer change: new service, REST handler cut over under a frozen OpenAPI snapshot, schemas moved, one new MCP tool, one new CLI command, parity and thinness guards, tool-count docs. No storage. Risks: embedder source differs between REST and MCP; cold-start timeout.",
+  "description": "Route moves onto one RouteService shared by REST and MCP with the REST wire frozen, plus a new MCP route tool and a new CLI route command; two new service error kinds, a named routing limit, parity and guard test updates, and a wide documentation sweep.",
+  "effort": "Cross-layer: new service and command, REST cutover under frozen OpenAPI snapshots with characterization tests first, six test files repointed, schemas moved, shared timing helper widened, new kinds in every exhaustive error table, one MCP tool, one CLI command. No storage. Risk: byte-equal REST.",
   "status": "estimated",
-  "storyPoints": 8,
+  "storyPoints": 13,
   "updatedStoryPoints": null,
   "estimatedAt": "2026-11-10",
   "estimatedBy": {
@@ -41,7 +41,8 @@
   },
   "sources": {
     "docs": [
-      "Documentation/Backlog/interface-parity/04_route-brief.md"
+      "Documentation/Backlog/interface-parity/04_route-brief.md",
+      "Documentation/Backlog/interface-parity/04_route-team-plan.md"
     ],
     "commits": [],
     "sessions": [
