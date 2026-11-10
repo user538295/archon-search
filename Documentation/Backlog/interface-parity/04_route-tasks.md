@@ -167,7 +167,7 @@ flowchart LR
 
 ### Phase 3 · Answer REST route from the one service *(an API client's failing route call now carries the request-id and CORS headers, an operator sees the traceback of an unexpected failure and one telemetry entry for every outcome; the wire stays identical. Enabling tasks BE-2 to BE-8 each land green and unwired; BE-9 is the atomic cutover)*
 
-- [ ] **BE-1** — Write the characterization tests for the REST behaviour that stays, against the old handler and through its HTTP surface, before anything extracts it: today's tests assert statuses only. New `tests/test_routes_route_characterization.py` (the file moves to the service seam in BE-9 only where a patch target changes) #backend-role
+- [x] **BE-1** — Write the characterization tests for the REST behaviour that stays, against the old handler and through its HTTP surface, before anything extracts it: today's tests assert statuses only. New `tests/test_routes_route_characterization.py` (the file moves to the service seam in BE-9 only where a patch target changes) #backend-role
     - Interface Adapters · 3.5h
     - needs K1 · completes S7, S8, S13, S14, S16, S18, S20, S21, S23, S24
     - Tests
