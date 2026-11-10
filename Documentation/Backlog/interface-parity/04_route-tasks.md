@@ -279,7 +279,7 @@ flowchart LR
         - #unit_test — `test_route_request_fields_map_across_command_rest_mcp_and_cli` — in `tests/parity/test_field_parity.py` (copy the explain block, lines 792-920); `RouteOutcome` annotations resolve through `typing.get_type_hints`; no unexplained waiver (S37)
         - #unit_test — `test_route_response_leaves_match_outcome_rest_and_mcp_without_waivers` — four leaves (S37)
         - #unit_test — `test_registry_s4_row_names_the_route_service_method_and_has_no_waiver` — in `tests/parity/test_parity.py` beside `test_registry_s3_row_names_the_explain_service_method…`; `test_parity_passes_on_live_surfaces` (existing) (S36)
-- [ ] **BE-14** — Add route to the four-interface integration test in `tests/integration/test_be22_four_interface_parity.py`: on one real app with stubbed models (and `routing_confidence_threshold = 0.0` through `toml_content`), REST, the MCP `route` tool through `mcp_tool_call` and the CLI `--json` through `cli_against_app` return one shape from one code path (not the ranking: stubbed vectors are zero) #backend-role
+- [x] **BE-14** — Add route to the four-interface integration test in `tests/integration/test_be22_four_interface_parity.py`: on one real app with stubbed models (and `routing_confidence_threshold = 0.0` through `toml_content`), REST, the MCP `route` tool through `mcp_tool_call` and the CLI `--json` through `cli_against_app` return one shape from one code path (not the ranking: stubbed vectors are zero) #backend-role
     - Frameworks & Drivers · 2.5h
     - needs BE-9, BE-10, FE-3 · completes S1
     - Tests

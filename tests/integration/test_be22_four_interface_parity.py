@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from archon_search.cli.route import route as cli_route
 from archon_search.cli.search import search as cli_search
 from archon_search.constants import DEFAULT_NAMESPACE
 from tests._cli_testclient_bridge import CliBridge, cli_against_app
@@ -240,3 +241,51 @@ def test_shim_returns_the_same_ordered_sources_in_its_chat_text(
     assert expected_sources == [hit["source_path"] for hit in warm_up.json()["results"]], "REST must rank stably"
     assert set(expected_sources) == _UNFILTERED_PATHS
     assert _shim_sources(shim) == expected_sources
+
+
+_ROUTE_FIELDS = {"pre_context", "pinned_names", "routable_names", "decomposer_invoked"}
+_ROUTE_NO_THRESHOLD_TOML = "[routing]\nrouting_confidence_threshold = 0.0\n"
+_ROUTE_BLANK_MESSAGE = "query must not be empty"
+
+
+def test_route_returns_one_shape_on_rest_mcp_and_cli_json(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1: ``POST /route``, the MCP ``route`` tool and ``route --json`` answer the same four fields from one service.
+
+    The stubbed vectors are zero, so the ranking itself is not under test: the threshold is lowered to 0.0 so the
+    seeded collection is routable, and the assertion is that the three interfaces return one body.  The MCP answer
+    carries no ``code`` key (that key marks an error).
+    """
+    with make_real_app(
+        tmp_path, monkeypatch, mcp_enabled=True, toml_content=_ROUTE_NO_THRESHOLD_TOML
+    ) as (client, _cfg, api_key):
+        _seed(client, api_key)
+        rest = client.post("/route", json={"query": _QUERY}, headers=_headers(api_key))
+        assert rest.status_code == 200, rest.text
+        session_id = mcp_initialize(client, api_key)
+        mcp = mcp_tool_call(client, api_key, session_id, "route", {"query": _QUERY})
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            run = cli.invoke(cli_route, [_QUERY, "--json"])
+
+    expected = rest.json()
+    assert set(expected) == _ROUTE_FIELDS
+    assert expected["routable_names"] == [_COLLECTION]
+    assert "code" not in mcp
+    assert run.exit_code == 0, run.stderr
+    assert mcp == expected
+    assert json.loads(run.stdout) == expected
+
+
+def test_route_blank_query_is_rejected_on_every_interface(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S7: a blank query is REST 400, MCP ``validation_error`` and CLI exit 1 with the message, all from the service."""
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, api_key):
+        rest = client.post("/route", json={"query": _BLANK_QUERY}, headers=_headers(api_key))
+        session_id = mcp_initialize(client, api_key)
+        mcp = mcp_tool_call(client, api_key, session_id, "route", {"query": _BLANK_QUERY})
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            run = cli.invoke(cli_route, [_BLANK_QUERY, "--json"])
+
+    assert rest.status_code == 400
+    assert rest.json() == {"detail": _ROUTE_BLANK_MESSAGE}
+    assert mcp == {"error": _ROUTE_BLANK_MESSAGE, "code": _VALIDATION_CODE}
+    assert (run.exit_code, run.stdout) == (1, "")
+    assert _ROUTE_BLANK_MESSAGE in run.stderr
