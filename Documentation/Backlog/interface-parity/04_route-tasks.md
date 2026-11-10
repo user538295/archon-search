@@ -300,7 +300,7 @@ flowchart LR
 
 ### Phase 5 · Close-out *(documentation is split into two tasks so each can be reviewed; create-tasks rule 7 allows only Kickoff and Close-out as non-slice phases)*
 
-- [ ] **BE-15** — Update the architecture and ADR docs per the plan's Documentation update list: ADR 20 (a new dated Amendment, format `- **<Title> (YYYY-MM-DD, roadmap slice S4).** ...`, appended after the explain entries: the route service, the two kinds, validation telemetry recorded by the service, the schema move, the null stage-timing label, the routing-limit constant, route kept off the disconnect lists, the no-embedder-cache rule), `Documentation/Architecture/` 110, 120, 140, 160, 200, 210, 520, 530, 600 (the rest beyond BE-11's count line), 990 (the searching-page row, the interface-parity row and the `Last reviewed` and `Next review` dates of every doc this slice edits) #backend-role
+- [x] **BE-15** — Update the architecture and ADR docs per the plan's Documentation update list: ADR 20 (a new dated Amendment, format `- **<Title> (YYYY-MM-DD, roadmap slice S4).** ...`, appended after the explain entries: the route service, the two kinds, validation telemetry recorded by the service, the schema move, the null stage-timing label, the routing-limit constant, route kept off the disconnect lists, the no-embedder-cache rule), `Documentation/Architecture/` 110, 120, 140, 160, 200, 210, 520, 530, 600 (the rest beyond BE-11's count line), 990 (the searching-page row, the interface-parity row and the `Last reviewed` and `Next review` dates of every doc this slice edits) #backend-role
     - Frameworks & Drivers · 5.0h
     - needs BE-11, BE-12, BE-13, FE-4 · completes S41
     - Tests
