@@ -181,14 +181,6 @@ class Query:
 
 
 @dataclass
-class RouteResponse:
-    pre_context: str | None
-    pinned_names: list[str]
-    routable_names: list[str]
-    decomposer_invoked: bool
-
-
-@dataclass
 class Collection:
     name: str
     path: str

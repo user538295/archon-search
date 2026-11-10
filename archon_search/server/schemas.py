@@ -1311,6 +1311,18 @@ def _call_normaliser[**P, R](rule: Callable[P, R], *args: P.args, **kwargs: P.kw
         raise ValueError(error.detail) from error
 
 
+class RouteRequest(BaseModel):
+    query: str
+    slots: int | None = None
+
+
+class RouteResponse(BaseModel):
+    pre_context: str | None
+    pinned_names: list[str]
+    routable_names: list[str]
+    decomposer_invoked: bool
+
+
 class ExplainRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

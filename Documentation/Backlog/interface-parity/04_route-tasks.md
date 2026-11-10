@@ -193,7 +193,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_stage_timing_wrapper_logs_a_null_label_on_success_and_on_a_failed_run` — in `tests/services/test_service_steps.py`; `collection` is `None` in the record, `log_on_failure=True` writes the partial timings (S21)
         - #unit_test — `test_stage_timing_wrapper_still_refuses_a_result_derived_label_with_failure_logging` (existing) — the callable guard stays
-- [ ] **BE-4** — Move `RouteRequest` and `RouteResponse` verbatim from `server/routes_route.py` to `server/schemas.py` (names, field order and defaults unchanged, no docstring, no validators, no `extra="forbid"`; placed beside the explain models); re-point every importer in code and tests (found by grep); delete the duplicate dataclass `RouteResponse` from `types.py` (lines 183-187) with its import, its two tests and its list entry in `tests/test_types.py` (`Query` and its tests stay) #backend-role
+- [x] **BE-4** — Move `RouteRequest` and `RouteResponse` verbatim from `server/routes_route.py` to `server/schemas.py` (names, field order and defaults unchanged, no docstring, no validators, no `extra="forbid"`; placed beside the explain models); re-point every importer in code and tests (found by grep); delete the duplicate dataclass `RouteResponse` from `types.py` (lines 183-187) with its import, its two tests and its list entry in `tests/test_types.py` (`Query` and its tests stay) #backend-role
     - Interface Adapters · 2.0h
     - needs BE-1 · completes C9, S24, S40
     - Tests

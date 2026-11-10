@@ -9,7 +9,6 @@ from time import monotonic
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
 
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
@@ -17,24 +16,13 @@ from archon_search.embedder import Embedder, ModelEmbedder
 from archon_search.observability import bind_stage_recorder
 from archon_search.observability import correlation_id as _correlation_id
 from archon_search.router import MultiCollectionRouter
+from archon_search.server.schemas import RouteRequest, RouteResponse
 from archon_search.sync import path_to_collection_name
 from archon_search.telemetry.entry import ErrorKind, TelemetryEntry
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-
-class RouteRequest(BaseModel):
-    query: str
-    slots: int | None = None
-
-
-class RouteResponse(BaseModel):
-    pre_context: str | None
-    pinned_names: list[str]
-    routable_names: list[str]
-    decomposer_invoked: bool
 
 
 def _build_router(

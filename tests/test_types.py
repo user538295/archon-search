@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime, timedelta, timezone
 
 import pytest
+from pydantic import BaseModel
 
 from archon_search._types import IngestedBy, SearchResult, normalize_iso_utc
 from archon_search.types import (
@@ -18,7 +19,6 @@ from archon_search.types import (
     MigrationSpec,
     Query,
     ReindexJob,
-    RouteResponse,
 )
 
 
@@ -70,24 +70,16 @@ def test_query_with_slots():
     assert q.slots == 5
 
 
-def test_route_response_instantiation():
-    rr = RouteResponse(
-        pre_context="some context",
-        pinned_names=["col1"],
-        routable_names=["col2", "col3"],
-        decomposer_invoked=True,
-    )
-    assert rr.pre_context == "some context"
-    assert rr.pinned_names == ["col1"]
-    assert rr.routable_names == ["col2", "col3"]
-    assert rr.decomposer_invoked is True
+def test_route_response_means_only_the_pydantic_model():
+    from archon_search import types
+    from archon_search.server import routes_route, schemas
 
-
-def test_route_response_pre_context_none():
-    rr = RouteResponse(pre_context=None, pinned_names=[], routable_names=[], decomposer_invoked=False)
-    d = dataclasses.asdict(rr)
-    assert d["pre_context"] is None
-    assert d["decomposer_invoked"] is False
+    assert not hasattr(types, "RouteResponse")
+    assert issubclass(schemas.RouteResponse, BaseModel)
+    assert issubclass(schemas.RouteRequest, BaseModel)
+    assert routes_route.RouteResponse is schemas.RouteResponse
+    assert routes_route.RouteRequest is schemas.RouteRequest
+    assert schemas.RouteResponse.__module__ == "archon_search.server.schemas"
 
 
 def test_collection_instantiation():
@@ -246,7 +238,6 @@ def test_all_types_json_serializable():
         ReindexJob(job_id="r", status=JobStatus.RUNNING, created_at="t", updated_at="t"),
         DeleteJob(job_id="d", status=JobStatus.CANCELLED, created_at="t", updated_at="t"),
         Query(text="q"),
-        RouteResponse(pre_context=None, pinned_names=[], routable_names=[], decomposer_invoked=False),
         Collection(name="n", path="/p", description="d", doc_count=0, chunk_count=0, status="ready"),
         CollectionDetail(name="n", path="/p", description="d", doc_count=0, chunk_count=0,
                          status="ready", embedding_model="m", centroid_present=False),
