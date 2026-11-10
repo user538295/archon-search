@@ -67,3 +67,9 @@
 
 ## Compacted from learnings.md 2026-11-09 (plan/task authoring entry folded into the authoring+cutover entry)
 - **[2026-08-24] (×3) plan/task authoring**: a fix in the body but not the Decisions table / mermaid / doc-checklist is the top defect — sweep all 8 surfaces + the `.tsp`. `#team` gate → agent-runnable findings; never flip the box.
+
+## Compacted from learnings.md 2026-11-10 (04-ROUTE close-out; detail for the entries extended above)
+- **[2026-11-10] (×1) test vacuity detail (route slice)**: a caplog assertion filtered on the logger prefix `archon.search` never matched the real `archon_search` loggers, so "no query in any log line" passed with zero records; Starlette `State` keeps its data in `_state`, so `vars(state)` yields only `{"_state": ...}` and a "no router kept on app.state" scan over it is vacuous.
+- **[2026-11-10] (×1) xdist/asyncio detail (route slice)**: a `threading.Barrier` in a TestClient concurrency test (two namespaces in parallel) deadlocked, because both calls ran on the one portal event loop and the first blocked the loop while waiting for the second.
+- **[2026-11-10] (×1) authoring+cutover detail (route slice)**: the MCP tool-count pins (README contract test, `test_mcp_slice1_be3.py`, three guarded docs) fail the moment the tool registers, so BE-10 (register) pulled BE-11 (22 to 23, 18 to 19) forward and BE-11's commit is a check-off only.
+- **[2026-11-10] (×60) test vacuity, entries dropped from the live line to fit the caps**: "persisted" means read back via GraphStore; a tester e2e adds a LAYER (a real server, real models) rather than repeating a unit assert; a null-to-object change breaks `is not None` pollers; an ABSENCE assert also needs the deleted wording.

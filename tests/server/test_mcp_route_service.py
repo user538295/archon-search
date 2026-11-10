@@ -132,6 +132,13 @@ async def test_mcp_route_without_config_answers_route_failed_and_logs_without_te
     writer.enqueue.assert_not_called()
 
 
+def _recorded(writer: MagicMock) -> tuple[str, str | None]:
+    """The one entry the service enqueued: the anchor that makes a "the query is in no entry" check non-vacuous."""
+    writer.enqueue.assert_called_once()
+    entry = writer.enqueue.call_args.args[0]
+    return entry.status, None if entry.error_kind is None else entry.error_kind.value
+
+
 def _assert_no_query_leak(caplog: pytest.LogCaptureFixture, writer: MagicMock, result: Any) -> None:
     """The query sentinel is in no log text, no log record message, no telemetry entry and not in the answer."""
     assert _UNIQUE_QUERY not in caplog.text
@@ -164,6 +171,7 @@ async def test_mcp_route_keeps_its_four_codes_and_never_echoes_the_query_validat
     expected_text = "query must not be empty" if not arguments["query"].strip() else "slots must be >= 1"
     assert result == {"error": expected_text, "code": "validation_error"}
     builder.assert_not_called()
+    assert _recorded(writer) == ("validation_error", "empty_query" if not arguments["query"].strip() else "slot_out_of_range")
     _assert_no_query_leak(caplog, writer, result)
 
 
@@ -180,6 +188,7 @@ async def test_mcp_route_keeps_its_four_codes_and_never_echoes_the_query_timeout
         result = await _app(_pipeline(), config=SearchConfig(), writer=writer).tools["route"](query=_UNIQUE_QUERY)
 
     assert result == {"error": "routing timed out", "code": "timeout"}
+    assert _recorded(writer)[0] == "timeout"
     _assert_no_query_leak(caplog, writer, result)
 
 
@@ -197,6 +206,7 @@ async def test_mcp_route_keeps_its_four_codes_and_never_echoes_the_query_interna
 
     assert result == _ROUTE_FAILED
     assert "route handler failed: RuntimeError" in caplog.text
+    assert _recorded(writer)[0] == "internal_error"
     _assert_no_query_leak(caplog, writer, result)
 
 

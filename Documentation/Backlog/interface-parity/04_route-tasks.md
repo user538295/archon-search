@@ -317,7 +317,7 @@ flowchart LR
     - needs BE-15, BE-16, BE-17 · completes S41
     - Tests
         - #manual_test — Stale-claim searches — case-insensitive greps over `Documentation/`, `README.md`, `AGENTS.md`, `tests/` and `archon-search.toml.example`, excluding `BREAKING.md`, the ADRs, `Backlog/`, `Completed/` and `MigrationGuide/`, which legitimately hold the old text: `REST-only` near `/route`, "22 tools", "22 total", "18 tools always register", "13 search, ingest, collection, and document", "13 schema-validated", "18 `ServiceErrorKind`" (the baseline before this slice is in the **Decisions taken** section); read by hand the two wordings no pattern matches (`Architecture/530_technical_debt_refactoring_roadmap.md` line 28 and `Architecture/140_error_handling_strategy.md` line 83); record the result in the Close-out note (non-automatable: the history files legitimately contain the old text, so a scripted check would need an exclusion list) (S41)
-- [ ] **T-6** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-6** — Project close-out & acceptance fact-check #tester-role
     - — · 4.0h
     - needs BE-13, BE-14, BE-17, T-3, T-4, T-5 · completes (acceptance gate)
     - Tests

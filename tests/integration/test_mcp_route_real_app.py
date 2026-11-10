@@ -123,7 +123,9 @@ def test_mcp_route_two_calls_in_two_namespaces_build_two_routers_and_each_answer
         assert concurrent_b["routable_names"] == ["route_b_one"]
         assert len(built) == 4
         assert len({id(router) for router in built}) == 4
-        assert not any(isinstance(value, MultiCollectionRouter) for value in client.app.state._state.values())
+        state_values = client.app.state._state.values()  # Starlette's State keeps its data in ``_state``, not in ``vars(state)``
+        assert any(value is client.app.state.config for value in state_values), "presence anchor: the scan sees the real state"
+        assert not any(isinstance(value, MultiCollectionRouter) for value in state_values)
 
 
 def test_mcp_route_records_one_route_entry_without_the_query(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

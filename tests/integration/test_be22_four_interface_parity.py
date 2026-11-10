@@ -275,6 +275,36 @@ def test_route_returns_one_shape_on_rest_mcp_and_cli_json(tmp_path: Path, monkey
     assert json.loads(run.stdout) == expected
 
 
+_ROUTE_MANY = ("be22-route-a", "be22-route-b", "be22-route-c", "be22-route-d")
+_ROUTE_SLOTS = 2
+
+
+def test_route_returns_the_same_block_and_cut_on_rest_mcp_and_cli_json_for_more_than_three_collections(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S1, S5: four routable collections and ``slots`` 2 give one non-null block, one cut and one flag on all three."""
+    with make_real_app(
+        tmp_path, monkeypatch, mcp_enabled=True, toml_content=_ROUTE_NO_THRESHOLD_TOML
+    ) as (client, _cfg, api_key):
+        for name in _ROUTE_MANY:
+            ingest_doc(client, name, f"{name} widget text", f"/corpus/be22/{name}.txt", api_key=api_key)
+        rest = client.post("/route", json={"query": _QUERY, "slots": _ROUTE_SLOTS}, headers=_headers(api_key))
+        assert rest.status_code == 200, rest.text
+        session_id = mcp_initialize(client, api_key)
+        mcp = mcp_tool_call(client, api_key, session_id, "route", {"query": _QUERY, "slots": _ROUTE_SLOTS})
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            run = cli.invoke(cli_route, [_QUERY, "--slots", str(_ROUTE_SLOTS), "--json"])
+
+    expected = rest.json()
+    assert expected["decomposer_invoked"] is True
+    assert expected["pre_context"].startswith("<search_collections>")
+    assert len(expected["routable_names"]) == _ROUTE_SLOTS
+    assert set(expected["routable_names"]) <= set(_ROUTE_MANY)
+    assert run.exit_code == 0, run.stderr
+    assert mcp == expected
+    assert json.loads(run.stdout) == expected
+
+
 def test_route_blank_query_is_rejected_on_every_interface(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S7: a blank query is REST 400, MCP ``validation_error`` and CLI exit 1 with the message, all from the service."""
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, api_key):

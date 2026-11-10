@@ -1,6 +1,7 @@
-"""The steps ``SearchService`` and ``ExplainService`` share, as module functions.
+"""The steps ``SearchService`` and ``ExplainService`` share, as module functions; ``RouteService`` reuses the failure log,
+the telemetry enqueue and the stage timings.
 
-Each step takes what differs between the two services as an argument, so there is one implementation per behaviour: the
+Each step takes what differs between the services as an argument, so there is one implementation per behaviour: the
 fallback kind of :func:`map_failures`, the kind a HyDE failure raises and the timeout of :func:`resolve_hyde` (each service
 passes its own module's value at call time), the logger and the log texts of :func:`log_failure` (the event text and
 ``event_type`` come from the caller), and whether :func:`run_with_stage_timings` logs a failed run.  Nothing here knows the
