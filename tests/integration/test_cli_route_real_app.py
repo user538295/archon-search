@@ -24,7 +24,8 @@ _DOC_TEXT = "# Widgets\n\nThe widget factory builds a widget every minute.\n"
 _ROUTE = "/route"
 _NO_THRESHOLD = 0.0  # the stub embedder returns zero vectors; the routing gate is not under test
 _MANY_COLLECTIONS = ("route-a", "route-b", "route-c", "route-d")  # more than the 3-collection search-them-all limit
-_NULL_NOTE_MARKER = "pre_context"
+_NOTE_FEW = "Note: pre_context is null: few collections (3 or fewer), search them all."
+_NOTE_NONE = "Note: pre_context is null: no collections to search: nothing matched, nothing exists, or every collection is pinned."
 
 
 def _headers(api_key: str) -> dict[str, str]:
@@ -55,6 +56,7 @@ def test_cli_route_json_equals_post_route_for_the_same_query(tmp_path: Path, mon
     printed = json.loads(run.stdout)
     assert run.stdout == json.dumps(printed, indent=2, sort_keys=True) + "\n"
     assert printed == expected
+    assert sorted(printed["routable_names"]) == ["route-a", "route-b"]
     assert set(printed) == {"pre_context", "pinned_names", "routable_names", "decomposer_invoked"}
 
 
@@ -67,6 +69,7 @@ def test_cli_route_human_mode_against_the_real_app_exits_zero(tmp_path: Path, mo
     assert filled.exit_code == 0, filled.output
     assert filled.stderr == ""
     assert "route-a" in filled.stdout and "route-b" in filled.stdout
+    assert filled.stdout.splitlines()[-1] == _NOTE_FEW
 
     with make_real_app(tmp_path / "empty", monkeypatch) as (client, config, api_key):
         config.routing_confidence_threshold = _NO_THRESHOLD
@@ -74,7 +77,7 @@ def test_cli_route_human_mode_against_the_real_app_exits_zero(tmp_path: Path, mo
             empty = cli.invoke(main, ["route", _QUERY])
     assert empty.exit_code == 0, empty.output
     assert empty.stderr == ""
-    assert empty.stdout.strip() != ""  # the null note for an empty namespace
+    assert empty.stdout.splitlines() == ["Pinned:", "Routable:", _NOTE_NONE]
 
 
 def test_cli_route_four_collections_json_has_the_block_and_human_mode_does_not(

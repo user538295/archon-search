@@ -14,6 +14,9 @@ from archon_search.cli.route import route
 
 _POST = "archon_search.cli.route.httpx.post"
 _UNEXPECTED = "Error: server returned unexpected response"
+_NOTE_NO_COLLECTIONS = (
+    "Note: pre_context is null: no collections to search: nothing matched, nothing exists, or every collection is pinned."
+)
 _BLOCK = "<search_collections>\n<collection>secret-block-marker</collection>\n</search_collections>"
 
 
@@ -57,6 +60,7 @@ def test_route_human_null_pre_context_adds_one_note_for_filled_and_for_empty_rou
     assert result.exit_code == 0
     notes = [line for line in result.stdout.splitlines() if needle in line]
     assert len(notes) == 1
+    assert notes[0].startswith("Note: pre_context is null:")
     other = "no collection" if needle == "search them all" else "search them all"
     assert other not in result.stdout
     quiet = _run(_body(routable_names=routable, pre_context=_BLOCK, decomposer_invoked=True))
@@ -94,23 +98,24 @@ def test_route_human_treats_a_missing_or_null_list_as_empty(payload: dict[str, A
     result = _run(payload)
     assert result.exit_code == 0
     assert result.stderr == ""
+    assert result.stdout.splitlines() == ["Pinned:", "Routable:", _NOTE_NO_COLLECTIONS]
 
 
 @pytest.mark.parametrize(
-    "bad",
+    ("bad", "problem"),
     [
-        {"pre_context": 5},
-        {"pinned_names": "p"},
-        {"routable_names": {"a": 1}},
-        {"pinned_names": ["ok", 3]},
-        {"routable_names": [None]},
-        {"decomposer_invoked": "yes"},
+        ({"pre_context": 5}, "pre_context is not a string"),
+        ({"pinned_names": "p"}, "pinned_names is not a list of strings"),
+        ({"routable_names": {"a": 1}}, "routable_names is not a list of strings"),
+        ({"pinned_names": ["ok", 3]}, "pinned_names is not a list of strings"),
+        ({"routable_names": [None]}, "routable_names is not a list of strings"),
+        ({"decomposer_invoked": "yes"}, "decomposer_invoked is not a boolean"),
     ],
 )
-def test_route_human_exits_one_for_a_wrong_type_but_json_does_not(bad: dict[str, Any]) -> None:
+def test_route_human_exits_one_for_a_wrong_type_but_json_does_not(bad: dict[str, Any], problem: str) -> None:
     payload = _body(**bad)
     human = _run(payload)
     assert human.exit_code == 1
-    assert human.stderr.startswith(_UNEXPECTED)
+    assert human.stderr == f"{_UNEXPECTED}: {problem}\n"
     assert human.stdout == ""
     assert _run(payload, "--json").exit_code == 0

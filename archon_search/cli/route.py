@@ -20,11 +20,11 @@ from archon_search.constants import CLI_ROUTE_REQUEST_TIMEOUT_SECONDS
 _INDENT = "  "
 _PINNED_HEADING = "Pinned:"
 _ROUTABLE_HEADING = "Routable:"
-_NOTE_FEW_COLLECTIONS = "Note: few collections (3 or fewer), search them all."
+_NOTE_FEW_COLLECTIONS = "Note: pre_context is null: few collections (3 or fewer), search them all."
 _RUN_AGAIN_HINT = "The server may still be loading models. Run again."
 _READ_TIMEOUT_MESSAGE = "No answer after {seconds:g} s. " + _RUN_AGAIN_HINT
 _GATEWAY_TIMEOUT_STATUS = 504
-_NOTE_NO_COLLECTIONS = "Note: no collections to search: nothing matched, nothing exists, or every collection is pinned."
+_NOTE_NO_COLLECTIONS = "Note: pre_context is null: no collections to search: nothing matched, nothing exists, or every collection is pinned."
 
 
 def _names_or_empty(value: object) -> object:

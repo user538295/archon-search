@@ -74,25 +74,25 @@ def test_route_json_prints_the_rest_body_sorted_with_clean_stderr() -> None:
     assert result.stderr == ""
 
 
-def _answer(status: int, *, json: Any = None, text: str | None = None):
+def _answer(status: int, *, body: Any = None, text: str | None = None):
     if text is not None:
         return httpx.Response(status, text=text, headers={"content-type": "text/plain"})
-    if json is not None:
-        return httpx.Response(status, json=json)
+    if body is not None:
+        return httpx.Response(status, json=body)
     return httpx.Response(status)
 
 
 @pytest.mark.parametrize(
     ("resp", "expected"),
     [
-        (_answer(400, json={"detail": "query must not be empty"}), "Error: query must not be empty\n"),
-        (_answer(400, json={"detail": "slots must be >= 1"}), "Error: slots must be >= 1\n"),
+        (_answer(400, body={"detail": "query must not be empty"}), "Error: query must not be empty\n"),
+        (_answer(400, body={"detail": "slots must be >= 1"}), "Error: slots must be >= 1\n"),
         (
-            _answer(422, json={"detail": [{"loc": ["body", "query"], "msg": "Field required"}]}),
+            _answer(422, body={"detail": [{"loc": ["body", "query"], "msg": "Field required"}]}),
             "Error: query: Field required\n",
         ),
-        (_answer(504, json={"detail": "routing timed out"}), "Error: routing timed out\nThe server may still be loading models. Run again.\n"),
-        (_answer(500, json={"detail": "route failed"}), "Error: route failed\n"),
+        (_answer(504, body={"detail": "routing timed out"}), "Error: routing timed out\nThe server may still be loading models. Run again.\n"),
+        (_answer(500, body={"detail": "route failed"}), "Error: route failed\n"),
         (_answer(500, text="Internal Server Error"), "Error: Internal Server Error\n"),
         (_answer(401), None),
     ],
