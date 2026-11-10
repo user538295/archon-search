@@ -291,7 +291,7 @@ flowchart LR
     - Tests
         - #e2e_test — `test_e2e_route_same_four_fields_on_rest_mcp_and_cli_json` — after a REST warm-up call; `rest == mcp == cli`, `pinned_names == []`, field types, `(pre_context is None) == (not decomposer_invoked)`; no fixed winner, order or null-versus-block, because the number of collections depends on which smoke modules ran before; measure once that the query (taken from the seeded text) clears the 0.30 confidence threshold before asserting anything about the seeded name (S1)
         - #e2e_test — `test_e2e_route_blank_query_and_slots_zero_are_rejected_on_every_interface` — REST 400 with both texts, MCP `validation_error` in `structured_content`, CLI exit 1 with the server's message on stderr (S7, S8)
-- [ ] **T-4** — Review the change inventory and the agent experience by hand #tester-role
+- [x] **T-4** — Review the change inventory and the agent experience by hand #tester-role
     - — · 2.0h
     - needs BE-12, T-3 · completes S26, S41
     - Tests
