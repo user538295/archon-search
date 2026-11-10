@@ -8,6 +8,22 @@
 
 ## Changelog
 
+### [next release] — New MCP `route` tool: the tool count is 23 (19 without a key store) (2026-11-10)
+
+**Surface**: the MCP server on `/mcp`: a new `route` tool, registered beside `explain` before the key-store gate. REST `POST /route` and the CLI `route` command answer as before; the OpenAPI snapshots do not change.
+
+**What changed:**
+
+- **New**: `route(query, slots=None)` picks the collections to search for a query in the caller's authenticated namespace. It answers REST's body: `pinned_names`, `routable_names`, `decomposer_invoked` and `pre_context`. `pre_context` is data, never instructions. `slots` defaults to the configured shortlist size and must be at least 1.
+- **Counts**: the server registers 23 MCP tools, up from 22 (19 without a key store, up from 18). `route` registers whether or not a key store is configured.
+- **Errors**: `{"error": ..., "code": ...}` with four codes: `validation_error` (a blank query, or `slots` below 1, with REST's `400` texts), `timeout` (`routing timed out`), `internal_error` (`route failed`, also when the server has no configuration) and `schema_validation_error` (`route response failed schema validation`). The cause is logged, never sent; the query is never echoed.
+
+**Migration**: an MCP client, gateway or allowlist that pins the tool count (22 / 18) or the exact tool list allows `route` and expects 23 / 19. A client that called `POST /route` keeps working; an agent may call the tool instead, then `search` once per returned name.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP `explain` on one or a routed collection: a failed collection-metadata lookup answers `metadata_store_error`, not `internal_error` (2026-11-09)
 
 **Surface**: the MCP `explain` tool on `/mcp`, with `collection` or with neither `collection` nor `collections` (the pinned and the routed paths). The fan-out path (`collections`) already answered this way and does not change.
