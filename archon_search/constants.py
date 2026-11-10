@@ -16,8 +16,21 @@ VALID_ACL_SOURCES: Final[frozenset[str]] = frozenset({"frontmatter", "sidecar", 
 TOP_K_MIN: Final[int] = 1
 
 # Overall wall-clock budget of one search request on every interface.
-# TODO: make configurable via config.py (see /route for parity)
+# TODO: make configurable via config.py (see ROUTING_TIMEOUT_SECONDS for parity)
 SEARCH_TIMEOUT_SECONDS: Final[float] = 30.0
+
+# Overall wall-clock budget of one route request (the embedding wait) on every interface.
+ROUTING_TIMEOUT_SECONDS: Final[float] = 30.0
+
+# Slack, beyond ``ROUTING_TIMEOUT_SECONDS``, before ``archon-search route`` gives up (C8): the collection listing and
+# the router build run before the bounded wait, so the server's 504 beats the CLI only when they take under this.
+CLI_ROUTE_REQUEST_TIMEOUT_MARGIN_SECONDS: Final[float] = 5.0
+
+# ``archon-search route`` request timeout (a plain float, as every CLI command passes): the routing limit plus the
+# margin, 35 s.
+CLI_ROUTE_REQUEST_TIMEOUT_SECONDS: Final[float] = (
+    ROUTING_TIMEOUT_SECONDS + CLI_ROUTE_REQUEST_TIMEOUT_MARGIN_SECONDS
+)
 
 # Margin added to ``2 * SEARCH_TIMEOUT_SECONDS`` to form the CLI search request timeout; it covers the
 # warm-up and embedder-handoff bounds of 0.5 s each (``services/search_budget.py``, which this module cannot import).
