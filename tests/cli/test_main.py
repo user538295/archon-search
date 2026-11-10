@@ -2,6 +2,7 @@ from click.testing import CliRunner
 
 from archon_search.cli.explain import explain
 from archon_search.cli.main import main
+from archon_search.cli.route import route
 
 
 def test_help_exits_zero() -> None:
@@ -50,3 +51,11 @@ def test_main_registers_explain_and_help_lists_its_options() -> None:
         assert option in result.output, f"{option!r} missing from explain --help"
     for absent in ("--include-metadata", "--acl-context", "--context-window"):
         assert absent not in result.output, f"{absent!r} must not be an explain option"
+
+
+def test_main_registers_route_and_help_lists_its_options() -> None:
+    assert main.commands["route"] is route
+    result = CliRunner().invoke(main, ["route", "--help"])
+    assert result.exit_code == 0
+    for option in ("--slots", "--json", "--api-url", "--api-key"):
+        assert option in result.output, f"{option!r} missing from route --help"

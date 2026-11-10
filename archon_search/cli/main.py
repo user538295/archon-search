@@ -13,6 +13,7 @@ from archon_search.cli.install_cmd import install, uninstall, wizard
 from archon_search.cli.jobs_cmd import jobs
 from archon_search.cli.key_cmd import key_cmd
 from archon_search.cli.maintenance_cmd import maintenance_cmd
+from archon_search.cli.route import route
 from archon_search.cli.search import search
 from archon_search.cli.search_with_context import search_with_context
 from archon_search.cli.serve import serve
@@ -90,6 +91,7 @@ main.add_command(jobs)
 main.add_command(search)
 main.add_command(search_with_context)
 main.add_command(explain)
+main.add_command(route)
 
 
 if __name__ == "__main__":

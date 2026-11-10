@@ -130,7 +130,7 @@ flowchart LR
         - #unit_test — `test_route_human_never_prints_the_pre_context_block` — a `<search_collections>` fixture, and `--json` carries it (S29, S30)
         - #unit_test — `test_route_human_cleans_control_characters_in_every_name` — `--json` keeps them as sent (S34)
         - #unit_test — `test_route_human_treats_a_missing_or_null_list_as_empty_and_exits_one_for_a_wrong_type_but_json_does_not` — the rule of `_shape_problem` in `cli/explain.py` (a missing or null list is empty, a null text field is allowed, any other wrong type is a problem), applied to the four fields; `--json` bypasses it (S33)
-- [ ] **FE-3** — Register `route` in `cli/main.py` and, in the same task, flip only the CLI claim of the registry row "S4 Route" in `tests/parity/registry.py` (`identifier: "route"`, waiver gone; the MCP waiver stays for BE-10). Prove the command against the real app with `cli_against_app` #frontend-role
+- [x] **FE-3** — Register `route` in `cli/main.py` and, in the same task, flip only the CLI claim of the registry row "S4 Route" in `tests/parity/registry.py` (`identifier: "route"`, waiver gone; the MCP waiver stays for BE-10). Prove the command against the real app with `cli_against_app` #frontend-role
     - Presentation · 3.5h
     - needs FE-2 · completes C7, S29, S36
     - Tests
