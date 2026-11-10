@@ -18,6 +18,15 @@ from archon_search.telemetry.writer import TelemetryWriter
 # ---------------------------------------------------------------------------
 
 
+def _make_pipeline(all_meta: list[CollectionMeta] | None) -> MagicMock:
+    pipeline = MagicMock()
+    pipeline.global_embedder = None
+    pipeline.get_all_collections_meta = AsyncMock(
+        side_effect=lambda namespace: [m for m in all_meta or [] if m.namespace == namespace]
+    )
+    return pipeline
+
+
 def _make_test_app(
     writer: TelemetryWriter | None = None,
     all_meta: list[CollectionMeta] | None = None,
@@ -30,11 +39,8 @@ def _make_test_app(
     app.state.config = SearchConfig()
     app.state.telemetry_writer = writer
 
-    # Wire a mock search_store so the namespace filter can call get_all_collections_meta().
-    # Namespace is injected via middleware below; all collections resolve to DEFAULT_NAMESPACE.
-    mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=all_meta or [])
-    app.state.search_store = mock_store
+    # The service reads the namespace-filtered collection list from the pipeline.
+    app.state.pipeline = _make_pipeline(all_meta)
 
     # Inject namespace into request.state so the handler can read it without real middleware.
     @app.middleware("http")
@@ -94,8 +100,8 @@ def test_route_handler_logs_entry_on_success() -> None:
     )
 
     with (
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
-        patch("archon_search.server.routes_route.path_to_collection_name", return_value="col_a"),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
+        patch("archon_search.services.route_service.path_to_collection_name", return_value="col_a"),
     ):
         # Override pinned_collections to have one entry so col_a is pinned
         app.state.config.pinned_collections = ["/some/path"]
@@ -166,7 +172,7 @@ def test_route_handler_logs_error_entry_on_timeout() -> None:
 
     fake_router = _FakeColRouter(raise_on_get=TimeoutError())
 
-    with patch("archon_search.server.routes_route._build_router", return_value=fake_router), TestClient(app) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=fake_router), TestClient(app) as client:
         resp = client.post("/route", json={"query": "hello"})
 
     assert resp.status_code == 504
@@ -190,8 +196,8 @@ def test_route_handler_logs_error_entry_on_internal_exception(caplog: pytest.Log
     fake_router = _FakeColRouter(raise_on_get=RuntimeError("boom"))
 
     with (
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
-        caplog.at_level(logging.ERROR, logger="archon.search"),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
+        caplog.at_level(logging.ERROR, logger="archon_search.services"),
         TestClient(app, raise_server_exceptions=False) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})
@@ -219,7 +225,7 @@ def test_route_handler_query_text_never_in_factory_args() -> None:
 
     fake_router = _FakeColRouter(pre_context="ctx", routable=["c"], decomposer=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=fake_router), TestClient(app) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=fake_router), TestClient(app) as client:
         resp = client.post("/route", json={"query": sentinel})
 
     assert resp.status_code == 200
@@ -239,7 +245,7 @@ def test_route_handler_no_entries_when_writer_none() -> None:
 
     fake_router = _FakeColRouter(pre_context="ctx", routable=[], decomposer=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=fake_router), TestClient(app) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=fake_router), TestClient(app) as client:
         # Success path — should not raise even with no writer
         resp = client.post("/route", json={"query": "hello"})
 
@@ -256,30 +262,15 @@ def test_route_handler_no_entries_when_writer_none() -> None:
 
     # Timeout path — should not raise with writer=None
     timeout_router = _FakeColRouter(raise_on_get=TimeoutError())
-    with patch("archon_search.server.routes_route._build_router", return_value=timeout_router), TestClient(app) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=timeout_router), TestClient(app) as client:
         resp = client.post("/route", json={"query": "hello"})
     assert resp.status_code == 504
 
     # Internal exception path — should not raise with writer=None
     crash_router = _FakeColRouter(raise_on_get=RuntimeError("crash"))
-    with patch("archon_search.server.routes_route._build_router", return_value=crash_router), TestClient(app, raise_server_exceptions=False) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=crash_router), TestClient(app, raise_server_exceptions=False) as client:
         resp = client.post("/route", json={"query": "hello"})
     assert resp.status_code == 500
-
-
-# ---------------------------------------------------------------------------
-# Test 8: _redact_validation fallback — unknown 400 detail maps to validation_error
-# ---------------------------------------------------------------------------
-
-
-def test_redact_validation_fallback_returns_validation_error() -> None:
-    """_redact_validation unknown detail strings fall back to 'validation_error'."""
-    from archon_search.server.routes_route import _redact_validation
-
-    assert _redact_validation("some unexpected validation detail") == "validation_error"
-    assert _redact_validation("") == "validation_error"
-    assert _redact_validation("query must not be empty") == "empty_query"  # known string
-    assert _redact_validation("slots must be >= 1") == "slot_out_of_range"  # known string
 
 
 # ---------------------------------------------------------------------------
@@ -298,8 +289,8 @@ def test_route_handler_enqueue_raises_does_not_affect_response(
     fake_router = _FakeColRouter(pre_context="ctx", routable=["c"], decomposer=False)
 
     with (
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
-        caplog.at_level(logging.WARNING, logger="archon.search"),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
+        caplog.at_level(logging.WARNING, logger="archon_search.services"),
         TestClient(app) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})
@@ -320,8 +311,8 @@ def test_route_handler_enqueue_raises_on_timeout_still_returns_504(
     fake_router = _FakeColRouter(raise_on_get=TimeoutError())
 
     with (
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
-        caplog.at_level(logging.WARNING, logger="archon.search"),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
+        caplog.at_level(logging.WARNING, logger="archon_search.services"),
         TestClient(app) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})
@@ -342,8 +333,8 @@ def test_route_handler_enqueue_raises_on_exception_still_returns_500(
     fake_router = _FakeColRouter(raise_on_get=RuntimeError("crash"))
 
     with (
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
-        caplog.at_level(logging.WARNING, logger="archon.search"),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
+        caplog.at_level(logging.WARNING, logger="archon_search.services"),
         TestClient(app, raise_server_exceptions=False) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})
@@ -366,35 +357,13 @@ def test_route_handler_query_text_never_in_error_entry_args() -> None:
 
     fake_router = _FakeColRouter(raise_on_get=RuntimeError("internal boom"))
 
-    with patch("archon_search.server.routes_route._build_router", return_value=fake_router), TestClient(app, raise_server_exceptions=False) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=fake_router), TestClient(app, raise_server_exceptions=False) as client:
         resp = client.post("/route", json={"query": sentinel})
 
     assert resp.status_code == 500
     writer.enqueue.assert_called_once()
     entry: TelemetryEntry = writer.enqueue.call_args[0][0]
     assert sentinel not in str(entry.model_dump())
-
-
-# ---------------------------------------------------------------------------
-# Test 11: non-400 HTTPException → no telemetry entry, re-raises correctly
-# ---------------------------------------------------------------------------
-
-
-def test_route_handler_non_400_http_exception_produces_no_telemetry() -> None:
-    """Non-400 HTTPExceptions are re-raised without telemetry (by design)."""
-    from fastapi import HTTPException as _HTTPException
-
-    writer = _make_mock_writer()
-    app = _make_test_app(writer)
-
-    with patch(
-        "archon_search.server.routes_route._build_router",
-        side_effect=_HTTPException(status_code=503, detail="service unavailable"),
-    ), TestClient(app) as client:
-        resp = client.post("/route", json={"query": "hello"})
-
-    assert resp.status_code == 503
-    writer.enqueue.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -416,9 +385,7 @@ def _make_test_app_with_correlation(
     app.state.config = SearchConfig()
     app.state.telemetry_writer = writer
 
-    mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=all_meta or [])
-    app.state.search_store = mock_store
+    app.state.pipeline = _make_pipeline(all_meta)
 
     @app.middleware("http")
     async def _inject_context(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -441,7 +408,7 @@ def test_route_telemetry_has_correlation_id() -> None:
 
     fake_router = _FakeColRouter(pre_context="ctx", routable=["col_b"], decomposer=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=fake_router), TestClient(app) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=fake_router), TestClient(app) as client:
         resp = client.post("/route", json={"query": "hello"})
 
     assert resp.status_code == 200
@@ -458,7 +425,7 @@ def test_route_telemetry_correlation_id_not_query() -> None:
 
     fake_router = _FakeColRouter(pre_context="ctx", routable=[], decomposer=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=fake_router), TestClient(app) as client:
+    with patch("archon_search.services.route_service._build_router", return_value=fake_router), TestClient(app) as client:
         resp = client.post("/route", json={"query": "my secret query"})
 
     assert resp.status_code == 200

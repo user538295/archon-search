@@ -182,7 +182,7 @@ def test_jsonl_key_set_equals_documented_schema(tmp_path: Path) -> None:
 
         # route ok → provides: collections, decomposer_invoked
         fake_router = _FakeColRouter(routable=["col_b"], decomposer=True)
-        with patch("archon_search.server.routes_route._build_router", return_value=fake_router):
+        with patch("archon_search.services.route_service._build_router", return_value=fake_router):
             resp = client.post("/route", json={"query": "q5"})
         assert resp.status_code == 200
 
@@ -192,7 +192,7 @@ def test_jsonl_key_set_equals_documented_schema(tmp_path: Path) -> None:
 
         # route timeout → provides: error_kind via timeout path
         timeout_router = _FakeColRouter(raise_on_get=TimeoutError())
-        with patch("archon_search.server.routes_route._build_router", return_value=timeout_router):
+        with patch("archon_search.services.route_service._build_router", return_value=timeout_router):
             resp = client.post("/route", json={"query": "q7"})
         assert resp.status_code == 504
 
@@ -336,7 +336,7 @@ def test_handler_does_not_leak_query_text_into_log(
             # Route success path — sentinel is the query
             fake_router = _FakeColRouter(routable=["col_a"], decomposer=False)
             with patch(
-                "archon_search.server.routes_route._build_router", return_value=fake_router
+                "archon_search.services.route_service._build_router", return_value=fake_router
             ):
                 resp = client.post("/route", json={"query": SENTINEL})
             assert resp.status_code == 200
@@ -344,7 +344,7 @@ def test_handler_does_not_leak_query_text_into_log(
             # Route internal error path — router raises unexpectedly (500)
             crash_router = _FakeColRouter(raise_on_get=RuntimeError("disk error"))
             with patch(
-                "archon_search.server.routes_route._build_router", return_value=crash_router
+                "archon_search.services.route_service._build_router", return_value=crash_router
             ):
                 resp = client.post("/route", json={"query": SENTINEL})
             assert resp.status_code == 500
@@ -449,7 +449,7 @@ def test_disabled_telemetry_writes_no_files(tmp_path: Path) -> None:
     with TestClient(app, headers={"Authorization": f"Bearer {key}"}) as client:
         # Success path
         with patch(
-            "archon_search.server.routes_route._build_router", return_value=fake_router
+            "archon_search.services.route_service._build_router", return_value=fake_router
         ):
             resp = client.post("/route", json={"query": "hello"})
         assert resp.status_code == 200
@@ -461,7 +461,7 @@ def test_disabled_telemetry_writes_no_files(tmp_path: Path) -> None:
         # Timeout
         timeout_router = _FakeColRouter(raise_on_get=TimeoutError())
         with patch(
-            "archon_search.server.routes_route._build_router", return_value=timeout_router
+            "archon_search.services.route_service._build_router", return_value=timeout_router
         ):
             resp = client.post("/route", json={"query": "timeout"})
         assert resp.status_code == 504

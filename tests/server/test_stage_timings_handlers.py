@@ -104,9 +104,13 @@ def _make_route_app(
     app.state.config = config
     app.state.telemetry_writer = None
 
-    mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=all_meta or [])
-    app.state.search_store = mock_store
+    meta = all_meta or []
+    pipeline = MagicMock()
+    pipeline.global_embedder = MagicMock()
+    pipeline.get_all_collections_meta = AsyncMock(
+        side_effect=lambda namespace: [m for m in meta if m.namespace == namespace]
+    )
+    app.state.pipeline = pipeline
 
     @app.middleware("http")
     async def _inject_namespace(request: Request, call_next):  # type: ignore[no-untyped-def]
@@ -153,7 +157,7 @@ def test_route_emits_stage_timings_record(caplog: pytest.LogCaptureFixture) -> N
 
     with (
         caplog.at_level(logging.INFO, logger="archon_search"),
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
         TestClient(app) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})
@@ -284,7 +288,7 @@ def test_route_emits_partial_stage_timings_on_timeout(caplog: pytest.LogCaptureF
 
     with (
         caplog.at_level(logging.INFO, logger="archon_search"),
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
         TestClient(app, raise_server_exceptions=False) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})
@@ -306,7 +310,7 @@ def test_route_stage_timings_disabled_no_log_record(caplog: pytest.LogCaptureFix
 
     with (
         caplog.at_level(logging.DEBUG, logger="archon_search"),
-        patch("archon_search.server.routes_route._build_router", return_value=fake_router),
+        patch("archon_search.services.route_service._build_router", return_value=fake_router),
         TestClient(app) as client,
     ):
         resp = client.post("/route", json={"query": "hello"})

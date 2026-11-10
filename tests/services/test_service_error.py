@@ -256,13 +256,17 @@ def test_telemetry_outcomes_are_accepted_by_the_telemetry_entry_factory() -> Non
         assert entry.status == error.telemetry.status
 
 
-_ADAPTER_SOURCES = ("mcp.py", "routes_search.py", "routes_explain.py", "app.py", "schemas.py")
+_ADAPTER_SOURCES = ("mcp.py", "routes_search.py", "routes_explain.py", "routes_route.py", "app.py", "schemas.py")
 _DUPLICATED_STRING_CONSTANTS = frozenset(
     {
         "collection not found",
         ROUTING_UNAVAILABLE_DETAIL,
         "invalid_scope_filter",
         "graph_communities_not_built",
+        "routing timed out",
+        "route failed",
+        "query must not be empty",
+        "slots must be >= 1",
     }
 )
 # ``internal_error`` is also a telemetry status, so only its use as a wire ``code=`` counts.
@@ -271,6 +275,8 @@ _DUPLICATED_CODE_VALUES = frozenset({"internal_error"})
 _SEARCH_FAILED_WIRE_USE = re.compile(r'(?<!exception\()"search failed"')
 # Likewise a bare "explain failed" is also a log message (``logger.exception("explain failed")``).
 _EXPLAIN_FAILED_WIRE_USE = re.compile(r'(?<!exception\()"explain failed"')
+# Likewise a bare "route failed" is also a log message (``logger.exception("route failed")``).
+_ROUTE_FAILED_WIRE_USE = re.compile(r'(?<!exception\()"route failed"')
 _DUPLICATED_FRAGMENTS = (
     '"Retry-After": "30"',
     '"Retry-After"] = "30"',
@@ -299,4 +305,5 @@ def test_adapters_keep_no_copy_of_the_wire_text_the_service_owns(name: str) -> N
     assert sorted(code_values & _DUPLICATED_CODE_VALUES) == []
     assert _SEARCH_FAILED_WIRE_USE.findall(source) == []
     assert _EXPLAIN_FAILED_WIRE_USE.findall(source) == []
+    assert _ROUTE_FAILED_WIRE_USE.findall(source) == []
     assert [fragment for fragment in _DUPLICATED_FRAGMENTS if fragment in source] == []

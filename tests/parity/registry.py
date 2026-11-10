@@ -90,7 +90,7 @@ REGISTRY = [
     },
     {
         "name": "S4 Route",
-        "service_method": None,
+        "service_method": "RouteService.route",
         "claims": [
             {
                 "surface": "rest",

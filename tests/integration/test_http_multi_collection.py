@@ -15,7 +15,7 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-import archon_search.server.routes_route as _routes_route
+import archon_search.services.route_service as _route_service
 from archon_search.collection_meta import CollectionMeta
 from archon_search.router import MultiCollectionRouter
 from tests.integration.conftest import ingest_file_via_path, make_real_app
@@ -307,7 +307,7 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
             )
 
         mock_build_router = MagicMock(side_effect=_patched_build_router)
-        with patch.object(_routes_route, "_build_router", mock_build_router):
+        with patch.object(_route_service, "_build_router", mock_build_router):
             resp = client.post(
                 "/route",
                 json={"query": "machine learning neural networks"},

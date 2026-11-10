@@ -44,8 +44,9 @@ _SHIM = f"{_SERVER}/routes_openai_shim.py"
 _MCP = f"{_SERVER}/mcp.py"
 _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
 _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
+_ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
 _MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain")
-_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _SHIM)
+_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _SHIM)
 
 
 class ThinnessViolation(NamedTuple):

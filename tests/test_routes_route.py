@@ -28,18 +28,17 @@ def _make_client(
     job_store = JobStore(path=tmp_path / "jobs.json")
     app = create_app(config, job_store)
 
-    # Wire a mock store so the namespace filter in POST /route can call get_all_collections_meta().
+    # Wire a mock pipeline: RouteService lists the (already namespace-filtered) collection meta via it.
     # The default single key resolves to "default" namespace; all pinned collections resolve
     # to that namespace so existing test assertions are unaffected.
     pinned_names = [path_to_collection_name(p) for p in (pinned_collections or [])]
-    mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(
+    pipeline = MagicMock()
+    pipeline.global_embedder = MagicMock()
+    pipeline.get_all_collections_meta = AsyncMock(
         return_value=[CollectionMeta(name=n, namespace="default") for n in pinned_names]
     )
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-    app.state.search_store = mock_store
+    app.state.pipeline = pipeline
+    app.state.config = config
 
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     return TestClient(app, headers={"Authorization": f"Bearer {key}"})
@@ -69,7 +68,7 @@ def test_route_returns_pre_context_when_decomposer_needed(tmp_path: Path) -> Non
         decomposer_invoked=True,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path)
         response = client.post("/route", json={"query": "what is the answer?"})
@@ -89,7 +88,7 @@ def test_route_returns_pinned_names(tmp_path: Path) -> None:
         decomposer_invoked=False,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path, pinned_collections=["/pinned/docs", "/notes"])
         response = client.post("/route", json={"query": "find something"})
@@ -111,7 +110,7 @@ def test_route_returns_routable_names_list(tmp_path: Path) -> None:
         decomposer_invoked=False,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path)
         response = client.post("/route", json={"query": "some query"})
@@ -131,7 +130,7 @@ def test_route_returns_decomposer_invoked_flag(tmp_path: Path) -> None:
         decomposer_invoked=True,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path)
         response = client.post("/route", json={"query": "need decomposer"})
@@ -169,7 +168,7 @@ def test_slots_overrides_shortlist_size(tmp_path: Path) -> None:
         return _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
 
     with patch(
-        "archon_search.server.routes_route._build_router", side_effect=fake_build_router
+        "archon_search.services.route_service._build_router", side_effect=fake_build_router
     ):
         client = _make_client(tmp_path, shortlist_size=8)
         client.post("/route", json={"query": "hello", "slots": 3})
@@ -188,7 +187,7 @@ def test_slots_default_uses_config_shortlist(tmp_path: Path) -> None:
         return _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
 
     with patch(
-        "archon_search.server.routes_route._build_router", side_effect=fake_build_router
+        "archon_search.services.route_service._build_router", side_effect=fake_build_router
     ):
         client = _make_client(tmp_path, shortlist_size=5)
         client.post("/route", json={"query": "hello"})
@@ -207,7 +206,7 @@ def test_pinned_always_included(tmp_path: Path) -> None:
         decomposer_invoked=False,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path, pinned_collections=["/alpha", "/beta", "/gamma"])
         response = client.post("/route", json={"query": "anything"})
@@ -230,7 +229,7 @@ def test_confidence_gate_filters_low_similarity(tmp_path: Path) -> None:
         return _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
 
     with patch(
-        "archon_search.server.routes_route._build_router", side_effect=fake_build_router
+        "archon_search.services.route_service._build_router", side_effect=fake_build_router
     ):
         client = _make_client(tmp_path, confidence_threshold=0.99, shortlist_size=8)
         response = client.post("/route", json={"query": "unrelated query"})
@@ -261,7 +260,7 @@ def test_centroid_none_bypasses_confidence_gate(tmp_path: Path) -> None:
         )
 
     with patch(
-        "archon_search.server.routes_route._build_router", side_effect=fake_build_router
+        "archon_search.services.route_service._build_router", side_effect=fake_build_router
     ):
         client = _make_client(tmp_path, confidence_threshold=0.99)
         response = client.post("/route", json={"query": "anything"})
@@ -285,7 +284,7 @@ def test_router_order_is_preserved(tmp_path: Path) -> None:
         decomposer_invoked=True,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path)
         response = client.post("/route", json={"query": "order matters"})
@@ -324,7 +323,7 @@ def _make_app_with_namespaces(
     namespaces: dict[str, str],
     all_meta: list[CollectionMeta],
 ) -> tuple:
-    """Return (app, mock_store) with namespace-aware config wired up."""
+    """Return (app, pipeline) with namespace-aware config wired up."""
     config = SearchConfig()
     config.db_path = str(tmp_path / "search")
     config.pinned_collections = pinned_paths
@@ -334,13 +333,14 @@ def _make_app_with_namespaces(
     job_store = JobStore(path=tmp_path / "jobs.json")
     app = create_app(config, job_store)
 
-    mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=all_meta)
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-    app.state.search_store = mock_store
-    return app, mock_store
+    pipeline = MagicMock()
+    pipeline.global_embedder = MagicMock()
+    pipeline.get_all_collections_meta = AsyncMock(
+        side_effect=lambda namespace: [m for m in all_meta if m.namespace == namespace]
+    )
+    app.state.pipeline = pipeline
+    app.state.config = config
+    return app, pipeline
 
 
 def test_route_filters_pinned_by_namespace(tmp_path: Path) -> None:
@@ -357,7 +357,7 @@ def test_route_filters_pinned_by_namespace(tmp_path: Path) -> None:
     meta_a = CollectionMeta(name=name_a, namespace="tenantA")
     meta_b = CollectionMeta(name=name_b, namespace="tenantB")
 
-    app, _mock_store = _make_app_with_namespaces(
+    app, _pipeline = _make_app_with_namespaces(
         tmp_path,
         pinned_paths=[path_a, path_b],
         namespaces={key_a: "tenantA", key_b: "tenantB"},
@@ -366,7 +366,7 @@ def test_route_filters_pinned_by_namespace(tmp_path: Path) -> None:
 
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
         client = TestClient(app, headers={"Authorization": f"Bearer {key_a}"})
         response = client.post("/route", json={"query": "anything"})
 
@@ -384,7 +384,7 @@ def test_route_includes_pinned_for_correct_namespace(tmp_path: Path) -> None:
     name_a = path_to_collection_name(path_a)
     meta_a = CollectionMeta(name=name_a, namespace="tenantA")
 
-    app, _mock_store = _make_app_with_namespaces(
+    app, _pipeline = _make_app_with_namespaces(
         tmp_path,
         pinned_paths=[path_a],
         namespaces={key_a: "tenantA"},
@@ -393,7 +393,7 @@ def test_route_includes_pinned_for_correct_namespace(tmp_path: Path) -> None:
 
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
         client = TestClient(app, headers={"Authorization": f"Bearer {key_a}"})
         response = client.post("/route", json={"query": "anything"})
 
@@ -411,7 +411,7 @@ def test_route_no_pinned_for_namespace(tmp_path: Path) -> None:
     name_x = path_to_collection_name(path_x)
     meta_x = CollectionMeta(name=name_x, namespace="tenantB")
 
-    app, _mock_store = _make_app_with_namespaces(
+    app, _pipeline = _make_app_with_namespaces(
         tmp_path,
         pinned_paths=[path_x],
         namespaces={key_a: "tenantA"},
@@ -420,7 +420,7 @@ def test_route_no_pinned_for_namespace(tmp_path: Path) -> None:
 
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
 
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
         client = TestClient(app, headers={"Authorization": f"Bearer {key_a}"})
         response = client.post("/route", json={"query": "anything"})
 
@@ -446,7 +446,7 @@ def test_build_router_called_once_per_request(tmp_path: Path) -> None:
         decomposer_invoked=False,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ) as spy:
         client = _make_client(tmp_path)
         first = client.post("/route", json={"query": "first query"})
@@ -464,7 +464,7 @@ def test_build_router_called_once_per_request(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 def test_build_router_passes_strategy(tmp_path: Path) -> None:
     """_build_router must pass strategy and description_weight to MultiCollectionRouter."""
-    from archon_search.server.routes_route import _build_router
+    from archon_search.services.route_service import _build_router
 
     config = SearchConfig()
     config.db_path = str(tmp_path / "search")
@@ -472,7 +472,7 @@ def test_build_router_passes_strategy(tmp_path: Path) -> None:
     config.routing_description_weight = 0.7
 
     with patch(
-        "archon_search.server.routes_route.MultiCollectionRouter"
+        "archon_search.services.route_service.MultiCollectionRouter"
     ) as mock_cls:
         mock_cls.return_value = MagicMock()
         _build_router(config, shortlist_size=5, embedder=MagicMock())
@@ -485,13 +485,13 @@ def test_build_router_passes_strategy(tmp_path: Path) -> None:
 def test_build_router_default_weight_matches_constant(tmp_path: Path) -> None:
     """With default config (empty TOML), description_weight equals the constant."""
     from archon_search.constants import DEFAULT_ROUTING_DESCRIPTION_WEIGHT
-    from archon_search.server.routes_route import _build_router
+    from archon_search.services.route_service import _build_router
 
     config = SearchConfig()  # all defaults
     config.db_path = str(tmp_path / "search")
 
     with patch(
-        "archon_search.server.routes_route.MultiCollectionRouter"
+        "archon_search.services.route_service.MultiCollectionRouter"
     ) as mock_cls:
         mock_cls.return_value = MagicMock()
         _build_router(config, shortlist_size=5, embedder=MagicMock())
@@ -514,7 +514,7 @@ def test_app_state_has_no_router_attribute(tmp_path: Path) -> None:
         decomposer_invoked=False,
     )
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ):
         client = _make_client(tmp_path)
         response = client.post("/route", json={"query": "anything"})

@@ -2,8 +2,8 @@
 
 Pins the REST behaviour that must survive the extraction of the handler into ``RouteService``
 (S7, S8, S13, S14, S16, S18, S20, S21, S23, S24), written against the original handler and through
-its HTTP surface. Patch targets name the module-level seams of the old handler (``_build_router``);
-BE-9 moves them to the service module and nothing else here changes.
+its HTTP surface. The patch target is the module-level seam of the service (``route_service._build_router``);
+BE-9 moved it there from the old handler and nothing else here changed.
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ from archon_search.server.app import create_app
 from archon_search.telemetry.entry import TelemetryEntry
 from archon_search.telemetry.writer import TelemetryWriter
 
-_BUILD_ROUTER = "archon_search.server.routes_route._build_router"
+_BUILD_ROUTER = "archon_search.services.route_service._build_router"
 _PLAIN_500_BODY = "Internal Server Error"
 _PLAIN_500_CONTENT_LENGTH = str(len(_PLAIN_500_BODY))
 _ROUTE_FIELDS = {"pre_context", "pinned_names", "routable_names", "decomposer_invoked"}
@@ -62,7 +62,7 @@ def _make_app(
     stage_timings: bool = False,
     embedder: object | None = None,
 ) -> FastAPI:
-    """Bare app with only the route router, a mocked store and a fixed namespace."""
+    """Bare app with only the route router, a mocked pipeline and a fixed namespace."""
     from archon_search.server.middleware_context import RequestContextMiddleware
     from archon_search.server.routes_route import router
 
@@ -74,10 +74,12 @@ def _make_app(
     app = FastAPI()
     app.state.config = config
     app.state.telemetry_writer = writer
-    app.state.embedder = embedder
-    store = MagicMock()
-    store.get_all_collections_meta = AsyncMock(return_value=all_meta or [])
-    app.state.search_store = store
+    pipeline = MagicMock()
+    pipeline.global_embedder = embedder
+    pipeline.get_all_collections_meta = AsyncMock(
+        side_effect=lambda namespace: [m for m in all_meta or [] if m.namespace == namespace]
+    )
+    app.state.pipeline = pipeline
 
     app.add_middleware(RequestContextMiddleware, header_name="X-Request-ID")
 
@@ -149,7 +151,7 @@ def test_route_504_body_is_exactly_routing_timed_out() -> None:
 def test_route_a_store_timeout_during_the_listing_is_also_a_504() -> None:
     """Any ``TimeoutError`` inside the handler (here the collection listing) answers the same 504."""
     app = _make_app()
-    app.state.search_store.get_all_collections_meta = AsyncMock(side_effect=TimeoutError())
+    app.state.pipeline.get_all_collections_meta = AsyncMock(side_effect=TimeoutError())
     resp = _post(app, {"query": "slow"})
 
     assert resp.status_code == 504
@@ -176,7 +178,7 @@ def test_route_plain_text_500_status_content_type_length_and_body() -> None:
 def test_route_listing_and_router_build_failures_are_the_same_plain_text_500(failing_step: str) -> None:
     app = _make_app()
     if failing_step == "listing":
-        app.state.search_store.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("store down"))
+        app.state.pipeline.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("store down"))
         resp = _post(app, {"query": "hello"}, raise_server_exceptions=False)
     else:
         with patch(_BUILD_ROUTER, side_effect=RuntimeError("no embedder")):

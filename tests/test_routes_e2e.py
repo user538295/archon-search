@@ -26,8 +26,14 @@ if TYPE_CHECKING:
 def _make_client(
     tmp_path: Path,
     config: SearchConfig | None = None,
+    *,
+    route_pipeline: bool = False,
 ) -> TestClient:
-    """Create a TestClient with a fresh isolated app instance."""
+    """Create a TestClient with a fresh isolated app instance.
+
+    ``route_pipeline=True`` points the pipeline at the mock store too, so ``/route`` (which reads collection metadata
+    through ``app.state.pipeline``) sees the configured collections.
+    """
     from archon_search.constants import DEFAULT_NAMESPACE
     from archon_search.sync import path_to_collection_name
 
@@ -77,6 +83,8 @@ def _make_client(
     mock_store.has_active_writer = MagicMock(return_value=False)
     mock_store.pending_migrations = AsyncMock(return_value=[])
     app.state.search_store = mock_store
+    if route_pipeline:
+        app.state.pipeline.store = mock_store
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     return TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
@@ -104,8 +112,8 @@ def test_H3_1_route_returns_pre_context_with_metadata(tmp_path: Path) -> None:
         routable_names=["col1"],
         decomposer_invoked=True,
     )
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
-        client = _make_client(tmp_path)
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
+        client = _make_client(tmp_path, route_pipeline=True)
         response = client.post("/route", json={"query": "what is archon?"})
 
     assert response.status_code == 200
@@ -122,8 +130,8 @@ def test_H3_2_pinned_collections_always_in_pinned_names(tmp_path: Path) -> None:
     config = SearchConfig()
     config.pinned_collections = ["/data/docs", "/data/notes"]
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
-        client = _make_client(tmp_path, config=config)
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
+        client = _make_client(tmp_path, config=config, route_pipeline=True)
         response = client.post("/route", json={"query": "any query"})
 
     assert response.status_code == 200
@@ -142,8 +150,8 @@ def test_H3_3_slots_sets_shortlist_size(tmp_path: Path) -> None:
         captured["shortlist_size"] = shortlist_size
         return _patch_router()
 
-    with patch("archon_search.server.routes_route._build_router", side_effect=fake_build):
-        client = _make_client(tmp_path)
+    with patch("archon_search.services.route_service._build_router", side_effect=fake_build):
+        client = _make_client(tmp_path, route_pipeline=True)
         client.post("/route", json={"query": "x", "slots": 2})
 
     assert captured["shortlist_size"] == 2
@@ -154,8 +162,8 @@ def test_H3_3_slots_sets_shortlist_size(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 def test_H3_4_unicode_query_returns_200(tmp_path: Path) -> None:
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
-        client = _make_client(tmp_path)
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
+        client = _make_client(tmp_path, route_pipeline=True)
         response = client.post("/route", json={"query": "こんにちは世界 — héllo wörld 🌍"})
 
     assert response.status_code == 200
@@ -170,8 +178,8 @@ def test_H3_4_unicode_query_returns_200(tmp_path: Path) -> None:
 def test_H3_5_long_query_returns_200(tmp_path: Path) -> None:
     long_query = "a" * 10_000
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
-        client = _make_client(tmp_path)
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
+        client = _make_client(tmp_path, route_pipeline=True)
         response = client.post("/route", json={"query": long_query})
 
     assert response.status_code == 200
@@ -230,12 +238,12 @@ def test_E3_5b_timeout_returns_504(tmp_path: Path) -> None:
     # closes the coroutine before raising to suppress ResourceWarning about unawaited coros.
     router_mock = _patch_router(pre_context=None, routable_names=[], decomposer_invoked=False)
     with patch(
-        "archon_search.server.routes_route._build_router", return_value=router_mock
+        "archon_search.services.route_service._build_router", return_value=router_mock
     ), patch(
-        "archon_search.server.routes_route.asyncio.wait_for",
+        "archon_search.services.route_service.asyncio.wait_for",
         side_effect=_wait_for_that_raises,
     ):
-        client = _make_client(tmp_path)
+        client = _make_client(tmp_path, route_pipeline=True)
         response = client.post("/route", json={"query": "slow query"})
 
     assert response.status_code == 504
@@ -254,8 +262,8 @@ def test_H3_6b_all_collections_below_confidence_threshold(tmp_path: Path) -> Non
     )
     config = SearchConfig()
     config.routing_confidence_threshold = 1.0  # impossible threshold — nothing passes
-    with patch("archon_search.server.routes_route._build_router", return_value=router_mock):
-        client = _make_client(tmp_path, config=config)
+    with patch("archon_search.services.route_service._build_router", return_value=router_mock):
+        client = _make_client(tmp_path, config=config, route_pipeline=True)
         response = client.post("/route", json={"query": "unrelated query"})
 
     assert response.status_code == 200
