@@ -3,11 +3,11 @@
   "id": "05-JOBS",
   "name": "S5 Jobs get and list on one shared service",
   "description": "Job reads move onto one JobsService shared by REST, two new MCP tools (list and get) and the CLI. Fixes list filters, cursor handling and the kind table, removes the duplicate jobs status command and retargets every hint to jobs show.",
-  "effort": "Service extraction behind two working REST routes, two new MCP tools, CLI options added and one command removed, one new error kind touching every exhaustive error table. No storage change. Risks: REST behaviour change, hints and docs quoting the old command, tool counts pinned in tests, smoke run.",
+  "effort": "Five phases: vocabulary table and one new error kind touching every exhaustive error table, a synchronous service, two MCP tools with pinned tool counts, a REST cutover with regenerated snapshots, and CLI rework with one command removed. No storage change. Wide docs, smoke and parity tests.",
   "status": "estimated",
-  "storyPoints": 8,
+  "storyPoints": 20,
   "updatedStoryPoints": null,
-  "estimatedAt": "2026-11-10",
+  "estimatedAt": "2026-11-11",
   "estimatedBy": {
     "harness": "omp",
     "models": [
@@ -16,9 +16,9 @@
   },
   "updatedBy": null,
   "plan": {
-    "phases": null,
-    "tasks": null,
-    "estimatedHours": null
+    "phases": 6,
+    "tasks": 32,
+    "estimatedHours": 124.5
   },
   "git": {
     "commits": 0,
@@ -42,7 +42,8 @@
   "sources": {
     "docs": [
       "Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md",
-      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
+      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
     ],
     "commits": [],
     "sessions": [

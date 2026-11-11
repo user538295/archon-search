@@ -701,3 +701,4 @@ Nothing is open for the owner. The brief's Key Decisions and edge cases fix what
 ## References
 
 - **Brief:** [05_jobs_get_and_list-brief.md](./05_jobs_get_and_list-brief.md)
+- **Tasks:** [05_jobs_get_and_list-tasks.md](./05_jobs_get_and_list-tasks.md)
