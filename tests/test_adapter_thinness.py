@@ -11,6 +11,9 @@ keeps its forbidden imports for the other tools (ingest and the rest), so only t
 ``explain`` tool bodies are scanned: the names one uses that resolve to a forbidden module (and any forbidden import written
 inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
 
+``routes_jobs.py`` (the jobs REST adapter) joins the whole-module set and the ``list_jobs`` and ``get_job`` tool bodies the
+scanned MCP set.
+
 Accepted blind spots (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a module, ``from pkg import *``,
 a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
 attribute of an allowed one (``services.container`` re-exporting it). A violation whose module reads ``helper X`` means the
@@ -45,8 +48,9 @@ _MCP = f"{_SERVER}/mcp.py"
 _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
 _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
 _ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
-_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route")
-_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _SHIM)
+_ROUTES_JOBS = f"{_SERVER}/routes_jobs.py"
+_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list_jobs", "get_job")
+_WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
 
 
 class ThinnessViolation(NamedTuple):
@@ -210,7 +214,7 @@ def function_body_violations(source: str, file: str, function: str) -> set[Thinn
 
 
 def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
-    """The thinness violations of the Search and search-with-context adapters under `root`; a missing adapter file raises."""
+    """The thinness violations of the Search, search-with-context and jobs adapters under `root`; a missing adapter file raises."""
     found: set[ThinnessViolation] = set()
     for file in _WHOLE_MODULE_ADAPTERS:
         found |= whole_module_violations((root / file).read_text(encoding="utf-8"), file)
@@ -252,6 +256,14 @@ def create_app():
     @app.tool()
     async def route(query):
         return await service.route(query)
+
+    @app.tool()
+    async def list_jobs(query):
+        return await service.list_jobs(query)
+
+    @app.tool()
+    async def get_job(query):
+        return await service.get_job(query)
 
     @app.tool()
     async def ingest_file(query):
@@ -313,7 +325,9 @@ def test_thinness_scan_flags_the_swc_tool_calling_a_helper_that_uses_a_forbidden
         "def create_app():\n    async def search(q):\n        return q\n\n"
         "    async def search_with_context(q):\n        return _check(q)\n\n"
         "    async def explain(q):\n        return q\n\n"
-        "    async def route(q):\n        return q\n"
+        "    async def route(q):\n        return q\n\n"
+        "    async def list_jobs(q):\n        return q\n\n"
+        "    async def get_job(q):\n        return q\n"
     )
     found = scan_adapters(_make_tree(tmp_path, {_MCP: source}))
     assert found == {ThinnessViolation(_MCP, "helper _check", "function search_with_context")}
@@ -440,3 +454,43 @@ def test_thinness_scan_refuses_an_mcp_module_without_the_route_tool(tmp_path: Pa
     )
     with pytest.raises(LookupError, match="exactly one function named 'route'"):
         scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+_FOUR_SEARCH_TOOLS = (
+    "def create_app():\n    async def search(q):\n        return q\n\n"
+    "    async def search_with_context(q):\n        return q\n\n"
+    "    async def explain(q):\n        return q\n\n"
+    "    async def route(q):\n        return q\n"
+)
+
+
+def test_thinness_scan_refuses_an_mcp_module_without_the_list_jobs_tool(tmp_path: Path) -> None:
+    with pytest.raises(LookupError, match="exactly one function named 'list_jobs'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: _FOUR_SEARCH_TOOLS}))
+
+
+def test_thinness_scan_refuses_an_mcp_module_without_the_get_job_tool(tmp_path: Path) -> None:
+    source = f"{_FOUR_SEARCH_TOOLS}\n    async def list_jobs(q):\n        return q\n"
+    with pytest.raises(LookupError, match="exactly one function named 'get_job'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+def test_thinness_scan_raises_filenotfound_for_a_missing_routes_jobs(tmp_path: Path) -> None:
+    root = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
+    (root / _ROUTES_JOBS).unlink()
+    with pytest.raises(FileNotFoundError, match="routes_jobs.py"):
+        scan_adapters(root)
+
+
+def test_thinness_scan_flags_a_forbidden_import_in_routes_jobs_or_in_a_tool_body_and_a_tainted_helper(tmp_path: Path) -> None:
+    route = "from archon_search.services.validators import validate_top_k\n"
+    tool = _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN.replace(
+        "return await service.list_jobs(query)", "return SearchBudget(), await service.list_jobs(query)"
+    ).replace("return await service.get_job(query)", "return _check(query)")
+    tool = "def _check(q):\n    return validate_top_k(q)\n\n\n" + tool
+    found = scan_adapters(_make_tree(tmp_path, {_ROUTES_JOBS: route, _MCP: tool}))
+    assert found == {
+        ThinnessViolation(_ROUTES_JOBS, f"{_PKG}.services.validators", "module"),
+        ThinnessViolation(_MCP, f"{_PKG}.services.search_budget", "function list_jobs"),
+        ThinnessViolation(_MCP, "helper _check", "function get_job"),
+    }

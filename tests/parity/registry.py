@@ -111,7 +111,7 @@ REGISTRY = [
     },
     {
         "name": "S5 Jobs get and list",
-        "service_method": None,
+        "service_method": "JobsService.list, JobsService.get",
         "claims": [
             {
                 "surface": "rest",
