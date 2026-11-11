@@ -112,6 +112,8 @@ from archon_search.server.schemas import (
     ContextChunkSchema,
     blank_unrequested_metadata,
     render_explain_outcome,
+    render_job_outcome,
+    render_jobs_list_outcome,
     render_route_outcome,
 )
 from archon_search.services.authz import (
@@ -126,10 +128,16 @@ from archon_search.services.authz import (
 )
 from archon_search.services.container import (
     build_explain_service,
+    build_jobs_service,
     build_route_service,
     build_search_service,
 )
 from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
+from archon_search.services.jobs_command import (
+    JOBS_DEFAULT_LIMIT,
+    JobsGetCommand,
+    JobsListCommand,
+)
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
     SearchCommand,
@@ -160,6 +168,7 @@ if TYPE_CHECKING:
     from archon_search.jobs.store import JobStore
     from archon_search.rag_fusion import RAGFusionGenerator
     from archon_search.services.explain_service import ExplainService
+    from archon_search.services.jobs_service import JobsService
     from archon_search.services.route_service import RouteService
     from archon_search.services.search_service import (
         SearchOutcome,
@@ -171,7 +180,7 @@ logger = logging.getLogger(__name__)
 
 #: The read-only search tools: a client that closes its stream mid-call stops them (``CancelMcpToolOnDisconnectMiddleware``).
 #: A tool that writes is never cancelled by a disconnect.
-#: ``route`` is read-only but deliberately not listed here: a disconnect never cancels it (plan Q3).
+#: ``route``, ``list_jobs`` and ``get_job`` are read-only but deliberately not listed here: a disconnect never cancels them (plan Q3, Q16).
 SEARCH_TOOL_NAMES: Final = frozenset({"search", "search_with_context", "explain"})
 
 # Language filter parameter for the ``search`` tool.
@@ -231,6 +240,9 @@ _INVALID_SEARCH_RESPONSE_DETAIL = "search response failed schema validation"
 _INVALID_EXPLAIN_RESPONSE_DETAIL = "explain response failed schema validation"
 # route's response-schema failure, for the same reason.
 _INVALID_ROUTE_RESPONSE_DETAIL = "route response failed schema validation"
+# list_jobs' and get_job's response-schema failures, for the same reason.
+_INVALID_LIST_JOBS_RESPONSE_DETAIL = "list_jobs response failed schema validation"
+_INVALID_GET_JOB_RESPONSE_DETAIL = "get_job response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
 _INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
@@ -464,7 +476,7 @@ def create_app(
     description_lifecycle: DescriptionLifecycle | None = None,
     description_writer: DescriptionWriter | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 19 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 21 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -569,6 +581,18 @@ def create_app(
                 return None
             route_service = build_route_service(pipeline, config, telemetry_writer=writer)
         return route_service
+
+    # Built on the first ``list_jobs`` or ``get_job`` call over ``job_store``; both tools register without one.
+    jobs_service: JobsService | None = None
+
+    def _shared_jobs_service() -> JobsService | None:
+        """The one jobs service both tools share; ``None`` when the app has no job store."""
+        nonlocal jobs_service
+        if jobs_service is None:
+            if job_store is None:
+                return None
+            jobs_service = build_jobs_service(job_store)
+        return jobs_service
 
     @app.tool()
     async def search(
@@ -1193,7 +1217,7 @@ def create_app(
     ) -> dict[str, Any]:
         """Enqueue an export job for a collection. Returns immediately with a QUEUED job dict.
 
-        The MCP client can poll GET /jobs/{job_id} for progress. The archive is written to the caller's own export
+        The MCP client can poll the get_job tool for progress. The archive is written to the caller's own export
         directory, ``<data_dir>/exports/<namespace>/`` (the job's ``output_path`` names the file); the directory
         cannot be chosen.
         """
@@ -1246,7 +1270,7 @@ def create_app(
     ) -> dict[str, Any]:
         """Enqueue an import job for a collection from a .tar.gz archive.
 
-        Returns immediately with a QUEUED job dict; poll GET /jobs/{job_id} for progress.
+        Returns immediately with a QUEUED job dict; poll the get_job tool for progress.
         ``path`` must be the absolute path of an archive in the caller's own namespace: its export directory
         (``<data_dir>/exports/<namespace>/``) or its backup directory. An archive exported by another namespace is
         refused, whichever directory it sits in.
@@ -1410,6 +1434,80 @@ def create_app(
         """
         ns: str = _get_request_namespace()
         return await _change_description(collection_name, ns, ClearChange(), "clear_collection_description")
+
+    @app.tool()
+    async def list_jobs(
+        status: list[str] | None = None,
+        kind: list[str] | None = None,
+        source: list[str] | None = None,
+        limit: int = JOBS_DEFAULT_LIMIT,
+        cursor: str | None = None,
+    ) -> dict[str, Any]:
+        """List the caller's jobs (ingest, export, import and the other background jobs), newest first.
+
+        Only the jobs of the caller's own namespace are listed. ``status``, ``kind`` and ``source`` are each a list of
+        values (omitted or empty means no filter): values of one filter are OR-ed, the filters are AND-ed, and the
+        letter case does not matter. ``status`` is one of PENDING, QUEUED, RUNNING, DONE, FAILED, FAILED_EXPIRED,
+        CANCELLING, CANCELLED. ``kind`` matches each job's ``job_type`` (ingest, reindex, delete, export, import,
+        migration, community_rebuild, sync, metadata_reindex, description), not its own ``kind`` field (which only
+        migration, sync and metadata_reindex jobs carry). ``source`` is user, backup or maintenance.
+
+        ``limit`` is the page size, 1 to 200; the default is 50, which keeps large ``result`` values out of the
+        context window. The answer has ``items`` (the jobs, each with ``job_id``, ``status``, ``result`` and
+        ``error``), ``next_cursor`` (pass it as ``cursor`` for the next page; null on the last page) and ``total``
+        (the jobs the filters matched, before paging). A ``cursor`` that names no job of the filtered list, or a
+        value outside the allowed ones, is a ``validation_error``; restart the listing without a cursor.
+        """
+        # Refused before the store check and before any validation: a call without an authenticated identity is never served.
+        identity = _get_request_identity()
+        service = _shared_jobs_service()
+        if service is None:
+            return McpErrorResponse(error=JOB_STORE_NOT_CONFIGURED_DETAIL, code=INTERNAL_ERROR_CODE)
+        command = JobsListCommand(
+            status=tuple(status or ()),
+            kind=tuple(kind or ()),
+            source=tuple(source or ()),
+            limit=limit,
+            cursor=cursor,
+        )
+        try:
+            outcome = service.list(command, identity)
+        except ServiceError as error:
+            # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+            return McpErrorResponse(error=error.detail, code=error.code)
+        try:
+            return render_jobs_list_outcome(outcome).model_dump(mode="json")
+        except ValidationError:
+            # The ValidationError text embeds the rejected values: log it, never send it.
+            logger.exception("list_jobs: response schema validation failed")
+            return McpErrorResponse(error=_INVALID_LIST_JOBS_RESPONSE_DETAIL, code=_ERR_SCHEMA)
+
+    @app.tool()
+    async def get_job(job_id: str) -> dict[str, Any]:
+        """Read one job of the caller's namespace by its full ``job_id`` (as ``export_collection`` and ``list_jobs`` return it).
+
+        To poll a job you started (an export, an import or a later job type), call ``get_job`` until ``status`` is
+        terminal (DONE, FAILED, FAILED_EXPIRED or CANCELLED), then read ``result`` on success or ``error`` on failure;
+        ``progress`` shows how far a running job is. ``job_type`` names the kind of job; the job's own ``kind`` field
+        is a different thing (set for migration, sync and metadata_reindex jobs only). An unknown id and another
+        namespace's job both answer ``not_found`` with ``Job not found``.
+        """
+        # Refused before the store check and before any validation: a call without an authenticated identity is never served.
+        identity = _get_request_identity()
+        service = _shared_jobs_service()
+        if service is None:
+            return McpErrorResponse(error=JOB_STORE_NOT_CONFIGURED_DETAIL, code=INTERNAL_ERROR_CODE)
+        try:
+            job = service.get(JobsGetCommand(job_id=job_id), identity)
+        except ServiceError as error:
+            # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+            return McpErrorResponse(error=error.detail, code=error.code)
+        try:
+            return render_job_outcome(job).model_dump(mode="json")
+        except ValidationError:
+            # The ValidationError text embeds the rejected values: log it, never send it.
+            logger.exception("get_job: response schema validation failed")
+            return McpErrorResponse(error=_INVALID_GET_JOB_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
     # -----------------------------------------------------------------------
     # Key-management tools (D7 BE-9) — registered only when key_store is set.

@@ -125,12 +125,13 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S5",
-                },
+                "identifier": "list_jobs",
+                "waiver": None,
+            },
+            {
+                "surface": "mcp",
+                "identifier": "get_job",
+                "waiver": None,
             },
             {
                 "surface": "cli",

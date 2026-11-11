@@ -34,13 +34,13 @@ def test_readme_mcp_tool_count_matches_source() -> None:
     unconditional = len(tool_line_indexes) - gated
     total = unconditional + gated
 
-    assert total == 23, f"expected 23 @app.tool() registrations, found {total}"
-    assert unconditional == 19
+    assert total == 25, f"expected 25 @app.tool() registrations, found {total}"
+    assert unconditional == 21
     assert gated == 4
 
     readme = README_PATH.read_text(encoding="utf-8")
-    assert re.search(r"19 tools always register", readme)
-    assert re.search(r"\b23 total\b", readme)
+    assert re.search(r"21 tools always register", readme)
+    assert re.search(r"\b25 total\b", readme)
 
     mcp_source = MCP_PATH.read_text(encoding="utf-8")
     tool_names = re.findall(r"@app\.tool\(\)\s*\n\s*async def (\w+)", mcp_source)
