@@ -1,11 +1,12 @@
 """The one error type of the application services, and the wire text that goes with it.
 
-A :class:`ServiceError` is raised by a service for every failure and carries no exception: each kind has a stable wire
-code, a fixed sanitized detail (never ``str(exc)``; the full exception is logged where it is caught) and a telemetry
-mapping.  REST, MCP and the OpenAI shim each render it through their own error table.
+A :class:`ServiceError` is raised by the search, explain, route and jobs services for every failure and carries no
+exception: each kind has a stable wire code, a fixed sanitized detail (never ``str(exc)``; the full exception is logged
+where it is caught) and a telemetry mapping.  REST, MCP and the OpenAI shim each render it through their own error table.
 
-The wire text shared by several adapters (codes, the ``search failed`` detail, ``collection not found``, the fan-out and
-``top_k`` messages, the ``Retry-After`` hint) is defined here once; limits and valid sets live in ``constants.py``.
+The wire text shared by several adapters (codes, the ``search failed`` detail, ``collection not found``, ``Job not
+found``, the fan-out and ``top_k`` messages, the ``Retry-After`` hint) is defined here once; limits and valid sets live
+in ``constants.py``.
 """
 from __future__ import annotations
 
@@ -52,6 +53,8 @@ NO_COLLECTIONS_AVAILABLE_DETAIL: Final[str] = "no collections available"
 
 NOT_FOUND_CODE: Final[str] = "not_found"
 COLLECTION_NOT_FOUND_DETAIL: Final[str] = "collection not found"
+# ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
+JOB_NOT_FOUND_DETAIL: Final[str] = "Job not found"
 
 # Wire-safe text for a rejected filter value: a Pydantic ``ValidationError`` embeds the rejected input, so it is never echoed.
 INVALID_SEARCH_FILTERS_DETAIL: Final[str] = "invalid search filters"
@@ -84,7 +87,7 @@ def context_window_exceeded_detail(context_window: int, context_window_max: int)
 
 
 class ServiceErrorKind(StrEnum):
-    """The closed set of failures the search, explain and route services report."""
+    """The closed set of failures the search, explain, route and jobs services report."""
 
     VALIDATION = "validation"
     INVALID_GRAPH_MODE = "invalid_graph_mode"
@@ -106,6 +109,7 @@ class ServiceErrorKind(StrEnum):
     NO_COLLECTIONS_AVAILABLE = "no_collections_available"
     ROUTING_TIMED_OUT = "routing_timed_out"
     ROUTE_FAILED = "route_failed"
+    JOB_NOT_FOUND = "job_not_found"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -140,6 +144,7 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.NO_COLLECTIONS_AVAILABLE: NOT_FOUND_CODE,
     ServiceErrorKind.ROUTING_TIMED_OUT: TIMEOUT_CODE,
     ServiceErrorKind.ROUTE_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.JOB_NOT_FOUND: NOT_FOUND_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -157,6 +162,7 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.NO_COLLECTIONS_AVAILABLE: NO_COLLECTIONS_AVAILABLE_DETAIL,
     ServiceErrorKind.ROUTING_TIMED_OUT: ROUTING_TIMED_OUT_DETAIL,
     ServiceErrorKind.ROUTE_FAILED: ROUTE_FAILED_DETAIL,
+    ServiceErrorKind.JOB_NOT_FOUND: JOB_NOT_FOUND_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.
@@ -176,7 +182,7 @@ _TELEMETRY: Final[dict[ServiceErrorKind, TelemetryOutcome]] = {
 
 
 class ServiceError(Exception):
-    """A search, explain or route failure: ``kind``, a stable wire ``code`` and a sanitized ``detail``.
+    """A search, explain, route or jobs failure: ``kind``, a stable wire ``code`` and a sanitized ``detail``.
 
     Kinds with a fixed detail refuse a caller-supplied one; the other kinds require the caller's text, which the service
     builds from typed data and never from an exception's message.

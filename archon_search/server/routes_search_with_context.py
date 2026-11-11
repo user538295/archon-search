@@ -142,8 +142,9 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
             | ServiceErrorKind.ROUTING_TIMED_OUT
             | ServiceErrorKind.ROUTE_FAILED
+            | ServiceErrorKind.JOB_NOT_FOUND
         ):
-            # Only ``/explain`` and ``/route`` raise these; the row exists so the table stays exhaustive (``assert_never``).
+            # Only ``/explain``, ``/route`` and the jobs routes raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

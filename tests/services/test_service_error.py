@@ -21,6 +21,8 @@ from archon_search.services.service_error import (
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
     INVALID_SCOPE_FILTER_CODE,
+    JOB_NOT_FOUND_DETAIL,
+    NOT_FOUND_CODE,
     RETRY_AFTER_SECONDS,
     ROUTE_FAILED_DETAIL,
     ROUTING_TIMED_OUT_DETAIL,
@@ -71,6 +73,7 @@ def test_kind_set_is_the_closed_plan_set() -> None:
         "no_collections_available",
         "routing_timed_out",
         "route_failed",
+        "job_not_found",
     }
 
 
@@ -102,6 +105,11 @@ def test_the_explain_wire_constants_have_their_published_values() -> None:
     assert EXPLAIN_FAILED_DETAIL == "explain failed"
     assert ROUTING_UNAVAILABLE_DETAIL == "service unavailable: routing could not be completed"
     assert ROUTING_UNAVAILABLE_CODE == "service_unavailable"
+
+
+def test_the_jobs_wire_constants_have_their_published_values() -> None:
+    assert JOB_NOT_FOUND_DETAIL == "Job not found"
+    assert NOT_FOUND_CODE == "not_found"
 
 
 def test_the_route_wire_constants_have_their_published_values() -> None:
@@ -155,6 +163,7 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, "not_found", "no collections available"),
         (ServiceErrorKind.ROUTING_TIMED_OUT, "timeout", "routing timed out"),
         (ServiceErrorKind.ROUTE_FAILED, INTERNAL_ERROR_CODE, "route failed"),
+        (ServiceErrorKind.JOB_NOT_FOUND, "not_found", "Job not found"),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -187,6 +196,15 @@ def test_only_embedder_not_ready_carries_the_retry_after_seconds() -> None:
         error = ServiceError(kind) if kind in _FIXED_DETAIL_KINDS else ServiceError(kind, "x")
         expected = RETRY_AFTER_SECONDS if kind is ServiceErrorKind.EMBEDDER_NOT_READY else None
         assert error.retry_after_seconds == expected
+
+
+def test_job_not_found_is_fixed_detail_code_not_found_and_records_no_telemetry() -> None:
+    error = ServiceError(ServiceErrorKind.JOB_NOT_FOUND)
+    assert (error.code, error.detail) == (NOT_FOUND_CODE, JOB_NOT_FOUND_DETAIL)
+    assert error.telemetry is None
+    assert str(error) == JOB_NOT_FOUND_DETAIL
+    with pytest.raises(ValueError, match="fixed detail"):
+        ServiceError(ServiceErrorKind.JOB_NOT_FOUND, "Job abc not found")
 
 
 def test_the_wire_constant_values_are_unchanged() -> None:
@@ -236,6 +254,7 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.NOT_FOUND,
         ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED,
         ServiceErrorKind.NO_COLLECTIONS_AVAILABLE,
+        ServiceErrorKind.JOB_NOT_FOUND,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:
@@ -265,6 +284,7 @@ _DUPLICATED_STRING_CONSTANTS = frozenset(
         "graph_communities_not_built",
         "routing timed out",
         "route failed",
+        JOB_NOT_FOUND_DETAIL,
         "query must not be empty",
         "slots must be >= 1",
     }

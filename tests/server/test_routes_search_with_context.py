@@ -173,6 +173,10 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.VALIDATION: "validation text",
     ServiceErrorKind.INVALID_SCOPE_FILTER: "scope syntax text",
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
+    ServiceErrorKind.INVALID_GRAPH_MODE: "graph mode text",
+    ServiceErrorKind.GRAPH_DISABLED: "graph disabled text",
+    ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE: "scope filter text",
+    ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT: "communities text",
 }
 
 _ERROR_TABLE = [
@@ -181,6 +185,16 @@ _ERROR_TABLE = [
         ServiceErrorKind.INVALID_SCOPE_FILTER,
         400,
         {"detail": {"code": INVALID_SCOPE_FILTER_CODE, "message": "scope syntax text"}},
+        None,
+    ),
+    # The graph-mode kinds are never raised here (the command has no ``graph_mode``); the rows complete the every-kind check.
+    (ServiceErrorKind.INVALID_GRAPH_MODE, 422, {"detail": "graph mode text"}, None),
+    (ServiceErrorKind.GRAPH_DISABLED, 422, {"detail": "graph disabled text"}, None),
+    (ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, 422, {"detail": "scope filter text"}, None),
+    (
+        ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT,
+        422,
+        {"detail": {"code": "graph_communities_not_built", "message": "communities text"}},
         None,
     ),
     (ServiceErrorKind.NOT_FOUND, 404, {"detail": COLLECTION_NOT_FOUND_DETAIL}, None),
@@ -199,7 +213,7 @@ _ERROR_TABLE = [
     (ServiceErrorKind.TIMEOUT, 504, {"detail": _TIMEOUT_DETAIL}, None),
     (ServiceErrorKind.HYDE_FAILED, 500, {"detail": SEARCH_FAILED_DETAIL}, None),
     (ServiceErrorKind.INTERNAL, 500, "plain", None),
-    # Q28: rows for ``assert_never`` only; this route cannot raise the explain-only kinds (JSON 500, fixed detail).
+    # Q28: rows for ``assert_never`` only; this route cannot raise the explain-only, route-only or jobs-only kinds (JSON 500, fixed detail).
     (ServiceErrorKind.EXPLAIN_FAILED, 500, {"detail": "explain failed"}, None),
     (ServiceErrorKind.EXPLAIN_STAGE_FAILED, 500, {"detail": "stage error: RuntimeError"}, None),
     (ServiceErrorKind.EMBEDDER_LOAD_FAILED, 500, {"detail": "explain failed"}, None),
@@ -213,7 +227,12 @@ _ERROR_TABLE = [
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}, None),
     (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}, None),
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}, None),
+    (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}, None),
 ]
+
+
+def test_search_with_context_error_table_covers_every_service_error_kind() -> None:
+    assert {row[0] for row in _ERROR_TABLE} == set(ServiceErrorKind)
 
 
 @pytest.mark.parametrize(

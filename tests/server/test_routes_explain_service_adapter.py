@@ -89,8 +89,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
 }
 
-# kind -> (status, JSON body; ``None`` for the plain-text 500).  Q28: ``hyde_failed`` and ``internal`` are never raised by
-# explain; they answer as a JSON 500 with the kind's fixed detail.
+# kind -> (status, JSON body; ``None`` for the plain-text 500).  Q28: ``hyde_failed``, ``internal``, ``routing_timed_out``,
+# ``route_failed`` and ``job_not_found`` are never raised by explain; they answer as a JSON 500 with the kind's fixed detail.
 _ERROR_TABLE = [
     (ServiceErrorKind.VALIDATION, 422, {"detail": "validation text"}),
     (ServiceErrorKind.INVALID_GRAPH_MODE, 422, {"detail": "graph mode text"}),
@@ -132,6 +132,7 @@ _ERROR_TABLE = [
     (ServiceErrorKind.INTERNAL, 500, {"detail": "search failed"}),
     (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}),
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}),
+    (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}),
 ]
 
 

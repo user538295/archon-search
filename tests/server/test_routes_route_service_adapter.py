@@ -96,6 +96,7 @@ _ERROR_TABLE = [
         {"detail": "graph_mode is not supported with multi-collection fanout; use a single collection"},
     ),
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}),
+    (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}),
 ]
 
 

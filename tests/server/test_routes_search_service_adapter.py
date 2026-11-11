@@ -164,6 +164,8 @@ _ERROR_TABLE = [
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}),
     (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}),
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}),
+    # Only the jobs routes raise this; the row keeps the table exhaustive.
+    (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}),
 ]
 
 
