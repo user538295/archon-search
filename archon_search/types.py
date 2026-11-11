@@ -7,7 +7,7 @@ from typing import Literal
 
 from archon_search.constants import DEFAULT_NAMESPACE
 
-_VALID_INGEST_SOURCES = frozenset({"user", "backup", "maintenance"})
+VALID_INGEST_SOURCES = frozenset({"user", "backup", "maintenance"})
 
 
 class JobStatus(str, Enum):
@@ -64,9 +64,9 @@ class IngestJob:
     cancelled_before_start: bool = False
 
     def __post_init__(self) -> None:
-        if self.source not in _VALID_INGEST_SOURCES:
+        if self.source not in VALID_INGEST_SOURCES:
             raise ValueError(
-                f"Invalid source {self.source!r}; must be one of {sorted(_VALID_INGEST_SOURCES)}"
+                f"Invalid source {self.source!r}; must be one of {sorted(VALID_INGEST_SOURCES)}"
             )
 
 

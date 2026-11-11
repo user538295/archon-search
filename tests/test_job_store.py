@@ -1394,3 +1394,100 @@ def test_load_treats_a_non_bool_cancelled_before_start_as_unset(
     assert (good.status, good.error) == (JobStatus.CANCELLED, None)
     assert store.crashed_ingest_on_load is True
     assert any(r.levelno == logging.WARNING and "job bad" in r.getMessage() for r in caplog.records)
+
+
+# ===========================================================================
+# Job vocabulary table (jobs/model.py) — BE-1
+# ===========================================================================
+
+
+def _job_of(cls: type[IngestJob]) -> IngestJob:
+    """One minimal instance of *cls* (only the base fields; every subclass field has a default)."""
+    now = "2026-07-15T10:00:00+00:00"
+    return cls(job_id=str(uuid.uuid4()), status=JobStatus.PENDING, created_at=now, updated_at=now)
+
+
+def test_job_type_for_a_sub_subclass_and_an_unknown_ingest_subclass() -> None:
+    """A sub-subclass of a table class keeps its nearest listed ancestor's kind; an unknown IngestJob subclass is
+    ``ingest`` (S23)."""
+    from archon_search.jobs.model import _job_type
+
+    @dataclasses.dataclass
+    class _SubExport(ExportJob):
+        pass
+
+    @dataclasses.dataclass
+    class _SubSync(SyncJob):
+        pass
+
+    assert _job_type(_job_of(_SubExport)) == "export"
+    assert _job_type(_job_of(_SubSync)) == "sync"
+    assert _job_type(_job_of(_UnclassifiedJob)) == "ingest"
+
+
+def test_every_archon_job_class_has_exactly_one_table_entry_and_job_type_agrees() -> None:
+    from archon_search.jobs.model import JOB_CLASS_KINDS, KIND_FILTER_CLASSES, _job_type
+
+    classes = [cls for cls, _ in JOB_CLASS_KINDS]
+    missing = _archon_job_kinds() - set(classes)
+    assert not missing, f"job classes missing from JOB_CLASS_KINDS: {sorted(c.__name__ for c in missing)}"
+    assert len(classes) == len(set(classes)), "a class has two entries"
+    assert classes[-1] is IngestJob, "the base class entry must be last (it is the fallback)"
+    kinds = [kind for _, kind in JOB_CLASS_KINDS]
+    assert len(kinds) == len(set(kinds))
+    for cls, kind in JOB_CLASS_KINDS:
+        assert _job_type(_job_of(cls)) == kind
+    assert KIND_FILTER_CLASSES == {kind: cls for cls, kind in JOB_CLASS_KINDS}
+
+
+def test_kind_status_and_source_tuples_equal_their_sources() -> None:
+    from archon_search.jobs.model import (
+        JOB_CLASS_KINDS,
+        JOB_KINDS,
+        JOB_SOURCES,
+        JOB_STATUSES,
+    )
+    from archon_search.types import VALID_INGEST_SOURCES
+
+    table_kinds = {kind for _, kind in JOB_CLASS_KINDS}
+    assert len(JOB_KINDS) == len(set(JOB_KINDS)) == 10
+    assert set(JOB_KINDS) == table_kinds
+    assert {"community_rebuild", "metadata_reindex"} <= set(JOB_KINDS)
+    assert JOB_KINDS == (
+        "ingest", "reindex", "delete", "export", "import", "migration",
+        "community_rebuild", "sync", "metadata_reindex", "description",
+    )
+    assert JOB_STATUSES == (
+        "PENDING", "QUEUED", "RUNNING", "DONE", "FAILED", "FAILED_EXPIRED", "CANCELLED", "CANCELLING",
+    )
+    assert len(JOB_STATUSES) == 8
+    assert JOB_SOURCES == ("user", "backup", "maintenance")
+    assert set(JOB_SOURCES) == VALID_INGEST_SOURCES
+
+
+def test_store_load_and_save_chains_recognise_the_table_strings(tmp_path: Path) -> None:
+    from archon_search.jobs import store as store_module
+    from archon_search.jobs.model import JOB_CLASS_KINDS
+
+    path = tmp_path / "jobs.json"
+    store = JobStore(path=path)
+    created = {cls: store.create_job(_job_of(cls)) for cls, _ in JOB_CLASS_KINDS}
+
+    persisted = json.loads(path.read_text())
+    persisted_types = {item["job_id"]: item["job_type"] for item in persisted}
+    table_kinds = {kind for _, kind in JOB_CLASS_KINDS}
+    for cls, kind in JOB_CLASS_KINDS:
+        assert persisted_types[created[cls].job_id] == kind
+    assert set(persisted_types.values()) <= table_kinds
+
+    reloaded = JobStore(path=path)
+    for cls, _ in JOB_CLASS_KINDS:
+        job = reloaded.get(created[cls].job_id)
+        assert job is not None and type(job) is cls
+
+    for keyed in (
+        store_module._INGEST_FAMILY_JOB_TYPES,
+        store_module._NOT_STARTED_ON_LOAD_JOB_TYPES,
+        store_module._NEVER_SCHEDULED_ON_LOAD_JOB_TYPES,
+    ):
+        assert set(keyed) <= table_kinds

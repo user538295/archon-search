@@ -1,4 +1,9 @@
-"""Job domain model — re-exports from types plus the default store path.
+"""Job domain model — re-exports from types, the job vocabulary and the default store path.
+
+Vocabulary (C3): ``JOB_CLASS_KINDS`` is the one ordered class-to-kind table (``_job_type`` and
+``KIND_FILTER_CLASSES`` derive from it; the base ``IngestJob`` is last, so it is the fallback), and
+``JOB_KINDS``, ``JOB_STATUSES`` and ``JOB_SOURCES`` are the allowed filter values. A job class missing
+from the table is caught by a guard test, not at import time (``store.py`` imports this module).
 
 Path resolution (C9 Task 2.4): the jobs JSON file location is resolved lazily
 via ``get_jobs_file()`` on every call so ``ARCHON_SEARCH_DATA_DIR`` (the
@@ -38,27 +43,48 @@ def get_jobs_file() -> Path:
     return get_data_dir() / "archon-search-jobs.json"
 
 
+#: Job class -> ``job_type`` string, in match order (a subclass before its base; ``IngestJob`` last = the fallback).
+JOB_CLASS_KINDS: tuple[tuple[type[IngestJob], str], ...] = (
+    (MigrationJob, "migration"),
+    (ExportJob, "export"),
+    (ImportJob, "import"),
+    (ReindexJob, "reindex"),
+    (DeleteJob, "delete"),
+    (CommunityRebuildJob, "community_rebuild"),
+    (SyncJob, JobKind.sync.value),
+    (MetadataReindexJob, JobKind.metadata_reindex.value),
+    (DescriptionJob, "description"),
+    (IngestJob, "ingest"),
+)
+
+#: ``kind`` filter value -> the exact job class it matches (the reverse of ``JOB_CLASS_KINDS``).
+KIND_FILTER_CLASSES: dict[str, type[IngestJob]] = {kind: cls for cls, kind in JOB_CLASS_KINDS}
+
+#: Allowed ``kind`` filter values, in the display order of the validation message.
+JOB_KINDS: tuple[str, ...] = (
+    "ingest",
+    "reindex",
+    "delete",
+    "export",
+    "import",
+    "migration",
+    "community_rebuild",
+    "sync",
+    "metadata_reindex",
+    "description",
+)
+
+#: Allowed ``status`` filter values, in ``JobStatus`` order.
+JOB_STATUSES: tuple[str, ...] = tuple(status.value for status in JobStatus)
+
+#: Allowed ``source`` filter values, in the display order of the validation message; a test pins the set to
+#: ``VALID_INGEST_SOURCES`` (``types.py`` owns it).
+JOB_SOURCES: tuple[str, ...] = ("user", "backup", "maintenance")
+
+
 def _job_type(job: IngestJob) -> str:
-    """Return the canonical job_type string for any IngestJob subclass."""
-    if isinstance(job, MigrationJob):
-        return "migration"
-    if isinstance(job, ExportJob):
-        return "export"
-    if isinstance(job, ImportJob):
-        return "import"
-    if isinstance(job, ReindexJob):
-        return "reindex"
-    if isinstance(job, DeleteJob):
-        return "delete"
-    if isinstance(job, CommunityRebuildJob):
-        return "community_rebuild"
-    if isinstance(job, SyncJob):
-        return JobKind.sync.value
-    if isinstance(job, MetadataReindexJob):
-        return JobKind.metadata_reindex.value
-    if isinstance(job, DescriptionJob):
-        return "description"
-    return "ingest"
+    """Return the canonical job_type string: the kind of the first ``JOB_CLASS_KINDS`` entry *job* is an instance of."""
+    return next((kind for cls, kind in JOB_CLASS_KINDS if isinstance(job, cls)), "ingest")
 
 
 def job_to_dict(job: IngestJob) -> dict:
@@ -95,4 +121,14 @@ def job_to_dict(job: IngestJob) -> dict:
     }
 
 
-__all__ = ["IngestJob", "JobStatus", "get_jobs_file", "job_to_dict"]
+__all__ = [
+    "JOB_CLASS_KINDS",
+    "JOB_KINDS",
+    "JOB_SOURCES",
+    "JOB_STATUSES",
+    "KIND_FILTER_CLASSES",
+    "IngestJob",
+    "JobStatus",
+    "get_jobs_file",
+    "job_to_dict",
+]
