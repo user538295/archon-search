@@ -1,0 +1,257 @@
+"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}`` and the MCP ``list_jobs`` / ``get_job``) on a real server (S1, S2, S4, S10, S37).
+
+The module fixture ``started_jobs`` starts jobs of four kinds one at a time on the session ``smoke_server`` (two
+reindexes of ``smoke``, a metadata reindex, a sync and an export started through MCP) and waits until no job is
+non-terminal, so the tests compare REST and MCP over a store that no longer changes. Other smoke modules leave jobs
+behind in the same store, so no test asserts an absolute count or a fixed position: lists are narrowed to one ``kind``
+and compared between interfaces.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from http import HTTPStatus
+from typing import Any
+
+import httpx
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+from archon_search.jobs.model import JOB_KINDS, JOB_SOURCES, JOB_STATUSES
+from tests.smoke.conftest import _TERMINAL_JOB_STATUSES, SmokeServer
+from tests.smoke.test_cli_explain import _run_cli  # noqa: F401 — shared subprocess runner, used by the CLI tests added in FE-5
+from tests.smoke.test_cli_search import _ESCAPE_CHARACTER  # noqa: F401 — used by the CLI table tests added in FE-5
+
+pytestmark = pytest.mark.xdist_group("smoke_e2e")
+
+_COLLECTION = "smoke"
+_HTTP_TIMEOUT_S = 30.0
+_MCP_CALL_TIMEOUT_S = 60.0
+_POLL_INTERVAL_S = 0.5
+#: An export of the three-file smoke corpus plus up to one 5 s scheduler tick in QUEUED.
+_JOB_END_TIMEOUT_S = 90.0
+_SETTLE_TIMEOUT_S = 120.0
+_PAGE_LIMIT_CAP = 200
+_LIST_KIND = "reindex"
+_VALIDATION_ERROR_CODE = "validation_error"
+_DONE = "DONE"
+_BAD_FILTER_VALUE = "no-such-value"
+_PAGE_SIZE = 1
+#: Far above the jobs a smoke session leaves behind: a cursor that never ends fails the test instead of hanging it.
+_MAX_PAGES = 250
+
+
+@dataclass(frozen=True)
+class StartedJobs:
+    """Ids of the jobs the fixture started and saw end in ``DONE``, one kind each except the reindex (two)."""
+
+    reindex_ids: tuple[str, ...]
+    metadata_reindex_id: str
+    sync_id: str
+    export_id: str
+
+
+def _headers(server: SmokeServer) -> dict[str, str]:
+    return {"Authorization": f"Bearer {server.api_key}"}
+
+
+@asynccontextmanager
+async def _mcp_session(server: SmokeServer) -> AsyncIterator[Client]:
+    """One MCP session; the transport's sockets are released on exit, even when a call raised (an unclosed one is a ResourceWarning, which fails the suite)."""
+    transport = StreamableHttpTransport(f"{server.base_url}/mcp/", headers=_headers(server))
+    try:
+        async with Client(transport, timeout=_MCP_CALL_TIMEOUT_S, init_timeout=_MCP_CALL_TIMEOUT_S) as mcp:
+            yield mcp
+    finally:
+        gc.collect()
+
+
+async def _mcp_payload(mcp: Client, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    payload = (await mcp.call_tool(name, arguments)).structured_content
+    assert payload is not None, name
+    assert "code" not in payload, payload  # a tool-level failure is a normal ``{error, code}`` dict
+    return payload
+
+
+def _rest_post(server: SmokeServer, path: str, body: dict[str, Any] | None = None) -> dict[str, Any]:
+    response = httpx.post(f"{server.base_url}{path}", json=body or {}, headers=_headers(server), timeout=_HTTP_TIMEOUT_S)
+    assert response.status_code == HTTPStatus.ACCEPTED, f"POST {path}: {response.status_code} {response.text}"
+    return response.json()
+
+
+def _rest_get(server: SmokeServer, path: str, params: dict[str, Any] | None = None) -> httpx.Response:
+    return httpx.get(f"{server.base_url}{path}", params=params, headers=_headers(server), timeout=_HTTP_TIMEOUT_S)
+
+
+def _rest_job(server: SmokeServer, job_id: str) -> dict[str, Any]:
+    response = _rest_get(server, f"/jobs/{job_id}")
+    assert response.status_code == HTTPStatus.OK, response.text
+    return response.json()
+
+
+def _wait_for(check: Callable[[], bool], *, timeout: float, what: str) -> None:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if check():
+            return
+        time.sleep(_POLL_INTERVAL_S)
+    pytest.fail(f"timed out after {timeout:g} s waiting for {what}")
+
+
+def _wait_rest_job_ends(server: SmokeServer, job_id: str) -> dict[str, Any]:
+    _wait_for(
+        lambda: _rest_job(server, job_id)["status"] in _TERMINAL_JOB_STATUSES,
+        timeout=_JOB_END_TIMEOUT_S,
+        what=f"job {job_id} to end",
+    )
+    return _rest_job(server, job_id)
+
+
+async def _poll_mcp_job_to_terminal(mcp: Client, job_id: str) -> dict[str, Any]:
+    """Poll ``get_job`` until the job is terminal; return the terminal body."""
+    deadline = time.monotonic() + _JOB_END_TIMEOUT_S
+    seen: list[str] = []
+    while time.monotonic() < deadline:
+        body = await _mcp_payload(mcp, "get_job", {"job_id": job_id})
+        if not seen or seen[-1] != body["status"]:
+            seen.append(body["status"])
+        if body["status"] in _TERMINAL_JOB_STATUSES:
+            return body
+        await asyncio.sleep(_POLL_INTERVAL_S)
+    pytest.fail(f"job {job_id} did not end within {_JOB_END_TIMEOUT_S:g} s; statuses seen: {seen}")
+
+
+async def _start_export_and_wait(mcp: Client) -> dict[str, Any]:
+    started = await _mcp_payload(mcp, "export_collection", {"collection": _COLLECTION})
+    return await _poll_mcp_job_to_terminal(mcp, started["job_id"])
+
+
+def _all_jobs_settled(server: SmokeServer) -> bool:
+    response = _rest_get(server, "/jobs", {"limit": _PAGE_LIMIT_CAP})
+    assert response.status_code == HTTPStatus.OK, response.text
+    return all(job["status"] in _TERMINAL_JOB_STATUSES for job in response.json()["items"])
+
+
+def _start_rest_jobs(server: SmokeServer) -> tuple[tuple[str, str], str, str]:
+    """Start the REST-started jobs one at a time (each ends before the next starts); every one must end ``DONE``."""
+
+    def start(path: str) -> str:
+        job_id = _rest_post(server, path)["job_id"]
+        ended = _wait_rest_job_ends(server, job_id)
+        assert ended["status"] == _DONE, ended
+        return job_id
+
+    first_reindex = start(f"/collections/{_COLLECTION}/reindex")
+    second_reindex = start(f"/collections/{_COLLECTION}/reindex")
+    return (first_reindex, second_reindex), start(f"/collections/{_COLLECTION}/reindex-metadata"), start("/sync")
+
+
+@pytest.fixture(scope="module")
+def started_jobs(smoke_server: SmokeServer) -> StartedJobs:
+    """Start jobs of four kinds one at a time on the real server, then wait until none is non-terminal."""
+    reindex_ids, metadata_reindex_id, sync_id = _start_rest_jobs(smoke_server)
+
+    async def export() -> dict[str, Any]:
+        async with _mcp_session(smoke_server) as mcp:
+            return await _start_export_and_wait(mcp)
+
+    exported = asyncio.run(export())
+    assert exported["status"] == _DONE, exported
+    _wait_for(lambda: _all_jobs_settled(smoke_server), timeout=_SETTLE_TIMEOUT_S, what="no non-terminal job")
+    return StartedJobs(
+        reindex_ids=reindex_ids,
+        metadata_reindex_id=metadata_reindex_id,
+        sync_id=sync_id,
+        export_id=exported["job_id"],
+    )
+
+
+async def test_e2e_mcp_get_job_equals_rest_for_a_terminal_job(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """An export started through MCP and polled to its end reads the same field for field on ``GET /jobs/{id}`` (S1, S37)."""
+    async with _mcp_session(smoke_server) as mcp:
+        mcp_body = await _start_export_and_wait(mcp)
+    rest_body = _rest_job(smoke_server, mcp_body["job_id"])
+
+    assert mcp_body == rest_body
+    assert mcp_body["job_type"] == "export"
+    assert mcp_body["status"] == _DONE, mcp_body
+    assert mcp_body["result"] is not None, mcp_body
+    assert mcp_body["job_id"] != started_jobs.export_id  # a new job, not the fixture's
+
+
+def _rest_listing(server: SmokeServer, params: dict[str, Any]) -> dict[str, Any]:
+    response = _rest_get(server, "/jobs", params)
+    assert response.status_code == HTTPStatus.OK, response.text
+    return response.json()
+
+
+async def _page_through(fetch: Callable[[str | None], Awaitable[dict[str, Any]]]) -> tuple[list[dict[str, Any]], set[int]]:
+    """Follow ``next_cursor`` from page 1 until it is null; return every item in order and the ``total`` each page reported."""
+    items: list[dict[str, Any]] = []
+    totals: set[int] = set()
+    cursor: str | None = None
+    for _ in range(_MAX_PAGES):
+        page = await fetch(cursor)
+        assert len(page["items"]) == _PAGE_SIZE, page
+        items += page["items"]
+        totals.add(page["total"])
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return items, totals
+    pytest.fail(f"paging did not end within {_MAX_PAGES} pages")
+
+
+async def test_e2e_mcp_list_jobs_filters_and_pages_like_rest(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """The same ``kind`` filter paged with ``limit`` 1 returns the same ids, order and ``total`` on REST and ``list_jobs`` (S2, S4)."""
+
+    async def rest_page(cursor: str | None) -> dict[str, Any]:
+        params: dict[str, Any] = {"kind": _LIST_KIND, "limit": _PAGE_SIZE}
+        if cursor is not None:
+            params["cursor"] = cursor
+        return _rest_listing(smoke_server, params)
+
+    async with _mcp_session(smoke_server) as mcp:
+
+        async def mcp_page(cursor: str | None) -> dict[str, Any]:
+            arguments: dict[str, Any] = {"kind": [_LIST_KIND], "limit": _PAGE_SIZE}
+            if cursor is not None:
+                arguments["cursor"] = cursor
+            return await _mcp_payload(mcp, "list_jobs", arguments)
+
+        rest_items, rest_totals = await _page_through(rest_page)
+        mcp_items, mcp_totals = await _page_through(mcp_page)
+
+    rest_ids = [job["job_id"] for job in rest_items]
+    assert len(rest_ids) == len(set(rest_ids)), "a job appeared on two pages"
+    assert [job["job_id"] for job in mcp_items] == rest_ids
+    assert mcp_totals == rest_totals == {len(rest_ids)}
+    # The filter excludes the other kinds this module started, and matches the two reindexes, newest first.
+    assert {job["job_type"] for job in rest_items} == {_LIST_KIND}
+    other_ids = {started_jobs.metadata_reindex_id, started_jobs.sync_id, started_jobs.export_id}
+    assert other_ids.isdisjoint(rest_ids)
+    first_reindex, second_reindex = started_jobs.reindex_ids
+    assert rest_ids.index(second_reindex) < rest_ids.index(first_reindex)
+
+
+@pytest.mark.parametrize(
+    ("filter_name", "allowed_values"),
+    [("status", JOB_STATUSES), ("kind", JOB_KINDS), ("source", JOB_SOURCES)],
+)
+async def test_e2e_mcp_list_jobs_rejects_one_bad_value_per_filter_with_the_allowed_values(
+    smoke_server: SmokeServer, filter_name: str, allowed_values: tuple[str, ...]
+) -> None:
+    """One unknown value in ``status``, ``kind`` or ``source`` is a ``validation_error`` naming every allowed value (S10)."""
+    async with _mcp_session(smoke_server) as mcp:
+        result = await mcp.call_tool("list_jobs", {filter_name: [_BAD_FILTER_VALUE]}, raise_on_error=False)
+
+    payload = result.structured_content
+    assert payload is not None, result
+    assert payload["code"] == _VALIDATION_ERROR_CODE, payload
+    assert payload["error"] == f"{filter_name} must be one of: " + ", ".join(allowed_values)
+    assert _BAD_FILTER_VALUE not in payload["error"]  # the rejected value is never echoed (S36)
