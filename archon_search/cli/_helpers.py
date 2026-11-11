@@ -131,7 +131,8 @@ def _clean(value: str) -> str:
     the error text of ``collection set-description`` / ``clear-description`` /
     ``describe`` and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
     the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
-    server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``.
+    server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
+    (its progress and interrupt lines are not errors: they go to stdout, or to its ``echo`` callable).
     """
     return "".join(ch if ch.isprintable() else " " for ch in value)
 
@@ -291,13 +292,19 @@ def _poll_job_to_end(
     base_url: str,
     headers: dict,
     timeout_seconds: int | None = None,
+    *,
+    echo: Callable[[str], None] | None = None,
 ) -> dict:
     """Poll GET /jobs/{job_id} until terminal, printing progress, and return the final job dict in any terminal status.
 
     Raises SystemExit(1) when the server cannot be reached or answers unexpectedly. On KeyboardInterrupt prints
     'Polling stopped — job continues on server' and returns {}. On timeout (when timeout_seconds is set) prints a hint
     and returns {}. The caller decides what a FAILED or CANCELLED job means.
+
+    ``echo`` receives the progress lines and the interrupt line; ``None`` resolves to ``click.echo`` (stdout) on each
+    call. The timeout hint and the connect and HTTP errors always go to stderr, whatever ``echo`` is.
     """
+    echo = echo if echo is not None else click.echo
     url = f"{base_url}/jobs/{job_id}"
     max_polls = (max(1, timeout_seconds // _POLL_INTERVAL_SECONDS)
                  if timeout_seconds is not None else None)
@@ -342,7 +349,7 @@ def _poll_job_to_end(
                 phase = _clean(str(progress.get("phase", "")))
                 processed = progress.get("processed", 0)
                 total = progress.get("total", 0)
-                click.echo(f"{phase}: {processed}/{total}")
+                echo(f"{phase}: {processed}/{total}")
 
             if status in _TERMINAL_STATUSES:
                 break
@@ -350,7 +357,7 @@ def _poll_job_to_end(
             time.sleep(_POLL_INTERVAL_SECONDS)
 
     except KeyboardInterrupt:
-        click.echo("Polling stopped — job continues on server")
+        echo("Polling stopped — job continues on server")
         return {}
 
     return job

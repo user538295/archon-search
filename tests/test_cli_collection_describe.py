@@ -15,7 +15,7 @@ from _cli_server_stub import server_reported_stopped
 from click.testing import CliRunner, Result
 
 from archon_search.cli._helpers import _poll_job_to_end
-from archon_search.cli.collection import collection
+from archon_search.cli.collection import _settle, collection
 from archon_search.constants import (
     DESCRIBE_MANUAL_DETAIL,
     DESCRIBE_NOT_CONFIGURED_DETAIL,
@@ -702,3 +702,20 @@ def test_poll_job_to_end_returns_a_job_in_any_terminal_status_without_exiting(st
         final = _poll_job_to_end("j", "http://localhost:8765", {})
 
     assert final == job
+
+
+def test_settle_default_echo_leaves_collection_py_output_as_it_was(capsys) -> None:
+    progress = {"phase": "describing", "processed": 1, "total": 3}
+    done = {**_job(), "progress": progress}
+    with patch("httpx.get", return_value=_resp(200, done)):
+        assert _settle("docs", _JOB_ID, "http://localhost:8765", {}) is not None
+    with patch("httpx.get", side_effect=KeyboardInterrupt):
+        assert _settle("docs", _JOB_ID, "http://localhost:8765", {}) is None
+
+    captured = capsys.readouterr()
+    assert captured.out.splitlines() == [
+        "describing: 1/3",
+        "Describe 'docs': outcome generated (description_status: ok).",
+        "Polling stopped — job continues on server",
+    ]
+    assert captured.err == ""

@@ -245,7 +245,7 @@ flowchart LR
 
 ### Phase 3 · Check one job in the terminal with `jobs show` *(an operator has one command for one job: `jobs show <id>` with `--json` and `--wait`, every hint that `ingest`, `sync`, `collection`, `backup` and `export` print points to it, and `jobs status` is gone; it runs over REST, which Phase 2 already moved onto the service)*
 
-- [ ] **FE-1** — Give `_poll_job_to_end` in `cli/_helpers.py` (lines 289-356) one opt-in keyword-only parameter `echo: Callable[[str], None] | None = None`, resolved inside each call (`None` → `click.echo`; a default of `click.echo` would bind at definition and ignore a later patch), used at exactly two sites, the progress line (line 345) and the interrupt line (line 353); the timeout hint (312-315), connect and HTTP errors stay on stderr; update the docstring (295-300) and the `_clean` docstring (128-134), which lists the "server's words on stderr" exceptions #frontend-role
+- [x] **FE-1** — Give `_poll_job_to_end` in `cli/_helpers.py` (lines 289-356) one opt-in keyword-only parameter `echo: Callable[[str], None] | None = None`, resolved inside each call (`None` → `click.echo`; a default of `click.echo` would bind at definition and ignore a later patch), used at exactly two sites, the progress line (line 345) and the interrupt line (line 353); the timeout hint (312-315), connect and HTTP errors stay on stderr; update the docstring (295-300) and the `_clean` docstring (128-134), which lists the "server's words on stderr" exceptions #frontend-role
     - Presentation · 2.0h
     - needs K1 · completes C7, S27
     - Tests

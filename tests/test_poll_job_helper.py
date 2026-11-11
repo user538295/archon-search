@@ -32,6 +32,7 @@ import pytest
 from archon_search.cli._helpers import (
     _SERVER_NOT_RUNNING_MSG,
     _poll_job,
+    _poll_job_to_end,
     _server_connect_fail_msg,
 )
 from archon_search.platform.service import ServiceStatus
@@ -451,3 +452,63 @@ def test_poll_job_missing_status_exits_1(capsys) -> None:
     assert exc_info.value.code == 1
     captured = capsys.readouterr()
     assert "missing" in captured.err
+
+
+# ---------------------------------------------------------------------------
+# _poll_job_to_end: opt-in ``echo`` (progress + interrupt line only)
+# ---------------------------------------------------------------------------
+
+
+def test_poll_job_to_end_default_prints_progress_and_the_interrupt_line_to_stdout(capsys) -> None:
+    progress = {"phase": "embedding", "processed": 2, "total": 5}
+    with patch("httpx.get", return_value=_job_response("DONE", progress=progress)):
+        _poll_job_to_end("job-123", "http://localhost:8765", {})
+    with patch("httpx.get", side_effect=KeyboardInterrupt):
+        assert _poll_job_to_end("job-123", "http://localhost:8765", {}) == {}
+
+    captured = capsys.readouterr()
+    assert captured.out == "embedding: 2/5\nPolling stopped — job continues on server\n"
+    assert captured.err == ""
+
+
+def test_poll_job_to_end_sends_progress_and_the_interrupt_line_to_the_recorder_and_the_rest_stays_on_stderr(
+    capsys,
+) -> None:
+    lines: list[str] = []
+    progress = {"phase": "embedding", "processed": 2, "total": 5}
+    base = "http://localhost:8765"
+    bad = MagicMock(status_code=500, text="boom")
+    with patch("httpx.get", return_value=_job_response("DONE", progress=progress)):
+        _poll_job_to_end("job-123", base, {}, echo=lines.append)
+    with patch("httpx.get", side_effect=KeyboardInterrupt):
+        _poll_job_to_end("job-123", base, {}, echo=lines.append)
+    with patch("httpx.get", return_value=_job_response("RUNNING")), patch("archon_search.cli._helpers.time.sleep"):
+        assert _poll_job_to_end("job-123", base, {}, timeout_seconds=0, echo=lines.append) == {}
+    timed_out_err = capsys.readouterr().err
+    with (
+        patch("httpx.get", side_effect=httpx.ConnectError("refused")),
+        patch("archon_search.cli._helpers._get_service", return_value=_service_mock(running=False)),
+        pytest.raises(SystemExit) as connect_exit,
+    ):
+        _poll_job_to_end("job-123", base, {}, echo=lines.append)
+    connect_err = capsys.readouterr().err
+    with patch("httpx.get", return_value=bad), pytest.raises(SystemExit) as http_exit:
+        _poll_job_to_end("job-123", base, {}, echo=lines.append)
+    http_err = capsys.readouterr()
+
+    assert lines == ["embedding: 2/5", "Polling stopped — job continues on server"]
+    assert "Timed out after 0s. Job job-123 continues on server." in timed_out_err
+    assert connect_exit.value.code == 1
+    assert connect_err.strip()
+    assert http_exit.value.code == 1
+    assert "server returned 500" in http_err.err
+    assert http_err.out == ""
+    assert capsys.readouterr().out == ""
+
+
+def test_poll_job_to_end_resolves_click_echo_on_each_call() -> None:
+    with patch("httpx.get", side_effect=KeyboardInterrupt):
+        _poll_job_to_end("job-123", "http://localhost:8765", {})
+        with patch("archon_search.cli._helpers.click.echo") as echo:
+            _poll_job_to_end("job-123", "http://localhost:8765", {})
+    echo.assert_called_once_with("Polling stopped — job continues on server")
