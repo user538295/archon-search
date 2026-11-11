@@ -1,10 +1,14 @@
-"""Shared jobs wire render (C8): domain jobs to ``JobResponse`` / ``JobListResponse``."""
+"""Shared jobs wire render (C8): domain jobs to ``JobResponse`` / ``JobListResponse``, and the 422 declaration (C5)."""
 from __future__ import annotations
+
+from fastapi import FastAPI, Query
 
 from archon_search.jobs.model import JOB_CLASS_KINDS, job_to_dict
 from archon_search.server.schemas import (
+    ErrorDetail,
     JobListResponse,
     JobResponse,
+    jobs_422_response,
     render_job_outcome,
     render_jobs_list_outcome,
 )
@@ -95,3 +99,42 @@ def test_render_jobs_list_outcome_maps_items_next_cursor_and_total() -> None:
 
     empty = render_jobs_list_outcome(JobsListOutcome(items=[], next_cursor=None, total=0))
     assert empty.model_dump() == {"items": [], "next_cursor": None, "total": 0}
+
+
+def test_jobs_422_response_documents_both_body_shapes_with_a_jobs_description() -> None:
+    app = FastAPI()
+
+    @app.get("/probe", responses={422: jobs_422_response()})
+    def probe(limit: int = Query(1)) -> ErrorDetail:
+        return ErrorDetail(detail=str(limit))
+
+    @app.get("/default-validation")
+    def default_validation(limit: int = Query(1)) -> None: ...
+
+    @app.get("/uses-error-detail", responses={404: {"model": ErrorDetail}})
+    def uses_error_detail() -> None: ...
+
+    spec = app.openapi()
+    entry = spec["paths"]["/probe"]["get"]["responses"]["422"]
+
+    assert entry["content"]["application/json"]["schema"] == {
+        "anyOf": [
+            {"$ref": "#/components/schemas/HTTPValidationError"},
+            {"$ref": "#/components/schemas/ErrorDetail"},
+        ]
+    }
+    assert {"HTTPValidationError", "ErrorDetail"} <= set(spec["components"]["schemas"])
+    description = entry["description"]
+    assert all(word in description for word in ("HTTPValidationError", "ErrorDetail", "kind", "source", "cursor"))
+    assert "communities" not in description.lower()
+
+
+def test_jobs_422_response_returns_a_fresh_dict_each_call() -> None:
+    first, second = jobs_422_response(), jobs_422_response()
+
+    first["content"]["application/json"]["schema"]["anyOf"].append({"$ref": "#/components/schemas/X"})
+
+    assert second["content"]["application/json"]["schema"]["anyOf"] == [
+        {"$ref": "#/components/schemas/HTTPValidationError"},
+        {"$ref": "#/components/schemas/ErrorDetail"},
+    ]

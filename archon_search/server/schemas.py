@@ -680,6 +680,33 @@ def route_422_response() -> dict[str, Any]:
     }
 
 
+def jobs_422_response() -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for the 422 of GET /jobs.
+
+    Declaring 422 replaces FastAPI's default request-validation entry, so both refs are written by
+    hand: a single ``model`` would be merged as a ``$ref`` sibling of the ``anyOf`` instead of a
+    member of it. ``ErrorDetail`` must be registered in the schema by another route.
+    Built fresh per route, so no caller can mutate a shared ``anyOf`` list.
+    """
+    return {
+        "description": (
+            "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a "
+            "`status`, `kind`, `source` or `cursor` the route rejects itself, with a string `detail` "
+            "(`ErrorDetail`)."
+        ),
+        "content": {
+            "application/json": {
+                "schema": {
+                    "anyOf": [
+                        {"$ref": f"{REF_PREFIX}HTTPValidationError"},
+                        {"$ref": f"{REF_PREFIX}{ErrorDetail.__name__}"},
+                    ]
+                }
+            }
+        },
+    }
+
+
 class ExcludedCollectionSchema(BaseModel):
     name: str
     reason: str

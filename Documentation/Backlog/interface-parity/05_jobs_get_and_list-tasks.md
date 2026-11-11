@@ -218,7 +218,7 @@ flowchart LR
         - #integration_test — `test_list_limit_bounds_1_and_200_are_accepted_and_0_and_201_answer_the_framework_422_list` — (S41)
         - #integration_test — `test_list_filters_are_case_insensitive_or_within_one_filter_and_across_filters` — `QUEUED`, `CANCELLING` and `source=maintenance` accepted (S41)
         - #integration_test — `test_a_job_created_between_two_pages_does_not_shift_or_repeat_the_later_pages` — it sorts first (S14)
-- [ ] **BE-11** — Add the jobs `422` declaration helper to `server/schemas.py` beside `route_422_response()` (line 659): a fresh dict per call built with `ErrorDetail` plus the framework's `HTTPValidationError` content and a jobs-specific description (the existing helper's text names the graph-communities code); the helper is not yet used #backend-role
+- [x] **BE-11** — Add the jobs `422` declaration helper to `server/schemas.py` beside `route_422_response()` (line 659): a fresh dict per call built with `ErrorDetail` plus the framework's `HTTPValidationError` content and a jobs-specific description (the existing helper's text names the graph-communities code); the helper is not yet used #backend-role
     - Interface Adapters · 1.5h
     - needs BE-6 · completes C5
     - Tests
