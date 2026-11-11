@@ -64,6 +64,8 @@ def test_reindex_metadata_submits_job_prints_id() -> None:
     assert result.exit_code == 0, result.output
     assert "job-rm-001" in result.output
     assert "Reindex-metadata complete" not in result.output
+    assert "Track progress with: archon-search jobs show job-rm-001" in result.output
+    assert "jobs status" not in result.output
     mock_post.assert_called_once()
     call_url = mock_post.call_args[0][0]
     assert call_url == "http://localhost:8765/collections/my-col/reindex-metadata"

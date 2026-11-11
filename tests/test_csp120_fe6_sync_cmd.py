@@ -46,6 +46,8 @@ def test_sync_submits_job_prints_id() -> None:
     assert "/sync" in call_args.args[0]
     assert call_args.kwargs["headers"]["Authorization"] == "Bearer testkey"
     assert "sync-abc123" in result.output
+    assert "Track progress with: archon-search jobs show sync-abc123" in result.output
+    assert "jobs status" not in result.output
     mock_get.assert_not_called()
     # Assert no body was sent (server's POST /sync takes no request body)
     assert "json" not in call_args.kwargs

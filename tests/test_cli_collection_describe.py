@@ -186,6 +186,8 @@ def test_describe_without_wait_prints_the_job_id_and_does_not_poll() -> None:
 
     assert result.exit_code == 0, result.stderr
     assert "job-docs" in result.output
+    assert "Check status: 'archon-search jobs show job-docs'" in result.output
+    assert "jobs status" not in result.output
     assert not any("/jobs/" in url for url in api.gets)
 
 

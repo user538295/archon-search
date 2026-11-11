@@ -492,7 +492,7 @@ def test_backup_wait_timeout_exits_0() -> None:
     assert "Timed out" in result.output, f"expected timeout message in output: {result.output!r}"
     assert (
         "Timed out after 4s waiting for backup jobs to complete. Pending: timeout-col. "
-        "Check status: 'archon-search jobs status <job_id>' with the same --api-url/--api-key "
+        "Check status: 'archon-search jobs show <job_id>' with the same --api-url/--api-key "
         "(job IDs are listed under 'Queued jobs:')."
     ) in result.stderr
 
@@ -527,7 +527,7 @@ def test_backup_wait_timeout_with_failed_exits_2() -> None:
     assert result.exit_code == 2, f"output={result.output!r}"
     assert (
         "Some backup jobs failed before timeout. Pending: slow-col. "
-        "Check status: 'archon-search jobs status <job_id>' with the same --api-url/--api-key "
+        "Check status: 'archon-search jobs show <job_id>' with the same --api-url/--api-key "
         "(job IDs are listed under 'Queued jobs:')."
     ) in result.stderr
     assert "Timed out" not in result.output
@@ -564,7 +564,7 @@ def test_backup_wait_timeout_with_cancelled_exits_2() -> None:
     assert "cancel-col: CANCELLED" in result.stderr
     assert (
         "Some backup jobs were cancelled before timeout. Pending: slow-col. "
-        "Check status: 'archon-search jobs status <job_id>' with the same --api-url/--api-key "
+        "Check status: 'archon-search jobs show <job_id>' with the same --api-url/--api-key "
         "(job IDs are listed under 'Queued jobs:')."
     ) in result.stderr
     assert "Timed out" not in result.output
@@ -603,7 +603,7 @@ def test_backup_wait_timeout_with_failed_and_cancelled_exits_2() -> None:
     assert "cancel-col: CANCELLED" in result.stderr
     assert (
         "Some backup jobs failed or were cancelled before timeout. Pending: slow-col. "
-        "Check status: 'archon-search jobs status <job_id>' with the same --api-url/--api-key "
+        "Check status: 'archon-search jobs show <job_id>' with the same --api-url/--api-key "
         "(job IDs are listed under 'Queued jobs:')."
     ) in result.stderr
     assert "Timed out" not in result.output

@@ -594,7 +594,7 @@ def test_e2e_collection_add_wait_against_server(smoke_server, tmp_path) -> None:
 
 def test_e2e_collection_add_progress_hint(smoke_server, tmp_path) -> None:
     """``archon-search collection add <dir>`` must print the progress hint
-    "Track progress with: archon-search jobs status {id}" to stdout (string 2,
+    "Track progress with: archon-search jobs show {id}" to stdout (string 2,
     collection.py:160 — the only approved string not yet asserted by the
     existing ``test_e2e_collection_add_wait_against_server`` test).
     """
@@ -626,7 +626,7 @@ def test_e2e_collection_add_progress_hint(smoke_server, tmp_path) -> None:
     assert result.returncode == 0, (
         f"collection add failed: stdout={result.stdout!r} stderr={result.stderr!r}"
     )
-    assert "Track progress with: archon-search jobs status" in result.stdout, (
+    assert "Track progress with: archon-search jobs show" in result.stdout, (
         f"expected progress hint in stdout; got: {result.stdout!r}"
     )
 

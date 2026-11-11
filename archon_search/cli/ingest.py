@@ -63,7 +63,7 @@ def ingest(ingest_path: Path | None, collection: str | None, wait_flag: bool, ap
     job_data = resp.json()
     job_id: str = job_data["job_id"]
     click.echo(f"Ingest job submitted: {job_id}. Collection: '{collection_name}'")
-    click.echo(f"Track progress with: archon-search jobs status {job_id}")
+    click.echo(f"Track progress with: archon-search jobs show {job_id}")
 
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)

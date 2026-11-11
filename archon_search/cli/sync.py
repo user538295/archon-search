@@ -57,7 +57,7 @@ def sync(wait_flag: bool, api_url: str, api_key: str | None) -> None:
 
     job_data = resp.json()
     job_id: str = job_data["job_id"]
-    click.echo(f"Sync job submitted: {job_id}. Track progress with: archon-search jobs status {job_id}")
+    click.echo(f"Sync job submitted: {job_id}. Track progress with: archon-search jobs show {job_id}")
 
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)

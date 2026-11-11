@@ -17,7 +17,7 @@ from archon_search.cli._helpers import (
     _DESCRIPTION_SET_REQUEST_TIMEOUT_S,
     _LOCK_WAITING_REQUEST_TIMEOUT_S,
     _clean,
-    _jobs_status_hint,
+    _jobs_show_hint,
     _json_body,
     _json_payload,
     _poll_job,
@@ -107,7 +107,7 @@ def list_cmd(api_url: str, api_key: str | None) -> None:
             log_path = get_data_dir() / "logs" / "archon-search.log"
             click.echo(
                 "\nSome collections show docs=0. If ingestion failed, run "
-                "'archon-search jobs list' (then 'archon-search jobs status <id>') "
+                "'archon-search jobs list' (then 'archon-search jobs show <id>') "
                 f"and check the server log at {log_path}."
             )
 
@@ -158,7 +158,7 @@ def add(path: str, wait_flag: bool, api_url: str, api_key: str | None) -> None:
     job_id: str = job_data["job_id"]
     collection_name: str = job_data["collection"]
     click.echo(f"Add collection job submitted: {job_id}. Collection: '{collection_name}'")
-    click.echo(f"Track progress with: archon-search jobs status {job_id}")
+    click.echo(f"Track progress with: archon-search jobs show {job_id}")
 
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)
@@ -522,7 +522,7 @@ def _describe_single(name: str, wait_flag: bool, base_url: str, headers: dict[st
     job_id = _clean(_started_job_id(resp))
     click.echo(f"Describe job started: {job_id}")
     if not wait_flag:
-        click.echo(_jobs_status_hint(job_id))
+        click.echo(_jobs_show_hint(job_id))
         return
     settled = _settle(name, job_id, base_url, headers)
     if settled is None or not settled.ok:  # an interrupted wait has no outcome: not a success
@@ -719,7 +719,7 @@ def reindex_metadata_cmd(
 
     job_data = resp.json()
     job_id: str = job_data["job_id"]
-    click.echo(f"Reindex-metadata job submitted: {job_id}. Track progress with: archon-search jobs status {job_id}")
+    click.echo(f"Reindex-metadata job submitted: {job_id}. Track progress with: archon-search jobs show {job_id}")
 
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)

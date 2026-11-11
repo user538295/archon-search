@@ -63,6 +63,8 @@ def test_ingest_submits_job_with_explicit_collection(tmp_path: Path) -> None:
     assert result.exit_code == 0, result.output
     assert "job-ingest-001" in result.output
     assert "Ingest complete" not in result.output
+    assert "Track progress with: archon-search jobs show job-ingest-001" in result.output
+    assert "jobs status" not in result.output
     mock_post.assert_called_once()
     _, call_kwargs = mock_post.call_args
     request_body = call_kwargs.get("json", {})

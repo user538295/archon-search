@@ -598,6 +598,8 @@ def test_add_submits_job_prints_id_and_server_collection_name() -> None:
     assert result.exit_code == 0, result.output
     assert job_id in result.output
     assert "my_docs" in result.output
+    assert f"Track progress with: archon-search jobs show {job_id}" in result.output
+    assert "jobs status" not in result.output
     mock_post.assert_called_once()
     call_url, call_kwargs = mock_post.call_args[0][0], mock_post.call_args[1]
     assert call_url == "http://localhost:8765/collections/"
@@ -903,6 +905,8 @@ def test_list_cmd_empty_collection_hints_jobs_and_log_path() -> None:
 
     assert result.exit_code == 0, result.output
     assert "jobs list" in result.output
+    assert "archon-search jobs show <id>" in result.output
+    assert "jobs status" not in result.output
     assert "archon-search.log" in result.output
 
 

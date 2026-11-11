@@ -11,7 +11,7 @@ from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
     _EXIT_JOB_UNSUCCESSFUL,
     _TERMINAL_STATUSES,
-    _jobs_status_hint,
+    _jobs_show_hint,
     _resolve_api_key,
     _server_connect_fail_msg,
 )
@@ -146,7 +146,7 @@ def _wait_for_terminal_job(
 
     click.echo(
         f"Timed out after {timeout_seconds}s waiting for {noun} job to complete. "
-        f"{_jobs_status_hint(job_id)}.",
+        f"{_jobs_show_hint(job_id)}.",
         err=True,
     )
     raise SystemExit(0)

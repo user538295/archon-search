@@ -283,7 +283,7 @@ def test_export_wait_timeout_exits_0() -> None:
     assert "Timed out" in result.output, f"expected timeout message in output: {result.output!r}"
     assert (
         "Timed out after 4s waiting for export job to complete. "
-        f"Check status: 'archon-search jobs status {job_id}' with the same --api-url/--api-key."
+        f"Check status: 'archon-search jobs show {job_id}' with the same --api-url/--api-key."
     ) in result.stderr
 
 
@@ -418,7 +418,7 @@ def test_import_wait_timeout_exits_0() -> None:
     assert mock_get.call_count == 2
     assert (
         "Timed out after 4s waiting for import job to complete. "
-        f"Check status: 'archon-search jobs status {job_id}' with the same --api-url/--api-key."
+        f"Check status: 'archon-search jobs show {job_id}' with the same --api-url/--api-key."
     ) in result.stderr
     assert "Done. imported=" not in result.output
 

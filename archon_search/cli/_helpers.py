@@ -282,9 +282,9 @@ def _server_connect_fail_msg(base_url: str | None = None) -> str:
     return _SERVER_NOT_RUNNING_MSG
 
 
-def _jobs_status_hint(job_id: str) -> str:
-    """Return the ``--wait`` timeout recovery hint pointing at ``archon-search jobs status``."""
-    return f"Check status: 'archon-search jobs status {job_id}' with the same --api-url/--api-key"
+def _jobs_show_hint(job_id: str) -> str:
+    """Return the ``--wait`` timeout recovery hint pointing at ``archon-search jobs show``."""
+    return f"Check status: 'archon-search jobs show {job_id}' with the same --api-url/--api-key"
 
 
 def _poll_job_to_end(

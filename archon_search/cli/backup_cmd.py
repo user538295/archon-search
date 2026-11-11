@@ -26,7 +26,7 @@ from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
     _EXIT_JOB_UNSUCCESSFUL,
     _TERMINAL_STATUSES,
-    _jobs_status_hint,
+    _jobs_show_hint,
     _resolve_api_key,
     _server_connect_fail_msg,
 )
@@ -37,7 +37,7 @@ from archon_search.types import JobStatus
 
 _POLL_INTERVAL_SECONDS = 2
 _DEFAULT_WAIT_TIMEOUT_SECONDS = 300
-_JOBS_STATUS_HINT = f"{_jobs_status_hint('<job_id>')} (job IDs are listed under 'Queued jobs:')."
+_JOBS_SHOW_HINT = f"{_jobs_show_hint('<job_id>')} (job IDs are listed under 'Queued jobs:')."
 _STATE_FILE_NAME = ".backup-state.json"
 
 
@@ -221,13 +221,13 @@ def _exit_on_timeout(
     if outcomes:
         click.echo(
             f"Some backup jobs {' or '.join(outcomes)} before timeout. "
-            f"Pending: {pending_cols}. {_JOBS_STATUS_HINT}",
+            f"Pending: {pending_cols}. {_JOBS_SHOW_HINT}",
             err=True,
         )
         raise SystemExit(_EXIT_JOB_UNSUCCESSFUL)
     click.echo(
         f"Timed out after {timeout_seconds}s waiting for backup jobs to complete. "
-        f"Pending: {pending_cols}. {_JOBS_STATUS_HINT}",
+        f"Pending: {pending_cols}. {_JOBS_SHOW_HINT}",
         err=True,
     )
     raise SystemExit(0)
