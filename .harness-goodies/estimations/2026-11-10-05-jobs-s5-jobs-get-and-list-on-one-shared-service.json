@@ -27,17 +27,17 @@
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 3,
-    "agentTimeMinutes": 621,
+    "sessions": 4,
+    "agentTimeMinutes": 647,
     "tokens": {
-      "input": 95221,
-      "output": 908879,
+      "input": 97255,
+      "output": 1211814,
       "reasoning": 0,
-      "cacheRead": 172745915,
-      "cacheWrite": 5537222,
-      "total": 179287237
+      "cacheRead": 221596035,
+      "cacheWrite": 7105198,
+      "total": 230010302
     },
-    "costUsd": 48.71
+    "costUsd": 62.9
   },
   "sources": {
     "docs": [
@@ -187,18 +187,99 @@
             "at": "2026-11-11T09:05:59+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
             "reason": "follows prompt 5"
+          },
+          {
+            "number": 8,
+            "at": "2026-11-11T09:10:11+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 5"
+          },
+          {
+            "number": 9,
+            "at": "2026-11-11T09:10:50+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 5"
           }
         ],
-        "agentTimeMinutes": 603,
+        "agentTimeMinutes": 604,
         "tokens": {
-          "input": 80327,
-          "output": 718749,
+          "input": 80343,
+          "output": 721746,
           "reasoning": 0,
-          "cacheRead": 151351386,
-          "cacheWrite": 4318255,
-          "total": 156468717
+          "cacheRead": 152740072,
+          "cacheWrite": 4349676,
+          "total": 157891837
         },
-        "costUsd": 39.76
+        "costUsd": 40.05
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c9e0-3589-75c5-a469-9d97428cd73c",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-11T09-11-16-617Z_01a1c9e0-3589-75c5-a469-9d97428cd73c.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-11_09-11-16_01a1c9e0-3589-75c5-a469-9d97428cd73c.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-11T09:11:21+00:00",
+            "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
+            "reason": "names 05_jobs_get_and_list-team-plan.md; writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md, Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-11T10:01:40+00:00",
+            "text": "Can't we split more vertically?",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-11T11:01:32+00:00",
+            "text": "apply",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-11T12:01:23+00:00",
+            "text": "Why does it take much more time?",
+            "reason": "follows prompt 3"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-11T12:08:24+00:00",
+            "text": "revert to the previous tasks",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-11T12:23:14+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 5"
+          },
+          {
+            "number": 7,
+            "at": "2026-11-11T12:32:15+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+          },
+          {
+            "number": 8,
+            "at": "2026-11-11T12:35:17+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+          }
+        ],
+        "agentTimeMinutes": 25,
+        "tokens": {
+          "input": 2018,
+          "output": 299938,
+          "reasoning": 0,
+          "cacheRead": 47461434,
+          "cacheWrite": 1536555,
+          "total": 49299945
+        },
+        "costUsd": 13.9
       }
     ]
   }
