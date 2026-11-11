@@ -6,6 +6,7 @@ using Http;
 // Both handlers become adapters over JobsService (C1). The wire shapes of the 200 answers (JobResponse, JobListResponse) do not change.
 // Deltas of this slice (all recorded in BREAKING.md): GET /jobs answers 422 {"detail": "<text>"} for an unknown status, kind or source and for a cursor that matches no job (it used to answer an empty list, or restart at page 1); kind accepts community_rebuild and metadata_reindex; GET /jobs declares the new 422 body in OpenAPI, so both openapi_snapshot.json files change. GET /jobs/{job_id} is unchanged on the wire (404 {"detail": "Job not found"} for an unknown id and another namespace's job alike).
 // The framework's own 422 for a limit outside 1 to 200 stays (the Query bounds stay on the handler); the service checks the range too, for MCP.
+// Authentication: like the sibling contracts (01_search-c5 and the S2-S4 c5 files declare no 401), this rendering omits the auth response. The real handlers do declare `401: ErrorDetail` (routes_jobs.py) and the OpenAPI snapshots list it (/jobs: 200, 401, 422; /jobs/{job_id}: 200, 401, 404 and the framework's default 422), answered by the API-key middleware before a handler runs, and the 401 stays unchanged by this slice.
 @service(#{ title: "Archon Search REST jobs read (S5)" })
 namespace JobsRestApi;
 

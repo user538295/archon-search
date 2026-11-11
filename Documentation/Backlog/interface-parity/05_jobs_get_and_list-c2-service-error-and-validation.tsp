@@ -18,6 +18,7 @@ model JobNotFoundWire {
 // The five validation rules, in the order they run, with the fixed texts. Allowed-value lists name the values and echo nothing the caller sent.
 // Status, kind and source are matched case-insensitively; a blank value matches nothing and is rejected like any other unknown value.
 // The kind list is the shared vocabulary's job_type values (C3): ten today, community_rebuild and metadata_reindex included.
+// The allowed-values texts are built, not typed: "status must be one of: " + ", ".join(JOB_STATUSES), likewise JOB_KINDS and JOB_SOURCES (C3). A unit test pins the final texts below byte for byte, so a changed tuple fails that test instead of silently changing the wire text. JOB_KINDS is in display order (the JobType order of C3), JOB_STATUSES in JobStatus order, JOB_SOURCES in the order user, backup, maintenance.
 model JobsValidationRule {
   order: int32;
   rejects: string;

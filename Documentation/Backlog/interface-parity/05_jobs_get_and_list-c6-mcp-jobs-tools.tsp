@@ -16,7 +16,8 @@ model ListJobsArguments {
 }
 
 model GetJobArguments {
-  jobId: string;
+  // The full 36-character id, as in REST's path parameter and `jobs list`.
+  job_id: string;
 }
 
 // Success: REST's JobListResponse and JobResponse JSON (C5/C8), nulls kept, same field names, same order of items as GET /jobs for the same key.
@@ -55,7 +56,7 @@ enum JobsToolErrorCode {
   not_found,
   // No job store configured (C4); detail "job store not configured".
   internal_error,
-  // The payload failed its own schema (the uniform guard of every MCP tool with a Pydantic response); logged, never echoed.
+  // The render failed its Pydantic schema. As `route` does: the render is wrapped in `except ValidationError`, the exception is logged (its text embeds values) and a fixed per-tool text is answered: "list_jobs response failed schema validation" or "get_job response failed schema validation"; never echoed.
   schema_validation_error,
 }
 

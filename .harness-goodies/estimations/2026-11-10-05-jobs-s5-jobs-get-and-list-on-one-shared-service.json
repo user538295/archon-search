@@ -27,17 +27,17 @@
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 1,
-    "agentTimeMinutes": 3,
+    "sessions": 3,
+    "agentTimeMinutes": 621,
     "tokens": {
-      "input": 898,
-      "output": 22457,
+      "input": 95221,
+      "output": 908879,
       "reasoning": 0,
-      "cacheRead": 2316250,
-      "cacheWrite": 224331,
-      "total": 2563936
+      "cacheRead": 172745915,
+      "cacheWrite": 5537222,
+      "total": 179287237
     },
-    "costUsd": 1.36
+    "costUsd": 48.71
   },
   "sources": {
     "docs": [
@@ -74,16 +74,130 @@
             "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md"
           }
         ],
-        "agentTimeMinutes": 3,
+        "agentTimeMinutes": 4,
         "tokens": {
-          "input": 898,
-          "output": 22457,
+          "input": 900,
+          "output": 22865,
           "reasoning": 0,
-          "cacheRead": 2316250,
-          "cacheWrite": 224331,
-          "total": 2563936
+          "cacheRead": 2470466,
+          "cacheWrite": 229600,
+          "total": 2723831
         },
-        "costUsd": 1.36
+        "costUsd": 1.4
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c712-40da-73c3-b504-579dd553f864",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T20-07-04-666Z_01a1c712-40da-73c3-b504-579dd553f864.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_20-07-04_01a1c712-40da-73c3-b504-579dd553f864.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T20:07:10+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md; writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md, Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-10T20:11:22+00:00",
+            "text": "also update the @Documentation/Backlog/interface-parity/road",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-10T20:22:00+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-10T20:22:21+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-10T20:22:40+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 1"
+          }
+        ],
+        "agentTimeMinutes": 14,
+        "tokens": {
+          "input": 13994,
+          "output": 167265,
+          "reasoning": 0,
+          "cacheRead": 18924063,
+          "cacheWrite": 989367,
+          "total": 20094689
+        },
+        "costUsd": 7.55
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1c726-2c5c-727d-82be-79cbd376fd83",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T20-28-50-140Z_01a1c726-2c5c-727d-82be-79cbd376fd83.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_20-28-50_01a1c726-2c5c-727d-82be-79cbd376fd83.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-10T20:29:16+00:00",
+            "text": "/iterative-review with 3 cycles: Documentation/Backlog/inter",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+          },
+          {
+            "number": 2,
+            "at": "2026-11-11T06:29:44+00:00",
+            "text": "stop please",
+            "reason": "follows prompt 1"
+          },
+          {
+            "number": 3,
+            "at": "2026-11-11T08:09:00+00:00",
+            "text": "continue",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+          },
+          {
+            "number": 4,
+            "at": "2026-11-11T08:18:58+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "follows prompt 3"
+          },
+          {
+            "number": 5,
+            "at": "2026-11-11T08:37:37+00:00",
+            "text": "A",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+          },
+          {
+            "number": 6,
+            "at": "2026-11-11T09:05:30+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 5"
+          },
+          {
+            "number": 7,
+            "at": "2026-11-11T09:05:59+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 5"
+          }
+        ],
+        "agentTimeMinutes": 603,
+        "tokens": {
+          "input": 80327,
+          "output": 718749,
+          "reasoning": 0,
+          "cacheRead": 151351386,
+          "cacheWrite": 4318255,
+          "total": 156468717
+        },
+        "costUsd": 39.76
       }
     ]
   }
