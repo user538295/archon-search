@@ -6,7 +6,7 @@ status: draft         # draft → in-progress → done
 
 # 05-JOBS · Jobs get and list on one shared service across REST, MCP and CLI — Task Breakdown
 
-**Story Points:** 20 — estimated 2026-11-11 with /estimate (calculated from 124.5 h)
+**Story Points:** 20 — estimated 2026-11-11 with /estimate (calculated from 123.0 h)
 
 **How to read this file**
 
@@ -73,7 +73,7 @@ flowchart LR
     BE14["BE-14 four-interface integration"]
     BE15["BE-15 BREAKING + index"]
     T5["T-5 e2e list parity + manual readability"]
-    T6["T-6 e2e restart + floor + manual restart"]
+    T6["T-6 smoke floor + manual restart"]
   end
   subgraph P5["Phase 5 · Close-out"]
     BE16["BE-16 docs A: architecture + ADR"]
@@ -109,7 +109,7 @@ flowchart LR
 
 ### Phase 0 · Kickoff *(prerequisite; the one cross-cutting step)*
 
-- [ ] **K1** — Agree Contracts C1–C9 and the scenario split with the team, and read `learnings.md` in full (root `CLAUDE.md`, "Memory and learning") #team
+- [x] **K1** — Agree Contracts C1–C9 and the scenario split with the team, and read `learnings.md` in full (root `CLAUDE.md`, "Memory and learning") #team
     - — · 1.0h
     - completes C1, C2, C3, C4, C5, C6, C7, C8, C9
     - Tests
@@ -309,12 +309,13 @@ flowchart LR
         - #unit_test — `test_the_jobs_harness_extension_catches_a_missing_option_a_missing_leaf_and_an_unreachable_rest_parameter` — synthetic unit tests of the extension itself
         - #unit_test — `test_the_transport_exemptions_are_exactly_the_three_cli_options` (existing, lines 535-536) and `test_parity_passes_on_live_surfaces` (existing) — still green (S31)
 - [ ] **BE-14** — Add jobs to the four-interface integration test in `tests/integration/test_be22_four_interface_parity.py` (route trio at lines 251-320 is the template): on one real app, REST, the MCP tools through `mcp_tool_call` and the CLI `--json` through `cli_against_app` (`jobs_cmd.list_cmd` and `show_cmd`) return one shape from one code path #backend-role
-    - Frameworks & Drivers · 3.0h
+    - Frameworks & Drivers · 4.0h
     - needs BE-7, BE-12, FE-5 · completes S1, S2, S10, S11
     - Tests
         - #integration_test — `test_job_returns_one_body_on_rest_mcp_and_cli_json` — the 18 fields equal on all three; the MCP answer has no `code` key (S1)
         - #integration_test — `test_filtered_and_paged_lists_return_the_same_ids_order_and_total_on_all_three` — (S2)
         - #integration_test — `test_a_bad_filter_and_a_bad_cursor_are_rejected_on_every_interface` — REST `422`, MCP `validation_error`, CLI exit 1 with the message (S10, S11)
+        - #integration_test — `test_after_a_store_reload_survivors_list_the_same_and_a_stale_cursor_is_rejected_on_all_three` — `make_real_app` entered twice on the same `tmp_path`, so the second app reloads the same job file (`JOBS_FILE_NAME`, `tests/integration/conftest.py` lines 50 and 204); first step: prove the second app really loads that file; between the two apps a terminal job's `updated_at` is back-dated past `_EVICTION_DAYS` (7) in the file; then REST, `list_jobs` and `jobs list --json` list the same survivors in the same order with the same `total`, and a cursor taken before the reload that names the evicted job is rejected with the restart text on each (S38, S11; owner decision Q34, option C)
 - [ ] **BE-15** — Write the three `[next release]` entries in `BREAKING.md` (newest first, above the `route` entry at line 11, format `### [next release] — <title> (YYYY-MM-DD)` with Surface, What changed, Migration and Announced in), one per change surface: (1) the two new MCP tools and the count change (23 → 25, 19 → 21); (2) the CLI: `jobs status` removed and `jobs show` replaces it, `jobs list` prints full ids and gains `--kind`, `--source`, `--cursor`, `--json`, `jobs show` gains `--json`, every hint says `jobs show`; (3) the three REST list changes (a bad `status`, `kind`, `source` or `cursor`, an empty value included, answers `422`; `community_rebuild` and `metadata_reindex` become filterable; `GET /jobs` declares the `422` body, so both OpenAPI snapshots change); add rows NR-107, NR-108 and NR-109 to `Documentation/MigrationGuide/03_breaking_changes_index.md` in the same change (the source cell quotes the exact heading) and move the prose counts (171 → 174 headings, 106 → 109 indexed rows; line 17 is confirmed, check line 32) #backend-role
     - Frameworks & Drivers · 2.5h
     - needs BE-8, BE-12, FE-5 · completes S34
@@ -328,12 +329,11 @@ flowchart LR
         - #e2e_test — `test_e2e_cli_jobs_list_text_prints_full_ids_footer_and_no_escape_and_an_id_works_in_jobs_show` — a 36-character id regex, `Showing N of T jobs.`, no `\x1b`, `--limit 1` prints a `Next page: --cursor` value that the next call accepts, an id from the table goes into `jobs show` and exits 0 (S24)
         - #e2e_test — `test_e2e_cli_jobs_list_rejects_a_bad_kind_with_the_server_message_exit_1` — (S10)
         - #manual_test — Terminal readability and `--json | jq` — run `archon-search jobs list` against a server with many jobs in a real terminal: the table with 36-character ids (about 122 columns, wrapping on a narrow terminal is an accepted trade-off) reads well, the next-page line is easy to copy, `--json | jq` works (non-automatable: how the table reads to a person, and pipes are not a TTY; the id regex, footer, escape-free output and JSON parse are automated above) (S24)
-- [ ] **T-6** — Prove the restart behaviour and close the smoke lane: a test on a dedicated server (not the session `smoke_server`; precedent `test_s04_health_after_stop.py` and `test_conftest.py` with `_free_port`, `_start_server`, `_terminate`) that writes jobs, stops the server, back-dates a terminal job's `updated_at` past the 7-day eviction in `archon-search-jobs.json`, restarts on the same data dir and lists; this needs a one-line guard in `_link_model_cache` (an unconditional `(data_dir/"models").symlink_to(...)` raises `FileExistsError` on the second start); then re-measure the smoke floor in `tests/smoke/test_rest.py` once (`_EXPECTED_MIN_PASSED`, 77 today, and its comment at 321-337 keeping a margin of 8 below the measured count; fix the comment's "7 env-dependent skips" against its list of 8; `_CHILD_SUITE_TIMEOUT_S` (520) only if the measured time needs it) and add a positive control by name for each `test_e2e_*` test of `test_jobs.py` after the route loop (about lines 479-490); first check no pytest worker is alive, then run the child command once (`uv run pytest tests/smoke/ --no-cov -o addopts= -v` with `_ARCHON_E2E_SUBPROCESS=1` and `PYTEST_ADDOPTS=""`); re-run `tests/smoke/test_t3_guards_fail_in_real_pytest_run.py` once after the parity changes #tester-role
-    - — · 5.0h
-    - needs BE-12, FE-5, T-5 · completes S38
+- [ ] **T-6** — Close the smoke lane and check a real restart by hand: re-measure the smoke floor in `tests/smoke/test_rest.py` once (`_EXPECTED_MIN_PASSED`, 77 today, and its comment at 321-337 keeping a margin of 8 below the measured count; fix the comment's "7 env-dependent skips" against its list of 8; `_CHILD_SUITE_TIMEOUT_S` (520) only if the measured time needs it) and add a positive control by name for each `test_e2e_*` test of `test_jobs.py` after the route loop (about lines 479-490); first check no pytest worker is alive, then run the child command once (`uv run pytest tests/smoke/ --no-cov -o addopts= -v` with `_ARCHON_E2E_SUBPROCESS=1` and `PYTEST_ADDOPTS=""`); re-run `tests/smoke/test_t3_guards_fail_in_real_pytest_run.py` once after the parity changes #tester-role
+    - — · 2.5h
+    - needs BE-12, FE-5, T-5 · completes S38 (with BE-14)
     - Tests
-        - #e2e_test — `test_e2e_stale_cursor_after_a_server_restart_is_rejected_and_survivors_read_the_same_on_rest_mcp_and_cli` — the cursor of the evicted job answers the restart text on all three, the surviving jobs list identically (S38)
-        - #manual_test — Real service restart — on an installed service (launchd, systemd or the docker image) restart the server with jobs in the store, list, take a cursor, restart again after the job is evicted, confirm the stale cursor is rejected with the restart text (non-automatable: it needs the real service manager and an installed service; the store reload on a restarted server process is automated above) (S38)
+        - #manual_test — Real service restart — on an installed service (launchd, systemd or the docker image) restart the server with jobs in the store, list, take a cursor, restart again after the job is evicted, confirm the stale cursor is rejected with the restart text (non-automatable: it needs the real service manager and an installed service; a real-process restart is not automated by decision, Q34 option C; the reload across REST, MCP and the CLI is automated in BE-14) (S38)
 
 ### Phase 5 · Close-out *(the documentation, the contract files and the stale-claim sweep; nothing here adds behaviour)*
 
@@ -396,7 +396,7 @@ flowchart LR
 
 Numbering continues the plan's (Q1–Q33). Reconcile with the plan before the affected task goes in progress.
 
-- **Q34** — S38: the plan allocates integration plus manual ("a real restart"). The tester grounding found an automated restart feasible on a dedicated server (two cold starts of up to 90 s each, one guard in `_link_model_cache`), so calling it non-automatable would be false; T-6 adds the e2e test and narrows the manual check to a real service manager. Confirm, or drop the e2e and annotate the manual as cost-bound. Affects T-6.
+- **Q34** — *Resolved (owner, option C).* S38 stays at integration level: BE-14 gains the store-reload test on all three interfaces (second `make_real_app` on the same `tmp_path`), the dedicated-server e2e test and the `_link_model_cache` guard are dropped, and T-6 keeps the smoke-floor re-measure and the manual service restart. Estimates moved by me, not by `/estimate`: BE-14 3.0 h → 4.0 h, T-6 5.0 h → 2.5 h (net −1.5 h of 124.5 h); re-run `/estimate` before relying on the 20 story points.
 - **Q35** — `export_collection` has never run on a real smoke server; the plan assumes up to one 5 s scheduler tick in QUEUED. T-1 measures it first; if a smoke export is unreliable, the fixture uses reindex, metadata_reindex and sync only, and the export stays in T-2's manual agent flow.
 - **Q36** — D3: leave `routes_jobs.py` out of the wire-text scan, or make `delete_job` import `JOB_NOT_FOUND_DETAIL`. Affects BE-2 and, if the second, S6.
 - **Q37** — The "Close-out note" section (D8) is empty until T-2 and T-5 to T-7 fill it; confirm that is where manual results go.
