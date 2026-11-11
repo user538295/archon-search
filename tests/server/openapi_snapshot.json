@@ -6906,11 +6906,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a `status`, `kind`, `source` or `cursor` the route rejects itself, with a string `detail` (`ErrorDetail`)."
           }
         },
         "security": [

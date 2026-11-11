@@ -7,7 +7,7 @@ import math
 import os
 from collections.abc import Awaitable, Callable, Coroutine
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, assert_never
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
@@ -52,10 +52,15 @@ from archon_search.server.schemas import (
     ErrorDetail,
     JobListResponse,
     JobResponse,
+    jobs_422_response,
+    render_job_outcome,
+    render_jobs_list_outcome,
 )
+from archon_search.services.container import build_jobs_service_from_state
+from archon_search.services.jobs_command import JobsGetCommand, JobsListCommand
+from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import CollectionOwnershipError, SearchStore
 from archon_search.types import (
-    DeleteJob,
     DescriptionJob,
     ExportJob,
     ImportJob,
@@ -957,16 +962,43 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
     return dispatch_retry
 
 
-_KIND_TYPE_MAP: dict[str, type] = {
-    "ingest": IngestJob,
-    "reindex": ReindexJob,
-    "delete": DeleteJob,
-    "export": ExportJob,
-    "import": ImportJob,
-    "migration": MigrationJob,
-    "sync": SyncJob,
-    "description": DescriptionJob,
-}
+def _error_response(error: ServiceError) -> JSONResponse:
+    """The one error table of the jobs read routes: a :class:`ServiceError` kind to its REST body and status.
+
+    The service raises only ``VALIDATION`` (a rejected filter or cursor, ``422``) and ``JOB_NOT_FOUND`` (``404``); every
+    other kind is an unreachable row that keeps the table exhaustive.
+    """
+    kind = error.kind
+    match kind:
+        case ServiceErrorKind.VALIDATION:
+            return JSONResponse({"detail": error.detail}, status_code=422)
+        case ServiceErrorKind.JOB_NOT_FOUND:
+            return JSONResponse({"detail": error.detail}, status_code=404)
+        case (
+            ServiceErrorKind.INVALID_GRAPH_MODE
+            | ServiceErrorKind.GRAPH_DISABLED
+            | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE
+            | ServiceErrorKind.INVALID_SCOPE_FILTER
+            | ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT
+            | ServiceErrorKind.NOT_FOUND
+            | ServiceErrorKind.METADATA_STORE_ERROR
+            | ServiceErrorKind.EMBEDDER_NOT_READY
+            | ServiceErrorKind.TIMEOUT
+            | ServiceErrorKind.HYDE_FAILED
+            | ServiceErrorKind.INTERNAL
+            | ServiceErrorKind.EXPLAIN_FAILED
+            | ServiceErrorKind.EXPLAIN_STAGE_FAILED
+            | ServiceErrorKind.EMBEDDER_LOAD_FAILED
+            | ServiceErrorKind.ROUTING_TIMED_OUT
+            | ServiceErrorKind.ROUTE_FAILED
+            | ServiceErrorKind.ROUTING_UNAVAILABLE
+            | ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED
+            | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+        ):
+            # The jobs routes never raise these (only another endpoint does); the row keeps the table exhaustive.
+            return JSONResponse({"detail": error.detail}, status_code=500)
+    assert_never(kind)
+
 
 # ``Query(...)`` in a default is flagged by B008, a module-level name is not. One instance per parameter: FastAPI binds a
 # ``FieldInfo`` to a single parameter, so sharing one across the three filters breaks them.
@@ -975,7 +1007,11 @@ _KIND_FILTER_QUERY: Final = Query(default=[])
 _SOURCE_FILTER_QUERY: Final = Query(default=[])
 
 
-@router.get("/jobs", response_model=JobListResponse, responses={401: {"model": ErrorDetail}})
+@router.get(
+    "/jobs",
+    response_model=JobListResponse,
+    responses={401: {"model": ErrorDetail}, 422: jobs_422_response()},
+)
 async def list_jobs(
     request: Request,
     status: list[str] = _STATUS_FILTER_QUERY,
@@ -983,66 +1019,26 @@ async def list_jobs(
     source: list[str] = _SOURCE_FILTER_QUERY,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None),
-) -> JobListResponse:
-    store: JobStore = request.app.state.job_store
-    namespace: str = request.state.namespace
-
-    # Filter by namespace first
-    jobs = [j for j in store.list() if j.namespace == namespace]
-
-    # Filter by status (case-insensitive comparison via enum value)
-    if status:
-        status_upper = {s.upper() for s in status}
-        jobs = [j for j in jobs if j.status.value in status_upper]
-
-    # Filter by source. Since D5-BE-7, all IngestJob subclasses (including base
-    # IngestJob, ReindexJob, DeleteJob) have source="user" by default, so
-    # ?source=user returns all job types. ExportJob/ImportJob/MigrationJob
-    # carry source="user" or source="backup" (not "maintenance" — only IngestJob
-    # base, ReindexJob, and DeleteJob can carry source="maintenance").
-    if source:
-        source_set = {s.lower() for s in source}
-        jobs = [j for j in jobs if j.source in source_set]
-
-    # Filter by kind using exact type matching (not isinstance, since IngestJob is base class)
-    if kind:
-        kind_lower = {k.lower() for k in kind}
-        kind_types = {_KIND_TYPE_MAP[k] for k in kind_lower if k in _KIND_TYPE_MAP}
-        jobs = [j for j in jobs if type(j) in kind_types]
-
-    # Sort by created_at descending (newest first)
-    jobs.sort(key=lambda j: j.created_at, reverse=True)
-
-    total = len(jobs)
-
-    # Cursor pagination: find cursor position in sorted list
-    if cursor is not None:
-        cursor_index = next(
-            (i for i, j in enumerate(jobs) if j.job_id == cursor), None
-        )
-        if cursor_index is not None:
-            jobs = jobs[cursor_index + 1:]
-        # If cursor not found, return from the start
-
-    page = jobs[:limit]
-    next_cursor = page[-1].job_id if len(jobs) > limit else None
-
-    return JobListResponse(
-        items=[JobResponse(**job_to_dict(j)) for j in page],
-        next_cursor=next_cursor,
-        total=total,
-    )
+) -> JobListResponse | JSONResponse:
+    caller = caller_identity(request)
+    service = build_jobs_service_from_state(request.app.state)
+    command = JobsListCommand(status=tuple(status), kind=tuple(kind), source=tuple(source), limit=limit, cursor=cursor)
+    try:
+        outcome = service.list(command, caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_jobs_list_outcome(outcome)
 
 
 @router.get("/jobs/{job_id}", response_model=JobResponse, responses={401: {"model": ErrorDetail}, 404: {"model": ErrorDetail}})
-async def get_job(job_id: str, request: Request) -> JobResponse:
-    store: JobStore = request.app.state.job_store
-    job = store.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job.namespace != request.state.namespace:
-        raise HTTPException(status_code=404, detail="Job not found")
-    return JobResponse(**job_to_dict(job))
+async def get_job(job_id: str, request: Request) -> JobResponse | JSONResponse:
+    caller = caller_identity(request)
+    service = build_jobs_service_from_state(request.app.state)
+    try:
+        job = service.get(JobsGetCommand(job_id=job_id), caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_job_outcome(job)
 
 
 @router.post(
