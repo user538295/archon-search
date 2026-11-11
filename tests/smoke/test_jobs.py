@@ -1,4 +1,4 @@
-"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}`` and the MCP ``list_jobs`` / ``get_job``) on a real server (S1, S2, S4, S10, S37).
+"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}`` and the MCP ``list_jobs`` / ``get_job``) on a real server (S1, S2, S4, S7, S8, S10, S11, S12, S37).
 
 The module fixture ``started_jobs`` starts jobs of four kinds one at a time on the session ``smoke_server`` (two
 reindexes of ``smoke``, a metadata reindex, a sync and an export started through MCP) and waits until no job is
@@ -24,6 +24,13 @@ from fastmcp import Client
 from fastmcp.client.transports import StreamableHttpTransport
 
 from archon_search.jobs.model import JOB_KINDS, JOB_SOURCES, JOB_STATUSES
+from archon_search.services.jobs_command import (
+    KIND_NOT_ALLOWED_DETAIL,
+    SOURCE_NOT_ALLOWED_DETAIL,
+    STATUS_NOT_ALLOWED_DETAIL,
+)
+from archon_search.services.jobs_service import CURSOR_STALE_DETAIL
+from archon_search.services.service_error import NOT_FOUND_CODE
 from tests.smoke.conftest import _TERMINAL_JOB_STATUSES, SmokeServer
 from tests.smoke.test_cli_explain import _run_cli  # noqa: F401 — shared subprocess runner, used by the CLI tests added in FE-5
 from tests.smoke.test_cli_search import _ESCAPE_CHARACTER  # noqa: F401 — used by the CLI table tests added in FE-5
@@ -45,6 +52,9 @@ _BAD_FILTER_VALUE = "no-such-value"
 _PAGE_SIZE = 1
 #: Far above the jobs a smoke session leaves behind: a cursor that never ends fails the test instead of hanging it.
 _MAX_PAGES = 250
+_METADATA_REINDEX_KIND = "metadata_reindex"
+_JOB_NOT_FOUND_TEXT = "Job not found"  # the wire text, spelled out so a change to it fails the test
+_UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
 
 
 @dataclass(frozen=True)
@@ -255,3 +265,61 @@ async def test_e2e_mcp_list_jobs_rejects_one_bad_value_per_filter_with_the_allow
     assert payload["code"] == _VALIDATION_ERROR_CODE, payload
     assert payload["error"] == f"{filter_name} must be one of: " + ", ".join(allowed_values)
     assert _BAD_FILTER_VALUE not in payload["error"]  # the rejected value is never echoed (S36)
+
+
+_REST_FILTER_DETAILS = (
+    ("status", STATUS_NOT_ALLOWED_DETAIL),
+    ("kind", KIND_NOT_ALLOWED_DETAIL),
+    ("source", SOURCE_NOT_ALLOWED_DETAIL),
+)
+
+
+def test_e2e_rest_rejects_one_bad_value_per_filter_and_a_bad_cursor_with_the_text(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """One unknown value per filter is a ``422`` ``{"detail": text}`` naming the allowed values; an unknown cursor answers the restart text; ``limit=0`` the framework list (S10, S11, S12)."""
+    for filter_name, detail in _REST_FILTER_DETAILS:
+        bad_filter = _rest_get(smoke_server, "/jobs", {filter_name: _BAD_FILTER_VALUE})
+        assert bad_filter.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, bad_filter.text
+        assert bad_filter.json() == {"detail": detail}
+        assert _BAD_FILTER_VALUE not in bad_filter.text  # the rejected value is never echoed (S36)
+
+    bad_cursor = _rest_get(smoke_server, "/jobs", {"cursor": _UNKNOWN_JOB_ID})
+    assert bad_cursor.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, bad_cursor.text
+    assert bad_cursor.json() == {"detail": CURSOR_STALE_DETAIL}
+    assert _UNKNOWN_JOB_ID not in bad_cursor.text
+
+    zero_limit = _rest_get(smoke_server, "/jobs", {"limit": 0})
+    assert zero_limit.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, zero_limit.text
+    framework_errors = zero_limit.json()["detail"]
+    assert isinstance(framework_errors, list)
+    assert framework_errors[0]["loc"] == ["query", "limit"]
+    assert framework_errors[0]["type"] == "greater_than_equal"
+
+
+async def test_e2e_rest_filters_metadata_reindex_and_returns_the_same_ids_as_list_jobs(
+    smoke_server: SmokeServer, started_jobs: StartedJobs
+) -> None:
+    """``kind=metadata_reindex``, not filterable before the service, returns the same ids on REST and ``list_jobs`` (S8)."""
+    rest = _rest_listing(smoke_server, {"kind": _METADATA_REINDEX_KIND, "limit": _PAGE_LIMIT_CAP})
+    async with _mcp_session(smoke_server) as mcp:
+        mcp_payload = await _mcp_payload(mcp, "list_jobs", {"kind": [_METADATA_REINDEX_KIND], "limit": _PAGE_LIMIT_CAP})
+
+    rest_ids = [job["job_id"] for job in rest["items"]]
+    assert started_jobs.metadata_reindex_id in rest_ids
+    assert {job["job_type"] for job in rest["items"]} == {_METADATA_REINDEX_KIND}
+    assert [job["job_id"] for job in mcp_payload["items"]] == rest_ids
+    assert rest["next_cursor"] is None  # one page holds them all
+    assert mcp_payload["total"] == rest["total"] == len(rest_ids)
+
+
+async def test_e2e_rest_unknown_job_id_is_404_job_not_found_like_mcp(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """An unknown id is ``404`` ``{"detail": "Job not found"}`` on REST and ``not_found`` with the same text on ``get_job`` (S7)."""
+    response = _rest_get(smoke_server, f"/jobs/{_UNKNOWN_JOB_ID}")
+    async with _mcp_session(smoke_server) as mcp:
+        result = await mcp.call_tool("get_job", {"job_id": _UNKNOWN_JOB_ID}, raise_on_error=False)
+
+    assert response.status_code == HTTPStatus.NOT_FOUND, response.text
+    assert response.json() == {"detail": _JOB_NOT_FOUND_TEXT}
+    payload = result.structured_content
+    assert payload is not None, result
+    assert payload["code"] == NOT_FOUND_CODE, payload
+    assert payload["error"] == _JOB_NOT_FOUND_TEXT

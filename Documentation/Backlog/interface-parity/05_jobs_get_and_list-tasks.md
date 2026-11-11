@@ -235,7 +235,7 @@ flowchart LR
         - #integration_test — `test_openapi_spec_matches_snapshot` and `test_openapi_snapshots_regenerated_match` and `tests/integration/test_be18_provider_notes_removal.py::test_both_openapi_snapshots_match` (existing) — the two snapshots differ from before only by the `GET /jobs` `422` declaration; `operationId`s `list_jobs_jobs_get` and `get_job_jobs__job_id__get` unchanged (S20)
         - #integration_test — `tests/test_routes_jobs.py`, `tests/test_jobs_list_resume.py`, `tests/test_routes_jobs_characterization.py`, `tests/integration/test_be33_description_job.py` and `tests/server/test_csp120_be3_sync_route.py` (existing) — stay green unpatched, `DELETE` still answers `{"detail": "Job not found"}` from its own literal (S41)
         - #unit_test — `tests/test_layer_import_boundary.py` and `tests/test_adapter_thinness.py` (existing) — the four `routes_jobs` importers' symbols did not move, so no allowlist entry becomes stale; `routes_jobs.py` imports no forbidden module (S21)
-- [ ] **T-3** — Prove the REST rejections and the equality with MCP against a real server, added to `tests/smoke/test_jobs.py` #tester-role
+- [x] **T-3** — Prove the REST rejections and the equality with MCP against a real server, added to `tests/smoke/test_jobs.py` #tester-role
     - — · 3.0h
     - needs BE-12, T-1 · completes S8, S10, S11, S12
     - Tests
