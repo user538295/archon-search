@@ -617,9 +617,10 @@ def test_registry_s4_row_names_the_route_service_method_and_has_no_waiver() -> N
 
 
 def test_registry_s5_row_names_the_jobs_service_methods_and_has_no_waiver() -> None:
-    """S21: the S5 row names both service methods and claims both MCP tools; no claim is waived."""
+    """S21: the S5 row names both service methods, claims both MCP tools and only `jobs list` / `jobs show` (no `jobs status`); no claim is waived."""
     row = next(row for row in REGISTRY if row["name"].startswith("S5 "))
 
     assert row["service_method"] == "JobsService.list, JobsService.get"
     assert {claim["identifier"] for claim in row["claims"] if claim["surface"] == "mcp"} == {"list_jobs", "get_job"}
     assert all(claim["waiver"] is None for claim in row["claims"])
+    assert {claim["identifier"] for claim in row["claims"] if claim["surface"] == "cli"} == {"jobs list", "jobs show"}

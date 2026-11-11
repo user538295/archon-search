@@ -1,4 +1,4 @@
-"""Unit tests for archon_search.cli.jobs_cmd — FE-3 (CSP120 S24)."""
+"""Unit tests for archon_search.cli.jobs_cmd."""
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
@@ -54,277 +54,83 @@ def _data_rows(output: str) -> list[str]:
 
 
 # ---------------------------------------------------------------------------
-# test_jobs_status_done_exits_0
+# jobs show request wiring: --api-url, auth header, env-var key
 # ---------------------------------------------------------------------------
 
-class TestJobsStatusDone:
-    def test_jobs_status_done_exits_0(self):
-        """DONE response → prints all status fields (job_id, status, collection, created_at), exit 0."""
-        runner = CliRunner()
-        job_data = _make_job_response(status="DONE")
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 0, result.output
-        assert "job-abc-123" in result.output
-        assert "DONE" in result.output
-        assert "smoke" in result.output
-        assert "2026-07-15T10:00:00Z" in result.output
-
-    def test_jobs_status_done_no_progress_printed_when_null(self):
-        """When progress is null, no progress line is printed."""
-        runner = CliRunner()
-        job_data = _make_job_response(status="DONE", progress=None)
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 0
-        assert "progress:" not in result.output
-
-    def test_jobs_status_done_progress_printed_when_present(self):
-        """When progress is non-null, progress is printed."""
-        runner = CliRunner()
-        job_data = _make_job_response(
-            status="DONE",
-            progress={"phase": "indexing", "processed": 5, "total": 10},
-        )
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 0
-        assert "indexing" in result.output
-
-
-# ---------------------------------------------------------------------------
-# test_jobs_status_failed_exits_1
-# ---------------------------------------------------------------------------
-
-class TestJobsStatusFailed:
-    @pytest.mark.parametrize("status", ["FAILED", "FAILED_EXPIRED", "CANCELLED"])
-    def test_jobs_status_terminal_failure_exits_1(self, status: str):
-        """FAILED, FAILED_EXPIRED, CANCELLED → exit 1."""
-        runner = CliRunner()
-        job_data = _make_job_response(status=status, error="something went wrong")
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1, f"Expected exit 1 for status {status}"
-
-    def test_jobs_status_failed_prints_error_field(self):
-        """FAILED → error field is printed."""
-        runner = CliRunner()
-        job_data = _make_job_response(status="FAILED", error="disk full")
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-        assert "disk full" in result.output
-
-    def test_jobs_status_failed_expired_prints_error(self):
-        """FAILED_EXPIRED → error field is printed, exit 1."""
-        runner = CliRunner()
-        job_data = _make_job_response(status="FAILED_EXPIRED", error="max retries exceeded")
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-        assert "max retries exceeded" in result.output
-
-
-# ---------------------------------------------------------------------------
-# test_jobs_status_in_progress_exits_0
-# ---------------------------------------------------------------------------
-
-class TestJobsStatusInProgress:
-    @pytest.mark.parametrize("status", ["RUNNING", "QUEUED", "PENDING", "CANCELLING"])
-    def test_jobs_status_in_progress_exits_0(self, status: str):
-        """RUNNING/QUEUED/PENDING/CANCELLING → prints status, exit 0."""
-        runner = CliRunner()
-        job_data = _make_job_response(status=status)
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 0, f"Expected exit 0 for in-progress status {status}"
-        assert status in result.output
-
-
-# ---------------------------------------------------------------------------
-# test_jobs_status_404_exits_1
-# ---------------------------------------------------------------------------
-
-class TestJobsStatus404:
-    def test_jobs_status_404_exits_1(self):
-        """404 → 'Job not found: {job_id}', exit 1."""
-        runner = CliRunner()
-        mock_resp = MagicMock()
-        mock_resp.status_code = 404
-        mock_resp.text = '{"detail": "Job not found"}'
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-        assert "Job not found" in result.output
-        assert "job-abc-123" in result.output
-
-    def test_jobs_status_non_200_non_404_exits_1(self):
-        """Non-200 and non-404 (e.g. 500) → error message, exit 1."""
-        runner = CliRunner()
-        mock_resp = MagicMock()
-        mock_resp.status_code = 500
-        mock_resp.text = "Internal Server Error"
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-        assert "500" in result.output
-
-
-# ---------------------------------------------------------------------------
-# Additional: httpx error paths
-# ---------------------------------------------------------------------------
-
-class TestJobsStatusConnectionErrors:
-    def test_jobs_status_connect_error_exits_1(self):
-        """httpx.ConnectError → human-readable message, exit 1."""
-        import httpx as _httpx
-
-        runner = CliRunner()
-
-        with server_reported_stopped(), patch("httpx.get", side_effect=_httpx.ConnectError("refused")):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-        assert "not running" in result.output.lower() or "archon-search serve" in result.output
-
-    def test_jobs_status_http_error_exits_1(self):
-        """Generic httpx.HTTPError → error message, exit 1."""
-        import httpx as _httpx
-
-        runner = CliRunner()
-        mock_request = MagicMock()
-
-        with patch("httpx.get", side_effect=_httpx.HTTPStatusError("bad", request=mock_request, response=MagicMock())):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-
-
-# ---------------------------------------------------------------------------
-# Additional: error field suppressed for DONE, --api-url, auth header
-# ---------------------------------------------------------------------------
-
-class TestJobsStatusEdgeCases:
-    def test_done_job_stale_error_not_printed(self):
-        """DONE job with a stale error string → error is NOT printed."""
-        runner = CliRunner()
-        job_data = _make_job_response(status="DONE", error="stale error text")
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 0
-        assert "stale error text" not in result.output
-
+class TestJobsShowRequest:
     def test_custom_api_url_trailing_slash_stripped(self):
         """--api-url with trailing slash → httpx.get called with URL http://host:9000/jobs/job-abc-123."""
         runner = CliRunner()
-        job_data = _make_job_response(status="DONE")
-        mock_resp = _mock_httpx_get(job_data)
+        mock_resp = _mock_httpx_get(_make_job_response(status="DONE"))
 
         with patch("httpx.get", return_value=mock_resp) as mock_get:
             result = runner.invoke(
                 jobs,
-                ["status", "job-abc-123", "--api-url", "http://host:9000/", "--api-key", "test-key"],
+                ["show", "job-abc-123", "--api-url", "http://host:9000/", "--api-key", "test-key"],
             )
 
-        assert result.exit_code == 0
-        called_url = mock_get.call_args[0][0]
-        assert called_url.startswith("http://host:9000/jobs/")
-        assert called_url == "http://host:9000/jobs/job-abc-123"
+        assert result.exit_code == 0, result.output
+        assert mock_get.call_args[0][0] == "http://host:9000/jobs/job-abc-123"
 
     def test_authorization_bearer_header_sent(self):
         """httpx.get is called with Authorization: Bearer <key> header."""
         runner = CliRunner()
-        job_data = _make_job_response(status="DONE")
-        mock_resp = _mock_httpx_get(job_data)
+        mock_resp = _mock_httpx_get(_make_job_response(status="DONE"))
 
         with patch("httpx.get", return_value=mock_resp) as mock_get:
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
+            result = runner.invoke(jobs, ["show", "job-abc-123", "--api-key", "test-key"])
 
-        assert result.exit_code == 0
-        called_headers = mock_get.call_args[1]["headers"]
-        assert called_headers.get("Authorization") == "Bearer test-key"
+        assert result.exit_code == 0, result.output
+        assert mock_get.call_args[1]["headers"].get("Authorization") == "Bearer test-key"
 
     def test_env_var_api_key_fallback(self, monkeypatch):
         """ARCHON_SEARCH_API_KEY env var is used when --api-key is not provided."""
         valid_key = "a" * 64  # must be a valid 64-char lowercase hex string
         monkeypatch.setenv("ARCHON_SEARCH_API_KEY", valid_key)
         runner = CliRunner()
-        job_data = _make_job_response(status="DONE")
-        mock_resp = _mock_httpx_get(job_data)
+        mock_resp = _mock_httpx_get(_make_job_response(status="DONE"))
 
         with patch("httpx.get", return_value=mock_resp) as mock_get:
-            result = runner.invoke(jobs, ["status", "job-abc-123"])
+            result = runner.invoke(jobs, ["show", "job-abc-123"])
 
-        assert result.exit_code == 0
-        called_headers = mock_get.call_args[1]["headers"]
-        assert called_headers.get("Authorization") == f"Bearer {valid_key}"
+        assert result.exit_code == 0, result.output
+        assert mock_get.call_args[1]["headers"].get("Authorization") == f"Bearer {valid_key}"
 
-    def test_jobs_status_done_called_once(self):
+    def test_show_text_prints_collection_created_at_and_progress_rows(self):
+        """An in-progress job with progress → collection, created_at and progress rows are printed."""
+        runner = CliRunner()
+        job = _make_job_response(
+            status="RUNNING", progress={"phase": "indexing", "processed": 5, "total": 10}
+        )
+
+        with patch("httpx.get", return_value=_mock_httpx_get(job)):
+            result = runner.invoke(jobs, ["show", "job-abc-123", "--api-key", "test-key"])
+
+        assert result.exit_code == 0, result.output
+        assert "smoke" in result.output
+        assert "2026-07-15T10:00:00Z" in result.output
+        assert "indexing" in result.output
+
+    def test_show_failed_without_error_exits_1_and_never_prints_none(self):
+        """FAILED job with error=None → exit 1, no 'None' printed for the error row."""
+        runner = CliRunner()
+        job = _make_job_response(status="FAILED", error=None)
+
+        with patch("httpx.get", return_value=_mock_httpx_get(job)):
+            result = runner.invoke(jobs, ["show", "job-abc-123", "--api-key", "test-key"])
+
+        assert result.exit_code == 1
+        assert "None" not in result.output
+
+    def test_show_without_wait_calls_httpx_get_once(self):
         """httpx.get is called exactly once (one-shot, no polling)."""
         runner = CliRunner()
-        job_data = _make_job_response(status="DONE")
-        mock_resp = _mock_httpx_get(job_data)
+        mock_resp = _mock_httpx_get(_make_job_response(status="DONE"))
 
         with patch("httpx.get", return_value=mock_resp) as mock_get:
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
+            result = runner.invoke(jobs, ["show", "job-abc-123", "--api-key", "test-key"])
 
-        assert result.exit_code == 0
+        assert result.exit_code == 0, result.output
         assert mock_get.call_count == 1
 
 
@@ -685,9 +491,9 @@ class TestJobsShow:
 # ---------------------------------------------------------------------------
 
 class TestDetailViewsSanitised:
-    """S361 follow-up: `jobs show` / `jobs status` echo the same untrusted fields.
+    """S361 follow-up: `jobs show` echoes untrusted fields.
 
-    Neither has a row budget, so no `--limit` invariant is at stake — but both
+    It has no row budget, so no `--limit` invariant is at stake — but it
     would otherwise pass a terminal escape straight through to the operator.
     """
 
@@ -710,17 +516,6 @@ class TestDetailViewsSanitised:
         runner = CliRunner()
         with patch("httpx.get", return_value=_mock_httpx_get(self._job())):
             result = runner.invoke(jobs, ["show", "abcdef123456", "--api-key", "test-key"])
-
-        assert result.exit_code == 1, result.output  # FAILED job
-        bad = [c for c in result.output if not c.isprintable() and c != "\n"]
-        assert not bad, f"unsanitised characters in output: {bad!r}"
-        assert "evil name" in result.output
-
-    def test_status_output_has_no_control_characters(self):
-        """`jobs status` never emits a non-printable character."""
-        runner = CliRunner()
-        with patch("httpx.get", return_value=_mock_httpx_get(self._job())):
-            result = runner.invoke(jobs, ["status", "abcdef123456", "--api-key", "test-key"])
 
         assert result.exit_code == 1, result.output  # FAILED job
         bad = [c for c in result.output if not c.isprintable() and c != "\n"]
@@ -823,23 +618,3 @@ class TestFmtElapsed:
         # Result should be a valid duration string (minutes-based for a multi-year span)
         assert result != "-"
         assert "m" in result or result.endswith("s")
-
-
-# ---------------------------------------------------------------------------
-# Additional: FAILED with error=None
-# ---------------------------------------------------------------------------
-
-class TestJobsStatusFailedNoError:
-    def test_failed_job_with_no_error_exits_1_and_omits_error_line(self):
-        """FAILED job with error=None → exit 1, 'error:' not in output."""
-        runner = CliRunner()
-        job_data = _make_job_response(status="FAILED", error=None)
-        mock_resp = _mock_httpx_get(job_data)
-
-        with patch("httpx.get", return_value=mock_resp):
-            result = runner.invoke(
-                jobs, ["status", "job-abc-123", "--api-key", "test-key"]
-            )
-
-        assert result.exit_code == 1
-        assert "error:" not in result.output

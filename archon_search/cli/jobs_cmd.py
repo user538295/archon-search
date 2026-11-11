@@ -7,9 +7,6 @@ Provides:
 
 * ``archon-search jobs show <job_id>``
   Full-detail view of one job; ``--wait`` polls until completion.
-
-* ``archon-search jobs status <job_id>``
-  One-shot status check (legacy command, kept for backward compatibility).
 """
 from __future__ import annotations
 
@@ -255,65 +252,3 @@ def show_cmd(
     else:
         _print_job_detail(job)
     _exit_for_failure_status(job)
-
-
-@jobs.command("status")
-@click.argument("job_id")
-@click.option(
-    "--api-url",
-    default=_DEFAULT_API_URL,
-    show_default=True,
-    help="Base URL of the archon-search server.",
-)
-@click.option(
-    "--api-key",
-    default=None,
-    help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
-)
-def status_cmd(job_id: str, api_url: str, api_key: str | None) -> None:
-    """Print the current status of JOB_ID (one-shot, no polling).
-
-    Exit codes:
-    - 0 for DONE and all in-progress states (PENDING/QUEUED/RUNNING/CANCELLING)
-    - 1 for FAILED, FAILED_EXPIRED, CANCELLED, or 404 (job not found)
-    """
-    key = _resolve_api_key(api_key)
-    headers = {"Authorization": f"Bearer {key}"}
-    base_url = api_url.rstrip("/")
-
-    try:
-        resp = httpx.get(f"{base_url}/jobs/{job_id}", headers=headers)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1) from exc
-
-    if resp.status_code == 404:
-        click.echo(f"Job not found: {job_id}", err=True)
-        raise SystemExit(1)
-
-    if resp.status_code != 200:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
-        raise SystemExit(1)
-
-    job = resp.json()
-    current_status = job.get("status", "UNKNOWN")
-    collection = job.get("collection", "")
-    created_at = job.get("created_at", "")
-    progress = job.get("progress")
-    error = job.get("error")
-
-    click.echo(f"job_id:     {_clean(job_id)}")
-    click.echo(f"status:     {_clean(str(current_status))}")
-    click.echo(f"collection: {_clean(str(collection))}")
-    click.echo(f"created_at: {_clean(str(created_at))}")
-
-    if progress is not None:
-        click.echo(f"progress:   {_clean(str(progress))}")
-
-    if current_status in _EXIT_1_STATUSES:
-        if error:
-            click.echo(f"error:      {_clean(str(error))}")
-        raise SystemExit(1)

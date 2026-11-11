@@ -269,7 +269,7 @@ flowchart LR
         - #unit_test — `test_show_prints_one_stderr_message_for_a_401_a_stopped_server_a_422_and_a_non_object_200_body` — no `--wait` (S30)
         - #integration_test — `test_cli_jobs_show_json_equals_get_jobs_id_for_the_same_job_and_a_foreign_namespace_job_is_not_found` — new `tests/integration/test_cli_jobs_real_app.py` (template `test_cli_route_real_app.py`; seed through `client.app.state.job_store` and set seeded jobs terminal; `cli.invoke(main, [...], token=...)` for the second namespace): `--json` stdout equals the REST body; `Job <id> not found.` on stderr exit 1 (S1, S7)
         - #integration_test — `test_cli_jobs_show_wait_json_on_a_seeded_done_job_returns_without_sleeping` — (S27)
-- [ ] **FE-4** — Delete `jobs status`: `status_cmd` (`jobs_cmd.py:226-285`) and the module docstring entry (lines 11-12); in the same change remove its claim in `tests/parity/registry.py` (lines 145-149) and rewrite its tests; extend the BE-9 registry pin by the assertion that the S5 row has no `jobs status` claim #frontend-role
+- [x] **FE-4** — Delete `jobs status`: `status_cmd` (`jobs_cmd.py:226-285`) and the module docstring entry (lines 11-12); in the same change remove its claim in `tests/parity/registry.py` (lines 145-149) and rewrite its tests; extend the BE-9 registry pin by the assertion that the S5 row has no `jobs status` claim #frontend-role
     - Presentation · 3.0h
     - needs FE-2, FE-3 · completes C7, S28, S29
     - Tests

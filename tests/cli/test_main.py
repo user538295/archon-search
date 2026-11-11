@@ -1,5 +1,9 @@
+from pathlib import Path
+
+import click
 from click.testing import CliRunner
 
+import archon_search.cli as cli_pkg
 from archon_search.cli.explain import explain
 from archon_search.cli.main import main
 from archon_search.cli.route import route
@@ -59,3 +63,26 @@ def test_main_registers_route_and_help_lists_its_options() -> None:
     assert result.exit_code == 0
     for option in ("--slots", "--json", "--api-url", "--api-key"):
         assert option in result.output, f"{option!r} missing from route --help"
+
+
+def test_jobs_status_is_an_unknown_command_exit_2_and_help_lists_the_remaining_two() -> None:
+    result = CliRunner().invoke(main, ["jobs", "status", "job-abc-123"])
+    assert result.exit_code == 2
+    assert "No such command" in result.output
+
+    jobs_group = main.commands["jobs"]
+    assert isinstance(jobs_group, click.Group)
+    assert sorted(jobs_group.commands) == ["list", "show"]
+
+    help_result = CliRunner().invoke(main, ["jobs", "--help"])
+    assert help_result.exit_code == 0
+    for name in ("list", "show"):
+        assert name in help_result.output
+
+
+def test_cli_source_holds_no_jobs_status_text() -> None:
+    cli_dir = Path(cli_pkg.__file__).parent
+    sources = sorted(cli_dir.glob("*.py"))
+    assert sources, f"no CLI sources found under {cli_dir}"
+    offenders = [path.name for path in sources if "jobs status" in path.read_text()]
+    assert offenders == [], f"`jobs status` text left in the CLI source: {offenders}"

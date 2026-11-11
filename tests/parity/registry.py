@@ -143,11 +143,6 @@ REGISTRY = [
                 "identifier": "jobs show",
                 "waiver": None,
             },
-            {
-                "surface": "cli",
-                "identifier": "jobs status",
-                "waiver": None,
-            },
         ],
     },
     {
