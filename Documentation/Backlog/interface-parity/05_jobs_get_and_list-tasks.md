@@ -155,7 +155,7 @@ flowchart LR
         - #unit_test — `test_service_records_no_telemetry_and_never_logs_a_rejected_value` — sentinel in `status`, `kind`, `source`, `cursor` (S35, S36)
         - #integration_test — `test_stale_cursor_after_a_store_reload_is_rejected_and_survivors_list_the_same` — real `JobStore` file reloaded; a terminal job with `updated_at` older than `_EVICTION_DAYS` (7) is evicted on load (S38)
         - #integration_test — `test_more_than_200_jobs_default_page_is_50_and_limit_200_is_accepted` — a jobs file written directly (each `create*` rewrites the file) and loaded through `JobStore(path)`; `total` tells the caller what it did not read (S39)
-- [ ] **BE-5** — Add `build_jobs_service(job_store)` and `build_jobs_service_from_state(state)` to `services/container.py` beside the route and explain builders (REST per call from `state.job_store`, no `getattr` default so a missing store fails loudly; MCP lazily from its `job_store` argument; `JobStore` imported under `TYPE_CHECKING`); update the module docstring #backend-role
+- [x] **BE-5** — Add `build_jobs_service(job_store)` and `build_jobs_service_from_state(state)` to `services/container.py` beside the route and explain builders (REST per call from `state.job_store`, no `getattr` default so a missing store fails loudly; MCP lazily from its `job_store` argument; `JobStore` imported under `TYPE_CHECKING`); update the module docstring #backend-role
     - Use Cases · 1.5h
     - needs BE-4 · completes C4
     - Tests

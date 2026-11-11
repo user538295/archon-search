@@ -1,4 +1,4 @@
-"""The services container: one factory per service, one ``SearchService`` and one ``ExplainService`` class, whichever adapter calls it."""
+"""The services container: one factory per service, one ``SearchService``, ``ExplainService``, ``RouteService`` and ``JobsService`` class, whichever adapter calls it."""
 from __future__ import annotations
 
 from types import SimpleNamespace
@@ -7,15 +7,19 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from archon_search.config import SearchConfig
+from archon_search.jobs.store import JobStore
 from archon_search.services.container import (
     build_explain_service,
     build_explain_service_from_state,
+    build_jobs_service,
+    build_jobs_service_from_state,
     build_route_service,
     build_route_service_from_state,
     build_search_service,
     build_search_service_from_state,
 )
 from archon_search.services.explain_service import ExplainService
+from archon_search.services.jobs_service import JobsService
 from archon_search.services.route_service import RouteService
 from archon_search.services.search_service import SearchService
 
@@ -181,3 +185,25 @@ def test_route_service_from_state_carries_the_telemetry_writer_and_none_when_abs
     without = build_route_service_from_state(SimpleNamespace(pipeline=pipeline, config=config))
     assert with_writer._telemetry_writer is writer
     assert without._telemetry_writer is None
+
+
+def test_container_builds_the_jobs_service_per_call_from_state() -> None:
+    """State-based wiring builds a fresh ``JobsService`` per call over ``state.job_store``; the direct builder holds the same store."""
+    store = MagicMock(spec=JobStore, name="job_store")
+    direct = build_jobs_service(store)
+    state = SimpleNamespace(job_store=store)
+    first = build_jobs_service_from_state(state)
+    second = build_jobs_service_from_state(state)
+    assert type(direct) is JobsService
+    assert type(first) is JobsService
+    assert first is not second
+    assert direct._store is first._store is second._store is store
+
+    swapped = MagicMock(name="swapped")
+    state.job_store = swapped
+    assert build_jobs_service_from_state(state)._store is swapped
+
+
+def test_container_jobs_state_without_a_job_store_fails_loudly() -> None:
+    with pytest.raises(AttributeError, match="job_store"):
+        build_jobs_service_from_state(SimpleNamespace())
