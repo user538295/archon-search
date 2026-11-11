@@ -19,7 +19,7 @@ Covers:
 - S12 — ``collection info smoke`` reports "name: smoke", exit 0 (BE-5)
 - S13 — ``config show`` prints TOML config, exit 0, no server required
 - S14 — ``ingest --wait`` completes with "Ingest complete for 'smoke'.", exit 0 (BE-5)
-- S15 — ``jobs status <id>`` reports terminal status, exit 0 (BE-5)
+- S15 — ``jobs show <id>`` reports terminal status, exit 0 (BE-5)
 - S16 — ``maintenance run`` exits 0 (BE-5)
 - S18 — ``--help`` completes within 5 s (advisory)
 
@@ -37,6 +37,7 @@ T-1 manual spot-check checklist (human verification):
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -735,12 +736,12 @@ def test_ingest_wait_completes(smoke_docker_server_seeded, tmp_path):
     )
 
 
-def test_jobs_status_reports_status(smoke_docker_server_seeded, tmp_path):
-    """``jobs status <id>`` reports "status:     DONE", exits 0 (S15).
+def test_jobs_show_reports_status(smoke_docker_server_seeded, tmp_path):
+    """``jobs show <id>`` prints a ``status`` row of ``DONE``, exits 0 (S15).
 
     Submits a reindex job via REST, polls until it reaches a terminal status,
-    then calls ``archon-search jobs status <id>`` and asserts the output
-    contains "status:     DONE".
+    then calls ``archon-search jobs show <id>`` and asserts the output
+    has a ``status  DONE`` row (``jobs show`` prints no colon after the key).
     """
     headers = {"Authorization": f"Bearer {smoke_docker_server_seeded.api_key}"}
     base_url = smoke_docker_server_seeded.base_url
@@ -772,7 +773,7 @@ def test_jobs_status_reports_status(smoke_docker_server_seeded, tmp_path):
         f"Reindex job {job_id} did not reach DONE within 60s; final status: {job_status}"
     )
 
-    # Now call the CLI jobs status command
+    # Now call the CLI jobs show command
     env = _make_docker_env(
         port=smoke_docker_server_seeded.port,
         data_dir=tmp_path,
@@ -780,7 +781,7 @@ def test_jobs_status_reports_status(smoke_docker_server_seeded, tmp_path):
     )
     result = subprocess.run(
         [
-            "uv", "run", "archon-search", "jobs", "status", job_id,
+            "uv", "run", "archon-search", "jobs", "show", job_id,
             "--api-url", smoke_docker_server_seeded.base_url,
             "--api-key", smoke_docker_server_seeded.api_key,
         ],
@@ -792,14 +793,14 @@ def test_jobs_status_reports_status(smoke_docker_server_seeded, tmp_path):
     )
     combined = result.stdout + result.stderr
     assert result.returncode == 0, (
-        f"archon-search jobs status exited {result.returncode}\n"
+        f"archon-search jobs show exited {result.returncode}\n"
         f"stdout: {result.stdout}\nstderr: {result.stderr}"
     )
     assert "Traceback" not in combined, (
-        f"archon-search jobs status printed a traceback:\n{combined}"
+        f"archon-search jobs show printed a traceback:\n{combined}"
     )
-    assert "status:     DONE" in result.stdout, (
-        f"Expected 'status:     DONE' in stdout; got:\n{result.stdout}"
+    assert re.search(r"^status\s+DONE$", result.stdout, re.MULTILINE), (
+        f"Expected a 'status  DONE' row in stdout; got:\n{result.stdout}"
     )
 
 

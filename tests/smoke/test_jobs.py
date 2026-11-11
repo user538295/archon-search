@@ -1,4 +1,4 @@
-"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}`` and the MCP ``list_jobs`` / ``get_job``) on a real server (S1, S2, S4, S7, S8, S10, S11, S12, S37).
+"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}``, the MCP ``list_jobs`` / ``get_job`` and ``archon-search jobs show``) on a real server (S1, S2, S4, S7, S8, S10, S11, S12, S28, S37).
 
 The module fixture ``started_jobs`` starts jobs of four kinds one at a time on the session ``smoke_server`` (two
 reindexes of ``smoke``, a metadata reindex, a sync and an export started through MCP) and waits until no job is
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -32,7 +33,7 @@ from archon_search.services.jobs_command import (
 from archon_search.services.jobs_service import CURSOR_STALE_DETAIL
 from archon_search.services.service_error import NOT_FOUND_CODE
 from tests.smoke.conftest import _TERMINAL_JOB_STATUSES, SmokeServer
-from tests.smoke.test_cli_explain import _run_cli  # noqa: F401 — shared subprocess runner, used by the CLI tests added in FE-5
+from tests.smoke.test_cli_explain import _run_cli
 from tests.smoke.test_cli_search import _ESCAPE_CHARACTER  # noqa: F401 — used by the CLI table tests added in FE-5
 
 pytestmark = pytest.mark.xdist_group("smoke_e2e")
@@ -55,6 +56,9 @@ _MAX_PAGES = 250
 _METADATA_REINDEX_KIND = "metadata_reindex"
 _JOB_NOT_FOUND_TEXT = "Job not found"  # the wire text, spelled out so a change to it fails the test
 _UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
+_CLI_RUN_TIMEOUT_S = 60.0
+_USAGE_ERROR_EXIT_CODE = 2
+_NO_SUCH_COMMAND_TEXT = "No such command"
 
 
 @dataclass(frozen=True)
@@ -193,6 +197,35 @@ async def test_e2e_mcp_get_job_equals_rest_for_a_terminal_job(smoke_server: Smok
     assert mcp_body["status"] == _DONE, mcp_body
     assert mcp_body["result"] is not None, mcp_body
     assert mcp_body["job_id"] != started_jobs.export_id  # a new job, not the fixture's
+
+
+def _cli_jobs_command(server: SmokeServer, *args: str) -> list[str]:
+    return ["uv", "run", "archon-search", "jobs", *args, "--api-url", server.base_url, "--api-key", server.api_key]
+
+
+@pytest.mark.parametrize("job_attribute", ["export_id", "metadata_reindex_id"])
+async def test_e2e_cli_jobs_show_json_equals_rest_and_mcp_for_the_same_job(
+    smoke_server: SmokeServer, started_jobs: StartedJobs, job_attribute: str
+) -> None:
+    """For one terminal job (an export, a metadata reindex) ``jobs show --json`` prints the body REST and ``get_job`` return, field for field (S1)."""
+    job_id = getattr(started_jobs, job_attribute)
+    completed = await asyncio.to_thread(_run_cli, _cli_jobs_command(smoke_server, "show", job_id, "--json"), timeout=_CLI_RUN_TIMEOUT_S)
+    async with _mcp_session(smoke_server) as mcp:
+        mcp_body = await _mcp_payload(mcp, "get_job", {"job_id": job_id})
+    rest_body = _rest_job(smoke_server, job_id)
+
+    assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    assert json.loads(completed.stdout) == rest_body == mcp_body
+    assert rest_body["status"] == _DONE, rest_body
+
+
+def test_e2e_cli_jobs_status_is_an_unknown_command(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """``jobs status <id>`` was removed with no alias: Click's usage error, exit 2, ``No such command`` on stderr, nothing on stdout (S28)."""
+    completed = _run_cli(_cli_jobs_command(smoke_server, "status", started_jobs.export_id), timeout=_CLI_RUN_TIMEOUT_S)
+
+    assert completed.returncode == _USAGE_ERROR_EXIT_CODE, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    assert _NO_SUCH_COMMAND_TEXT in completed.stderr
+    assert completed.stdout == ""
 
 
 def _rest_listing(server: SmokeServer, params: dict[str, Any]) -> dict[str, Any]:

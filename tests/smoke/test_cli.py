@@ -16,6 +16,7 @@ all smoke tests share the single session-scoped server subprocess.
 from __future__ import annotations
 
 import ast
+import json
 import os
 import re
 import subprocess
@@ -469,7 +470,7 @@ def test_e2e_graph_build_communities_wait_against_server(smoke_server_graph_enab
 
 
 # ---------------------------------------------------------------------------
-# collection reindex --wait + jobs status (S4, S24) — HTTP-proxy CLI commands
+# collection reindex --wait + jobs show (S4, S29) — HTTP-proxy CLI commands
 # against the live smoke server.
 # ---------------------------------------------------------------------------
 
@@ -595,7 +596,7 @@ def test_e2e_collection_add_wait_against_server(smoke_server, tmp_path) -> None:
 def test_e2e_collection_add_progress_hint(smoke_server, tmp_path) -> None:
     """``archon-search collection add <dir>`` must print the progress hint
     "Track progress with: archon-search jobs show {id}" to stdout (string 2,
-    collection.py:160 — the only approved string not yet asserted by the
+    collection.py:161 — the only approved string not yet asserted by the
     existing ``test_e2e_collection_add_wait_against_server`` test).
     """
     col_dir = tmp_path / "smokehint"
@@ -628,6 +629,9 @@ def test_e2e_collection_add_progress_hint(smoke_server, tmp_path) -> None:
     )
     assert "Track progress with: archon-search jobs show" in result.stdout, (
         f"expected progress hint in stdout; got: {result.stdout!r}"
+    )
+    assert "jobs status" not in result.stdout + result.stderr, (
+        f"the removed 'jobs status' command must not be hinted; got: {result.stdout!r}"
     )
 
 
@@ -738,14 +742,14 @@ def test_e2e_ingest_wait_against_server(smoke_server, tmp_path) -> None:
     )
 
 
-def test_e2e_jobs_status_after_reindex(smoke_server) -> None:
-    """``archon-search jobs status <job_id>`` for a reindex job that has
-    reached DONE must exit 0 and print job_id, status, collection, and
-    created_at fields (S24).
+def test_e2e_jobs_show_after_reindex(smoke_server) -> None:
+    """``archon-search jobs show <job_id>`` for a reindex job that has
+    reached DONE must exit 0, print the job_id, a ``status`` row of ``DONE``
+    and the collection and created_at rows (S29); ``--json`` says DONE too.
 
     Submits its own reindex job (no --wait) to obtain a fresh job_id, then
     waits for it to reach a terminal state via REST before running
-    ``jobs status``.  Using a fresh job avoids inter-test state coupling and
+    ``jobs show``.  Using a fresh job avoids inter-test state coupling and
     gives a predictable job_id to query.
     """
     headers = {"Authorization": f"Bearer {smoke_server.api_key}"}
@@ -761,7 +765,7 @@ def test_e2e_jobs_status_after_reindex(smoke_server) -> None:
     )
     job_id = resp.json()["job_id"]
 
-    # Poll until the job reaches a terminal state so ``jobs status`` exits 0.
+    # Poll until the job reaches a terminal state so ``jobs show`` exits 0.
     _TERMINAL = _TERMINAL_STATUSES
     deadline = time.monotonic() + 60.0
     while time.monotonic() < deadline:
@@ -782,7 +786,7 @@ def test_e2e_jobs_status_after_reindex(smoke_server) -> None:
             "run",
             "archon-search",
             "jobs",
-            "status",
+            "show",
             job_id,
             "--api-url",
             smoke_server.base_url,
@@ -796,20 +800,47 @@ def test_e2e_jobs_status_after_reindex(smoke_server) -> None:
     )
 
     assert result.returncode == 0, (
-        f"jobs status failed: stdout={result.stdout!r} stderr={result.stderr!r}"
+        f"jobs show failed: stdout={result.stdout!r} stderr={result.stderr!r}"
     )
-    assert "status:     DONE" in result.stdout, (
-        f"expected 'status:     DONE' in stdout; got: {result.stdout!r}"
+    # ``jobs show`` prints key and value separated by padding, no colon.
+    assert re.search(r"^status\s+DONE$", result.stdout, re.MULTILINE), (
+        f"expected a 'status  DONE' row in stdout; got: {result.stdout!r}"
     )
     assert job_id in result.stdout, (
         f"expected job_id {job_id!r} in stdout; got: {result.stdout!r}"
     )
-    assert "collection:" in result.stdout, (
-        f"expected 'collection:' in stdout; got: {result.stdout!r}"
+    assert re.search(r"^collection\s+smoke$", result.stdout, re.MULTILINE), (
+        f"expected a 'collection  smoke' row in stdout; got: {result.stdout!r}"
     )
-    assert "created_at:" in result.stdout, (
-        f"expected 'created_at:' in stdout; got: {result.stdout!r}"
+    assert re.search(r"^created_at\s+\S", result.stdout, re.MULTILINE), (
+        f"expected a 'created_at' row in stdout; got: {result.stdout!r}"
     )
+
+    as_json = subprocess.run(
+        [
+            "uv",
+            "run",
+            "archon-search",
+            "jobs",
+            "show",
+            job_id,
+            "--json",
+            "--api-url",
+            smoke_server.base_url,
+            "--api-key",
+            smoke_server.api_key,
+        ],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert as_json.returncode == 0, (
+        f"jobs show --json failed: stdout={as_json.stdout!r} stderr={as_json.stderr!r}"
+    )
+    body = json.loads(as_json.stdout)
+    assert body["job_id"] == job_id
+    assert body["status"] == "DONE", body
 
 
 # ---------------------------------------------------------------------------
