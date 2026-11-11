@@ -13,6 +13,8 @@ Provides:
 """
 from __future__ import annotations
 
+import functools
+import json
 from datetime import UTC
 
 import click
@@ -22,13 +24,19 @@ from archon_search.cli._helpers import (
     _CONNECT_FAIL,
     _DEFAULT_API_URL,
     _clean,
+    _error_message,
+    _json_payload,
     _poll_job,
+    _poll_job_to_end,
     _resolve_api_key,
+    _send_or_exit,
     _server_connect_fail_msg,
 )
 
 _EXIT_1_STATUSES = {"FAILED", "FAILED_EXPIRED", "CANCELLED"}
 _DEFAULT_WAIT_TIMEOUT = 600  # 10 minutes
+_OK_STATUS = 200
+_NOT_FOUND_STATUS = 404
 
 
 def _fmt_elapsed(created_at: str, updated_at: str, status: str) -> str:
@@ -74,6 +82,18 @@ def _print_job_detail(job: dict) -> None:
     width = max(len(k) for k, _ in fields)
     for k, v in fields:
         click.echo(f"{k:<{width}}  {_clean(str(v))}")
+
+
+def _echo_json(job: dict) -> None:
+    """Print *job* as the REST body: indent 2, sorted keys, nothing else on stdout."""
+    click.echo(json.dumps(job, indent=2, sort_keys=True))
+
+
+def _exit_for_failure_status(job: dict) -> None:
+    """Exit 1 when *job* ended FAILED, FAILED_EXPIRED or CANCELLED."""
+    status = job.get("status")
+    if isinstance(status, str) and status in _EXIT_1_STATUSES:
+        raise SystemExit(1)
 
 
 @click.group("jobs")
@@ -168,6 +188,7 @@ def list_cmd(status: tuple[str, ...], limit: int, api_url: str, api_key: str | N
     metavar="SECONDS",
     help="Maximum seconds to wait (only with --wait).",
 )
+@click.option("--json", "json_flag", is_flag=True, default=False, help="Print the full response as JSON.")
 @click.option(
     "--api-url",
     default=_DEFAULT_API_URL,
@@ -183,6 +204,7 @@ def show_cmd(
     job_id: str,
     wait: bool,
     timeout: int,
+    json_flag: bool,
     api_url: str,
     api_key: str | None,
 ) -> None:
@@ -190,6 +212,15 @@ def show_cmd(
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}"}
     base_url = api_url.rstrip("/")
+
+    if wait and json_flag:
+        job = _poll_job_to_end(
+            job_id, base_url, headers, timeout_seconds=timeout, echo=functools.partial(click.echo, err=True)
+        )
+        if job:
+            _echo_json(job)
+            _exit_for_failure_status(job)
+        return
 
     if wait:
         job = _poll_job(job_id, base_url, headers, timeout_seconds=timeout)
@@ -199,28 +230,31 @@ def show_cmd(
         _print_job_detail(job)
         return
 
-    try:
-        resp = httpx.get(f"{base_url}/jobs/{job_id}", headers=headers)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1) from exc
-
-    if resp.status_code == 404:
+    resp = _send_or_exit(base_url, lambda: httpx.get(f"{base_url}/jobs/{job_id}", headers=headers))
+    if resp.status_code == _NOT_FOUND_STATUS:
         click.echo(f"Job {job_id} not found.", err=True)
         raise SystemExit(1)
-
-    if resp.status_code != 200:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+    if resp.status_code != _OK_STATUS:
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    job = resp.json()
-    _print_job_detail(job)
-
-    if job.get("status") in _EXIT_1_STATUSES:
+    try:
+        job = _json_payload(resp)
+    except ValueError as exc:
+        click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
         raise SystemExit(1)
+    if not isinstance(job, dict):
+        click.echo("Error: server returned unexpected response: expected a JSON object", err=True)
+        raise SystemExit(1)
+    if not isinstance(job.get("status"), str):
+        click.echo("Error: server returned unexpected response: 'status' is missing or not text", err=True)
+        raise SystemExit(1)
+
+    if json_flag:
+        _echo_json(job)
+    else:
+        _print_job_detail(job)
+    _exit_for_failure_status(job)
 
 
 @jobs.command("status")
