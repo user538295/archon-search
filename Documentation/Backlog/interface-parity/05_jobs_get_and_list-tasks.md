@@ -161,7 +161,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_container_builds_the_jobs_service_per_call_from_state` — in `tests/services/test_container.py` (existing, rewritten; copy the route test at line 148): two calls, two services over the same store
         - #unit_test — `test_container_jobs_state_without_a_job_store_fails_loudly` — copy of the test at line 170
-- [ ] **BE-6** — Add the two render functions to `server/schemas.py` beside `render_route_outcome` (line 1445): `render_job_outcome` (a domain job → `JobResponse`, the 18 `job_to_dict` keys) and `render_jobs_list_outcome` (`JobsListOutcome` → `JobListResponse`); `JobsListOutcome` imported under `TYPE_CHECKING`; `schemas.py` gains a module-level import of `jobs/model`; both models stay unchanged and keep no `model_config` #backend-role
+- [x] **BE-6** — Add the two render functions to `server/schemas.py` beside `render_route_outcome` (line 1445): `render_job_outcome` (a domain job → `JobResponse`, the 18 `job_to_dict` keys) and `render_jobs_list_outcome` (`JobsListOutcome` → `JobListResponse`); `JobsListOutcome` imported under `TYPE_CHECKING`; `schemas.py` gains a module-level import of `jobs/model`; both models stay unchanged and keep no `model_config` #backend-role
     - Interface Adapters · 2.0h
     - needs BE-4 · completes C8, S19
     - Tests

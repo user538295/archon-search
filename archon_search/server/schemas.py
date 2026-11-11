@@ -28,6 +28,7 @@ from archon_search.constants import (
     GraphMode,
 )
 from archon_search.description_write import check_description_text
+from archon_search.jobs.model import job_to_dict
 from archon_search.services.explain_command import check_explain_selection
 from archon_search.services.search_command import (
     dedupe_collections,
@@ -53,9 +54,11 @@ if TYPE_CHECKING:
         ExplainOutcome,
         RoutingRecord,
     )
+    from archon_search.services.jobs_service import JobsListOutcome
     from archon_search.services.route_service import RouteOutcome
     from archon_search.services.search_service import SearchHit, SearchWithContextHit
     from archon_search.services.service_steps import AclGate
+    from archon_search.types import IngestJob
 
 # Inclusive valid range for TTL seconds — shared by IngestRequest and PatchCollectionBody.
 _TTL_MIN: int = 1
@@ -1452,4 +1455,21 @@ def render_route_outcome(outcome: RouteOutcome) -> RouteResponse:
         pinned_names=outcome.pinned_names,
         routable_names=outcome.routable_names,
         decomposer_invoked=outcome.decomposer_invoked,
+    )
+
+
+def render_job_outcome(job: IngestJob) -> JobResponse:
+    """The one render from a domain job to the job response, called by REST and MCP.
+
+    Built from the 18 ``job_to_dict`` keys; ``result`` and ``progress`` keep their values and types.
+    """
+    return JobResponse(**job_to_dict(job))
+
+
+def render_jobs_list_outcome(outcome: JobsListOutcome) -> JobListResponse:
+    """The one render from a jobs list outcome to the list response, called by REST and MCP."""
+    return JobListResponse(
+        items=[render_job_outcome(job) for job in outcome.items],
+        next_cursor=outcome.next_cursor,
+        total=outcome.total,
     )
