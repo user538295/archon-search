@@ -3,7 +3,8 @@
 Provides:
 
 * ``archon-search jobs list``
-  Tabular job listing with optional ``--status`` and ``--limit`` filters.
+  Tabular job listing; ``--status``, ``--kind``, ``--source``, ``--limit`` and ``--cursor`` select the page,
+  ``--json`` prints the REST body.
 
 * ``archon-search jobs show <job_id>``
   Full-detail view of one job; ``--wait`` polls until completion.
@@ -18,22 +19,43 @@ import click
 import httpx
 
 from archon_search.cli._helpers import (
-    _CONNECT_FAIL,
     _DEFAULT_API_URL,
     _clean,
     _error_message,
+    _given,
     _json_payload,
     _poll_job,
     _poll_job_to_end,
     _resolve_api_key,
     _send_or_exit,
-    _server_connect_fail_msg,
 )
 
 _EXIT_1_STATUSES = {"FAILED", "FAILED_EXPIRED", "CANCELLED"}
 _DEFAULT_WAIT_TIMEOUT = 600  # 10 minutes
 _OK_STATUS = 200
 _NOT_FOUND_STATUS = 404
+_ID_WIDTH = 36  # a full UUID, so an id copied from the table is accepted by ``jobs show``
+_COLUMN_GAP = "  "
+_ROW_TAIL_HEADER = f"{'TYPE':<18}  {'COLLECTION':<20}  {'STATUS':<14}  {'STARTED':<20}  ELAPSED"
+_TABLE_WIDTH = _ID_WIDTH + len(_COLUMN_GAP) + len(_ROW_TAIL_HEADER)
+_TEXT_ITEM_FIELDS = ("job_id", "job_type", "collection", "status", "created_at", "updated_at")
+
+
+def _list_body_problem(data: object) -> str | None:
+    """Why *data* is not a job-list body (``None`` when it is one)."""
+    if not isinstance(data, dict):
+        return "expected a JSON object"
+    items = data.get("items")
+    if not isinstance(items, list) or not all(isinstance(j, dict) for j in items):
+        return "'items' is missing or not a list of objects"
+    if any(not isinstance(j.get(field), str | None) for j in items for field in _TEXT_ITEM_FIELDS):
+        return "a job has a field that is not text"
+    total = data.get("total")
+    if isinstance(total, bool) or not isinstance(total, int):
+        return "'total' is missing or not a number"
+    if "next_cursor" not in data or not isinstance(data["next_cursor"], str | None):
+        return "'next_cursor' is missing or not text"
+    return None
 
 
 def _fmt_elapsed(created_at: str, updated_at: str, status: str) -> str:
@@ -105,7 +127,21 @@ def jobs() -> None:
     metavar="STATUS",
     help="Filter by status (repeatable: --status running --status queued).",
 )
+@click.option(
+    "--kind",
+    multiple=True,
+    metavar="KIND",
+    help="Filter by job kind (repeatable: --kind export --kind ingest).",
+)
+@click.option(
+    "--source",
+    multiple=True,
+    metavar="SOURCE",
+    help="Filter by job source (repeatable: --source api --source cli).",
+)
 @click.option("--limit", default=50, show_default=True, type=click.IntRange(min=1, max=200), help="Maximum number of jobs to return (max: 200).")
+@click.option("--cursor", default=None, help="Continue after this job id (the value on the 'Next page:' line).")
+@click.option("--json", "json_flag", is_flag=True, default=False, help="Print the full response as JSON.")
 @click.option(
     "--api-url",
     default=_DEFAULT_API_URL,
@@ -117,42 +153,56 @@ def jobs() -> None:
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
-def list_cmd(status: tuple[str, ...], limit: int, api_url: str, api_key: str | None) -> None:
+def list_cmd(
+    status: tuple[str, ...],
+    kind: tuple[str, ...],
+    source: tuple[str, ...],
+    limit: int,
+    cursor: str | None,
+    json_flag: bool,
+    api_url: str,
+    api_key: str | None,
+) -> None:
     """List recent jobs, newest first."""
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}"}
     base_url = api_url.rstrip("/")
 
-    query_params: list[tuple[str, str | int]] = [("limit", limit)]
-    for s in status:
-        query_params.append(("status", s))
+    query_params: list[tuple[str, object]] = [("limit", limit)]
+    query_params.extend(("status", s) for s in status)
+    query_params.extend(("kind", k) for k in kind)
+    query_params.extend(("source", s) for s in source)
+    query_params.extend(_given(cursor=cursor).items())
+
+    resp = _send_or_exit(base_url, lambda: httpx.get(f"{base_url}/jobs", params=query_params, headers=headers))
+    if resp.status_code != _OK_STATUS:
+        click.echo(_error_message(resp), err=True)
+        raise SystemExit(1)
 
     try:
-        resp = httpx.get(f"{base_url}/jobs", params=query_params, headers=headers)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
+        data = _json_payload(resp)
+    except ValueError as exc:
+        click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
         raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1) from exc
-
-    if resp.status_code != 200:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+    problem = _list_body_problem(data)
+    if problem:
+        click.echo(f"Error: server returned unexpected response: {problem}", err=True)
         raise SystemExit(1)
 
-    data = resp.json()
-    items = data.get("items", [])
-    total = data.get("total", len(items))
+    if json_flag:
+        _echo_json(data)
+        return
 
-    if not items:
+    items = data["items"]
+    total = data["total"]
+    if total == 0 and not items:
         click.echo("No jobs found.")
         return
 
-    # Header
-    click.echo(f"{'ID':<8}  {'TYPE':<18}  {'COLLECTION':<20}  {'STATUS':<14}  {'STARTED':<20}  ELAPSED")
-    click.echo("-" * 94)
+    click.echo(f"{'ID':<{_ID_WIDTH}}{_COLUMN_GAP}{_ROW_TAIL_HEADER}")
+    click.echo("-" * _TABLE_WIDTH)
     for j in items:
-        jid = _clean(j.get("job_id") or "")[:8]
+        jid = _clean(j.get("job_id") or "")
         jtype = _clean(j.get("job_type") or "")[:18]
         col = _clean(j.get("collection") or "")[:20]
         st = _clean(j.get("status") or "")[:14]
@@ -162,12 +212,11 @@ def list_cmd(status: tuple[str, ...], limit: int, api_url: str, api_key: str | N
             j.get("updated_at", ""),
             j.get("status", ""),
         )
-        click.echo(f"{jid:<8}  {jtype:<18}  {col:<20}  {st:<14}  {started:<20}  {elapsed}")
+        click.echo(f"{jid:<{_ID_WIDTH}}  {jtype:<18}  {col:<20}  {st:<14}  {started:<20}  {elapsed}")
 
-    if len(items) < total:
-        click.echo(f"Showing {len(items)} of {total} jobs — use --limit to see more (max: 200).")
-    else:
-        click.echo(f"Showing {len(items)} of {total} jobs.")
+    click.echo(f"Showing {len(items)} of {total} jobs.")
+    if data["next_cursor"] is not None:
+        click.echo(f"Next page: --cursor {_clean(data['next_cursor'])}")
 
 
 @jobs.command("show")

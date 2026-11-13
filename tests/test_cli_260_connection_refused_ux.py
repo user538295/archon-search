@@ -317,13 +317,12 @@ def test_message_consistent_across_modules() -> None:
     import archon_search.cli.export_cmd as em
     import archon_search.cli.graph_cmd as gm
     import archon_search.cli.ingest as im
-    import archon_search.cli.jobs_cmd as jm
     import archon_search.cli.key_cmd as km
     import archon_search.cli.maintenance_cmd as mm
     import archon_search.cli.sync as sm
     from archon_search.cli._helpers import _server_connect_fail_msg
 
-    for mod in (km, bm, mm, sm, im, gm, jm, cm, em):
+    for mod in (km, bm, mm, sm, im, gm, cm, em):
         assert hasattr(mod, "_server_connect_fail_msg"), (
             f"{mod.__name__} must import _server_connect_fail_msg from _helpers"
         )

@@ -272,3 +272,30 @@ def test_importing_every_llm_client_module_loads_no_provider_sdk() -> None:
     wrappers = [name for name in walked.split(",") if name.endswith(_WRAPPER_MODULE_SUFFIX)]
     assert len(wrappers) >= _MIN_WRAPPER_MODULES, f"the package walk found only {wrappers}"
     assert leaked == "", f"{leaked} imported at module scope by archon_search/llm_client/*.py"
+
+
+_IMPORT_JOBS_CMD_SCRIPT = """\
+import sys
+
+import archon_search.cli.jobs_cmd  # noqa: F401
+
+sys.stdout.write(",".join(sorted(sys.modules)))
+"""
+_JOBS_CMD_FORBIDDEN_MODULE_PREFIXES = ("archon_search.services", "archon_search.server", "torch", "transformers")
+
+
+def test_importing_the_jobs_command_module_loads_no_service_server_or_pytorch_module() -> None:
+    """S21: ``cli/jobs_cmd.py`` is an HTTP client: importing it alone pulls in no server-side module."""
+    completed = subprocess.run(
+        [sys.executable, "-c", _IMPORT_JOBS_CMD_SCRIPT],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=_SUBPROCESS_TIMEOUT_SECONDS,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    loaded = set(completed.stdout.split(","))
+    assert "archon_search.cli.jobs_cmd" in loaded, "positive control: the module must have been imported"
+    leaked = sorted(name for name in loaded if name.startswith(_JOBS_CMD_FORBIDDEN_MODULE_PREFIXES))
+    assert not leaked, f"{leaked} imported by archon_search/cli/jobs_cmd.py or its imports"

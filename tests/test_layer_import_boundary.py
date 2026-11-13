@@ -29,6 +29,7 @@ in :func:`moved_authz_imports`.
 from __future__ import annotations
 
 import ast
+import sys
 import tempfile
 from enum import StrEnum
 from pathlib import Path
@@ -846,3 +847,22 @@ def test_authz_scan_covers_both_trees_and_refuses_a_tree_without_python_files(tm
         MovedAuthzImport("tests/t.py", "ForbiddenError"),
         MovedAuthzImport("archon_search/deep/b.py", "require_admin"),
     }
+
+
+_JOBS_CMD_FILE = f"{_PKG}/cli/jobs_cmd.py"
+_JOBS_CMD_ALLOWED_PACKAGE_MODULES = frozenset({_CLI_SHARED_MODULE, f"{_PKG}.constants"})
+_JOBS_CMD_ALLOWED_THIRD_PARTY = frozenset({"click", "httpx"})
+
+
+def test_jobs_cmd_imports_only_cli_helpers_constants_click_httpx_and_the_standard_library() -> None:
+    """S21: the CLI jobs module is an HTTP client; it imports no sibling command, service or server module."""
+    edges = {edge for edge in scan_tree() if edge.file == _JOBS_CMD_FILE}
+    assert Edge(_JOBS_CMD_FILE, _CLI_SHARED_MODULE, Scope.MODULE_LEVEL) in edges, "the scan must see the module"
+
+    def allowed(module: str) -> bool:
+        top = module.split(".")[0]
+        if top == _PKG:
+            return module in _JOBS_CMD_ALLOWED_PACKAGE_MODULES
+        return top in _JOBS_CMD_ALLOWED_THIRD_PARTY or top in sys.stdlib_module_names
+
+    assert sorted(edge.module for edge in edges if not allowed(edge.module)) == []

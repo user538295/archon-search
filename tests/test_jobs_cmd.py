@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from _cli_server_stub import server_reported_stopped
 from click.testing import CliRunner
@@ -50,6 +51,7 @@ def _data_rows(output: str) -> list[str]:
         and not line.startswith("ID ")
         and set(line.strip()) != {"-"}
         and not line.startswith("Showing ")
+        and not line.startswith("Next page:")
     ]
 
 
@@ -151,20 +153,16 @@ class TestJobsList:
                     "updated_at": "2026-07-15T10:02:14+00:00",
                 },
             ]
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"items": items, "next_cursor": None, "total": len(items)}
-        mock_resp.text = ""
-        return mock_resp
+        return httpx.Response(200, json={"items": items, "next_cursor": None, "total": len(items)})
 
-    def test_list_prints_job_id_truncated(self):
-        """list output shows the first 8 chars of the job_id."""
+    def test_list_prints_the_full_job_id(self):
+        """list output shows the whole 36-character job_id, so it can be pasted into ``jobs show``."""
         runner = CliRunner()
         mock_resp = self._make_list_response()
         with patch("httpx.get", return_value=mock_resp):
             result = runner.invoke(jobs, ["list", "--api-key", "test-key"])
         assert result.exit_code == 0, result.output
-        assert "abcdef12" in result.output
+        assert "abcdef12-0000-0000-0000-000000000001" in result.output
 
     def test_list_prints_job_type_and_status(self):
         """list output includes job_type and status columns."""
@@ -218,13 +216,10 @@ class TestJobsList:
     def test_list_server_error_exits_1(self):
         """Non-200 response (e.g. 500) → error message, exit 1."""
         runner = CliRunner()
-        mock_resp = MagicMock()
-        mock_resp.status_code = 500
-        mock_resp.text = "Internal Server Error"
-        with patch("httpx.get", return_value=mock_resp):
+        with patch("httpx.get", return_value=httpx.Response(500, text="Internal Server Error")):
             result = runner.invoke(jobs, ["list", "--api-key", "test-key"])
         assert result.exit_code == 1
-        assert "500" in result.output
+        assert result.stderr == "Error: Internal Server Error\n"
 
     def test_list_multiple_status_filters_forwarded(self):
         """Multiple --status flags are all forwarded as repeated params."""
@@ -259,13 +254,13 @@ class TestJobsList:
         """--limit 0 is rejected by click.IntRange(min=1)."""
         runner = CliRunner()
         result = runner.invoke(jobs, ["list", "--limit", "0", "--api-key", "test-key"])
-        assert result.exit_code != 0
+        assert result.exit_code == 2
 
     def test_list_limit_over_max_rejected(self):
         """--limit 201 is rejected by click.IntRange(min=1, max=200)."""
         runner = CliRunner()
         result = runner.invoke(jobs, ["list", "--limit", "201", "--api-key", "test-key"])
-        assert result.exit_code != 0
+        assert result.exit_code == 2
 
     def test_list_shows_truncation_footer_when_total_exceeds_items(self):
         """When total > len(items), a 'Showing N of total' footer is printed."""
@@ -278,13 +273,14 @@ class TestJobsList:
             "created_at": "2026-07-15T10:00:00Z",
             "updated_at": "2026-07-15T10:00:30Z",
         }
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"items": [job], "total": 100, "next_cursor": "some-cursor"}
+        mock_resp = httpx.Response(200, json={"items": [job], "total": 100, "next_cursor": "some-cursor"})
         with patch("httpx.get", return_value=mock_resp):
             result = runner.invoke(jobs, ["list", "--api-key", "test-key"])
         assert result.exit_code == 0
-        assert "Showing 1 of 100 jobs — use --limit to see more (max: 200)." in result.output
+        lines = result.output.splitlines()
+        assert "Showing 1 of 100 jobs." in lines
+        assert lines[-1] == "Next page: --cursor some-cursor"
+        assert "use --limit" not in result.output
 
     def test_list_one_row_per_job_when_fields_contain_control_chars(self):
         """S361: control characters in a job row must not split it across physical rows.
@@ -318,10 +314,7 @@ class TestJobsList:
                 "updated_at": "2026-07-15T10:00:00+00:00",
             },
         ]
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"items": items, "total": 100, "next_cursor": "c"}
-        mock_resp.text = ""
+        mock_resp = httpx.Response(200, json={"items": items, "total": 100, "next_cursor": "c"})
         with patch("httpx.get", return_value=mock_resp):
             result = runner.invoke(jobs, ["list", "--limit", "2", "--api-key", "test-key"])
 
@@ -345,10 +338,7 @@ class TestJobsList:
                 "updated_at": "2026-07-15T10:00:00+00:00",
             },
         ]
-        mock_resp = MagicMock()
-        mock_resp.status_code = 200
-        mock_resp.json.return_value = {"items": items, "total": 100, "next_cursor": "c"}
-        mock_resp.text = ""
+        mock_resp = httpx.Response(200, json={"items": items, "total": 100, "next_cursor": "c"})
         with patch("httpx.get", return_value=mock_resp):
             result = runner.invoke(jobs, ["list", "--limit", "1", "--api-key", "test-key"])
 
@@ -359,7 +349,7 @@ class TestJobsList:
 
     def test_list_footer_omits_limit_hint_when_not_truncated(self):
         """S364: when all matching jobs were returned (N == M), the footer must not
-        include the '— use --limit to see more' hint.
+        be followed by a next-page line.
 
         The footer is still printed (S361: ``Showing N of M jobs.``) so that the
         row count can be cross-checked, but the misleading 'see more' advice is
@@ -379,7 +369,8 @@ class TestJobsList:
             result = runner.invoke(jobs, ["list", "--limit", "200", "--api-key", "test-key"])
         assert result.exit_code == 0
         assert "Showing 1 of 1 jobs." in result.output
-        assert "use --limit to see more" not in result.output
+        assert "use --limit" not in result.output
+        assert "Next page" not in result.output
         assert len(_data_rows(result.output)) == 1
 
 
