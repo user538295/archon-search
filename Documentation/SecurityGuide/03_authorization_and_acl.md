@@ -1,8 +1,8 @@
 **Purpose**: Document how `archon-search` authorizes access to indexed content, what the per-chunk ACL does, and what it does not.
 **Audience**: Security engineers, IT admins, integrators planning multi-namespace deployments.
 **Status**: Draft
-**Last reviewed**: 2026-11-10
-**Next review**: 2027-06-05
+**Last reviewed**: 2026-11-23
+**Next review**: 2027-06-23
 
 # Authorization and ACL
 
@@ -118,7 +118,7 @@ The ACL surface is narrower than its name suggests. It does **not**:
   - `GET /indexing-state` is filtered to the caller's namespace (`routes_state.py`).
   - `GET /status` is filtered to the caller's namespace (`routes_status.py`).
   - `POST /route` and the MCP `route` tool filter routing candidates to the caller's namespace (`RouteService`, `services/route_service.py`: it lists the collections of the caller's namespace and routes only over those).
-  - `/jobs/{job_id}` returns 404 when the job's namespace differs from the caller's (`routes_jobs.py`).
+  - `GET /jobs/{job_id}` and the MCP tool `get_job` return 404 `Job not found` (MCP `not_found`) when the job's namespace differs from the caller's, exactly as for an unknown id: `JobsService.get` (`services/jobs_service.py`) raises one `job_not_found` error for both. `GET /jobs` and the MCP tool `list_jobs` list only the caller's namespace, and a `cursor` naming another namespace's job is rejected as stale (`422`, MCP `validation_error`) without revealing that the job exists. `DELETE /jobs/{job_id}` and `POST /jobs/{job_id}/resume` still check the namespace in `routes_jobs.py`.
 
   `/telemetry/*` is not namespace-filtered, so it is **admin-only**: a namespaced (non-admin) key gets `403`. The other admin-only routes are listed in [`02_authentication_and_keys.md`](./02_authentication_and_keys.md#admin-scope).
 - **Provide field-level redaction.** Source paths, descriptions, and metadata that the chunk row carries are returned verbatim if the chunk passes ACL.

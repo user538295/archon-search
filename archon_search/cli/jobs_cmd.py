@@ -137,7 +137,7 @@ def jobs() -> None:
     "--source",
     multiple=True,
     metavar="SOURCE",
-    help="Filter by job source (repeatable: --source api --source cli).",
+    help="Filter by job source (repeatable: --source user --source backup).",
 )
 @click.option("--limit", default=50, show_default=True, type=click.IntRange(min=1, max=200), help="Maximum number of jobs to return (max: 200).")
 @click.option("--cursor", default=None, help="Continue after this job id (the value on the 'Next page:' line).")
