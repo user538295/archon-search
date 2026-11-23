@@ -331,16 +331,16 @@ _RECURSION_GUARD_ENV = "_ARCHON_E2E_SUBPROCESS"
 # - 1 smoke_server_graph_enabled consumer in test_conftest.py (same importorskip)
 # - 5 SMOKE_NO_TIMING-gated tests (skipped only when that env var is set)
 # - 1 opt-in test_e2e_explain_cli_stop_message_against_a_hung_server (skipped unless ARCHON_SEARCH_RUN_EXPLAIN_STOP_SMOKE=1)
-# Measured on a machine with graph extras installed (T-3 of the route slice, after the route end-to-end tests
-# landed): the child run (which skips this test and the graph-extra test) reports 85 passed, 2 skipped, 1 xpassed.
-# Conservative floor of 77 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 85, one beyond the 7 env-dependent skips)
+# Measured on a machine with graph extras installed (T-6 of the jobs slice, after the jobs end-to-end tests
+# landed): the child run (which skips this test and the graph-extra test) reports 99 passed, 2 skipped (this test and the opt-in explain-stop test), 1 xpassed.
+# Conservative floor of 91 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 99, one beyond the 7 env-dependent skips that can still lower that count: the graph-extra pair and the 5 timing tests)
 # while tolerating the environment-dependent skips above (graph extra absent, timing tests gated).
-_EXPECTED_MIN_PASSED = 77
+_EXPECTED_MIN_PASSED = 91
 
 # Child budget: fixture startup (90s per health/ready poll phase + 60s ingest job poll,
-# tests/smoke/conftest.py) plus ~80 tests, several of which spawn their own
+# tests/smoke/conftest.py) plus ~100 tests, several of which spawn their own
 # `uv run archon-search` subprocess (each paying its own cold-start cost).
-# Measured wall-clock on this machine (T-3 of the route slice, with the ~35 s hung-server route test): ~170s. 520s adds
+# Measured wall-clock on this machine (T-6 of the jobs slice, with the jobs end-to-end tests): ~213s. 520s adds
 # ~40s to the previous 480s for that test and stays under the 600s foreground Bash ceiling this test may run inside.
 _CHILD_SUITE_TIMEOUT_S = 520
 
@@ -388,7 +388,8 @@ def test_full_smoke_suite_passes() -> None:
     - the ``test_top_k.py`` tests ran: the module name appears in the output;
     - the three cross-interface ``test_e2e_swc_*`` tests of ``test_search_with_context.py`` each report PASSED;
     - the five ``test_e2e_explain_*`` tests of ``test_explain.py`` each report PASSED;
-    - the six ``test_e2e_route_*`` tests of ``test_route.py`` each report PASSED.
+    - the six ``test_e2e_route_*`` tests of ``test_route.py`` each report PASSED;
+    - the eleven ``test_e2e_*`` tests of ``test_jobs.py`` each report PASSED.
     """
     child_env = {
         **os.environ,
@@ -487,4 +488,21 @@ def test_full_smoke_suite_passes() -> None:
         # The two fake-server tests are parametrised, so their node id carries a ``[True]``/``[False]`` suffix.
         assert re.search(rf"{route_test}(\[[^\]]*\])?\s+PASSED", output), (
             f"positive control failed: {route_test} did not report PASSED in the output:\n{output}"
+        )
+    for jobs_test in (
+        "test_e2e_mcp_get_job_equals_rest_for_a_terminal_job",
+        "test_e2e_cli_jobs_show_json_equals_rest_and_mcp_for_the_same_job",
+        "test_e2e_cli_jobs_status_is_an_unknown_command",
+        "test_e2e_mcp_list_jobs_filters_and_pages_like_rest",
+        "test_e2e_mcp_list_jobs_rejects_one_bad_value_per_filter_with_the_allowed_values",
+        "test_e2e_rest_rejects_one_bad_value_per_filter_and_a_bad_cursor_with_the_text",
+        "test_e2e_rest_filters_metadata_reindex_and_returns_the_same_ids_as_list_jobs",
+        "test_e2e_rest_unknown_job_id_is_404_job_not_found_like_mcp",
+        "test_e2e_list_same_ids_order_and_total_on_rest_mcp_and_cli_json",
+        "test_e2e_cli_jobs_list_text_prints_full_ids_footer_and_no_escape_and_an_id_works_in_jobs_show",
+        "test_e2e_cli_jobs_list_rejects_a_bad_kind_with_the_server_message_exit_1",
+    ):
+        # test_jobs.py tests may be parametrised, so the node id may carry a ``[...]`` suffix.
+        assert re.search(rf"{jobs_test}(\[[^\]]*\])?\s+PASSED", output), (
+            f"positive control failed: {jobs_test} did not report PASSED in the output:\n{output}"
         )
