@@ -56,7 +56,7 @@ End-user / operator documentation. Audience is medior-technical operators runnin
 | [`UserManual/80_explain_and_debugging.md`](../UserManual/80_explain_and_debugging.md) | `POST /explain`, the MCP `explain` tool and `archon-search explain`: per-stage retrieval provenance to debug and tune routing, reranking, and scoring. |
 | [`UserManual/85_openai_compatible_api.md`](../UserManual/85_openai_compatible_api.md) | OpenAI-compatible shim (`GET /v1/models`, `POST /v1/chat/completions`) for OpenAI-native tools; retrieval only, no LLM. |
 | [`UserManual/90_export_import.md`](../UserManual/90_export_import.md) | Package a collection into a portable `.tar.gz` archive and unpack it into the same or another instance, as background jobs. |
-| [`UserManual/100_jobs_and_async_operations.md`](../UserManual/100_jobs_and_async_operations.md) | The async job model; submit, poll, and manage namespaced jobs from CLI (`--wait`) and REST. |
+| [`UserManual/100_jobs_and_async_operations.md`](../UserManual/100_jobs_and_async_operations.md) | The async job model; submit, poll, and manage namespaced jobs from CLI (`--wait`), REST and MCP. |
 | [`UserManual/120_telemetry.md`](../UserManual/120_telemetry.md) | Opt-in local query telemetry, no-raw-query invariant, `doc_id` leak risk, read-back endpoints. |
 | [`UserManual/130_ttl_and_scoping.md`](../UserManual/130_ttl_and_scoping.md) | Per-chunk `expires_at` TTL expiry and `scopes` tags; one-time schema migration and maintenance pruning. |
 | [`UserManual/140_running_with_docker.md`](../UserManual/140_running_with_docker.md) | Run from the published Docker image: `docker run` / `docker compose`, env-var matrix, `/data` persistence. |

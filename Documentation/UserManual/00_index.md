@@ -37,7 +37,7 @@ If you are new, work top to bottom — each step builds on the previous one:
 | [80_explain_and_debugging.md](80_explain_and_debugging.md) | Use `POST /explain`, the `explain` MCP tool or `archon-search explain` to see per-stage provenance and tune routing, reranking, and scoring. |
 | [85_openai_compatible_api.md](85_openai_compatible_api.md) | Point OpenAI-native tools at archon-search via the `/v1` retrieval-only shim. |
 | [90_export_import.md](90_export_import.md) | Package a collection as a portable `.tar.gz` and unpack it on the same or another instance. |
-| [100_jobs_and_async_operations.md](100_jobs_and_async_operations.md) | The async job model; poll and manage jobs from the CLI, REST and MCP (resume is REST-only). |
+| [100_jobs_and_async_operations.md](100_jobs_and_async_operations.md) | The async job model; poll and manage jobs from the CLI, REST and MCP (cancel and resume are REST-only). |
 | [120_telemetry.md](120_telemetry.md) | Opt-in local query telemetry — enable, inspect, and the no-raw-query guarantee. |
 | [130_ttl_and_scoping.md](130_ttl_and_scoping.md) | Per-chunk `expires_at` TTL auto-pruning and `scopes` tags for multi-agent corpora. |
 | [140_running_with_docker.md](140_running_with_docker.md) | Run from the published image with `docker run` / `compose`; CPU/GPU build args. |
