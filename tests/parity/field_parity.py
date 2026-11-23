@@ -7,7 +7,8 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 :func:`collect_response_fields`) read the live schemas of one :class:`FieldParitySurfaces` set (``SEARCH_SURFACES``,
 ``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``, ``ROUTE_SURFACES``). The contracts are
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``,
-``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``tsp_contract/04_route-c10-field-parity.tsp``; the mapping
+``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``tsp_contract/04_route-c10-field-parity.tsp``; the jobs slice (``05_jobs_get_and_list-c9-field-parity.tsp``; REST request fields are the live OpenAPI parameters) adds :class:`JobsFieldParitySurfaces` (one set per operation, list and get) with
+:func:`collect_jobs_request_fields` and :func:`collect_jobs_response_fields`; the mapping
 data is ``field_registry.py``.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
@@ -37,11 +38,14 @@ be wrong or ambiguous). Values are not compared: a name is either carried or not
 """
 from __future__ import annotations
 
+import functools
+import tempfile
 import types
 import typing
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -49,7 +53,11 @@ import click
 from pydantic import BaseModel
 
 from archon_search.cli.main import main as cli_main
+from archon_search.config import SearchConfig
+from archon_search.jobs.model import job_to_dict
+from archon_search.jobs.store import JobStore
 from archon_search.key_manager import KeyStore
+from archon_search.server.app import create_app
 from archon_search.server.mcp_schemas import (
     McpSearchResponse,
     McpSearchWithContextResponse,
@@ -62,11 +70,15 @@ from archon_search.server.routes_search_with_context import (
 from archon_search.server.schemas import (
     ExplainRequest,
     ExplainResponse,
+    JobListResponse,
+    JobResponse,
     RouteRequest,
     RouteResponse,
 )
 from archon_search.services.explain_command import ExplainCommand
 from archon_search.services.explain_service import ExplainOutcome
+from archon_search.services.jobs_command import JobsGetCommand, JobsListCommand
+from archon_search.services.jobs_service import JobsListOutcome
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.route_service import RouteOutcome
 from archon_search.services.search_command import (
@@ -77,6 +89,7 @@ from archon_search.services.search_service import (
     SearchOutcome,
     SearchWithContextOutcome,
 )
+from archon_search.types import IngestJob, JobStatus
 from tests._mcp_tools import input_properties, registered_tools
 
 _SEQUENCE_PATH_MARK = "[]"
@@ -346,11 +359,8 @@ def _mcp_tool_params(tool_name: str) -> frozenset[str]:
     return frozenset(input_properties(tool))
 
 
-def _cli_command_fields(command_name: str) -> frozenset[str]:
-    """One CLI command's options by their longest ``--`` flag, and its arguments by name."""
-    command = cli_main.get_command(click.Context(cli_main, info_name=cli_main.name), command_name)
-    if command is None:
-        raise LookupError(f"the CLI has no {command_name!r} command")
+def _click_parameter_names(command: click.Command) -> frozenset[str]:
+    """One Click command's options by their longest ``--`` flag, and its arguments by name."""
     names = set()
     for parameter in command.params:
         if isinstance(parameter, click.Option):
@@ -358,6 +368,26 @@ def _cli_command_fields(command_name: str) -> frozenset[str]:
         else:
             names.add(parameter.name)
     return frozenset(names)
+
+
+def _cli_command_fields(command_name: str) -> frozenset[str]:
+    """One top-level CLI command's options by their longest ``--`` flag, and its arguments by name."""
+    return _cli_nested_command_fields((command_name,))
+
+
+def _cli_nested_command_fields(command_path: Sequence[str]) -> frozenset[str]:
+    """The parameters of a command reached through groups (``("jobs", "list")``), read as :func:`_cli_command_fields` reads one."""
+    command: click.Command = cli_main
+    context = click.Context(cli_main, info_name=cli_main.name)
+    for name in command_path:
+        if not isinstance(command, click.Group):
+            raise LookupError(f"the CLI command {command.name!r} is not a group, so it has no {name!r} subcommand")
+        child = command.get_command(context, name)
+        if child is None:
+            raise LookupError(f"the CLI has no {' '.join(command_path)!r} command")
+        command = child
+        context = click.Context(command, parent=context, info_name=name)
+    return _click_parameter_names(command)
 
 
 def collect_request_fields(surfaces: FieldParitySurfaces) -> LiveFields:
@@ -374,6 +404,105 @@ def collect_response_fields(surfaces: FieldParitySurfaces) -> LiveFields:
     """The live response fields: the service outcome, REST's response model and the MCP tool's response model."""
     return {
         Surface.COMMAND: leaf_names(surfaces.outcome),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: leaf_names(surfaces.mcp_response),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Jobs (plan C9 of the jobs slice): two operations (list and get) on one resource, so a surface set per operation. The REST
+# request is read from the live OpenAPI document (jobs take query and path parameters, not a request model), the CLI command
+# sits under the ``jobs`` group, and the response source is the render's ``job_to_dict`` keys, never the domain ``IngestJob``
+# (it carries off-wire fields).
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class JobsFieldParitySurfaces:
+    """The live types and names of one jobs operation: what each surface is read from."""
+
+    command: type
+    rest_path: str
+    rest_method: str
+    rest_response: type
+    mcp_tool: str
+    mcp_response: type
+    cli_command_path: tuple[str, ...]
+    is_page: bool
+    """Whether the response is a page (``items[]``, ``next_cursor``, ``total``) or one job."""
+
+
+JOBS_LIST_SURFACES = JobsFieldParitySurfaces(
+    command=JobsListCommand,
+    rest_path="/jobs",
+    rest_method="get",
+    rest_response=JobListResponse,
+    mcp_tool="list_jobs",
+    mcp_response=JobListResponse,
+    cli_command_path=("jobs", "list"),
+    is_page=True,
+)
+JOBS_GET_SURFACES = JobsFieldParitySurfaces(
+    command=JobsGetCommand,
+    rest_path="/jobs/{job_id}",
+    rest_method="get",
+    rest_response=JobResponse,
+    mcp_tool="get_job",
+    mcp_response=JobResponse,
+    cli_command_path=("jobs", "show"),
+    is_page=False,
+)
+
+_PAGE_ITEMS_FIELD = "items"
+_PAGE_ITEMS_PREFIX = f"{_PAGE_ITEMS_FIELD}{_SEQUENCE_PATH_MARK}."
+_PAGE_ONLY_FIELDS = frozenset(field.name for field in fields(JobsListOutcome)) - {_PAGE_ITEMS_FIELD}
+_REST_PARAMETER_LOCATIONS = frozenset({"query", "path"})
+
+
+@functools.cache
+def _live_openapi_document() -> dict[str, Any]:
+    """The OpenAPI document of a real app, built as ``tests/server/test_openapi_snapshot.py`` builds it."""
+    with tempfile.TemporaryDirectory() as directory:
+        cfg = SearchConfig()
+        cfg.db_path = str(Path(directory) / "search")
+        return create_app(cfg, JobStore(path=Path(directory) / "jobs.json")).openapi()
+
+
+def _rest_parameters(path: str, method: str) -> frozenset[str]:
+    """The query and path parameter names the live OpenAPI document declares for one operation."""
+    return _openapi_parameters(_live_openapi_document(), path, method)
+
+
+def _openapi_parameters(document: Mapping[str, Any], path: str, method: str) -> frozenset[str]:
+    path_item = document.get("paths", {}).get(path)
+    if path_item is None or method not in path_item:
+        raise LookupError(f"the OpenAPI document has no {method.upper()} {path} operation")
+    declared = (*path_item.get("parameters", ()), *path_item[method].get("parameters", ()))
+    return frozenset(parameter["name"] for parameter in declared if parameter["in"] in _REST_PARAMETER_LOCATIONS)
+
+
+def _rendered_job_keys() -> frozenset[str]:
+    """The keys the render puts on the wire for one job (``job_to_dict``), read from a minimal job."""
+    return frozenset(job_to_dict(IngestJob(job_id="", status=JobStatus.PENDING, created_at="", updated_at="")))
+
+
+def collect_jobs_request_fields(surfaces: JobsFieldParitySurfaces) -> LiveFields:
+    """The live request fields of one jobs operation: the command, REST's query and path parameters, the MCP tool's inputs and the Click parameters."""
+    return {
+        Surface.COMMAND: leaf_names(surfaces.command),
+        Surface.REST: _rest_parameters(surfaces.rest_path, surfaces.rest_method),
+        Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
+        Surface.CLI: _cli_nested_command_fields(surfaces.cli_command_path),
+    }
+
+
+def collect_jobs_response_fields(surfaces: JobsFieldParitySurfaces) -> LiveFields:
+    """The live response fields of one jobs operation: the render's keys, REST's response model and the MCP tool's response model."""
+    keys = _rendered_job_keys()
+    page = frozenset(f"{_PAGE_ITEMS_PREFIX}{key}" for key in keys) | _PAGE_ONLY_FIELDS
+    source = page if surfaces.is_page else keys
+    return {
+        Surface.COMMAND: source,
         Surface.REST: leaf_names(surfaces.rest_response),
         Surface.MCP: leaf_names(surfaces.mcp_response),
     }

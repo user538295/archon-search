@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain and route command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route and jobs command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -7,9 +7,9 @@ protocol envelope and ignores a request ``top_k``), so no row maps it.
 
 The command carries two include-metadata flags: the top-level ``include_metadata`` reaches REST, MCP and the CLI, and
 ``filters.include_metadata`` reaches REST only (MCP and the CLI carry one flag each, which fills the top-level one).
-A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS``.
+A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS`` (the ``JOBS_*`` tables pass their own per-operation exemption lists).
 The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set, and the
-``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice).
+``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice), the ``JOBS_*`` tables for jobs (plan C9 of the jobs slice: list and get are two operations, so two tables each).
 """
 
 _ONE_INCLUDE_METADATA_FLAG = (
@@ -500,3 +500,76 @@ _ROUTE_RESPONSE_LEAVES = ("pre_context", "pinned_names", "routable_names", "deco
 ROUTE_RESPONSE_FIELD_MAPPINGS = [
     {"result_field": leaf, "rest_field": leaf, "mcp_field": leaf} for leaf in _ROUTE_RESPONSE_LEAVES
 ]
+
+
+# ---------------------------------------------------------------------------
+# Jobs (plan C9 of the jobs slice): list and get are two operations, so two request tables, two response tables and two
+# exemption dicts, each exemption with its reason. No field-level waiver on any surface. The MCP tools return REST's
+# ``JobListResponse`` and ``JobResponse``, so the REST and MCP names are identical. ``TRANSPORT_EXEMPTIONS`` above stays as is.
+# ---------------------------------------------------------------------------
+
+# CLI options that map to no request field, per operation (names only, as ``TRANSPORT_EXEMPTIONS``; the reason is the comment).
+_JOBS_TRANSPORT_OPTIONS = [
+    "--json",  # output format of the CLI (the REST body as JSON or the text table); the transport option the other slices exempt too
+    "--api-url",  # where the CLI sends the request; transport
+    "--api-key",  # how the CLI authenticates; transport
+]
+
+JOBS_LIST_TRANSPORT_EXEMPTIONS = {"cli_options": _JOBS_TRANSPORT_OPTIONS}
+JOBS_GET_TRANSPORT_EXEMPTIONS = {
+    "cli_options": [
+        *_JOBS_TRANSPORT_OPTIONS,
+        "--wait",  # a CLI loop over GET /jobs/{id}; a blocking wait on REST or MCP is out of scope, agents poll get_job
+        "--timeout",  # bounds that CLI loop only (meaningful with --wait)
+    ]
+}
+
+_JOBS_LIST_REQUEST_FIELDS = (
+    ("status", "status", "status", "--status"),
+    ("kind", "kind", "kind", "--kind"),
+    ("source", "source", "source", "--source"),
+    ("limit", "limit", "limit", "--limit"),
+    ("cursor", "cursor", "cursor", "--cursor"),
+)
+
+JOBS_LIST_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": command, "rest_field": rest, "mcp_param": mcp, "cli_option": cli}
+    for command, rest, mcp, cli in _JOBS_LIST_REQUEST_FIELDS
+]
+
+JOBS_GET_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "job_id", "rest_field": "job_id", "mcp_param": "job_id", "cli_option": "job_id"},
+]
+
+# The 18 keys the render's ``job_to_dict`` puts on the wire for one job (not the domain ``IngestJob``, which also carries
+# off-wire fields such as ``ingest_options``).
+_JOB_RESPONSE_LEAVES = (
+    "job_id",
+    "status",
+    "created_at",
+    "updated_at",
+    "result",
+    "error",
+    "namespace",
+    "progress",
+    "source",
+    "source_path",
+    "collection",
+    "retry_count",
+    "output_path",
+    "archive_path",
+    "kind",
+    "migrations_applied",
+    "backup_confirmed",
+    "job_type",
+)
+_JOBS_PAGE_FIELDS = ("next_cursor", "total")
+
+JOBS_GET_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": leaf, "rest_field": leaf, "mcp_field": leaf} for leaf in _JOB_RESPONSE_LEAVES
+]
+
+JOBS_LIST_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": f"items[].{leaf}", "rest_field": f"items[].{leaf}", "mcp_field": f"items[].{leaf}"}
+    for leaf in _JOB_RESPONSE_LEAVES
+] + [{"result_field": field, "rest_field": field, "mcp_field": field} for field in _JOBS_PAGE_FIELDS]

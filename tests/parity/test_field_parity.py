@@ -5,7 +5,7 @@ schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. 
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
 (search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``) and ``tsp_contract/03_explain-c10-field-parity.tsp``
 (explain: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``) and ``tsp_contract/04_route-c10-field-parity.tsp``
-(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``). The unit tests here run against synthetic
+(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and the jobs slice (``JOBS_*`` tables over one surface set per operation). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """
@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field
 
 from tests.parity.field_parity import (
     EXPLAIN_SURFACES,
+    JOBS_GET_SURFACES,
+    JOBS_LIST_SURFACES,
     ROUTE_SURFACES,
     SEARCH_SURFACES,
     SEARCH_WITH_CONTEXT_SURFACES,
@@ -27,6 +29,11 @@ from tests.parity.field_parity import (
     FieldParityFinding,
     LiveFields,
     Surface,
+    _cli_nested_command_fields,
+    _openapi_parameters as field_parity_openapi_parameters,
+    _rest_parameters,
+    collect_jobs_request_fields,
+    collect_jobs_response_fields,
     collect_request_fields,
     collect_response_fields,
     leaf_names,
@@ -36,6 +43,12 @@ from tests.parity.field_parity import (
 from tests.parity.field_registry import (
     EXPLAIN_REQUEST_FIELD_MAPPINGS,
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
+    JOBS_GET_REQUEST_FIELD_MAPPINGS,
+    JOBS_GET_RESPONSE_FIELD_MAPPINGS,
+    JOBS_GET_TRANSPORT_EXEMPTIONS,
+    JOBS_LIST_REQUEST_FIELD_MAPPINGS,
+    JOBS_LIST_RESPONSE_FIELD_MAPPINGS,
+    JOBS_LIST_TRANSPORT_EXEMPTIONS,
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
     ROUTE_REQUEST_FIELD_MAPPINGS,
@@ -1004,3 +1017,184 @@ def test_field_parity_fails_on_an_unmapped_or_missing_route_field(
     assert verify_response(
         ROUTE_RESPONSE_FIELD_MAPPINGS, _without(route_live_response_fields, Surface.MCP, "pre_context")
     ) == [FieldParityFinding(_MISSING, Surface.MCP, "pre_context")]
+
+
+# ---------------------------------------------------------------------------
+# Jobs (plan C9 of the jobs slice): the checker over one surface set per operation, its own mapping tables
+# ---------------------------------------------------------------------------
+
+# Independent oracles: deliberately not imported from the import-free registry they check.
+_JOBS_LIST_REQUEST_FIELDS = ("status", "kind", "source", "limit", "cursor")
+_JOB_LEAVES = (
+    "job_id", "status", "created_at", "updated_at", "result", "error", "namespace", "progress", "source",
+    "source_path", "collection", "retry_count", "output_path", "archive_path", "kind", "migrations_applied",
+    "backup_confirmed", "job_type",
+)  # fmt: skip
+_JOBS_PAGE_FIELDS = ("next_cursor", "total")
+_JOBS_LIST_CLI = {"--status", "--kind", "--source", "--limit", "--cursor", "--json", "--api-url", "--api-key"}
+_JOBS_GET_CLI = {"job_id", "--json", "--wait", "--timeout", "--api-url", "--api-key"}
+
+
+@pytest.fixture(scope="module")
+def jobs_list_live_request_fields() -> LiveFields:
+    return collect_jobs_request_fields(JOBS_LIST_SURFACES)
+
+
+@pytest.fixture(scope="module")
+def jobs_get_live_request_fields() -> LiveFields:
+    return collect_jobs_request_fields(JOBS_GET_SURFACES)
+
+
+@pytest.fixture(scope="module")
+def jobs_list_live_response_fields() -> LiveFields:
+    return collect_jobs_response_fields(JOBS_LIST_SURFACES)
+
+
+@pytest.fixture(scope="module")
+def jobs_get_live_response_fields() -> LiveFields:
+    return collect_jobs_response_fields(JOBS_GET_SURFACES)
+
+
+@_LIVE_GROUP
+def test_jobs_list_request_fields_map_across_command_rest_mcp_and_cli(jobs_list_live_request_fields: LiveFields) -> None:
+    """S31: the five list fields map with no waiver; REST reads them from the live OpenAPI document, the CLI from ``jobs list``."""
+    live = jobs_list_live_request_fields
+    assert verify_request(JOBS_LIST_REQUEST_FIELD_MAPPINGS, live, JOBS_LIST_TRANSPORT_EXEMPTIONS) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert live[surface] == set(_JOBS_LIST_REQUEST_FIELDS), surface
+    assert live[Surface.CLI] == _JOBS_LIST_CLI
+    assert {row["command_field"] for row in JOBS_LIST_REQUEST_FIELD_MAPPINGS} == set(_JOBS_LIST_REQUEST_FIELDS)
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in JOBS_LIST_REQUEST_FIELD_MAPPINGS)
+    assert _row(JOBS_LIST_REQUEST_FIELD_MAPPINGS, "command_field", "limit") == {
+        "command_field": "limit",
+        "rest_field": "limit",
+        "mcp_param": "limit",
+        "cli_option": "--limit",
+    }
+
+
+@_LIVE_GROUP
+def test_jobs_get_request_field_and_response_leaves_match_render_rest_and_mcp_without_waivers(
+    jobs_get_live_request_fields: LiveFields,
+    jobs_get_live_response_fields: LiveFields,
+    jobs_list_live_response_fields: LiveFields,
+) -> None:
+    """S31: ``job_id`` maps on all four surfaces; the 18 leaves of ``job_to_dict`` and the page's ``next_cursor`` and ``total`` match, no waiver."""
+    assert verify_response(JOBS_LIST_RESPONSE_FIELD_MAPPINGS, jobs_list_live_response_fields) == []
+    page = {f"items[].{leaf}" for leaf in _JOB_LEAVES} | set(_JOBS_PAGE_FIELDS)
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert jobs_list_live_response_fields[surface] == page, surface
+    assert verify_request(JOBS_GET_REQUEST_FIELD_MAPPINGS, jobs_get_live_request_fields, JOBS_GET_TRANSPORT_EXEMPTIONS) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert jobs_get_live_request_fields[surface] == {"job_id"}, surface
+    assert jobs_get_live_request_fields[Surface.CLI] == _JOBS_GET_CLI
+
+    assert verify_response(JOBS_GET_RESPONSE_FIELD_MAPPINGS, jobs_get_live_response_fields) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert jobs_get_live_response_fields[surface] == set(_JOB_LEAVES), surface
+    for rows in (
+        JOBS_GET_REQUEST_FIELD_MAPPINGS,
+        JOBS_GET_RESPONSE_FIELD_MAPPINGS,
+        JOBS_LIST_REQUEST_FIELD_MAPPINGS,
+        JOBS_LIST_RESPONSE_FIELD_MAPPINGS,
+    ):
+        assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in rows)
+
+
+@_LIVE_GROUP
+def test_the_jobs_harness_extension_catches_a_missing_option_a_missing_leaf_and_an_unreachable_rest_parameter(
+    jobs_list_live_request_fields: LiveFields,
+    jobs_get_live_request_fields: LiveFields,
+    jobs_get_live_response_fields: LiveFields,
+) -> None:
+    """The negative control (S31): a missing CLI option, a missing or extra leaf, an unexempted option, and unreachable lookups fail."""
+    assert verify_request(
+        JOBS_LIST_REQUEST_FIELD_MAPPINGS,
+        _without(jobs_list_live_request_fields, Surface.CLI, "--cursor"),
+        JOBS_LIST_TRANSPORT_EXEMPTIONS,
+    ) == [FieldParityFinding(_MISSING, Surface.CLI, "cursor")]
+    assert verify_request(
+        JOBS_LIST_REQUEST_FIELD_MAPPINGS,
+        _without(jobs_list_live_request_fields, Surface.REST, "kind"),
+        JOBS_LIST_TRANSPORT_EXEMPTIONS,
+    ) == [FieldParityFinding(_MISSING, Surface.REST, "kind")]
+    assert verify_request(
+        JOBS_GET_REQUEST_FIELD_MAPPINGS, jobs_get_live_request_fields, JOBS_LIST_TRANSPORT_EXEMPTIONS
+    ) == [
+        FieldParityFinding(_UNMAPPED, Surface.CLI, "--timeout"),
+        FieldParityFinding(_UNMAPPED, Surface.CLI, "--wait"),
+    ]
+    assert verify_response(
+        JOBS_GET_RESPONSE_FIELD_MAPPINGS, _without(jobs_get_live_response_fields, Surface.MCP, "progress")
+    ) == [FieldParityFinding(_MISSING, Surface.MCP, "progress")]
+    assert verify_response(
+        JOBS_GET_RESPONSE_FIELD_MAPPINGS, _with(jobs_get_live_response_fields, Surface.COMMAND, "ingest_options")
+    ) == [FieldParityFinding(_UNMAPPED, Surface.COMMAND, "ingest_options")]
+    with pytest.raises(LookupError):
+        _rest_parameters("/jobs/unreachable", "get")
+    with pytest.raises(LookupError):
+        _rest_parameters("/jobs", "post")
+    with pytest.raises(LookupError):
+        _cli_nested_command_fields(("jobs", "status"))
+    with pytest.raises(LookupError):
+        _cli_nested_command_fields(("route", "list"))
+
+
+def test_the_jobs_exemptions_are_per_operation_and_only_show_adds_wait_and_timeout() -> None:
+    """The exemption dicts are per operation; the shared ``TRANSPORT_EXEMPTIONS`` pin stays; ``jobs show`` alone exempts ``--wait`` and ``--timeout``."""
+    assert set(JOBS_LIST_TRANSPORT_EXEMPTIONS["cli_options"]) == set(TRANSPORT_EXEMPTIONS["cli_options"])
+    assert set(JOBS_GET_TRANSPORT_EXEMPTIONS["cli_options"]) == set(TRANSPORT_EXEMPTIONS["cli_options"]) | {"--wait", "--timeout"}
+
+
+@_LIVE_GROUP
+def test_jobs_surface_sets_name_the_tools_commands_and_the_shared_response_models() -> None:
+    """The MCP tools return REST's models (declared ``dict[str, Any]``), so the MCP column is pinned by declaration."""
+    for surfaces, tool, command in (
+        (JOBS_LIST_SURFACES, "list_jobs", ("jobs", "list")),
+        (JOBS_GET_SURFACES, "get_job", ("jobs", "show")),
+    ):
+        assert surfaces.mcp_response is surfaces.rest_response
+        assert surfaces.mcp_tool == tool
+        assert surfaces.cli_command_path == command
+    assert JOBS_LIST_SURFACES.is_page and not JOBS_GET_SURFACES.is_page
+
+
+@_LIVE_GROUP
+def test_the_jobs_collectors_read_a_new_rest_parameter_a_new_render_key_and_a_new_cli_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The collectors themselves (not just the checker) see a parameter, a key and an option added to the live sources."""
+    import click
+
+    from tests.parity import field_parity
+
+    document = field_parity._live_openapi_document()
+    extended = copy.deepcopy(document)
+    extended["paths"]["/jobs"]["get"]["parameters"].append({"name": "extra", "in": "query"})
+    extended["paths"]["/jobs"]["get"]["parameters"].append({"name": "x-header", "in": "header"})
+    monkeypatch.setattr(field_parity, "_live_openapi_document", lambda: extended)
+    rest = collect_jobs_request_fields(JOBS_LIST_SURFACES)[Surface.REST]
+    assert rest == set(_JOBS_LIST_REQUEST_FIELDS) | {"extra"}
+
+    real_job_to_dict = field_parity.job_to_dict
+    monkeypatch.setattr(field_parity, "job_to_dict", lambda job: {**real_job_to_dict(job), "extra": 1})
+    assert "extra" in collect_jobs_response_fields(JOBS_GET_SURFACES)[Surface.COMMAND]
+    assert "items[].extra" in collect_jobs_response_fields(JOBS_LIST_SURFACES)[Surface.COMMAND]
+
+    from archon_search.cli.jobs_cmd import list_cmd
+
+    monkeypatch.setattr(list_cmd, "params", [*list_cmd.params, click.Option(["--extra"])])
+    assert "--extra" in collect_jobs_request_fields(JOBS_LIST_SURFACES)[Surface.CLI]
+
+
+def test_openapi_parameters_merge_path_level_ones_and_keep_only_query_and_path() -> None:
+    document = {
+        "paths": {
+            "/x": {
+                "parameters": [{"name": "shared", "in": "path"}],
+                "get": {"parameters": [{"name": "q", "in": "query"}, {"name": "h", "in": "header"}, {"name": "c", "in": "cookie"}]},
+            }
+        }
+    }
+
+    assert field_parity_openapi_parameters(document, "/x", "get") == {"shared", "q"}
