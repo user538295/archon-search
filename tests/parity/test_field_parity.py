@@ -30,7 +30,6 @@ from tests.parity.field_parity import (
     LiveFields,
     Surface,
     _cli_nested_command_fields,
-    _openapi_parameters as field_parity_openapi_parameters,
     _rest_parameters,
     collect_jobs_request_fields,
     collect_jobs_response_fields,
@@ -39,6 +38,9 @@ from tests.parity.field_parity import (
     leaf_names,
     verify_request,
     verify_response,
+)
+from tests.parity.field_parity import (
+    _openapi_parameters as field_parity_openapi_parameters,
 )
 from tests.parity.field_registry import (
     EXPLAIN_REQUEST_FIELD_MAPPINGS,

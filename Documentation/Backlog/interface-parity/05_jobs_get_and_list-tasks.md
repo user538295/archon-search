@@ -308,7 +308,7 @@ flowchart LR
         - #unit_test — `test_jobs_get_request_field_and_response_leaves_match_render_rest_and_mcp_without_waivers` — 18 leaves plus `next_cursor` and `total` (S31)
         - #unit_test — `test_the_jobs_harness_extension_catches_a_missing_option_a_missing_leaf_and_an_unreachable_rest_parameter` — synthetic unit tests of the extension itself
         - #unit_test — `test_the_transport_exemptions_are_exactly_the_three_cli_options` (existing, lines 535-536) and `test_parity_passes_on_live_surfaces` (existing) — still green (S31)
-- [ ] **BE-14** — Add jobs to the four-interface integration test in `tests/integration/test_be22_four_interface_parity.py` (route trio at lines 251-320 is the template): on one real app, REST, the MCP tools through `mcp_tool_call` and the CLI `--json` through `cli_against_app` (`jobs_cmd.list_cmd` and `show_cmd`) return one shape from one code path #backend-role
+- [x] **BE-14** — Add jobs to the four-interface integration test in `tests/integration/test_be22_four_interface_parity.py` (route trio at lines 251-320 is the template): on one real app, REST, the MCP tools through `mcp_tool_call` and the CLI `--json` through `cli_against_app` (`jobs_cmd.list_cmd` and `show_cmd`) return one shape from one code path #backend-role
     - Frameworks & Drivers · 4.0h
     - needs BE-7, BE-12, FE-5 · completes S1, S2, S10, S11
     - Tests

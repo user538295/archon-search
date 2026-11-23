@@ -381,7 +381,7 @@ def _cli_nested_command_fields(command_path: Sequence[str]) -> frozenset[str]:
     context = click.Context(cli_main, info_name=cli_main.name)
     for name in command_path:
         if not isinstance(command, click.Group):
-            raise LookupError(f"the CLI command {command.name!r} is not a group, so it has no {name!r} subcommand")
+            raise LookupError(f"the CLI command {command.name!r} is not a group, so it has no {name!r} subcommand")  # noqa: TRY004 — a missing subcommand path is a lookup failure (LookupError), as the pinned tests expect
         child = command.get_command(context, name)
         if child is None:
             raise LookupError(f"the CLI has no {' '.join(command_path)!r} command")
