@@ -8,6 +8,56 @@
 
 ## Changelog
 
+### [next release] — New MCP `list_jobs` and `get_job` tools: the tool count is 25 (21 without a key store) (2026-11-23)
+
+**Surface**: the MCP server on `/mcp`: two new tools, `list_jobs` and `get_job`, registered before the key-store gate. REST `GET /jobs` and `GET /jobs/{job_id}` answer the same bodies from the same service.
+
+**What changed:**
+
+- **New**: `get_job(job_id)` returns one job of the caller's namespace with REST's 18 fields (`result` stays a string or an object, `progress` an object or null); an agent that started `export_collection` polls it until the status is terminal. `list_jobs(status=None, kind=None, source=None, limit=50, cursor=None)` (`status`, `kind` and `source` are lists of strings, OR-ed within one filter and AND-ed across filters) lists the caller's jobs newest first and answers `items`, `next_cursor` and `total`. `kind` is the job type (the same ten values as REST).
+- **Counts**: the server registers 25 MCP tools, up from 23 (21 without a key store, up from 19). Both tools register whether or not a key store is configured.
+- **Errors**: `{"error": ..., "code": ...}` with `validation_error` (a bad `limit`, `status`, `kind`, `source` or `cursor`; the text names the allowed values, or for a cursor says to restart the listing, and never echoes the rejected one), `not_found` (`Job not found`, for an unknown id and for another namespace's id alike), `internal_error` (no job store configured) and `schema_validation_error`.
+
+**Migration**: an MCP client, gateway or allowlist that pins the tool count (23 / 19) or the exact tool list allows `list_jobs` and `get_job` and expects 25 / 21. An agent that polled `GET /jobs/{id}` over REST may call `get_job` instead.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — CLI `jobs status` removed: `jobs show` replaces it, and `jobs list` prints full ids and gains `--kind`, `--source`, `--cursor` and `--json` (2026-11-23)
+
+**Surface**: the `archon-search jobs` command group and the progress hints printed by `ingest`, `sync`, `collection`, `backup` and `export`.
+
+**What changed:**
+
+- **Removed**: `archon-search jobs status <id>`. It now exits 2 with `No such command`.
+- **Replaced by**: `archon-search jobs show <id>`, which gains `--json` (the REST body, sorted keys, indent 2, nothing else on stdout) and keeps `--wait`; with `--wait --json` the progress lines go to stderr, and a timeout or interrupt leaves stdout empty and exits 0. An unknown id prints `Job <id> not found.` (`jobs status` printed `Job not found: <id>`). The exit code is 1 for FAILED, FAILED_EXPIRED and CANCELLED, in text and `--json` alike.
+- **`jobs list`**: prints the full 36-character id (it printed 8 characters); the `Showing N of T jobs.` footer loses its `use --limit to see more` suffix and, when more remain, a `Next page: --cursor <id>` line follows; gains repeatable `--kind` and `--source`, `--cursor` and `--json`. A bad or empty filter or cursor prints the server's message on stderr and exits 1 (it printed `No jobs found.` or page 1 and exited 0).
+- **Hints**: every hint that said `jobs status` says `jobs show` (the `<id>. Track progress with:` shape and the `Check status:` prefix are unchanged).
+
+**Migration**: replace `jobs status <id>` with `jobs show <id>` in scripts and runbooks; a script that parsed the 8-character id from `jobs list` reads the full id, and one that parsed `jobs status` output reads `jobs show` text (no colon after the key) or `jobs show --json`.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — REST `GET /jobs`: a bad `status`, `kind`, `source` or `cursor` answers `422`, and `community_rebuild` and `metadata_reindex` become filterable (2026-11-23)
+
+**Surface**: REST `GET /jobs` (and the CLI `jobs list` that reads through it); both OpenAPI snapshots. `GET /jobs/{job_id}` and the success body do not change.
+
+**What changed:**
+
+- **Before**: an unknown `status`, `kind` or `source` returned an empty list, an empty value matched nothing, and an unknown or empty `cursor` returned page 1.
+- **New**: each of those answers `422` with `{"detail": text}`: the text names the allowed values (or, for a cursor, says to restart the listing) and never echoes the rejected value. An empty value counts as bad. The first failing rule wins: `limit`, `status`, `kind`, `source`, then `cursor`. A cursor that names a job that is filtered out (for example a job that left the `status` filter while paging), belongs to another namespace or has been evicted is rejected the same way. `limit` outside 1 to 200 keeps the framework's `422` list.
+- **Kinds**: `kind=community_rebuild` and `kind=metadata_reindex` now filter; they matched nothing before.
+- **OpenAPI**: `GET /jobs` declares the `422` response, so both OpenAPI snapshots change; the `operationId`s are unchanged.
+
+**Migration**: a client that sent a free-form or empty filter, or an empty `cursor` to mean the first page, omits the parameter instead. A client that paged with a cursor handles `422` by restarting from the first page.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — New MCP `route` tool: the tool count is 23 (19 without a key store) (2026-11-10)
 
 **Surface**: the MCP server on `/mcp`: a new `route` tool, registered beside `explain` before the key-store gate. REST `POST /route` and the CLI `route` command answer as before; the OpenAPI snapshots do not change.
