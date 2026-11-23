@@ -155,8 +155,8 @@ def test_mcp_jobs_keep_their_codes_and_never_echo_a_rejected_value(
         result = _call(app, "list_jobs", **arguments)
 
     assert result == {"error": detail, "code": "validation_error"}
-    assert _SENTINEL not in str(result)
-    assert _SENTINEL not in caplog.text
+    assert _SENTINEL not in str(result).casefold()
+    assert _SENTINEL not in caplog.text.casefold()
 
 
 @pytest.mark.parametrize("tool", _TOOLS)

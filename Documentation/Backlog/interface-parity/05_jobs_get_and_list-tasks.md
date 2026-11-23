@@ -356,7 +356,7 @@ flowchart LR
     - needs BE-16, BE-17, BE-18 · completes S33, S34
     - Tests
         - #manual_test — `BREAKING.md`, its three index rows and the docs against the stale-claim greps — case-insensitive greps over the live docs named in S34 (exempt: the existing BREAKING entries at lines 1403–1405 and 1494–1506, NR-20, `CHANGELOG.md` lines 163 and 252, `Documentation/Completed/*`, `Documentation/Backlog/**`) for `jobs status`, "23 tools", "23 total", "19 tools always register", "REST-only" beside `/jobs`, "8-character", a "14" beside "schema-validated" or "search, ingest, collection, and document", and "20 `ServiceErrorKind`"; plus the patterns those greps miss, read by hand: `status <job_id>` split across table cells (`600:627`, `110:204`), "first 8 chars" and the id `3f2a9c1e` (`100_jobs_and_async_operations.md` 87, 94-96, 106, 180), "no MCP equivalent" and "no MCP mirror" (`520:14`, `530:28`), "20 kinds in all" (`110:135`), and `530:29` (non-automatable: the history files legitimately contain the old text, so a scripted check needs an exclusion list; the heading-to-index count and the tool-count sentences are guarded by existing tests); record the result in the Close-out note (S33, S34)
-- [ ] **T-8** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-8** — Project close-out & acceptance fact-check #tester-role
     - — · 4.0h
     - needs BE-13, BE-14, BE-18, T-2, T-6, T-7 · completes (acceptance gate)
     - Tests

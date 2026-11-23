@@ -112,7 +112,7 @@ def test_mcp_jobs_record_no_telemetry_and_log_no_error(
             rejected.append(mcp_tool_call(client, api_key, session, "list_jobs", {"cursor": _SENTINEL}))
 
     assert [body["code"] for body in rejected] == ["validation_error"] * 4
-    assert _SENTINEL not in str(rejected)
+    assert _SENTINEL not in str(rejected).casefold()
     assert enqueued == []
     assert [record for record in caplog.records if record.levelno >= logging.ERROR] == []
-    assert _SENTINEL not in caplog.text
+    assert _SENTINEL not in caplog.text.casefold()
