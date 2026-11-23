@@ -321,7 +321,7 @@ flowchart LR
     - needs BE-8, BE-12, FE-5 · completes S34
     - Tests
         - #unit_test — `test_removed_engine_repo_guard.py`, `test_sanitized_wire_text_docs.py`, `test_mcp_tool_count_docs.py` (existing) — every `BREAKING.md` heading has an index row (`test_breaking_md_headings_have_index_rows`), the 65-heading allowlist pin still holds, no old heading is reworded
-- [ ] **T-5** — Prove the three-way list against a real server, added to `tests/smoke/test_jobs.py`, and review the terminal table by hand #tester-role
+- [x] **T-5** — Prove the three-way list against a real server, added to `tests/smoke/test_jobs.py`, and review the terminal table by hand #tester-role
     - — · 5.0h
     - needs BE-12, FE-5, T-1, T-3, T-4 · completes S2, S4, S10, S24
     - Tests

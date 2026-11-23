@@ -1,4 +1,4 @@
-"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}``, the MCP ``list_jobs`` / ``get_job`` and ``archon-search jobs show``) on a real server (S1, S2, S4, S7, S8, S10, S11, S12, S28, S37).
+"""Smoke tests for the jobs read surface (``GET /jobs``, ``GET /jobs/{id}``, the MCP ``list_jobs`` / ``get_job`` and ``archon-search jobs list`` / ``jobs show``) on a real server (S1, S2, S4, S7, S8, S10, S11, S12, S24, S28, S37).
 
 The module fixture ``started_jobs`` starts jobs of four kinds one at a time on the session ``smoke_server`` (two
 reindexes of ``smoke``, a metadata reindex, a sync and an export started through MCP) and waits until no job is
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import json
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -34,7 +35,7 @@ from archon_search.services.jobs_service import CURSOR_STALE_DETAIL
 from archon_search.services.service_error import NOT_FOUND_CODE
 from tests.smoke.conftest import _TERMINAL_JOB_STATUSES, SmokeServer
 from tests.smoke.test_cli_explain import _run_cli
-from tests.smoke.test_cli_search import _ESCAPE_CHARACTER  # noqa: F401 — used by the CLI table tests added in FE-5
+from tests.smoke.test_cli_search import _ESCAPE_CHARACTER
 
 pytestmark = pytest.mark.xdist_group("smoke_e2e")
 
@@ -59,6 +60,11 @@ _UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
 _CLI_RUN_TIMEOUT_S = 60.0
 _USAGE_ERROR_EXIT_CODE = 2
 _NO_SUCH_COMMAND_TEXT = "No such command"
+_FULL_ID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+_TABLE_ID_ROW = re.compile(rf"^({_FULL_ID_PATTERN})\s", re.MULTILINE)
+_FOOTER = re.compile(r"^Showing (\d+) of (\d+) jobs\.$", re.MULTILINE)
+_NEXT_PAGE = re.compile(rf"^Next page: --cursor ({_FULL_ID_PATTERN})$", re.MULTILINE)
+_GENERAL_FAILURE_EXIT_CODE = 1
 
 
 @dataclass(frozen=True)
@@ -250,25 +256,37 @@ async def _page_through(fetch: Callable[[str | None], Awaitable[dict[str, Any]]]
     pytest.fail(f"paging did not end within {_MAX_PAGES} pages")
 
 
-async def test_e2e_mcp_list_jobs_filters_and_pages_like_rest(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
-    """The same ``kind`` filter paged with ``limit`` 1 returns the same ids, order and ``total`` on REST and ``list_jobs`` (S2, S4)."""
+def _rest_page_fetcher(server: SmokeServer) -> Callable[[str | None], Awaitable[dict[str, Any]]]:
+    """A page fetcher over ``GET /jobs?kind=<_LIST_KIND>&limit=<_PAGE_SIZE>`` for ``_page_through``."""
 
-    async def rest_page(cursor: str | None) -> dict[str, Any]:
+    async def fetch(cursor: str | None) -> dict[str, Any]:
         params: dict[str, Any] = {"kind": _LIST_KIND, "limit": _PAGE_SIZE}
         if cursor is not None:
             params["cursor"] = cursor
-        return _rest_listing(smoke_server, params)
+        return _rest_listing(server, params)
 
+    return fetch
+
+
+def _mcp_page_fetcher(mcp: Client) -> Callable[[str | None], Awaitable[dict[str, Any]]]:
+    """The same page fetcher over the ``list_jobs`` MCP tool."""
+
+    async def fetch(cursor: str | None) -> dict[str, Any]:
+        arguments: dict[str, Any] = {"kind": [_LIST_KIND], "limit": _PAGE_SIZE}
+        if cursor is not None:
+            arguments["cursor"] = cursor
+        return await _mcp_payload(mcp, "list_jobs", arguments)
+
+    return fetch
+
+
+async def test_e2e_mcp_list_jobs_filters_and_pages_like_rest(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """The same ``kind`` filter paged with ``limit`` 1 returns the same ids, order and ``total`` on REST and ``list_jobs`` (S2, S4)."""
+
+    rest_page = _rest_page_fetcher(smoke_server)
     async with _mcp_session(smoke_server) as mcp:
-
-        async def mcp_page(cursor: str | None) -> dict[str, Any]:
-            arguments: dict[str, Any] = {"kind": [_LIST_KIND], "limit": _PAGE_SIZE}
-            if cursor is not None:
-                arguments["cursor"] = cursor
-            return await _mcp_payload(mcp, "list_jobs", arguments)
-
         rest_items, rest_totals = await _page_through(rest_page)
-        mcp_items, mcp_totals = await _page_through(mcp_page)
+        mcp_items, mcp_totals = await _page_through(_mcp_page_fetcher(mcp))
 
     rest_ids = [job["job_id"] for job in rest_items]
     assert len(rest_ids) == len(set(rest_ids)), "a job appeared on two pages"
@@ -356,3 +374,76 @@ async def test_e2e_rest_unknown_job_id_is_404_job_not_found_like_mcp(smoke_serve
     assert payload is not None, result
     assert payload["code"] == NOT_FOUND_CODE, payload
     assert payload["error"] == _JOB_NOT_FOUND_TEXT
+
+
+async def test_e2e_list_same_ids_order_and_total_on_rest_mcp_and_cli_json(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """The same ``kind`` filter paged with ``limit`` 1 returns the same ids, order and ``total`` on REST, ``list_jobs`` and ``jobs list --json`` (S2, S4)."""
+
+    rest_page = _rest_page_fetcher(smoke_server)
+
+    async def cli_page(cursor: str | None) -> dict[str, Any]:
+        arguments = ["list", "--kind", _LIST_KIND, "--limit", str(_PAGE_SIZE), "--json"]
+        if cursor is not None:
+            arguments += ["--cursor", cursor]
+        completed = await asyncio.to_thread(_run_cli, _cli_jobs_command(smoke_server, *arguments), timeout=_CLI_RUN_TIMEOUT_S)
+        assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+        return json.loads(completed.stdout)
+
+    async with _mcp_session(smoke_server) as mcp:
+        rest_items, rest_totals = await _page_through(rest_page)
+        mcp_items, mcp_totals = await _page_through(_mcp_page_fetcher(mcp))
+    cli_items, cli_totals = await _page_through(cli_page)
+
+    rest_ids = [job["job_id"] for job in rest_items]
+    assert len(rest_ids) == len(set(rest_ids)), "a job appeared on two pages"
+    assert set(started_jobs.reindex_ids) <= set(rest_ids)
+    assert [job["job_id"] for job in mcp_items] == rest_ids
+    assert [job["job_id"] for job in cli_items] == rest_ids
+    assert cli_totals == mcp_totals == rest_totals == {len(rest_ids)}
+    assert cli_items == rest_items
+
+
+async def test_e2e_cli_jobs_list_text_prints_full_ids_footer_and_no_escape_and_an_id_works_in_jobs_show(
+    smoke_server: SmokeServer, started_jobs: StartedJobs
+) -> None:
+    """The text table has full 36-character ids, ``Showing N of T jobs.``, no escape character and a ``Next page: --cursor`` value the next call accepts; a table id goes into ``jobs show`` (S24)."""
+    first = await asyncio.to_thread(
+        _run_cli, _cli_jobs_command(smoke_server, "list", "--kind", _LIST_KIND, "--limit", str(_PAGE_SIZE)), timeout=_CLI_RUN_TIMEOUT_S
+    )
+    assert first.returncode == 0, f"stdout={first.stdout!r} stderr={first.stderr!r}"
+    assert _ESCAPE_CHARACTER not in first.stdout
+    first_ids = _TABLE_ID_ROW.findall(first.stdout)
+    assert len(first_ids) == _PAGE_SIZE, first.stdout
+    footer = _FOOTER.search(first.stdout)
+    assert footer is not None, first.stdout
+    assert int(footer.group(1)) == _PAGE_SIZE
+    assert int(footer.group(2)) >= len(started_jobs.reindex_ids)
+    next_page = _NEXT_PAGE.search(first.stdout)
+    assert next_page is not None, first.stdout
+    assert next_page.group(1) == first_ids[-1]  # the cursor is the last id of the page it came from
+
+    second = await asyncio.to_thread(
+        _run_cli,
+        _cli_jobs_command(smoke_server, "list", "--kind", _LIST_KIND, "--limit", str(_PAGE_SIZE), "--cursor", next_page.group(1)),
+        timeout=_CLI_RUN_TIMEOUT_S,
+    )
+    assert second.returncode == 0, f"stdout={second.stdout!r} stderr={second.stderr!r}"
+    assert _ESCAPE_CHARACTER not in second.stdout
+    second_ids = _TABLE_ID_ROW.findall(second.stdout)
+    assert len(second_ids) == _PAGE_SIZE, second.stdout
+    rest_second_page = _rest_listing(smoke_server, {"kind": _LIST_KIND, "limit": _PAGE_SIZE, "cursor": next_page.group(1)})
+    assert second_ids == [job["job_id"] for job in rest_second_page["items"]]
+
+    shown = await asyncio.to_thread(_run_cli, _cli_jobs_command(smoke_server, "show", first_ids[0]), timeout=_CLI_RUN_TIMEOUT_S)
+    assert shown.returncode == 0, f"stdout={shown.stdout!r} stderr={shown.stderr!r}"
+    assert _ESCAPE_CHARACTER not in shown.stdout
+    assert first_ids[0] in shown.stdout
+
+
+def test_e2e_cli_jobs_list_rejects_a_bad_kind_with_the_server_message_exit_1(smoke_server: SmokeServer, started_jobs: StartedJobs) -> None:
+    """``jobs list --kind <unknown>`` prints the server's allowed-values text on stderr, nothing on stdout, exit 1 (S10)."""
+    completed = _run_cli(_cli_jobs_command(smoke_server, "list", "--kind", _BAD_FILTER_VALUE), timeout=_CLI_RUN_TIMEOUT_S)
+
+    assert completed.returncode == _GENERAL_FAILURE_EXIT_CODE, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    assert KIND_NOT_ALLOWED_DETAIL in completed.stderr
+    assert completed.stdout == ""
