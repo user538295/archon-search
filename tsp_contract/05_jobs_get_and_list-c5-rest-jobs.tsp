@@ -2,6 +2,7 @@ import "@typespec/http";
 
 using Http;
 
+// Regenerate the .openapi.yaml beside this file with TypeSpec 1.17.0. TypeSpec resolves @typespec/http from the .tsp file's own folder, so copy this file into Documentation/Backlog/interface-parity/api-contracts/ (its package.json and node_modules hold @typespec/compiler, @typespec/http, @typespec/openapi3; tsp_contract/ has none of its own), run there: tsp compile 05_jobs_get_and_list-c5-rest-jobs.tsp --emit @typespec/openapi3 --option "@typespec/openapi3.emitter-output-dir=<tmp>" --option "@typespec/openapi3.file-type=yaml" --option "@typespec/openapi3.output-file=05_jobs_get_and_list-c5-rest-jobs.openapi.yaml", copy <tmp>/05_jobs_get_and_list-c5-rest-jobs.openapi.yaml back beside this file and delete the copy.
 // C5 — REST GET /jobs and GET /jobs/{job_id} (client <-> server). The seam the CLI uses.
 // Both handlers become adapters over JobsService (C1). The wire shapes of the 200 answers (JobResponse, JobListResponse) do not change.
 // Deltas of this slice (all recorded in BREAKING.md): GET /jobs answers 422 {"detail": "<text>"} for an unknown status, kind or source and for a cursor that matches no job (it used to answer an empty list, or restart at page 1); kind accepts community_rebuild and metadata_reindex; GET /jobs declares the new 422 body in OpenAPI, so both openapi_snapshot.json files change. GET /jobs/{job_id} is unchanged on the wire (404 {"detail": "Job not found"} for an unknown id and another namespace's job alike).
@@ -16,15 +17,16 @@ model ErrorDetail {
   code?: string | null;
 }
 
-model ValidationItem {
-  loc: (string | int32)[];
+// Component names are FastAPI's own (ValidationError, HTTPValidationError), as the snapshots publish them.
+model ValidationError {
+  loc: (string | integer)[];
   msg: string;
   type: string;
 }
 
 // The framework's request-validation body (list-shaped detail), used for a limit outside 1 to 200.
-model HttpValidationList {
-  detail: ValidationItem[];
+model HTTPValidationError {
+  detail?: ValidationError[];
 }
 
 model JobResponse {
@@ -41,7 +43,7 @@ model JobResponse {
   source?: string = "user";
   source_path?: string = "";
   collection?: string = "";
-  retry_count?: int32 = 0;
+  retry_count?: integer = 0;
   output_path?: string | null;
   archive_path?: string | null;
   // The per-class kind enum value: set for migration, sync and metadata_reindex jobs only. NOT the job_type the `kind` filter matches.
@@ -56,7 +58,7 @@ model JobListResponse {
   items: JobResponse[];
   // The job_id of the last item of this page when more remain, else null.
   next_cursor: string | null;
-  total: int32;
+  total: integer;
 }
 
 model JobsPage {
@@ -79,7 +81,7 @@ model JobNotFound {
 @error
 model Unprocessable {
   @statusCode _: 422;
-  @body body: HttpValidationList | ErrorDetail;
+  @body body: HTTPValidationError | ErrorDetail;
 }
 
 @route("/jobs")
@@ -89,7 +91,7 @@ interface Jobs {
     @query(#{ explode: true }) status?: string[],
     @query(#{ explode: true }) kind?: string[],
     @query(#{ explode: true }) source?: string[],
-    @query @minValue(1) @maxValue(200) limit?: int32 = 50,
+    @query @minValue(1) @maxValue(200) limit?: integer = 50,
     @query cursor?: string,
   ): JobsPage | Unprocessable;
 

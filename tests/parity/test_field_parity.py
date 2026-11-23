@@ -5,7 +5,7 @@ schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. 
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
 (search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``) and ``tsp_contract/03_explain-c10-field-parity.tsp``
 (explain: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``) and ``tsp_contract/04_route-c10-field-parity.tsp``
-(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and the jobs slice (``JOBS_*`` tables over one surface set per operation). The unit tests here run against synthetic
+(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and ``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp`` (jobs: ``JOBS_*`` tables over one surface set per operation). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """

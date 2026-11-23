@@ -34,7 +34,6 @@ paths:
           required: false
           schema:
             type: integer
-            format: int32
             minimum: 1
             maximum: 200
             default: 50
@@ -58,7 +57,7 @@ paths:
             application/json:
               schema:
                 anyOf:
-                  - $ref: '#/components/schemas/HttpValidationList'
+                  - $ref: '#/components/schemas/HTTPValidationError'
                   - $ref: '#/components/schemas/ErrorDetail'
   /jobs/{job_id}:
     get:
@@ -94,15 +93,13 @@ components:
         code:
           type: string
           nullable: true
-    HttpValidationList:
+    HTTPValidationError:
       type: object
-      required:
-        - detail
       properties:
         detail:
           type: array
           items:
-            $ref: '#/components/schemas/ValidationItem'
+            $ref: '#/components/schemas/ValidationError'
     JobListResponse:
       type: object
       required:
@@ -119,7 +116,6 @@ components:
           nullable: true
         total:
           type: integer
-          format: int32
     JobResponse:
       type: object
       required:
@@ -163,7 +159,6 @@ components:
           default: ''
         retry_count:
           type: integer
-          format: int32
           default: 0
         output_path:
           type: string
@@ -185,7 +180,7 @@ components:
         job_type:
           type: string
           default: ingest
-    ValidationItem:
+    ValidationError:
       type: object
       required:
         - loc
@@ -198,7 +193,6 @@ components:
             anyOf:
               - type: string
               - type: integer
-                format: int32
         msg:
           type: string
         type:
