@@ -1,7 +1,7 @@
 **Purpose**: Orient external engineers integrating `archon-search` from another application, and frame the scope and non-goals of the integration surface.
 **Audience**: Engineers writing Python or TypeScript clients, MCP-aware tools (Claude Code, custom agents), or any process that calls `archon-search` over HTTP or MCP.
 **Status**: Draft
-**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
+**Last reviewed**: 2026-11-23 / **Next review**: 2027-11-23
 
 # Developer Guide — Overview
 
@@ -25,15 +25,15 @@ The authoritative contract is `GET /openapi.json` on the running server. Everyth
 | Auth | `Authorization: Bearer <token>` | Same `APIKeyMiddleware` class, same on-disk key, same `config.namespaces` and `key_store` — namespace-keyed tokens resolve to the same namespace as on REST |
 | Schema validation on response | Pydantic (`response_model=`) | Pydantic (`mcp_schemas.py`, or `ExplainResponse` / `RouteResponse` / `JobResponse` / `JobListResponse` in `schemas.py` for `explain` / `route` / `get_job` / `list_jobs`) — the 16 search, ingest, collection, document, and job tools validate through Pydantic schemas before serialization, all `extra='forbid'` except `RouteResponse`, `JobResponse` and `JobListResponse`, which declare plain fields (C7; debt item `API-4` resolved) |
 | Error envelope | `{"detail": "..."}` with HTTP status | `{"error": "...", "code": "..."}` (`McpErrorResponse` TypedDict in `mcp.py`) returned as the tool result; the HTTP-200 framing is the FastMCP transport's behavior rather than something archon-search controls #Unverified |
-| Long-running operations | Job model (`POST /ingest` → 202 + `JobResponse`, poll `GET /jobs/{id}`) | Synchronous within the tool call; progress reported via `ctx.report_progress` for `ingest_directory` |
-| Surface | `/search`, `/search-with-context`, `/explain`, `/route`, `/collections/*` (including `POST /collections/{name}/reindex`, `PUT` / `DELETE /collections/{name}/description` and `POST /collections/{name}/describe`), `/ingest`, `/jobs/{id}` (incl. `DELETE /jobs/{job_id}`), `/telemetry/*`, `/health`, `/status`, `/indexing-state` | The search, ingest, collection (including `set_collection_description` and `clear_collection_description`), document, export/import, graph, and key-management tools listed in [`05_mcp_integration.md`](./05_mcp_integration.md#principles) |
+| Long-running operations | Job model (`POST /ingest` → 202 + `JobResponse`, poll `GET /jobs/{id}`) | `ingest_file` and `ingest_directory` are synchronous within the tool call (progress reported via `ctx.report_progress` for `ingest_directory`); `export_collection` and `import_collection` return a job to poll with `get_job` |
+| Surface | `/search`, `/search-with-context`, `/explain`, `/route`, `/collections/*` (including `POST /collections/{name}/reindex`, `PUT` / `DELETE /collections/{name}/description` and `POST /collections/{name}/describe`), `/ingest`, `/jobs` and `/jobs/{id}` (incl. `DELETE /jobs/{job_id}`), `/telemetry/*`, `/health`, `/status`, `/indexing-state` | The search, ingest, collection (including `set_collection_description` and `clear_collection_description`), document, export/import, job (`list_jobs`, `get_job`), graph, and key-management tools listed in [`05_mcp_integration.md`](./05_mcp_integration.md#principles) |
 | Result count | `top_k` on `POST /search` and `POST /search-with-context` (`int \| null`, at least 1): the number of results; omitted or `null` keeps `[database] top_k_return`; a value above `[search].top_k_max` is a `422` | `top_k` on `search` and `search_with_context`, with the same meaning and bounds (`validation_error` outside them). See `BREAKING.md` |
 
 ## What is not in scope
 
 - **No bulk-query API.** Each `/search` and `/route` call is one query. Batch by issuing concurrent requests; the server is async end-to-end.
 - **No streaming search results.** Responses are fully buffered JSON. The MCP `ingest_directory` tool streams *progress*, not results.
-- **No webhooks or push notifications.** Job state is poll-only (`GET /jobs/{id}`); watcher-triggered reindexing is observable only through `GET /indexing-state` and `GET /status`.
+- **No webhooks or push notifications.** Job state is poll-only (`GET /jobs/{id}`, or the MCP `get_job` tool); watcher-triggered reindexing is observable only through `GET /indexing-state` and `GET /status`.
 - **No client SDKs published.** Use any HTTP client. Examples in this guide use `httpx` (Python) and `fetch` (TypeScript); the "30-line" sizing in earlier drafts is editorial and not enforced by anything in the codebase. #Unverified
 
 ## A 60-second mental model

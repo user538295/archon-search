@@ -227,7 +227,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `update_collection` — change a collection's embedding model (mirrors `PATCH /collections/{name}`)
 - `set_collection_description` / `clear_collection_description` — set a collection's description by hand or clear it; open to the key whose namespace owns the collection, admin or not (mirrors `PUT` / `DELETE /collections/{name}/description`)
 - `export_collection` / `import_collection` — archive a collection out or restore it
-- `list_jobs` / `get_job` — list the caller's jobs (filter by `status`, `kind`, `source`; page with `cursor`) or read one by `job_id`; poll `get_job` until a terminal status, then read `result` or `error`
+- `list_jobs` / `get_job` — list the caller's jobs (filter by `status`, `kind`, `source`; page with `cursor`) or read one by `job_id`; poll `get_job` until a terminal status, then read `result` or `error` (mirrors `GET /jobs`, `GET /jobs/{job_id}` and `archon-search jobs list` / `jobs show`)
 - `get_graph` — entity-graph summary for one collection (nodes, edges, top entities by salience)
 - `get_graph_cross_collection` — merged entity graph across 2+ collections
 - `graph_impact` — blast-radius caller/callee analysis for a code symbol

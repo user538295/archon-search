@@ -58,7 +58,7 @@ Legend: **converge** = the feature already exists on all three interfaces and mo
 
 ### Phase B — Jobs and keys
 
-- [ ] **S5 Jobs get and list**: MCP new; CLI converge (`jobs show` and `jobs status` overlap). [Brief](./05_jobs_get_and_list-brief.md), [Plan](./05_jobs_get_and_list-team-plan.md)
+- [x] **S5 Jobs get and list**: MCP new (`list_jobs`, `get_job`); CLI converges onto `jobs show` (`jobs status` removed); REST `GET /jobs` and `GET /jobs/{id}` move onto one `JobsService`. [Brief](./05_jobs_get_and_list-brief.md), [Plan](./05_jobs_get_and_list-team-plan.md), [Tasks](./05_jobs_get_and_list-tasks.md)
 - [ ] **S6 Job resume and cancel**: MCP new; CLI new.
 - [ ] **S7 Keys (create, list, revoke, rotate)**: converge; CLI `key create --admin`; pin that a revoked key is rejected on the next request.
 

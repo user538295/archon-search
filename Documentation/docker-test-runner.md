@@ -349,7 +349,7 @@ What it covers:
 | `collection add --wait` completes (S11) | `test_collection_add_wait_completes` |
 | `config show` exits 0 offline (S13) | `test_config_show_exits_0` |
 | `ingest --wait` completes (S14) | `test_ingest_wait_completes` |
-| `jobs status <id>` reports status (S15) | `test_jobs_status_reports_status` |
+| `jobs show <id>` reports status (S15) | `test_jobs_show_reports_status` |
 | `maintenance run` exits 0 (S16) | `test_maintenance_run_exits_0` |
 | `--help` completes within 5s advisory (S18) | `test_help_completes_within_5s` |
 | Telemetry field parity (T-1) | `test_docker_status_renders_telemetry_payload_fields` |

@@ -1,7 +1,7 @@
 **Purpose**: Run `archon-search` from the published Docker image — `docker run`, `docker compose`, and the build-arg matrix for CPU/GPU images.
 **Audience**: End users / operators who want a portable, reproducible deployment unit.
 **Status**: Stable
-**Last reviewed**: 2026-10-25 / **Next review**: 2027-10-25
+**Last reviewed**: 2026-11-23 / **Next review**: 2027-11-23
 
 # Running with Docker
 
@@ -323,7 +323,7 @@ All commands that contact the running server via HTTP work identically inside th
 | `archon-search collection info <name> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search collection add <path> --wait --api-url <url> --api-key <key>` | HTTP; use `--wait` to confirm job completion |
 | `archon-search ingest --path <file> --collection <name> --wait --api-url <url> --api-key <key>` | HTTP; use `--wait` to confirm job completion |
-| `archon-search jobs status <id> --api-url <url> --api-key <key>` | HTTP |
+| `archon-search jobs show <id> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search maintenance run --api-url <url> --api-key <key>` | HTTP |
 
 ### Service management commands (clean error, not a traceback)

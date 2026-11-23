@@ -1,7 +1,7 @@
 **Purpose**: Ingest documents and manage collections.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-10-17 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-11-23 / **Next review**: 2027-07-29
 
 # Ingestion and collections
 
@@ -150,13 +150,13 @@ Submits a server-side `POST /sync` job that re-syncs all configured collections 
 archon-search sync [--wait] [--api-url URL] [--api-key KEY]
 ```
 
-Output (no `--wait`): `Sync job submitted: <job_id>. Track progress with: archon-search jobs status <job_id>`. With `--wait`: adds `Sync complete.` on success or exits `1` on failure.
+Output (no `--wait`): `Sync job submitted: <job_id>. Track progress with: archon-search jobs show <job_id>`. With `--wait`: adds `Sync complete.` on success or exits `1` on failure.
 
 ### `archon-search collection list`
 
 Proxies `GET /collections/`. Prints one line per collection: `<name>  docs=<n>  chunks=<n>` (or `No collections found.`).
 
-When any listed collection shows `docs=0`, the command prints a hint pointing to `archon-search jobs list` (then `archon-search jobs status <id>`) and the server log at `~/.archon-search/logs/archon-search.log` (or the equivalent path under `ARCHON_SEARCH_DATA_DIR`) so a failed ingest can be diagnosed. The path is best-effort: the CLI cannot read the server's config, so it will differ if the server sets a custom `[logging].log_file` or has file logging disabled.
+When any listed collection shows `docs=0`, the command prints a hint pointing to `archon-search jobs list` (then `archon-search jobs show <id>`) and the server log at `~/.archon-search/logs/archon-search.log` (or the equivalent path under `ARCHON_SEARCH_DATA_DIR`) so a failed ingest can be diagnosed. The path is best-effort: the CLI cannot read the server's config, so it will differ if the server sets a custom `[logging].log_file` or has file logging disabled.
 
 ### `archon-search collection add <path>`
 
@@ -210,7 +210,7 @@ Proxies `DELETE /collections/{name}/description`. Clears the description, its so
 
 ### `archon-search collection describe <name> [--wait]` and `collection describe --all`
 
-Proxies `POST /collections/{name}/describe`: forces a fresh generated description of one collection whatever its generated, failed or empty state. The server answers `202` with a job. Without `--wait` the command prints the job id (and the `jobs status` hint) and returns `0`; with `--wait` it polls the job until it ends and prints `Describe '<name>': outcome <outcome> (description_status: <status>).`, then, after `generated`, the new `description` and `description_source`. A provider that is down, or a collection that stays busy while the text is saved, is not an error of the request: the job ends `DONE` with outcome `failed` (and `description_status: failed`, also when the store could not record the failure).
+Proxies `POST /collections/{name}/describe`: forces a fresh generated description of one collection whatever its generated, failed or empty state. The server answers `202` with a job. Without `--wait` the command prints the job id (and the `jobs show` hint) and returns `0`; with `--wait` it polls the job until it ends and prints `Describe '<name>': outcome <outcome> (description_status: <status>).`, then, after `generated`, the new `description` and `description_source`. A provider that is down, or a collection that stays busy while the text is saved, is not an error of the request: the job ends `DONE` with outcome `failed` (and `description_status: failed`, also when the store could not record the failure).
 
 ```bash
 archon-search collection describe docs --wait

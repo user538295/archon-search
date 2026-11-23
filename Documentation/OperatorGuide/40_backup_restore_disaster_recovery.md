@@ -1,7 +1,7 @@
 **Purpose**: Define what to back up for `archon-search`, how to restore it, and which disaster scenarios the current code does and does not support — covering both the raw file-system snapshot path and the scheduled `.tar.gz` backup loop.
 **Audience**: SREs and sysadmins responsible for data durability of `archon-search`.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
+**Last reviewed**: 2026-11-23
 **Next review**: 2027-10-20
 
 # Backup, Restore, and Disaster Recovery
@@ -176,7 +176,7 @@ An import reads an archive only from the caller's own directories: `<data dir>/e
 
 **Pre-upgrade archives.** An archive written before manifests carried a `namespace` is accepted only from the caller's own export or backup directory, so scheduled backups under `<output_dir>/<namespace>/` made by an older build restore as before (plus `--ignore-schema-version` for a version 1 archive, see above). A pre-upgrade file sitting flat in `<data dir>/exports/` is importable only by the `default` namespace; move it into `exports/<namespace>/` for any other namespace. Take a fresh backup before any upgrade regardless (see [Upgrading](100_upgrading.md)).
 
-With `--wait`, import exits `0` on `DONE` or when `--timeout` (default 300 s) elapses with the job still running (check it with `archon-search jobs status <job_id>`), and `2` on `FAILED`, `FAILED_EXPIRED` or `CANCELLED` (a cancelled import may leave a partial collection — re-run the same import command with `--force-overwrite`); for a large archive pass a longer `--timeout`. See [Export & import](../UserManual/90_export_import.md#import).
+With `--wait`, import exits `0` on `DONE` or when `--timeout` (default 300 s) elapses with the job still running (check it with `archon-search jobs show <job_id>`), and `2` on `FAILED`, `FAILED_EXPIRED` or `CANCELLED` (a cancelled import may leave a partial collection — re-run the same import command with `--force-overwrite`); for a large archive pass a longer `--timeout`. See [Export & import](../UserManual/90_export_import.md#import).
 
 Import ingests with checkpointing (resumable via `POST /jobs/{id}/resume`). Replacing an existing collection (`--force-overwrite`) is refused — the import ends `FAILED` with `force_overwrite refused: …`, dropping nothing — while another job (an ingest, reindex, import, migration, metadata reindex or community rebuild) may still write that collection; wait for it to finish, then resume the failed import. The full export/import workflow, archive layout, and manifest fields are documented in [Export & import](../UserManual/90_export_import.md).
 

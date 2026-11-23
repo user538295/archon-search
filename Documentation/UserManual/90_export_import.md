@@ -1,13 +1,13 @@
 **Purpose**: Move a collection between instances (or back it up) as a portable `.tar.gz` archive.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-10-20 / **Next review**: 2027-10-20
+**Last reviewed**: 2026-11-23 / **Next review**: 2027-11-23
 
 # Export and import
 
 ## What export/import does
 
-`archon-search` can package a single collection — its chunks, vectors, per-chunk metadata, and ACLs — into one self-contained `.tar.gz` archive on the **server's local disk**, then unpack it back into the same instance or a different one. Both operations run as background jobs: the REST call returns `202` immediately with a `job_id`, and you track progress via the jobs surface (see [Tracking with `--wait` / `jobs status`](#tracking-a-job)).
+`archon-search` can package a single collection — its chunks, vectors, per-chunk metadata, and ACLs — into one self-contained `.tar.gz` archive on the **server's local disk**, then unpack it back into the same instance or a different one. Both operations run as background jobs: the REST call returns `202` immediately with a `job_id`, and you track progress via the jobs surface (see [Tracking with `--wait` / `jobs show`](#tracking-a-job)).
 
 Use it to:
 
@@ -75,7 +75,7 @@ archon-search import COLLECTION PATH [--force-overwrite/--no-force-overwrite]
 
 `PATH` is the absolute path to the `.tar.gz` **on the server**. These three flags are deliberately independent — `force_overwrite`, `ignore_schema_version`, and `on_error` are orthogonal safety decisions.
 
-With `--wait`, the exit code reports the job's outcome, as for export: `0` when it ends `DONE` or the `--timeout` elapses; `2` when it ends `FAILED` or `FAILED_EXPIRED` (stderr: `Import FAILED: <error>`) or `CANCELLED` (stderr: `Import CANCELLED: the collection may be partially or fully imported; re-run the same import command with --force-overwrite to restore a complete copy.`); `1` on a connection, auth, or HTTP error while submitting or polling. A large archive can take longer than the default 300 s, so a script that must continue only once the import has finished passes a larger `--timeout`, or follows a timeout with `archon-search jobs status <job_id>` (the hint names it): exit `0` alone does not mean the import is done.
+With `--wait`, the exit code reports the job's outcome, as for export: `0` when it ends `DONE` or the `--timeout` elapses; `2` when it ends `FAILED` or `FAILED_EXPIRED` (stderr: `Import FAILED: <error>`) or `CANCELLED` (stderr: `Import CANCELLED: the collection may be partially or fully imported; re-run the same import command with --force-overwrite to restore a complete copy.`); `1` on a connection, auth, or HTTP error while submitting or polling. A large archive can take longer than the default 300 s, so a script that must continue only once the import has finished passes a larger `--timeout`, or follows a timeout with `archon-search jobs show <job_id>` (the hint names it): exit `0` alone does not mean the import is done.
 
 ### Worked example: migrate `handbook` from prod to dev
 
@@ -139,7 +139,7 @@ The MCP surface mirrors REST with two non-blocking tools that return the QUEUED 
 - `export_collection(collection)` — the archive goes to the caller's own `<data_dir>/exports/<namespace>/` directory; the job's `output_path` names the file.
 - `import_collection(collection, path, force_overwrite=False, ignore_schema_version=False, on_error="fail")`
 
-Both apply the same embedding-model and schema-version checks as REST and return a structured error (`code` = `path_unsafe`, `not_found`, `collection_unavailable` (export of a name another namespace owns; an import over one ends as a `FAILED` job with that text), `collection_exists`, `embedding_model_mismatch`, …) on rejection. Poll `GET /jobs/{job_id}` for progress.
+Both apply the same embedding-model and schema-version checks as REST and return a structured error (`code` = `path_unsafe`, `not_found`, `collection_unavailable` (export of a name another namespace owns; an import over one ends as a `FAILED` job with that text), `collection_exists`, `embedding_model_mismatch`, …) on rejection. Poll the `get_job` tool (REST: `GET /jobs/{job_id}`) for progress.
 
 Path safety is the same as REST: `import_collection` accepts archives inside the caller's own `exports/<namespace>/` directory or its own `<[backup].output_dir>/<namespace>/` backup directory, and nothing else.
 
@@ -157,7 +157,7 @@ Cancelling an import (`DELETE /jobs/{job_id}`) never rolls anything back. Cancel
 Track a job without `--wait` using the CLI:
 
 ```bash
-archon-search jobs status <job_id>
+archon-search jobs show <job_id>
 ```
 
 See [Jobs and async operations](100_jobs_and_async_operations.md) for the full job lifecycle, list/filter/resume semantics, and the `QUEUED` scheduler.
