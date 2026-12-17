@@ -1,7 +1,7 @@
-"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools, the REST ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` routes and ``archon-search jobs resume`` on a real server (S1, S4, S6, S7, S11, S16, S17, S19, S27, S32, S34, S36, S49).
+"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools, the REST ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` routes and ``archon-search jobs resume`` and ``jobs cancel`` on a real server (S1, S4, S6, S7, S11, S16, S17, S19, S27, S32, S33, S34, S35, S36, S49).
 
-The ``jobs cancel`` legs join this module in a later task, so the helpers here (``_FailedImport``, the factory fixture) are
-the shared ground. A ``FAILED`` import is made on the real server the way a real one fails: export ``smoke`` through
+The helpers here (``_FailedImport``, the factory fixture, one step per interface) are the shared ground of every leg.
+A ``FAILED`` import is made on the real server the way a real one fails: export ``smoke`` through
 the server, corrupt a copy of the archive (one ``NOT_JSON`` line appended to ``documents.jsonl``, every valid line
 before it intact) and import it into a unique new collection with ``on_error`` set to ``fail``. The reader accepts the
 archive (its manifest is fine) and the import fails on the bad line while validating, so the job ends ``FAILED`` with its
@@ -86,6 +86,7 @@ _CLI_RUN_TIMEOUT_S = 60.0
 _CLI_WAIT_TIMEOUT_S = 90  # ``--timeout`` of a ``--wait`` run: far above one tick plus a failing validation pass
 _GENERAL_FAILURE_EXIT_CODE = 1
 _NO_API_KEY_TEXT = "No API key found"
+_INTERFACES = ("rest", "mcp", "cli")
 
 
 @dataclass(frozen=True)
@@ -242,11 +243,49 @@ async def _cli_jobs(
     return await asyncio.to_thread(_run_cli, _jobs_cli_command(server, *args, with_key=with_key), env=env)
 
 
-async def _cli_job(server: SmokeServer, command: str, job_id: str) -> dict[str, Any]:
-    """The ``--json`` body of ``jobs <command> <job_id>``, which must have exited 0 with nothing but that body on stdout."""
+async def _cli_job(server: SmokeServer, command: str, job_id: str, *, exit_code: int = 0) -> dict[str, Any]:
+    """The ``--json`` body of ``jobs <command> <job_id>``, which must have exited with *exit_code* and nothing but that body on stdout."""
     completed = await _cli_jobs(server, command, job_id, "--json")
-    assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    assert completed.returncode == exit_code, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
     return json.loads(completed.stdout)
+
+
+def _rest_steps(server: SmokeServer, cancel_statuses: dict[str, int]) -> tuple[_Step, _Step]:
+    """The resume and cancel steps over REST; every ``DELETE`` answer's status is kept by job id in *cancel_statuses*."""
+
+    async def resume(job_id: str) -> dict[str, Any]:
+        return _rest_job_body(_rest_send(server, "POST", f"/jobs/{job_id}/resume"), HTTPStatus.ACCEPTED)
+
+    async def cancel(job_id: str) -> dict[str, Any]:
+        response = _rest_send(server, "DELETE", f"/jobs/{job_id}")
+        cancel_statuses[job_id] = response.status_code
+        return _rest_job_body(response, HTTPStatus.OK, HTTPStatus.ACCEPTED)
+
+    return resume, cancel
+
+
+def _mcp_steps(mcp: Client) -> tuple[_Step, _Step]:
+    """The resume and cancel steps over the MCP tools of one open session."""
+
+    async def resume(job_id: str) -> dict[str, Any]:
+        return await _mcp_job(mcp, "resume_job", job_id)
+
+    async def cancel(job_id: str) -> dict[str, Any]:
+        return await _mcp_job(mcp, "cancel_job", job_id)
+
+    return resume, cancel
+
+
+def _cli_steps(server: SmokeServer) -> tuple[_Step, _Step]:
+    """The resume and cancel steps through ``jobs resume --json`` and ``jobs cancel --json`` in real processes."""
+
+    async def resume(job_id: str) -> dict[str, Any]:
+        return await _cli_job(server, "resume", job_id)
+
+    async def cancel(job_id: str) -> dict[str, Any]:
+        return await _cli_job(server, "cancel", job_id)
+
+    return resume, cancel
 
 
 def _comparable(body: dict[str, Any], failed: _FailedImport) -> dict[str, Any]:
@@ -573,6 +612,100 @@ async def test_e2e_cli_jobs_resume_wait_on_a_job_that_fails_again_exits_1(
     body = json.loads(completed.stdout)  # nothing but the body: progress lines go to stderr
     assert body["job_id"] == failed.job_id
     assert body["status"] == _FAILED, body
+    assert body == _rest_job_body(_rest_send(smoke_server, "GET", f"/jobs/{failed.job_id}"), HTTPStatus.OK)
+
+
+async def test_e2e_cli_jobs_cancel_of_a_done_export_prints_already_done_exit_0_and_repeat_cancel_has_no_already_line(
+    smoke_server: SmokeServer,
+    failed_import_factory: Callable[[], Awaitable[_FailedImport]],
+    exported_archive: _ExportedArchive,
+) -> None:
+    """``jobs cancel`` never prompts (stdin is closed) and exits 0 for a finished job: a ``DONE`` export prints ``already DONE.`` and then the detail, a ``CANCELLED`` one the detail alone, twice over; ``--json`` prints the body REST and MCP return, never the ``already`` line (S17, S33)."""
+    done_id = exported_archive.job_id
+    already_done = f"Job {done_id} already {_DONE}."
+
+    async with _mcp_session(smoke_server) as mcp:
+        resume, cancel = _mcp_steps(mcp)
+        cancelled = (await _resume_then_cancel_straight_away(smoke_server, failed_import_factory, resume, cancel)).cancelled
+        cancelled_id = cancelled["job_id"]
+        done_text = await _cli_jobs(smoke_server, "cancel", done_id)
+        done_again = await _cli_jobs(smoke_server, "cancel", done_id)
+        done_json = await _cli_job(smoke_server, "cancel", done_id)
+        done_mcp = await _mcp_job(mcp, "cancel_job", done_id)
+        cancelled_text = await _cli_jobs(smoke_server, "cancel", cancelled_id)
+        cancelled_again = await _cli_jobs(smoke_server, "cancel", cancelled_id)
+        cancelled_json = await _cli_job(smoke_server, "cancel", cancelled_id)
+        cancelled_mcp = await _mcp_job(mcp, "cancel_job", cancelled_id)
+    done_rest = _rest_job_body(_rest_send(smoke_server, "DELETE", f"/jobs/{done_id}"), HTTPStatus.OK)
+    cancelled_rest = _rest_job_body(_rest_send(smoke_server, "DELETE", f"/jobs/{cancelled_id}"), HTTPStatus.OK)
+
+    for completed in (done_text, done_again):
+        assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+        assert completed.stdout.splitlines()[0] == already_done, completed.stdout
+        assert re.search(rf"^status\s+{_DONE}$", completed.stdout, re.MULTILINE), completed.stdout
+    for completed in (cancelled_text, cancelled_again):
+        assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+        assert "already" not in completed.stdout, completed.stdout
+        assert re.search(rf"^job_id\s+{re.escape(cancelled_id)}$", completed.stdout, re.MULTILINE), completed.stdout
+        assert re.search(rf"^status\s+{_CANCELLED}$", completed.stdout, re.MULTILINE), completed.stdout
+    assert done_json == done_rest == done_mcp
+    assert cancelled_json == cancelled_rest == cancelled_mcp == cancelled
+    assert done_json["status"] == _DONE
+    assert cancelled_json["status"] == _CANCELLED
+
+
+async def test_e2e_resume_then_cancel_on_each_interface_agree_with_get_job_and_jobs_show(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """A fresh failed import per interface is resumed and cancelled on that interface (``FAILED``, ``QUEUED``, ``CANCELLED``); ``get_job``, ``GET /jobs/{id}`` and ``jobs show`` read it back identically, it stays ``CANCELLED`` through a tick, and every interface refuses a resume naming ``CANCELLED`` (S16, S49)."""
+    cancel_statuses: dict[str, int] = {}
+    runs: dict[str, _ResumedThenCancelled] = {}
+    async with _mcp_session(smoke_server) as mcp:
+        steps = {"rest": _rest_steps(smoke_server, cancel_statuses), "mcp": _mcp_steps(mcp), "cli": _cli_steps(smoke_server)}
+        for interface in _INTERFACES:
+            resume, cancel = steps[interface]
+            runs[interface] = await _resume_then_cancel_straight_away(smoke_server, failed_import_factory, resume, cancel)
+        await asyncio.sleep(_ONE_TICK_AND_A_SECOND_S)
+
+        conflict_text = f"job is {_CANCELLED}; {_ONLY_FAILED_RESUMES_TEXT}"
+        for interface, run in runs.items():
+            job_id = run.failed.job_id
+            via_mcp = await _mcp_job(mcp, "get_job", job_id)
+            via_rest = _rest_job_body(_rest_send(smoke_server, "GET", f"/jobs/{job_id}"), HTTPStatus.OK)
+            via_cli = await _cli_job(smoke_server, "show", job_id, exit_code=_GENERAL_FAILURE_EXIT_CODE)  # ``jobs show`` exits 1 for a CANCELLED job
+            assert via_mcp == via_rest == via_cli == run.cancelled, interface  # the scheduler never started it, ``updated_at`` included
+            assert run.cancelled["status"] == _CANCELLED
+            mcp_refusal = await _mcp_call(mcp, "resume_job", {"job_id": job_id})
+            rest_refusal = _rest_send(smoke_server, "POST", f"/jobs/{job_id}/resume")
+            cli_refusal = await _cli_jobs(smoke_server, "resume", job_id)
+            assert mcp_refusal == {"error": conflict_text, "code": JOB_NOT_FAILED_CODE}, interface
+            assert rest_refusal.status_code == HTTPStatus.CONFLICT, rest_refusal.text
+            assert rest_refusal.json() == {"detail": conflict_text}
+            assert cli_refusal.returncode == _GENERAL_FAILURE_EXIT_CODE
+            assert conflict_text in cli_refusal.stderr, cli_refusal.stderr
+
+    assert cancel_statuses[runs["rest"].failed.job_id] == HTTPStatus.OK  # ``CANCELLED`` is ``200``, ``202`` is for ``CANCELLING``
+    assert (
+        _comparable(runs["rest"].cancelled, runs["rest"].failed)
+        == _comparable(runs["mcp"].cancelled, runs["mcp"].failed)
+        == _comparable(runs["cli"].cancelled, runs["cli"].failed)
+    )
+
+
+async def test_e2e_cli_jobs_cancel_wait_on_a_just_resumed_job_exits_0(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """``jobs cancel --wait`` of a job resumed a moment ago exits 0 whichever way it ends: ``CANCELLED``, or ``FAILED`` again when the tick promoted it first; ``--json`` stdout holds only the final body (S35)."""
+    failed = await failed_import_factory()
+    resumed = _rest_job_body(_rest_send(smoke_server, "POST", f"/jobs/{failed.job_id}/resume"), HTTPStatus.ACCEPTED)
+
+    completed = await _cli_jobs(smoke_server, "cancel", failed.job_id, "--wait", "--json", "--timeout", str(_CLI_WAIT_TIMEOUT_S))
+
+    assert resumed["status"] == _QUEUED
+    assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    body = json.loads(completed.stdout)  # nothing but the body: progress lines go to stderr
+    assert body["job_id"] == failed.job_id
+    assert body["status"] in {_CANCELLED, _FAILED}, body
     assert body == _rest_job_body(_rest_send(smoke_server, "GET", f"/jobs/{failed.job_id}"), HTTPStatus.OK)
 
 

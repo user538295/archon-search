@@ -388,7 +388,7 @@ flowchart LR
         - #integration_test — `test_cancel_returns_one_body_on_rest_mcp_and_cli_json_for_pending_running_and_queued` (S14, S15)
         - #integration_test — `test_unfinished_sync_description_migration_rebuild_reindex_cancel_answers_one_conflict_text_on_all_three` (S18, S25, S54)
         - #integration_test — `test_after_a_store_reload_the_process_restart_job_resumes_on_all_three_and_queued_jobs_cancel` (S26)
-- [ ] **T-5** — Add the CLI cancel legs, the terminal checks and the whole-flow run to the smoke module #tester-role
+- [x] **T-5** — Add the CLI cancel legs, the terminal checks and the whole-flow run to the smoke module #tester-role
     - — · 5.0h
     - needs FE-4, T-2, T-4 · completes S16, S17, S33, S35, S49
     - Tests
