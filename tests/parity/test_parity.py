@@ -624,3 +624,16 @@ def test_registry_s5_row_names_the_jobs_service_methods_and_has_no_waiver() -> N
     assert {claim["identifier"] for claim in row["claims"] if claim["surface"] == "mcp"} == {"list_jobs", "get_job"}
     assert all(claim["waiver"] is None for claim in row["claims"])
     assert {claim["identifier"] for claim in row["claims"] if claim["surface"] == "cli"} == {"jobs list", "jobs show"}
+
+
+def test_registry_s6_row_names_the_jobs_resume_and_cancel_methods_and_has_no_mcp_waiver() -> None:
+    """S38: the S6 row names both service methods and claims both REST routes and both MCP tools without a waiver."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S6 "))
+
+    assert row["service_method"] == "JobsService.resume, JobsService.cancel"
+    mcp_claims = [claim for claim in row["claims"] if claim["surface"] == "mcp"]
+    assert {claim["identifier"] for claim in mcp_claims} == {"resume_job", "cancel_job"}
+    assert all(claim["waiver"] is None for claim in mcp_claims)
+    rest_claims = [claim for claim in row["claims"] if claim["surface"] == "rest"]
+    assert {claim["identifier"] for claim in rest_claims} == {"POST /jobs/{job_id}/resume", "DELETE /jobs/{job_id}"}
+    assert all(claim["waiver"] is None for claim in rest_claims)

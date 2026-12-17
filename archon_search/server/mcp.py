@@ -135,8 +135,10 @@ from archon_search.services.container import (
 from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
 from archon_search.services.jobs_command import (
     JOBS_DEFAULT_LIMIT,
+    JobsCancelCommand,
     JobsGetCommand,
     JobsListCommand,
+    JobsResumeCommand,
 )
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
@@ -181,6 +183,7 @@ logger = logging.getLogger(__name__)
 #: The read-only search tools: a client that closes its stream mid-call stops them (``CancelMcpToolOnDisconnectMiddleware``).
 #: A tool that writes is never cancelled by a disconnect.
 #: ``route``, ``list_jobs`` and ``get_job`` are read-only but deliberately not listed here: a disconnect never cancels them (plan Q3, Q16).
+#: ``resume_job`` and ``cancel_job`` write, so a disconnect never cancels them either.
 SEARCH_TOOL_NAMES: Final = frozenset({"search", "search_with_context", "explain"})
 
 # Language filter parameter for the ``search`` tool.
@@ -240,9 +243,11 @@ _INVALID_SEARCH_RESPONSE_DETAIL = "search response failed schema validation"
 _INVALID_EXPLAIN_RESPONSE_DETAIL = "explain response failed schema validation"
 # route's response-schema failure, for the same reason.
 _INVALID_ROUTE_RESPONSE_DETAIL = "route response failed schema validation"
-# list_jobs' and get_job's response-schema failures, for the same reason.
+# list_jobs', get_job's, resume_job's and cancel_job's response-schema failures, for the same reason.
 _INVALID_LIST_JOBS_RESPONSE_DETAIL = "list_jobs response failed schema validation"
 _INVALID_GET_JOB_RESPONSE_DETAIL = "get_job response failed schema validation"
+_INVALID_RESUME_JOB_RESPONSE_DETAIL = "resume_job response failed schema validation"
+_INVALID_CANCEL_JOB_RESPONSE_DETAIL = "cancel_job response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
 _INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
@@ -476,7 +481,7 @@ def create_app(
     description_lifecycle: DescriptionLifecycle | None = None,
     description_writer: DescriptionWriter | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 21 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 23 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -582,11 +587,11 @@ def create_app(
             route_service = build_route_service(pipeline, config, telemetry_writer=writer)
         return route_service
 
-    # Built on the first ``list_jobs`` or ``get_job`` call over ``job_store``; both tools register without one.
+    # Built on the first ``list_jobs``, ``get_job``, ``resume_job`` or ``cancel_job`` call over ``job_store``; all four tools register without one.
     jobs_service: JobsService | None = None
 
     def _shared_jobs_service() -> JobsService | None:
-        """The one jobs service both tools share; ``None`` when the app has no job store."""
+        """The one jobs service the four jobs tools share; ``None`` when the app has no job store."""
         nonlocal jobs_service
         if jobs_service is None:
             if job_store is None:
@@ -1508,6 +1513,67 @@ def create_app(
             # The ValidationError text embeds the rejected values: log it, never send it.
             logger.exception("get_job: response schema validation failed")
             return McpErrorResponse(error=_INVALID_GET_JOB_RESPONSE_DETAIL, code=_ERR_SCHEMA)
+
+    @app.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False})
+    async def resume_job(job_id: str) -> dict[str, Any]:
+        """Restart one FAILED export, import or migration job of the caller's namespace by its full ``job_id``.
+
+        The job moves back to QUEUED and is returned (the same fields as ``get_job``); the scheduler starts it
+        shortly after, so poll ``get_job`` until ``status`` is terminal (DONE, FAILED, FAILED_EXPIRED or CANCELLED),
+        then read ``result`` or ``error``. An export starts over from the beginning; an import continues after the
+        lines it already consumed and needs its archive file still on the server; a migration starts over. A job of
+        any other kind answers ``job_not_resumable``, a job that is not FAILED (a CANCELLED one included) answers
+        ``job_not_failed`` with its current status, and an import whose archive is gone answers ``source_not_found``.
+        An unknown id and another namespace's job both answer ``not_found`` with ``Job not found``.
+        """
+        # Refused before the store check and before any lookup: a call without an authenticated identity is never served.
+        identity = _get_request_identity()
+        service = _shared_jobs_service()
+        if service is None:
+            return McpErrorResponse(error=JOB_STORE_NOT_CONFIGURED_DETAIL, code=INTERNAL_ERROR_CODE)
+        try:
+            job = service.resume(JobsResumeCommand(job_id=job_id), identity)
+        except ServiceError as error:
+            # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+            return McpErrorResponse(error=error.detail, code=error.code)
+        try:
+            return render_job_outcome(job).model_dump(mode="json")
+        except ValidationError:
+            # The ValidationError text embeds the rejected values: log it, never send it.
+            logger.exception("resume_job: response schema validation failed")
+            return McpErrorResponse(error=_INVALID_RESUME_JOB_RESPONSE_DETAIL, code=_ERR_SCHEMA)
+
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False}
+    )
+    async def cancel_job(job_id: str) -> dict[str, Any]:
+        """Stop one job of the caller's namespace by its full ``job_id`` and return it (the same fields as ``get_job``).
+
+        A QUEUED job becomes CANCELLED at once. A PENDING or RUNNING job becomes CANCELLING and settles to CANCELLED
+        when its task stops (an export after the document it is writing, an import after the batch it is writing), so
+        poll ``get_job`` until ``status`` is terminal (DONE, FAILED, FAILED_EXPIRED or CANCELLED); the task can still
+        finish DONE or FAILED. A finished job is returned unchanged. Warnings: cancelling an import leaves the batches
+        written so far in place, and a CANCELLED job cannot be resumed. A running migration (RUNNING or CANCELLING),
+        an unfinished community rebuild, an unfinished metadata reindex, an unfinished sync and an unfinished
+        description job cannot be cancelled because they cannot stop safely: they answer ``job_not_cancellable``. An
+        unknown id and another namespace's job both answer ``not_found`` with ``Job not found``.
+        """
+        # Refused before the store check and before any lookup: a call without an authenticated identity is never served.
+        identity = _get_request_identity()
+        service = _shared_jobs_service()
+        if service is None:
+            return McpErrorResponse(error=JOB_STORE_NOT_CONFIGURED_DETAIL, code=INTERNAL_ERROR_CODE)
+        try:
+            job = service.cancel(JobsCancelCommand(job_id=job_id), identity)
+        except ServiceError as error:
+            # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+            return McpErrorResponse(error=error.detail, code=error.code)
+        try:
+            return render_job_outcome(job).model_dump(mode="json")
+        except ValidationError:
+            # The ValidationError text embeds the rejected values: log it, never send it.
+            logger.exception("cancel_job: response schema validation failed")
+            return McpErrorResponse(error=_INVALID_CANCEL_JOB_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
     # -----------------------------------------------------------------------
     # Key-management tools (D7 BE-9) — registered only when key_store is set.

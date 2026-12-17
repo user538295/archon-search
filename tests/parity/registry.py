@@ -147,7 +147,7 @@ REGISTRY = [
     },
     {
         "name": "S6 Job resume and cancel",
-        "service_method": None,
+        "service_method": "JobsService.resume, JobsService.cancel",
         "claims": [
             {
                 "surface": "rest",
@@ -161,12 +161,13 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S6",
-                },
+                "identifier": "resume_job",
+                "waiver": None,
+            },
+            {
+                "surface": "mcp",
+                "identifier": "cancel_job",
+                "waiver": None,
             },
             {
                 "surface": "cli",
