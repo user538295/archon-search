@@ -72,11 +72,11 @@ def test_jobs_status_is_an_unknown_command_exit_2_and_help_lists_the_remaining_c
 
     jobs_group = main.commands["jobs"]
     assert isinstance(jobs_group, click.Group)
-    assert sorted(jobs_group.commands) == ["list", "resume", "show"]
+    assert sorted(jobs_group.commands) == ["cancel", "list", "resume", "show"]
 
     help_result = CliRunner().invoke(main, ["jobs", "--help"])
     assert help_result.exit_code == 0
-    for name in ("list", "resume", "show"):
+    for name in ("cancel", "list", "resume", "show"):
         assert name in help_result.output
 
 

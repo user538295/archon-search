@@ -12,11 +12,17 @@ Provides:
 * ``archon-search jobs resume <job_id>``
   Restart a ``FAILED`` export, import or migration job (``POST /jobs/{id}/resume``); prints the queued job. ``--wait``
   polls until the job ends and exits like ``jobs show``.
+
+* ``archon-search jobs cancel <job_id>``
+  Stop a waiting or running job (``DELETE /jobs/{id}``); never prompts and exits 0 for every success, a job that had
+  already finished included (it prints ``Job <id> already <STATUS>.`` first for ``DONE``, ``FAILED`` and
+  ``FAILED_EXPIRED``). ``--wait`` polls until the job ends and exits 0 for every end.
 """
 from __future__ import annotations
 
 import functools
 import json
+from collections.abc import Callable
 from datetime import UTC
 
 import click
@@ -35,6 +41,9 @@ from archon_search.cli._helpers import (
 )
 
 _EXIT_1_STATUSES = {"FAILED", "FAILED_EXPIRED", "CANCELLED"}
+# A `200` with one of these means the job had finished before the cancel; `CANCELLED` is left out because a fresh cancel
+# of a QUEUED job answers the same `200` and REST cannot tell the two apart (plan Q30).
+_ALREADY_FINISHED_STATUSES = frozenset({"DONE", "FAILED", "FAILED_EXPIRED"})
 _DEFAULT_WAIT_TIMEOUT = 600  # 10 minutes
 _OK_STATUS = 200
 _ACCEPTED_STATUS = 202
@@ -128,6 +137,36 @@ def _job_body_or_exit(resp: httpx.Response) -> dict:
         click.echo("Error: server returned unexpected response: 'status' is missing or not text", err=True)
         raise SystemExit(1)
     return job
+
+
+def _job_control_answer_or_exit(base_url: str, job_id: str, send: Callable[[], httpx.Response]) -> dict:
+    """Send a job-control request and return the job of its `200` or `202` answer.
+
+    A `404` prints ``Job <id> not found.``, any other status prints the server's message, and an unexpected body
+    prints one message; each exits 1.
+    """
+    resp = _send_or_exit(base_url, send)
+    if resp.status_code == _NOT_FOUND_STATUS:
+        click.echo(f"Job {job_id} not found.", err=True)
+        raise SystemExit(1)
+    if resp.status_code not in _JOB_CONTROL_SUCCESS_STATUSES:
+        click.echo(_error_message(resp), err=True)
+        raise SystemExit(1)
+    return _job_body_or_exit(resp)
+
+
+def _poll_control_job_to_end(job_id: str, base_url: str, headers: dict, timeout: int, json_flag: bool) -> dict:
+    """Poll *job_id* to a terminal status; ``{}`` after a timeout or an interrupt (the helper printed why).
+
+    With ``--json`` the progress and interrupt lines go to stderr so stdout holds only the body.
+    """
+    return _poll_job_to_end(
+        job_id,
+        base_url,
+        headers,
+        timeout_seconds=timeout,
+        echo=functools.partial(click.echo, err=True) if json_flag else None,
+    )
 
 
 def _exit_for_failure_status(job: dict) -> None:
@@ -365,23 +404,12 @@ def resume_cmd(
     headers = {"Authorization": f"Bearer {key}"}
     base_url = api_url.rstrip("/")
 
-    resp = _send_or_exit(base_url, lambda: httpx.post(f"{base_url}/jobs/{job_id}/resume", headers=headers))
-    if resp.status_code == _NOT_FOUND_STATUS:
-        click.echo(f"Job {job_id} not found.", err=True)
-        raise SystemExit(1)
-    if resp.status_code not in _JOB_CONTROL_SUCCESS_STATUSES:
-        click.echo(_error_message(resp), err=True)
-        raise SystemExit(1)
-    job = _job_body_or_exit(resp)
+    job = _job_control_answer_or_exit(
+        base_url, job_id, lambda: httpx.post(f"{base_url}/jobs/{job_id}/resume", headers=headers)
+    )
 
     if wait:
-        job = _poll_job_to_end(
-            job_id,
-            base_url,
-            headers,
-            timeout_seconds=timeout,
-            echo=functools.partial(click.echo, err=True) if json_flag else None,
-        )
+        job = _poll_control_job_to_end(job_id, base_url, headers, timeout, json_flag)
         if not job:
             # KeyboardInterrupt or timeout — _poll_job_to_end already printed a message.
             return
@@ -392,3 +420,61 @@ def resume_cmd(
         _print_job_detail(job)
     if wait:
         _exit_for_failure_status(job)
+
+
+@jobs.command("cancel")
+@click.argument("job_id")
+@click.option(
+    "--wait/--no-wait",
+    default=False,
+    help="Poll until the job reaches a terminal status.",
+)
+@click.option(
+    "--timeout",
+    default=_DEFAULT_WAIT_TIMEOUT,
+    show_default=True,
+    type=click.IntRange(min=1),
+    metavar="SECONDS",
+    help="Maximum seconds to wait (only with --wait).",
+)
+@click.option("--json", "json_flag", is_flag=True, default=False, help="Print the full response as JSON.")
+@click.option(
+    "--api-url",
+    default=_DEFAULT_API_URL,
+    show_default=True,
+    help="Base URL of the archon-search server.",
+)
+@click.option(
+    "--api-key",
+    default=None,
+    help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
+)
+def cancel_cmd(
+    job_id: str,
+    wait: bool,
+    timeout: int,
+    json_flag: bool,
+    api_url: str,
+    api_key: str | None,
+) -> None:
+    """Stop the waiting or running job JOB_ID; a finished job is shown as it is. Use --wait to poll until it ends."""
+    key = _resolve_api_key(api_key)
+    headers = {"Authorization": f"Bearer {key}"}
+    base_url = api_url.rstrip("/")
+
+    job = _job_control_answer_or_exit(
+        base_url, job_id, lambda: httpx.delete(f"{base_url}/jobs/{job_id}", headers=headers)
+    )
+
+    if wait:
+        job = _poll_control_job_to_end(job_id, base_url, headers, timeout, json_flag)
+        if not job:
+            # KeyboardInterrupt or timeout — _poll_job_to_end already printed a message.
+            return
+
+    if json_flag:
+        _echo_json(job)
+        return
+    if not wait and job["status"] in _ALREADY_FINISHED_STATUSES:
+        click.echo(f"Job {_clean(job_id)} already {_clean(job['status'])}.")
+    _print_job_detail(job)

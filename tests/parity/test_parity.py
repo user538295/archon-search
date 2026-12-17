@@ -637,3 +637,12 @@ def test_registry_s6_row_names_the_jobs_resume_and_cancel_methods_and_has_no_mcp
     rest_claims = [claim for claim in row["claims"] if claim["surface"] == "rest"]
     assert {claim["identifier"] for claim in rest_claims} == {"POST /jobs/{job_id}/resume", "DELETE /jobs/{job_id}"}
     assert all(claim["waiver"] is None for claim in rest_claims)
+
+
+def test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands() -> None:
+    """S38: the S6 row claims `jobs resume` and `jobs cancel` on the CLI and holds no waiver at all."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S6 "))
+
+    cli_claims = [claim for claim in row["claims"] if claim["surface"] == "cli"]
+    assert {claim["identifier"] for claim in cli_claims} == {"jobs resume", "jobs cancel"}
+    assert all(claim["waiver"] is None for claim in row["claims"])
