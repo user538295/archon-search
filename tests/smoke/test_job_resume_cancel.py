@@ -462,13 +462,7 @@ async def test_e2e_mcp_resume_then_cancel_straight_away_ends_cancelled(
 ) -> None:
     """A failed import is resumed and cancelled at once: ``QUEUED`` then ``CANCELLED``, still ``CANCELLED`` after a scheduler tick, and a later resume names ``CANCELLED`` (S16, S49 MCP leg)."""
     async with _mcp_session(smoke_server) as mcp:
-
-        async def resume(job_id: str) -> dict[str, Any]:
-            return await _mcp_job(mcp, "resume_job", job_id)
-
-        async def cancel(job_id: str) -> dict[str, Any]:
-            return await _mcp_job(mcp, "cancel_job", job_id)
-
+        resume, cancel = _mcp_steps(mcp)
         run = await _resume_then_cancel_straight_away(smoke_server, failed_import_factory, resume, cancel)
         job_id = run.failed.job_id
         await asyncio.sleep(_ONE_TICK_AND_A_SECOND_S)
@@ -719,7 +713,16 @@ async def test_e2e_cli_jobs_cancel_wait_on_a_just_resumed_job_exits_0(
     failed = await failed_import_factory()
     resumed = _rest_job_body(_rest_send(smoke_server, "POST", f"/jobs/{failed.job_id}/resume"), HTTPStatus.ACCEPTED)
 
-    completed = await _cli_jobs(smoke_server, "cancel", failed.job_id, "--wait", "--json", "--timeout", str(_CLI_WAIT_TIMEOUT_S))
+    completed = await _cli_jobs(
+        smoke_server,
+        "cancel",
+        failed.job_id,
+        "--wait",
+        "--json",
+        "--timeout",
+        str(_CLI_WAIT_TIMEOUT_S),
+        timeout=_CLI_WAIT_RUN_TIMEOUT_S,
+    )
 
     assert resumed["status"] == _QUEUED
     assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
