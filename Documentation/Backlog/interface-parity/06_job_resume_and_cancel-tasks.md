@@ -406,7 +406,7 @@ flowchart LR
 
 ### Phase 5 · Close-out *(the release record, the documentation, the contract files and the stale-claim sweep; nothing here adds behaviour)*
 
-- [ ] **BE-15** — Write the [BREAKING.md](../../../BREAKING.md) entries, one per change surface — (1) the two new MCP tools and the count 25 → 27 and 21 → 23, (2) the two new CLI commands, (3) the REST changes: the resume error body, `DELETE` of a `QUEUED` job `500` → `200`, `DELETE` of a running or cancelling migration and of an unfinished community-rebuild or metadata-reindex job `202` → `409`, the export resume `422` → `202` that starts over, with the S52 note — and one NR row each in [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) (NR-109 is the last; the totals in prose at lines 17 and 32 move); the entry and its row land in one commit #backend-role
+- [x] **BE-15** — Write the [BREAKING.md](../../../BREAKING.md) entries, one per change surface — (1) the two new MCP tools and the count 25 → 27 and 21 → 23, (2) the two new CLI commands, (3) the REST changes: the resume error body, `DELETE` of a `QUEUED` job `500` → `200`, `DELETE` of a running or cancelling migration and of an unfinished community-rebuild or metadata-reindex job `202` → `409`, the export resume `422` → `202` that starts over, with the S52 note — and one NR row each in [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) (NR-109 is the last; the totals in prose at lines 17 and 32 move); the entry and its row land in one commit #backend-role
     - Framework & Driver · 2.5h
     - needs BE-7, BE-9, FE-4 · completes S46
     - Tests

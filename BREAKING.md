@@ -8,6 +8,56 @@
 
 ## Changelog
 
+### [next release] — New MCP `resume_job` and `cancel_job` tools: the tool count is 27 (23 without a key store) (2026-12-17)
+
+**Surface**: the MCP server on `/mcp`: two new tools, `resume_job` and `cancel_job`, registered before the key-store gate. REST `POST /jobs/{job_id}/resume` and `DELETE /jobs/{job_id}` answer the same outcomes from the same service.
+
+**What changed:**
+
+- **New**: `resume_job(job_id)` restarts one `FAILED` export, import or migration job of the caller's namespace: it moves back to `QUEUED` and is returned with REST's 18 job fields (the same body as `get_job`); an agent polls `get_job` until the status is terminal. An export and a migration start over; an import continues after the lines it already consumed and needs its archive still on the server. `cancel_job(job_id)` stops one job of the caller's namespace and returns it: a `QUEUED` job becomes `CANCELLED` at once, a `PENDING` or `RUNNING` one becomes `CANCELLING` and settles when its task stops, a finished job is returned unchanged. Cancelling an import leaves the batches written so far in place, and a `CANCELLED` job cannot be resumed.
+- **Counts**: the server registers 27 MCP tools, up from 25 (23 without a key store, up from 21). Both tools register whether or not a key store is configured.
+- **Errors**: `{"error": ..., "code": ...}`. `resume_job`: `not_found` (`Job not found`, for an unknown id and for another namespace's id alike), `job_not_resumable` (any other job kind), `job_not_failed` (the text names the current status; a `CANCELLED` job included), `source_not_found` (an import whose archive is gone), `internal_error` and `schema_validation_error`. `cancel_job`: `not_found`, `job_not_cancellable` (a sync, a description job, a running or cancelling migration, an unfinished community rebuild and an unfinished metadata reindex cannot stop safely), `internal_error` and `schema_validation_error`.
+
+**Migration**: an MCP client, gateway or allowlist that pins the tool count (25 / 21) or the exact tool list allows `resume_job` and `cancel_job` and expects 27 / 23. An agent that resumed or cancelled over REST (`POST /jobs/{id}/resume`, `DELETE /jobs/{id}`) may call the tools instead.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — New CLI `jobs resume` and `jobs cancel` commands (2026-12-17)
+
+**Surface**: the `archon-search jobs` command group. Both commands call the REST routes `POST /jobs/{id}/resume` and `DELETE /jobs/{id}`.
+
+**What changed:**
+
+- **New**: `archon-search jobs resume <job_id>` restarts a `FAILED` export, import or migration job and prints the queued job (`--json` prints the REST body; `--wait` polls until the job ends, with `--timeout`, and then exits 1 for `FAILED`, `FAILED_EXPIRED` and `CANCELLED`, as `jobs show` does).
+- **New**: `archon-search jobs cancel <job_id>` stops a waiting or running job and prints it (`--json`, `--wait` and `--timeout` as above). It never prompts, and it exits 0 for every success, a job that had already finished included: it prints `Job <id> already <STATUS>.` first for a `DONE`, `FAILED` or `FAILED_EXPIRED` job. With `--wait` it exits 0 for every end, a `CANCELLED` one included.
+- **Errors**: an unknown id, or another namespace's id, prints `Job <id> not found.` on stderr and exits 1; any other refusal (not resumable, not `FAILED`, archive gone, not cancellable) prints the server's message on stderr and exits 1.
+
+**Migration**: none required; scripts and runbooks that called `POST /jobs/{id}/resume` or `DELETE /jobs/{id}` with `curl` may call the commands instead.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — REST `POST /jobs/{job_id}/resume` and `DELETE /jobs/{job_id}`: resume errors answer `{"detail": text}`, a `QUEUED` job cancels with `200`, an unfinished migration, community rebuild or metadata reindex answers `409`, and a resumed export starts over (2026-12-17)
+
+**Surface**: REST `POST /jobs/{job_id}/resume` and `DELETE /jobs/{job_id}` (and the CLI commands and MCP tools that read through the same service); both OpenAPI snapshots, whose `DELETE /jobs/{job_id}` `409` and `500` descriptions change. The `operationId`s and the success bodies do not change.
+
+**What changed:**
+
+- **Resume error body**: every refusal answers `{"detail": text}`, as the other jobs routes do. Before, the body held `error` (and `reason` or `current_status`). Not found: `404` `{"error": "not_found"}` becomes `{"detail": "Job not found"}`. A job of another kind: `409` `{"error": "job_not_resumable", "reason": ...}` becomes `{"detail": "only export, import, and migration jobs support resume"}`. A job that is not `FAILED`: `409` `{"error": "job_not_failed", "current_status": "RUNNING"}` becomes `{"detail": "job is RUNNING; only a FAILED job can be resumed"}`, the text naming the status. An import whose archive is gone: `422` `{"error": "source_not_found"}` becomes `{"detail": "source archive not found; cannot resume"}`. A failed store write is still `500` `{"detail": "internal error"}`.
+- **Cancel of a `QUEUED` job**: `DELETE` of a `QUEUED` export, import, migration or other cancellable job answered `500` `{"detail": "Unknown job status: QUEUED"}`. It now answers `200` with the job `CANCELLED` (a resumed job that has not started yet can be stopped). `202` is now answered only while the job is `CANCELLING`.
+- **Refused cancels**: `DELETE` of a `RUNNING` or `CANCELLING` migration, and of an unfinished (`PENDING`, `QUEUED`, `RUNNING` or `CANCELLING`) community-rebuild or metadata-reindex job, answered `202` and moved the job to `CANCELLING`, though no task ever read that status. It now answers `409` with `{"detail": "a running migration cannot be cancelled; it cannot stop safely"}` (`a running community rebuild ...`, `a running metadata reindex ...`) and leaves the job unchanged. A `PENDING` migration still answers `202`.
+- **Export resume**: resuming a `FAILED` export whose temp file was gone answered `422` `{"error": "source_not_found"}`. It now answers `202`: an export always starts over, and the writer truncates its owner-only temp file, so a stale file a failed run left is discarded and each document is written once (the progress checkpoint is informational only).
+- **Cancelling a resumed import (S52)**: a `FAILED` import that stopped in its `ingesting` phase keeps its collection claim and phase. Resumed and cancelled while `QUEUED`, it ends `CANCELLED` with both, so the partial collection counts as an `ingesting` cancel leftover. A new `POST /import` (or MCP `import_collection`) of that name without `force_overwrite` is then let through with `202` and a job, instead of `409` `collection_exists`; that job ends `FAILED` with the documented `already exists` error, and the partial collection is never overwritten. This is the rule for an import cancelled mid-`ingesting`, now reachable through a cancel that used to answer `500`.
+
+**Migration**: a client that parsed the resume body's `error`, `reason` or `current_status` reads `detail` instead (the status is inside the text of the `job_not_failed` conflict; switch on the HTTP status code, or read the job with `GET /jobs/{id}`). A client that treated the `500` of a `QUEUED` cancel as a failure reads the `200` and the `CANCELLED` status. A client that cancelled a migration, community rebuild or metadata reindex and polled for `CANCELLED` handles `409` and waits for the job to finish instead. A client that started a new export after the resume `422` resumes the job instead and gets a fresh run.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — New MCP `list_jobs` and `get_job` tools: the tool count is 25 (21 without a key store) (2026-11-23)
 
 **Surface**: the MCP server on `/mcp`: two new tools, `list_jobs` and `get_job`, registered before the key-store gate. REST `GET /jobs` and `GET /jobs/{job_id}` answer the same bodies from the same service.
