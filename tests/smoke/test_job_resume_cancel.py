@@ -1,4 +1,4 @@
-"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools on a real server (S1, S4, S6, S7, S17, S19, S27).
+"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools on a real server (S1, S4, S6, S7, S16, S17, S19, S27, S49).
 
 The REST and CLI legs join this module in later tasks, so the helpers here (``_FailedImport``, the factory fixture) are
 the shared ground. A ``FAILED`` import is made on the real server the way a real one fails: export ``smoke`` through
@@ -61,6 +61,13 @@ _JOB_END_TIMEOUT_S = 90.0
 _DONE = "DONE"
 _FAILED = "FAILED"
 _QUEUED = "QUEUED"
+_CANCELLED = "CANCELLED"
+_CANCELLING = "CANCELLING"
+#: Resume then cancel straight away finds the job ``QUEUED`` unless the 5 s scheduler tick promoted it in between (a
+#: window of milliseconds, Q22): a fresh failed job is tried at most this many times, never more.
+_STRAIGHT_AWAY_ATTEMPTS = 3
+#: One 5 s scheduler tick plus a second: after it a ``CANCELLED`` job that the scheduler wrongly picked up would have moved.
+_ONE_TICK_AND_A_SECOND_S = 6.0
 _JOB_NOT_FOUND_TEXT = "Job not found"  # the wire text, spelled out so a change to it fails the test
 _UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
 _CORRUPT_LINE = b"NOT_JSON\n"
@@ -76,6 +83,19 @@ class _FailedImport:
     job_id: str
     archive: Path
     collection: str
+
+
+@dataclass(frozen=True)
+class _ResumedThenCancelled:
+    """A failed import that was resumed and then cancelled while it was still ``QUEUED``, with the answer of each step."""
+
+    failed: _FailedImport
+    resumed: dict[str, Any]
+    cancelled: dict[str, Any]
+
+
+#: One job-control step on one interface: the job id in, the job body of its ``200`` or ``202`` answer out.
+_Step = Callable[[str], Awaitable[dict[str, Any]]]
 
 
 @dataclass(frozen=True)
@@ -131,6 +151,52 @@ async def _wait_mcp_job_ends(mcp: Client, job_id: str) -> dict[str, Any]:
             return body
         await asyncio.sleep(_POLL_INTERVAL_S)
     pytest.fail(f"job {job_id} did not end within {_JOB_END_TIMEOUT_S:g} s; statuses seen: {seen}")
+
+
+def _rest_send(server: SmokeServer, method: str, path: str) -> httpx.Response:
+    """One REST request whatever it answers (the caller asserts the status it expects); ``/jobs/{id}/resume`` answers ``202`` and ``DELETE /jobs/{id}`` ``200`` or ``202``."""
+    return httpx.request(method, f"{server.base_url}{path}", headers=_headers(server), timeout=_HTTP_TIMEOUT_S)
+
+
+async def _wait_rest_job_ends(server: SmokeServer, job_id: str) -> dict[str, Any]:
+    """Poll ``GET /jobs/{id}`` until the job is terminal; the body of that last read."""
+    deadline = time.monotonic() + _JOB_END_TIMEOUT_S
+    seen: list[str] = []
+    while time.monotonic() < deadline:
+        response = _rest_send(server, "GET", f"/jobs/{job_id}")
+        assert response.status_code == HTTPStatus.OK, response.text
+        body = response.json()
+        if not seen or seen[-1] != body["status"]:
+            seen.append(body["status"])
+        if body["status"] in _TERMINAL_JOB_STATUSES:
+            return body
+        await asyncio.sleep(_POLL_INTERVAL_S)
+    pytest.fail(f"job {job_id} did not end within {_JOB_END_TIMEOUT_S:g} s; statuses seen: {seen}")
+
+
+async def _resume_then_cancel_straight_away(
+    server: SmokeServer, factory: Callable[[], Awaitable[_FailedImport]], resume: _Step, cancel: _Step
+) -> _ResumedThenCancelled:
+    """Resume a fresh failed import and cancel it at once, on the interface *resume* and *cancel* speak, until the cancel finds it ``QUEUED``.
+
+    The 5 s tick may promote the resumed job before the cancel arrives; that job is then ``CANCELLING`` (or already
+    ``FAILED`` again) and ends as its task ends, so it is waited for and a fresh failed job takes its place, at most
+    ``_STRAIGHT_AWAY_ATTEMPTS`` times in all (Q22, Q40). The deterministic proof of the race is the integration tests.
+    """
+    missed: list[str] = []
+    for _ in range(_STRAIGHT_AWAY_ATTEMPTS):
+        failed = await factory()
+        resumed = await resume(failed.job_id)
+        cancelled = await cancel(failed.job_id)
+        assert resumed["job_id"] == cancelled["job_id"] == failed.job_id
+        assert resumed["status"] == _QUEUED, resumed
+        if cancelled["status"] == _CANCELLED:
+            return _ResumedThenCancelled(failed=failed, resumed=resumed, cancelled=cancelled)
+        assert cancelled["status"] in {_CANCELLING, _FAILED}, cancelled
+        ended = await _wait_rest_job_ends(server, failed.job_id)
+        assert ended["status"] in {_CANCELLED, _FAILED}, ended
+        missed.append(f"{cancelled['status']} then {ended['status']}")
+    pytest.fail(f"the scheduler promoted the resumed job before the cancel in all {_STRAIGHT_AWAY_ATTEMPTS} attempts: {missed}")
 
 
 def _corrupted_copy(source: Path, target: Path) -> None:
@@ -270,6 +336,31 @@ async def test_e2e_mcp_cancel_of_a_done_export_returns_it_unchanged(smoke_server
     assert before["status"] == _DONE, before
     assert len(before) == _JOB_BODY_KEYS
     assert cancelled == before == after
+
+
+async def test_e2e_mcp_resume_then_cancel_straight_away_ends_cancelled(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """A failed import is resumed and cancelled at once: ``QUEUED`` then ``CANCELLED``, still ``CANCELLED`` after a scheduler tick, and a later resume names ``CANCELLED`` (S16, S49 MCP leg)."""
+    async with _mcp_session(smoke_server) as mcp:
+
+        async def resume(job_id: str) -> dict[str, Any]:
+            return await _mcp_job(mcp, "resume_job", job_id)
+
+        async def cancel(job_id: str) -> dict[str, Any]:
+            return await _mcp_job(mcp, "cancel_job", job_id)
+
+        run = await _resume_then_cancel_straight_away(smoke_server, failed_import_factory, resume, cancel)
+        job_id = run.failed.job_id
+        await asyncio.sleep(_ONE_TICK_AND_A_SECOND_S)
+        after = await _mcp_job(mcp, "get_job", job_id)
+        later_resume = await _mcp_call(mcp, "resume_job", {"job_id": job_id})
+
+    assert run.cancelled["job_type"] == "import"
+    assert run.cancelled["collection"] == run.failed.collection
+    assert after == run.cancelled  # the scheduler never started it: not a field moved, ``updated_at`` included
+    assert later_resume["code"] == JOB_NOT_FAILED_CODE, later_resume
+    assert later_resume["error"] == f"job is {_CANCELLED}; {_ONLY_FAILED_RESUMES_TEXT}"
 
 
 async def test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_27_tools(smoke_server: SmokeServer) -> None:

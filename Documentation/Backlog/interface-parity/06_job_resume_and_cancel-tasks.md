@@ -245,7 +245,7 @@ flowchart LR
         - #e2e_test — `test_e2e_mcp_resume_and_cancel_of_an_unknown_id_answer_not_found` — S7, S19 MCP legs
         - #e2e_test — `test_e2e_mcp_cancel_of_a_done_export_returns_it_unchanged` — S17 MCP leg
         - #e2e_test — `test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_27_tools` — S27 on the real server (the key store is configured)
-- [ ] **T-2** — Walk the agent flow by hand and prove the same path as one best-effort e2e: a real MCP agent starts an import, sees it fail, calls `resume_job`, then `cancel_job`, and reads the result with `get_job` #tester-role
+- [x] **T-2** — Walk the agent flow by hand and prove the same path as one best-effort e2e: a real MCP agent starts an import, sees it fail, calls `resume_job`, then `cancel_job`, and reads the result with `get_job` #tester-role
     - — · 2.5h
     - needs T-1 · completes S16
     - Tests
