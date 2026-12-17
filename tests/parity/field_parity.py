@@ -7,7 +7,7 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 :func:`collect_response_fields`) read the live schemas of one :class:`FieldParitySurfaces` set (``SEARCH_SURFACES``,
 ``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``, ``ROUTE_SURFACES``). The contracts are
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``,
-``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``tsp_contract/04_route-c10-field-parity.tsp``; the jobs slice (``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp``; REST request fields are the live OpenAPI parameters) adds :class:`JobsFieldParitySurfaces` (one set per operation, list and get) with
+``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``tsp_contract/04_route-c10-field-parity.tsp``; the jobs slice (``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp``; REST request fields are the live OpenAPI parameters) adds :class:`JobsFieldParitySurfaces` (one set per operation: list, get, and, from ``tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp``, resume and cancel) with
 :func:`collect_jobs_request_fields` and :func:`collect_jobs_response_fields`; the mapping
 data is ``field_registry.py``.
 
@@ -77,7 +77,12 @@ from archon_search.server.schemas import (
 )
 from archon_search.services.explain_command import ExplainCommand
 from archon_search.services.explain_service import ExplainOutcome
-from archon_search.services.jobs_command import JobsGetCommand, JobsListCommand
+from archon_search.services.jobs_command import (
+    JobsCancelCommand,
+    JobsGetCommand,
+    JobsListCommand,
+    JobsResumeCommand,
+)
 from archon_search.services.jobs_service import JobsListOutcome
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.route_service import RouteOutcome
@@ -410,7 +415,7 @@ def collect_response_fields(surfaces: FieldParitySurfaces) -> LiveFields:
 
 
 # ---------------------------------------------------------------------------
-# Jobs (plan C9 of the jobs slice): two operations (list and get) on one resource, so a surface set per operation. The REST
+# Jobs (plan C9 of the jobs slice): operations (list and get; resume and cancel below) on one resource, so a surface set per operation. The REST
 # request is read from the live OpenAPI document (jobs take query and path parameters, not a request model), the CLI command
 # sits under the ``jobs`` group, and the response source is the render's ``job_to_dict`` keys, never the domain ``IngestJob``
 # (it carries off-wire fields).
@@ -450,6 +455,30 @@ JOBS_GET_SURFACES = JobsFieldParitySurfaces(
     mcp_tool="get_job",
     mcp_response=JobResponse,
     cli_command_path=("jobs", "show"),
+    is_page=False,
+)
+
+# Resume and cancel (plan C9 of the job resume and cancel slice): two more operations on the one job. They share the REST path
+# parameter name ``job_id`` and differ by method and path, which the surface set's ``rest_method`` and ``rest_path`` tell apart.
+# The MCP tools return REST's ``JobResponse``, as ``get_job`` does.
+JOBS_RESUME_SURFACES = JobsFieldParitySurfaces(
+    command=JobsResumeCommand,
+    rest_path="/jobs/{job_id}/resume",
+    rest_method="post",
+    rest_response=JobResponse,
+    mcp_tool="resume_job",
+    mcp_response=JobResponse,
+    cli_command_path=("jobs", "resume"),
+    is_page=False,
+)
+JOBS_CANCEL_SURFACES = JobsFieldParitySurfaces(
+    command=JobsCancelCommand,
+    rest_path="/jobs/{job_id}",
+    rest_method="delete",
+    rest_response=JobResponse,
+    mcp_tool="cancel_job",
+    mcp_response=JobResponse,
+    cli_command_path=("jobs", "cancel"),
     is_page=False,
 )
 

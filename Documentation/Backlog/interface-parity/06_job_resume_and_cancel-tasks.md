@@ -373,7 +373,7 @@ flowchart LR
         - #integration_test — `test_cli_jobs_cancel_refusals_print_the_conflict_text_exit_1` — running migration, running community-rebuild and metadata-reindex jobs seeded directly, sync and description; a `QUEUED` migration exits 0 `CANCELLED` (S18, S25, S54)
         - #integration_test — `test_cli_jobs_cancel_foreign_and_unknown_id_not_found` (S19)
         - #integration_test — `test_cli_resume_then_cancel_ends_cancelled` (S16)
-- [ ] **BE-13** — Add field-level parity for the two operations: `JOBS_RESUME_SURFACES` and `JOBS_CANCEL_SURFACES` in `tests/parity/field_parity.py`, the request and response mapping tables and the per-operation CLI-option exemptions (`--json`, `--api-url`, `--api-key`, `--wait`, `--timeout`, a stated reason each) in `tests/parity/field_registry.py`, the real-tree run in `tests/parity/test_field_parity.py`; owned by the backend, as the plan's Backend section says (D3) #backend-role
+- [x] **BE-13** — Add field-level parity for the two operations: `JOBS_RESUME_SURFACES` and `JOBS_CANCEL_SURFACES` in `tests/parity/field_parity.py`, the request and response mapping tables and the per-operation CLI-option exemptions (`--json`, `--api-url`, `--api-key`, `--wait`, `--timeout`, a stated reason each) in `tests/parity/field_registry.py`, the real-tree run in `tests/parity/test_field_parity.py`; owned by the backend, as the plan's Backend section says (D3) #backend-role
     - Framework & Driver · 4.0h
     - needs FE-4, BE-6, BE-9 · completes C9, S39
     - Tests

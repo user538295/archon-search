@@ -9,7 +9,7 @@ The command carries two include-metadata flags: the top-level ``include_metadata
 ``filters.include_metadata`` reaches REST only (MCP and the CLI carry one flag each, which fills the top-level one).
 A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS`` (the ``JOBS_*`` tables pass their own per-operation exemption lists).
 The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set, and the
-``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice), the ``JOBS_*`` tables for jobs (plan C9 of the jobs slice: list and get are two operations, so two tables each).
+``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice), the ``JOBS_*`` tables for jobs (plan C9 of the jobs slice: list and get are two operations, so two tables each; plan C9 of the job resume and cancel slice adds ``JOBS_RESUME_*`` and ``JOBS_CANCEL_*``).
 """
 
 _ONE_INCLUDE_METADATA_FLAG = (
@@ -573,3 +573,38 @@ JOBS_LIST_RESPONSE_FIELD_MAPPINGS = [
     {"result_field": f"items[].{leaf}", "rest_field": f"items[].{leaf}", "mcp_field": f"items[].{leaf}"}
     for leaf in _JOB_RESPONSE_LEAVES
 ] + [{"result_field": field, "rest_field": field, "mcp_field": field} for field in _JOBS_PAGE_FIELDS]
+
+
+# ---------------------------------------------------------------------------
+# Jobs resume and cancel (plan C9 of the job resume and cancel slice): two more operations on the one job. Each has its own
+# request table, response table and exemption dict. ``job_id`` is the only request field, on every surface (the REST path
+# parameter, the MCP tool input, the CLI argument); the response is the same 18 leaves as ``get``. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+# The CLI options that map to no request field, each with its reason (the same five on both commands).
+_JOBS_CONTROL_CLI_OPTION_EXEMPTION_REASONS = {
+    "--json": "output format of the CLI (the REST body as JSON or the text detail); a transport option the other slices exempt too",
+    "--api-url": "where the CLI sends the request; transport",
+    "--api-key": "how the CLI authenticates; transport",
+    "--wait": "a CLI loop over GET /jobs/{id} after the call; a blocking wait on REST or MCP is out of scope, agents poll get_job",
+    "--timeout": "bounds that CLI loop only (meaningful with --wait)",
+}
+JOBS_RESUME_CLI_OPTION_EXEMPTION_REASONS = dict(_JOBS_CONTROL_CLI_OPTION_EXEMPTION_REASONS)
+JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS = dict(_JOBS_CONTROL_CLI_OPTION_EXEMPTION_REASONS)
+
+JOBS_RESUME_TRANSPORT_EXEMPTIONS = {"cli_options": list(JOBS_RESUME_CLI_OPTION_EXEMPTION_REASONS)}
+JOBS_CANCEL_TRANSPORT_EXEMPTIONS = {"cli_options": list(JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS)}
+
+JOBS_RESUME_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "job_id", "rest_field": "job_id", "mcp_param": "job_id", "cli_option": "job_id"},
+]
+JOBS_CANCEL_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "job_id", "rest_field": "job_id", "mcp_param": "job_id", "cli_option": "job_id"},
+]
+
+JOBS_RESUME_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": leaf, "rest_field": leaf, "mcp_field": leaf} for leaf in _JOB_RESPONSE_LEAVES
+]
+JOBS_CANCEL_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": leaf, "rest_field": leaf, "mcp_field": leaf} for leaf in _JOB_RESPONSE_LEAVES
+]

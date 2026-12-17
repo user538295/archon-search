@@ -5,7 +5,7 @@ schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. 
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
 (search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``) and ``tsp_contract/03_explain-c10-field-parity.tsp``
 (explain: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``) and ``tsp_contract/04_route-c10-field-parity.tsp``
-(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and ``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp`` (jobs: ``JOBS_*`` tables over one surface set per operation). The unit tests here run against synthetic
+(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and ``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp`` (jobs: ``JOBS_*`` tables over one surface set per operation) and ``tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp`` (the resume and cancel operations: ``JOBS_RESUME_*`` and ``JOBS_CANCEL_*`` tables). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """
@@ -20,13 +20,16 @@ from pydantic import BaseModel, Field
 
 from tests.parity.field_parity import (
     EXPLAIN_SURFACES,
+    JOBS_CANCEL_SURFACES,
     JOBS_GET_SURFACES,
     JOBS_LIST_SURFACES,
+    JOBS_RESUME_SURFACES,
     ROUTE_SURFACES,
     SEARCH_SURFACES,
     SEARCH_WITH_CONTEXT_SURFACES,
     FieldParityFailure,
     FieldParityFinding,
+    JobsFieldParitySurfaces,
     LiveFields,
     Surface,
     _cli_nested_command_fields,
@@ -45,12 +48,20 @@ from tests.parity.field_parity import (
 from tests.parity.field_registry import (
     EXPLAIN_REQUEST_FIELD_MAPPINGS,
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
+    JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS,
+    JOBS_CANCEL_REQUEST_FIELD_MAPPINGS,
+    JOBS_CANCEL_RESPONSE_FIELD_MAPPINGS,
+    JOBS_CANCEL_TRANSPORT_EXEMPTIONS,
     JOBS_GET_REQUEST_FIELD_MAPPINGS,
     JOBS_GET_RESPONSE_FIELD_MAPPINGS,
     JOBS_GET_TRANSPORT_EXEMPTIONS,
     JOBS_LIST_REQUEST_FIELD_MAPPINGS,
     JOBS_LIST_RESPONSE_FIELD_MAPPINGS,
     JOBS_LIST_TRANSPORT_EXEMPTIONS,
+    JOBS_RESUME_CLI_OPTION_EXEMPTION_REASONS,
+    JOBS_RESUME_REQUEST_FIELD_MAPPINGS,
+    JOBS_RESUME_RESPONSE_FIELD_MAPPINGS,
+    JOBS_RESUME_TRANSPORT_EXEMPTIONS,
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
     ROUTE_REQUEST_FIELD_MAPPINGS,
@@ -1200,3 +1211,114 @@ def test_openapi_parameters_merge_path_level_ones_and_keep_only_query_and_path()
     }
 
     assert field_parity_openapi_parameters(document, "/x", "get") == {"shared", "q"}
+
+
+# ---------------------------------------------------------------------------
+# Jobs resume and cancel (plan C9 of the job resume and cancel slice, S39): two more operations on the same resource
+# ---------------------------------------------------------------------------
+
+_JOBS_CONTROL_CLI = {"job_id", "--json", "--wait", "--timeout", "--api-url", "--api-key"}
+_JOBS_CONTROL_EXEMPT_OPTIONS = {"--json", "--api-url", "--api-key", "--wait", "--timeout"}
+_JOBS_CONTROL_OPERATIONS = (
+    pytest.param(
+        JOBS_RESUME_SURFACES,
+        JOBS_RESUME_REQUEST_FIELD_MAPPINGS,
+        JOBS_RESUME_RESPONSE_FIELD_MAPPINGS,
+        JOBS_RESUME_TRANSPORT_EXEMPTIONS,
+        id="resume",
+    ),
+    pytest.param(
+        JOBS_CANCEL_SURFACES,
+        JOBS_CANCEL_REQUEST_FIELD_MAPPINGS,
+        JOBS_CANCEL_RESPONSE_FIELD_MAPPINGS,
+        JOBS_CANCEL_TRANSPORT_EXEMPTIONS,
+        id="cancel",
+    ),
+)
+
+
+@_LIVE_GROUP
+@pytest.mark.parametrize("surfaces, request_rows, response_rows, exemptions", _JOBS_CONTROL_OPERATIONS)
+def test_resume_and_cancel_field_parity_on_the_real_tree(
+    surfaces: JobsFieldParitySurfaces,
+    request_rows: list[dict[str, Any]],
+    response_rows: list[dict[str, Any]],
+    exemptions: dict[str, list[str]],
+) -> None:
+    """S39: ``job_id`` maps across the command, the REST path parameter, the MCP input and the CLI argument, and the 18 response leaves across the render, REST and MCP; no field waiver."""
+    request = collect_jobs_request_fields(surfaces)
+    assert verify_request(request_rows, request, exemptions) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert request[surface] == {"job_id"}, surface
+    assert request[Surface.CLI] == _JOBS_CONTROL_CLI
+    assert request_rows == [
+        {"command_field": "job_id", "rest_field": "job_id", "mcp_param": "job_id", "cli_option": "job_id"}
+    ]
+
+    response = collect_jobs_response_fields(surfaces)
+    assert verify_response(response_rows, response) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert response[surface] == set(_JOB_LEAVES), surface
+    assert {row["result_field"] for row in response_rows} == set(_JOB_LEAVES)
+    for rows in (request_rows, response_rows):
+        assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in rows)
+
+
+@_LIVE_GROUP
+@pytest.mark.parametrize("surfaces, request_rows, response_rows, exemptions", _JOBS_CONTROL_OPERATIONS)
+def test_field_parity_flags_a_missing_cli_argument_for_resume_and_cancel(
+    surfaces: JobsFieldParitySurfaces,
+    request_rows: list[dict[str, Any]],
+    response_rows: list[dict[str, Any]],
+    exemptions: dict[str, list[str]],
+) -> None:
+    """The negative control (S39): a dropped CLI argument, REST or MCP input, a missing leaf, and a command field with no row all fail."""
+    request = collect_jobs_request_fields(surfaces)
+    response = collect_jobs_response_fields(surfaces)
+    assert verify_request(request_rows, _without(request, Surface.CLI, "job_id"), exemptions) == [
+        FieldParityFinding(_MISSING, Surface.CLI, "job_id")
+    ]
+    assert verify_request(request_rows, _without(request, Surface.REST, "job_id"), exemptions) == [
+        FieldParityFinding(_MISSING, Surface.REST, "job_id")
+    ]
+    assert verify_request(request_rows, _without(request, Surface.MCP, "job_id"), exemptions) == [
+        FieldParityFinding(_MISSING, Surface.MCP, "job_id")
+    ]
+    assert verify_request(request_rows, _with(request, Surface.COMMAND, "force"), exemptions) == [
+        FieldParityFinding(_UNMAPPED, Surface.COMMAND, "force")
+    ]
+    assert verify_request(request_rows, request, {"cli_options": ["--json", "--api-url", "--api-key"]}) == [
+        FieldParityFinding(_UNMAPPED, Surface.CLI, "--timeout"),
+        FieldParityFinding(_UNMAPPED, Surface.CLI, "--wait"),
+    ]
+    assert verify_response(response_rows, _without(response, Surface.MCP, "progress")) == [
+        FieldParityFinding(_MISSING, Surface.MCP, "progress")
+    ]
+
+
+@pytest.mark.parametrize(
+    "reasons, exemptions",
+    [
+        pytest.param(JOBS_RESUME_CLI_OPTION_EXEMPTION_REASONS, JOBS_RESUME_TRANSPORT_EXEMPTIONS, id="resume"),
+        pytest.param(JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS, JOBS_CANCEL_TRANSPORT_EXEMPTIONS, id="cancel"),
+    ],
+)
+def test_cli_option_exemptions_each_state_a_reason(reasons: dict[str, str], exemptions: dict[str, list[str]]) -> None:
+    """Only the five stated options are exempt, each with a non-blank reason, and the exemption list is exactly those options."""
+    assert set(reasons) == _JOBS_CONTROL_EXEMPT_OPTIONS
+    assert all(reason.strip() for reason in reasons.values())
+    assert exemptions == {"cli_options": list(reasons)}
+
+
+@_LIVE_GROUP
+def test_jobs_resume_and_cancel_surface_sets_name_the_routes_tools_and_commands() -> None:
+    """Resume and cancel share the path parameter name but differ by method and path; the MCP tools return REST's ``JobResponse``."""
+    for surfaces, path, method, tool, command in (
+        (JOBS_RESUME_SURFACES, "/jobs/{job_id}/resume", "post", "resume_job", ("jobs", "resume")),
+        (JOBS_CANCEL_SURFACES, "/jobs/{job_id}", "delete", "cancel_job", ("jobs", "cancel")),
+    ):
+        assert (surfaces.rest_path, surfaces.rest_method) == (path, method)
+        assert surfaces.mcp_tool == tool
+        assert surfaces.cli_command_path == command
+        assert surfaces.mcp_response is surfaces.rest_response is JOBS_GET_SURFACES.rest_response
+        assert not surfaces.is_page
