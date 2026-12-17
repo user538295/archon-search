@@ -332,7 +332,7 @@ flowchart LR
         - #unit_test — `test_jobs_status_is_an_unknown_command_exit_2_and_help_lists_the_remaining_commands` (existing, rewritten) — the group lists `list`, `resume`, `show`; the old text guard on `jobs status` stays
         - #integration_test — `test_parity_passes_on_live_surfaces` (existing) — `jobs resume` is claimed, nothing unclaimed
         - #unit_test — `test_cli_weak_api_key_hits_the_key_check_before_any_http_for_jobs_resume` — one more argv row in `tests/test_cli_weak_api_key.py`
-- [ ] **FE-3** — Prove `jobs resume` against the real app through the REST bridge in `tests/integration/test_cli_jobs_real_app.py` (`cli_against_app`); seed with the scheduler paused (`_tick` patched) so a `QUEUED` job stays `QUEUED`, and monkeypatch `_POLL_INTERVAL_SECONDS` for `--wait` #frontend-role
+- [x] **FE-3** — Prove `jobs resume` against the real app through the REST bridge in `tests/integration/test_cli_jobs_real_app.py` (`cli_against_app`); seed with the scheduler paused (`_tick` patched) so a `QUEUED` job stays `QUEUED`, and monkeypatch `_POLL_INTERVAL_SECONDS` for `--wait` #frontend-role
     - Presentation · 3.0h
     - needs FE-1, BE-9 · completes S1, S4, S6, S7, S47
     - Tests
