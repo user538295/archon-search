@@ -396,7 +396,7 @@ flowchart LR
         - #e2e_test — `test_e2e_resume_then_cancel_on_each_interface_agree_with_get_job_and_jobs_show` — a fresh failed job per interface, bounded retry of at most three, allowed outcomes as in T-2 (S16, S49)
         - #e2e_test — `test_e2e_cli_jobs_cancel_wait_on_a_just_resumed_job_exits_0` — ends `CANCELLED`, or `FAILED` again when promoted first (S35)
         - #manual_test — Terminal — `jobs cancel` in a real terminal: no prompt, `already <STATUS>` on a finished job, `echo $?` is 0, `--wait` progress on stderr with `--json | jq` (S33, S35); companion e2e above covers the wire; the TTY residue is the only manual part
-- [ ] **T-6** — Check by hand what the smoke lane cannot hold: a real cancel, the refusals on running jobs, and a real restart #tester-role
+- [x] **T-6** — Check by hand what the smoke lane cannot hold: a real cancel, the refusals on running jobs, and a real restart #tester-role
     - — · 4.0h
     - needs FE-4, BE-12, BE-14 · completes S24, S25, S26, S51, S54
     - Tests
