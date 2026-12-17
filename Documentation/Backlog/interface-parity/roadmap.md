@@ -59,7 +59,7 @@ Legend: **converge** = the feature already exists on all three interfaces and mo
 ### Phase B — Jobs and keys
 
 - [x] **S5 Jobs get and list**: MCP new (`list_jobs`, `get_job`); CLI converges onto `jobs show` (`jobs status` removed); REST `GET /jobs` and `GET /jobs/{id}` move onto one `JobsService`. [Brief](./05_jobs_get_and_list-brief.md), [Plan](./05_jobs_get_and_list-team-plan.md), [Tasks](./05_jobs_get_and_list-tasks.md)
-- [ ] **S6 Job resume and cancel**: MCP new; CLI new.
+- [x] **S6 Job resume and cancel**: MCP new (`resume_job`, `cancel_job`); CLI new (`jobs resume`, `jobs cancel`); REST `POST /jobs/{id}/resume` and `DELETE /jobs/{id}` move onto one `JobsService`. [Brief](./06_job_resume_and_cancel-brief.md), [Plan](./06_job_resume_and_cancel-team-plan.md), [Tasks](./06_job_resume_and_cancel-tasks.md)
 - [ ] **S7 Keys (create, list, revoke, rotate)**: converge; CLI `key create --admin`; pin that a revoked key is rejected on the next request.
 
 S5 comes before every slice that returns a job (S16-S24): MCP clients need a way to poll. S7 comes before the admin-operation slices (S15, S22-S24, S27): MCP admin access depends on the dedicated MCP key (D3).

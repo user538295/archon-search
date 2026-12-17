@@ -92,7 +92,7 @@ class JobsListOutcome:
 
 
 class JobsService:
-    """Reads and resumes jobs for a resolved caller.  One class and one code path; each adapter builds its own instance."""
+    """Reads, resumes and cancels jobs for a resolved caller.  One class and one code path; each adapter builds its own instance."""
 
     def __init__(self, store: JobStore) -> None:
         self._store = store
