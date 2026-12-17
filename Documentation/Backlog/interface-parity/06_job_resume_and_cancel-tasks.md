@@ -380,7 +380,7 @@ flowchart LR
         - #integration_test — `test_resume_and_cancel_field_parity_on_the_real_tree` — `job_id` across command, REST path parameter, MCP input and CLI argument, plus the 18 response leaves, no field waiver (S39)
         - #unit_test — `test_field_parity_flags_a_missing_cli_argument_for_resume_and_cancel` — a synthetic twin that must fail
         - #unit_test — `test_cli_option_exemptions_each_state_a_reason` — only the five stated options are exempt
-- [ ] **BE-14** — Add the CLI legs to the four-interface integration on one real app (the pattern of `tests/integration/test_be22_four_interface_parity.py`, in a sibling file to keep it short): one job per interface, same body or same conflict text on REST, MCP and the CLI bridge #backend-role
+- [x] **BE-14** — Add the CLI legs to the four-interface integration on one real app (the pattern of `tests/integration/test_be22_four_interface_parity.py`, in a sibling file to keep it short): one job per interface, same body or same conflict text on REST, MCP and the CLI bridge #backend-role
     - Framework & Driver · 4.0h
     - needs FE-4, BE-11, BE-12 · completes S1, S14, S15, S16, S18, S25, S26, S54
     - Tests
