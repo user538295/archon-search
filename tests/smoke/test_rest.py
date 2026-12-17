@@ -331,18 +331,19 @@ _RECURSION_GUARD_ENV = "_ARCHON_E2E_SUBPROCESS"
 # - 1 smoke_server_graph_enabled consumer in test_conftest.py (same importorskip)
 # - 5 SMOKE_NO_TIMING-gated tests (skipped only when that env var is set)
 # - 1 opt-in test_e2e_explain_cli_stop_message_against_a_hung_server (skipped unless ARCHON_SEARCH_RUN_EXPLAIN_STOP_SMOKE=1)
-# Measured on a machine with graph extras installed (T-6 of the jobs slice, after the jobs end-to-end tests
-# landed): the child run (which skips this test and the graph-extra test) reports 99 passed, 2 skipped (this test and the opt-in explain-stop test), 1 xpassed.
-# Conservative floor of 91 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 99, one beyond the 7 env-dependent skips that can still lower that count: the graph-extra pair and the 5 timing tests)
+# Measured on a machine with graph extras installed (T-7 of the job resume and cancel slice, after its end-to-end tests
+# landed): the child run (which skips this test and the graph-extra test) reports 117 passed, 2 skipped (this test and the opt-in explain-stop test), 1 xpassed.
+# Conservative floor of 109 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 117, one beyond the 7 env-dependent skips that can still lower that count: the graph-extra pair and the 5 timing tests)
 # while tolerating the environment-dependent skips above (graph extra absent, timing tests gated).
-_EXPECTED_MIN_PASSED = 91
+_EXPECTED_MIN_PASSED = 109
 
 # Child budget: fixture startup (90s per health/ready poll phase + 60s ingest job poll,
-# tests/smoke/conftest.py) plus ~100 tests, several of which spawn their own
+# tests/smoke/conftest.py) plus ~120 tests, several of which spawn their own
 # `uv run archon-search` subprocess (each paying its own cold-start cost).
-# Measured wall-clock on this machine (T-6 of the jobs slice, with the jobs end-to-end tests): ~213s. 520s adds
-# ~40s to the previous 480s for that test and stays under the 600s foreground Bash ceiling this test may run inside.
-_CHILD_SUITE_TIMEOUT_S = 520
+# Measured wall-clock on this machine (T-7 of the job resume and cancel slice, with its end-to-end tests, which
+# spawn many CLI processes): ~380s (was ~213s before them). 580s keeps ~200s (about 1.5x) of headroom over that
+# and stays under the 600s foreground Bash ceiling this test may run inside.
+_CHILD_SUITE_TIMEOUT_S = 580
 
 
 @pytest.mark.skipif(
@@ -389,7 +390,8 @@ def test_full_smoke_suite_passes() -> None:
     - the three cross-interface ``test_e2e_swc_*`` tests of ``test_search_with_context.py`` each report PASSED;
     - the five ``test_e2e_explain_*`` tests of ``test_explain.py`` each report PASSED;
     - the six ``test_e2e_route_*`` tests of ``test_route.py`` each report PASSED;
-    - the eleven ``test_e2e_*`` tests of ``test_jobs.py`` each report PASSED.
+    - the eleven ``test_e2e_*`` tests of ``test_jobs.py`` each report PASSED;
+    - the seventeen ``test_e2e_*`` tests of ``test_job_resume_cancel.py`` each report PASSED.
     """
     child_env = {
         **os.environ,
@@ -505,4 +507,27 @@ def test_full_smoke_suite_passes() -> None:
         # test_jobs.py tests may be parametrised, so the node id may carry a ``[...]`` suffix.
         assert re.search(rf"{jobs_test}(\[[^\]]*\])?\s+PASSED", output), (
             f"positive control failed: {jobs_test} did not report PASSED in the output:\n{output}"
+        )
+    for resume_cancel_test in (
+        "test_e2e_mcp_resume_of_a_failed_import_answers_queued",
+        "test_e2e_mcp_resume_with_the_archive_unlinked_answers_source_not_found",
+        "test_e2e_mcp_resume_of_a_done_export_names_done",
+        "test_e2e_mcp_resume_and_cancel_of_an_unknown_id_answer_not_found",
+        "test_e2e_mcp_cancel_of_a_done_export_returns_it_unchanged",
+        "test_e2e_mcp_resume_then_cancel_straight_away_ends_cancelled",
+        "test_e2e_rest_resume_of_a_failed_import_equals_the_mcp_body_minus_updated_at",
+        "test_e2e_rest_resume_errors_are_detail_bodies",
+        "test_e2e_rest_cancel_of_a_done_export_answers_200_unchanged_and_unknown_id_404",
+        "test_e2e_cli_jobs_resume_json_equals_rest_and_mcp_for_one_failed_job_each",
+        "test_e2e_cli_jobs_resume_text_mode_prints_the_detail_exit_0",
+        "test_e2e_cli_jobs_resume_errors_print_server_text_exit_1",
+        "test_e2e_cli_jobs_resume_wait_on_a_job_that_fails_again_exits_1",
+        "test_e2e_cli_jobs_cancel_of_a_done_export_prints_already_done_exit_0_and_repeat_cancel_has_no_already_line",
+        "test_e2e_resume_then_cancel_on_each_interface_agree_with_get_job_and_jobs_show",
+        "test_e2e_cli_jobs_cancel_wait_on_a_just_resumed_job_exits_0",
+        "test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_27_tools",
+    ):
+        # The unknown-id test is parametrised over the tool, so its node id carries a ``[...]`` suffix.
+        assert re.search(rf"{resume_cancel_test}(\[[^\]]*\])?\s+PASSED", output), (
+            f"positive control failed: {resume_cancel_test} did not report PASSED in the output:\n{output}"
         )

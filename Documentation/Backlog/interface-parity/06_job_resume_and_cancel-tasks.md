@@ -426,7 +426,7 @@ flowchart LR
     - Framework & Driver · 1.5h
     - needs BE-9 · completes C5
     - Tests
-- [ ] **T-7** — Re-measure the smoke floor once, after the smoke module's last test landed: run the smoke child suite, update `_EXPECTED_MIN_PASSED` (91 today) and its comment in `tests/smoke/test_rest.py`, re-check `_CHILD_SUITE_TIMEOUT_S` (520 s against about 213 s measured before this module) and re-run `tests/smoke/test_t3_guards_fail_in_real_pytest_run.py` once (Q39) #tester-role
+- [x] **T-7** — Re-measure the smoke floor once, after the smoke module's last test landed: run the smoke child suite, update `_EXPECTED_MIN_PASSED` (91 today) and its comment in `tests/smoke/test_rest.py`, re-check `_CHILD_SUITE_TIMEOUT_S` (520 s against about 213 s measured before this module) and re-run `tests/smoke/test_t3_guards_fail_in_real_pytest_run.py` once (Q39) #tester-role
     - — · 2.5h
     - needs T-5
     - Tests
