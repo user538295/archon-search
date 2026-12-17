@@ -431,7 +431,7 @@ flowchart LR
     - needs T-5
     - Tests
         - #e2e_test — `tests/smoke/test_rest.py` child-suite run (existing) — `_ARCHON_E2E_SUBPROCESS=1 PYTEST_ADDOPTS="" uv run pytest tests/smoke/ --no-cov -o addopts= -v` after checking no pytest worker is alive; the passed count is at or above the new floor
-- [ ] **T-8** — Review the change inventory and sweep the live docs by hand #tester-role
+- [x] **T-8** — Review the change inventory and sweep the live docs by hand #tester-role
     - — · 2.5h
     - needs BE-15, BE-16, BE-17, BE-18 · completes S45, S46
     - Tests

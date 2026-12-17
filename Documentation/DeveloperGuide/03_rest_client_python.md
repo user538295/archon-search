@@ -1,7 +1,7 @@
 **Purpose**: Show concrete, copy-paste-correct `httpx` calls against the `archon-search` REST surface, with verified request and response shapes.
 **Audience**: Python engineers integrating `archon-search` from another process.
 **Status**: Draft
-**Last reviewed**: 2026-11-10 / **Next review**: 2027-11-10
+**Last reviewed**: 2026-12-17 / **Next review**: 2027-12-17
 
 # REST Client — Python (`httpx`)
 
@@ -132,7 +132,7 @@ def wait_for_job(job_id: str, timeout: float = 300.0) -> dict:
         time.sleep(1.0)
 ```
 
-`DELETE /jobs/{job_id}` is idempotent: terminal jobs return `200` with the unchanged record; active jobs transition to `CANCELLING` and return `202`. A non-terminal sync job (`kind: "sync"`) cannot be cancelled and returns `409` `{"detail": "a sync cannot be cancelled"}` (so does a non-terminal description job, `job_type: "description"`: `{"detail": "a description job cannot be cancelled"}`) — wait for it with `wait_for_job` instead (a sync row an older server left `QUEUED` is marked `FAILED` when the server starts, a legacy `PENDING` one by the next `POST /sync`).
+`DELETE /jobs/{job_id}` is idempotent: terminal jobs return `200` with the unchanged record; a `QUEUED` export, import or migration job (one waiting for a slot, a resumed job included) has not started and is settled `CANCELLED` at once with `200`; `PENDING` and `RUNNING` jobs transition to `CANCELLING` and return `202` (as does a repeat on a `CANCELLING` job). A migration that is `RUNNING` or `CANCELLING`, and a community-rebuild or metadata-reindex job that is not finished, return `409` (for example `{"detail": "a running migration cannot be cancelled; it cannot stop safely"}`) and are left unchanged: their tasks cannot stop safely. A non-terminal sync job (`kind: "sync"`) cannot be cancelled and returns `409` `{"detail": "a sync cannot be cancelled"}` (so does a non-terminal description job, `job_type: "description"`: `{"detail": "a description job cannot be cancelled"}`) — wait for it with `wait_for_job` instead (a sync row an older server left `QUEUED` is marked `FAILED` when the server starts, a legacy `PENDING` one by the next `POST /sync`).
 
 ## Standalone ingest (existing collection)
 

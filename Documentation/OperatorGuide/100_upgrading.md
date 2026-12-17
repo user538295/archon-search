@@ -1,8 +1,8 @@
 **Purpose**: Procedure for upgrading and rolling back an `archon-search` deployment — how to read CalVer, run schema migrations, and where breaking changes and release notes are recorded.
 **Audience**: SREs and sysadmins responsible for the lifecycle of an `archon-search` install.
 **Status**: Draft
-**Last reviewed**: 2026-11-03
-**Next review**: 2027-07-29
+**Last reviewed**: 2026-12-17
+**Next review**: 2027-06-17
 
 # Upgrading
 
@@ -141,7 +141,7 @@ Notes:
 
 - A `rewrite` request without `backup_confirmed: true` is rejected with `422`. This is a deliberate forcing function — the tool does **not** take the backup for you.
 - `export_rebuild` migrations always return `422` with instructions to re-ingest manually; the tool classifies them but never executes them.
-- Rewrite migrations run as a `MigrationJob` — observable and resumable through the standard jobs surface (`GET /jobs/{id}`, `POST /jobs/{id}/resume`) exactly like export/import. A crashed job preserves its checkpoint (100-chunk granularity); resume re-enqueues from there.
+- Rewrite migrations run as a `MigrationJob` — observable and resumable through the standard jobs surface (`GET /jobs/{id}`, `POST /jobs/{id}/resume`) exactly like export/import. A crashed job keeps its progress counters (100-chunk granularity), but a resumed migration restarts its rewrite from the beginning (the rewrite is idempotent); only an import continues after the lines it consumed, and an export starts over too. `archon-search jobs resume <job_id>` and the MCP `resume_job` tool run the same rules as `POST /jobs/{id}/resume`.
 - A `409` means a `ReindexJob` is already active on the same collection — wait for it to finish.
 
 The authoritative, worked-example reference is [../MigrationGuide/05_data_migration.md](../MigrationGuide/05_data_migration.md), with the end-to-end upgrade narrative in [../MigrationGuide/02_upgrade_procedure.md](../MigrationGuide/02_upgrade_procedure.md).

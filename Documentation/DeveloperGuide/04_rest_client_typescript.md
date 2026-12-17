@@ -1,7 +1,7 @@
 **Purpose**: Show the same integration flows as the Python guide, in TypeScript against the standard `fetch` API, with types matching `archon_search/server/schemas.py`.
 **Audience**: TypeScript / Node engineers integrating `archon-search` from another process or a browser-adjacent runtime.
 **Status**: Draft
-**Last reviewed**: 2026-11-03 / **Next review**: 2027-05-20
+**Last reviewed**: 2026-12-17 / **Next review**: 2027-06-17
 
 # REST Client — TypeScript (`fetch` / `axios`)
 
@@ -226,12 +226,19 @@ export class ArchonClient {
   }
 
   // DELETE /jobs/{id} — for terminal jobs (DONE/FAILED/CANCELLED) the
-  // server returns 200 with the current JobResponse (idempotent). For
-  // active jobs (PENDING/RUNNING) or jobs already in CANCELLING, the
-  // server returns 202 with a JobResponse whose status is `CANCELLING` —
-  // cancellation has only been *requested*, not confirmed. Poll the job
-  // via getJob() (or waitForJob()) until it reaches CANCELLED. A
-  // non-terminal sync job (kind "sync") cannot be cancelled: the server
+  // server returns 200 with the current JobResponse (idempotent). A
+  // QUEUED export, import or migration job (waiting for a slot, a
+  // resumed job included) has not started: the server settles it
+  // CANCELLED at once and returns 200. For active jobs (PENDING/RUNNING)
+  // or jobs already in CANCELLING, the server returns 202 with a
+  // JobResponse whose status is `CANCELLING` — cancellation has only
+  // been *requested*, not confirmed. Poll the job via getJob() (or
+  // waitForJob()) until it reaches CANCELLED. A migration that is
+  // RUNNING or CANCELLING, and a community-rebuild or metadata-reindex
+  // job that is not finished, cannot stop safely: the server answers
+  // 409 {"detail": "a running migration cannot be cancelled; it cannot
+  // stop safely"} (or the rebuild/reindex text) and leaves the job as it
+  // is. A non-terminal sync job (kind "sync") cannot be cancelled: the server
   // answers 409 {"detail": "a sync cannot be cancelled"} (a description job: "a description job cannot be cancelled"), which request()
   // throws as an ArchonError — wait for the sync with waitForJob() instead
   // (a sync row an older server left QUEUED is marked FAILED when the
