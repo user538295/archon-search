@@ -235,7 +235,7 @@ flowchart LR
         - #unit_test — `test_scan_counts_a_multiline_annotated_tool_decorator` — a synthetic source with `@app.tool(` over several lines is counted and its name extracted
         - #integration_test — `test_mcp_tools_list_returns_27_with_a_key_store_and_23_without` — the renamed pins in `test_mcp_slice1_be3.py` and `test_lcd_be32_mcp_description_tools.py` (existing, rewritten)
         - #unit_test — `tests/test_mcp_tool_count_docs.py` (existing, derives its counts from code) — green against the three edited pages
-- [ ] **T-1** — Create the smoke module `tests/smoke/test_job_resume_cancel.py` with its fixture and the MCP legs; first measure the real timing of a failed import and of a resumed one (Q38, Q40) #tester-role
+- [x] **T-1** — Create the smoke module `tests/smoke/test_job_resume_cancel.py` with its fixture and the MCP legs; first measure the real timing of a failed import and of a resumed one (Q38, Q40) #tester-role
     - — · 5.0h
     - needs BE-5, BE-6, BE-7 · completes S27
     - Tests

@@ -1,0 +1,289 @@
+"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools on a real server (S1, S4, S6, S7, S17, S19, S27).
+
+The REST and CLI legs join this module in later tasks, so the helpers here (``_FailedImport``, the factory fixture) are
+the shared ground. A ``FAILED`` import is made on the real server the way a real one fails: export ``smoke`` through
+the server, corrupt a copy of the archive (one ``NOT_JSON`` line appended to ``documents.jsonl``, every valid line
+before it intact) and import it into a unique new collection with ``on_error`` set to ``fail``. The reader accepts the
+archive (its manifest is fine) and the import fails on the bad line while validating, so the job ends ``FAILED`` with its
+archive still on disk and no target collection.
+
+Measured on a real server (macOS, the session ``smoke_server`` with its 5 s scheduler tick, the three-file smoke
+corpus), the numbers Q38 and Q40 asked for:
+
+- A corrupted import is ``FAILED`` about 4.3 s after it is queued (one tick plus the validation pass), a resumed one
+  ``FAILED`` again about 5 s after the resume. ``RUNNING`` lasts milliseconds: no test relies on seeing it.
+- It fails in the ``validating`` phase, before any batch is stored, and its target collection does not exist afterwards
+  (``GET /collections/<name>`` is ``404``). So the teardown deletes a collection only if there is one (``404`` is fine).
+  Every name is unique and no test counts collections.
+- ``resume_job`` followed at once by ``cancel_job`` found the job still ``QUEUED`` and answered ``CANCELLED``. A
+  ``uv run archon-search jobs show`` takes about 0.4 s (six runs: 0.32 to 0.74 s) against a 5 s tick, and the job was
+  still ``QUEUED`` after it in all six, so the CLI leg of the later resume-then-cancel e2e is workable with the bounded
+  retry of three (Q40); it is not dropped.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import gc
+import io
+import tarfile
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from http import HTTPStatus
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
+
+from archon_search._path_safety import DOCUMENTS_MEMBER
+from archon_search.services.service_error import (
+    JOB_NOT_FAILED_CODE,
+    JOB_SOURCE_NOT_FOUND_DETAIL,
+    NOT_FOUND_CODE,
+    SOURCE_NOT_FOUND_CODE,
+)
+from tests.smoke.conftest import _TERMINAL_JOB_STATUSES, SmokeServer
+
+pytestmark = pytest.mark.xdist_group("smoke_e2e")
+
+_COLLECTION = "smoke"
+_HTTP_TIMEOUT_S = 30.0
+_MCP_CALL_TIMEOUT_S = 60.0
+_POLL_INTERVAL_S = 0.5
+#: A job's task starts on the next 5 s scheduler tick, and the smoke corpus is three files: generous for a loaded host.
+_JOB_END_TIMEOUT_S = 90.0
+_DONE = "DONE"
+_FAILED = "FAILED"
+_QUEUED = "QUEUED"
+_JOB_NOT_FOUND_TEXT = "Job not found"  # the wire text, spelled out so a change to it fails the test
+_UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
+_CORRUPT_LINE = b"NOT_JSON\n"
+_TOOL_COUNT_WITH_A_KEY_STORE = 27
+_JOB_BODY_KEYS = 18  # ``job_to_dict`` returns the same 18 keys for every job
+_ONLY_FAILED_RESUMES_TEXT = "only a FAILED job can be resumed"
+
+
+@dataclass(frozen=True)
+class _FailedImport:
+    """A ``FAILED`` import job, its archive (still on disk) and the new collection it was importing into."""
+
+    job_id: str
+    archive: Path
+    collection: str
+
+
+@dataclass(frozen=True)
+class _ExportedArchive:
+    """The ``DONE`` export job of ``smoke`` and the archive it wrote under ``<data_dir>/exports/<namespace>/``."""
+
+    job_id: str
+    archive: Path
+
+
+def _headers(server: SmokeServer) -> dict[str, str]:
+    return {"Authorization": f"Bearer {server.api_key}"}
+
+
+@asynccontextmanager
+async def _mcp_session(server: SmokeServer) -> AsyncIterator[Client]:
+    """One MCP session; the transport's sockets are released on exit, even when a call raised (an unclosed one is a ResourceWarning, which fails the suite)."""
+    transport = StreamableHttpTransport(f"{server.base_url}/mcp/", headers=_headers(server))
+    try:
+        async with Client(transport, timeout=_MCP_CALL_TIMEOUT_S, init_timeout=_MCP_CALL_TIMEOUT_S) as mcp:
+            yield mcp
+    finally:
+        gc.collect()
+
+
+async def _mcp_call(mcp: Client, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The structured body of a tool call, a ``{error, code}`` failure included (the caller asserts which one it expects)."""
+    result = await mcp.call_tool(name, arguments, raise_on_error=False)
+    assert result.structured_content is not None, result
+    return result.structured_content
+
+
+async def _mcp_ok(mcp: Client, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """The body of a tool call that must succeed; a ``{error, code}`` failure body fails the test."""
+    body = await _mcp_call(mcp, name, arguments)
+    assert "code" not in body, body
+    return body
+
+
+async def _mcp_job(mcp: Client, tool: str, job_id: str) -> dict[str, Any]:
+    """The job body of a ``get_job``, ``resume_job`` or ``cancel_job`` call."""
+    return await _mcp_ok(mcp, tool, {"job_id": job_id})
+
+
+async def _wait_mcp_job_ends(mcp: Client, job_id: str) -> dict[str, Any]:
+    deadline = time.monotonic() + _JOB_END_TIMEOUT_S
+    seen: list[str] = []
+    while time.monotonic() < deadline:
+        body = await _mcp_job(mcp, "get_job", job_id)
+        if not seen or seen[-1] != body["status"]:
+            seen.append(body["status"])
+        if body["status"] in _TERMINAL_JOB_STATUSES:
+            return body
+        await asyncio.sleep(_POLL_INTERVAL_S)
+    pytest.fail(f"job {job_id} did not end within {_JOB_END_TIMEOUT_S:g} s; statuses seen: {seen}")
+
+
+def _corrupted_copy(source: Path, target: Path) -> None:
+    """Write *target* as *source* with one ``NOT_JSON`` line appended to ``documents.jsonl`` (members, names and every valid line unchanged)."""
+    with tarfile.open(source, "r:gz") as reader, tarfile.open(target, "w:gz") as writer:
+        for member in reader.getmembers():
+            extracted = reader.extractfile(member)
+            assert extracted is not None, member.name
+            data = extracted.read()
+            if member.name == DOCUMENTS_MEMBER:
+                if data and not data.endswith(b"\n"):
+                    data += b"\n"
+                data += _CORRUPT_LINE
+            member.size = len(data)
+            writer.addfile(member, fileobj=io.BytesIO(data))
+
+
+@pytest.fixture(scope="module")
+def exported_archive(smoke_server: SmokeServer) -> _ExportedArchive:
+    """Export ``smoke`` through the real server once and wait for ``DONE``: the source of every corrupted copy and the ``DONE`` job S6 and S17 use."""
+
+    async def export() -> dict[str, Any]:
+        async with _mcp_session(smoke_server) as mcp:
+            started = await _mcp_ok(mcp, "export_collection", {"collection": _COLLECTION})
+            return await _wait_mcp_job_ends(mcp, started["job_id"])
+
+    ended = asyncio.run(export())
+    assert ended["status"] == _DONE, ended
+    archive = Path(ended["result"]["archive_path"])
+    assert archive.is_file(), archive
+    return _ExportedArchive(job_id=ended["job_id"], archive=archive)
+
+
+@pytest.fixture(scope="module")
+def failed_import_factory(
+    smoke_server: SmokeServer, exported_archive: _ExportedArchive
+) -> Iterator[Callable[[], Awaitable[_FailedImport]]]:
+    """An async factory of ``FAILED`` imports (each with its own corrupted archive copy and a unique target collection); teardown deletes the collections and the copies."""
+    collections: list[str] = []
+    archives: list[Path] = []
+
+    async def make() -> _FailedImport:
+        suffix = uuid.uuid4().hex[:12]
+        collection = f"resume-cancel-{suffix}"
+        archive = exported_archive.archive.with_name(f"resume-cancel-{suffix}.tar.gz")
+        _corrupted_copy(exported_archive.archive, archive)
+        archives.append(archive)
+        collections.append(collection)
+        async with _mcp_session(smoke_server) as mcp:
+            started = await _mcp_ok(
+                mcp,
+                "import_collection",
+                {"collection": collection, "path": str(archive), "on_error": "fail"},
+            )
+            ended = await _wait_mcp_job_ends(mcp, started["job_id"])
+        assert ended["status"] == _FAILED, ended
+        assert archive.is_file()  # a resume needs it
+        return _FailedImport(job_id=ended["job_id"], archive=archive, collection=collection)
+
+    yield make
+
+    for collection in collections:
+        # A failed import creates no target (it fails while validating), so 404 is the normal answer.
+        response = httpx.delete(f"{smoke_server.base_url}/collections/{collection}", headers=_headers(smoke_server), timeout=_HTTP_TIMEOUT_S)
+        assert response.status_code in {HTTPStatus.OK, HTTPStatus.NOT_FOUND}, f"DELETE {collection}: {response.status_code} {response.text}"
+    for archive in archives:
+        archive.unlink(missing_ok=True)
+
+
+async def test_e2e_mcp_resume_of_a_failed_import_answers_queued(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """``resume_job`` of a ``FAILED`` import (archive present) answers ``QUEUED`` with the same ``job_id``; the scheduler then runs it again and the corrupt line fails it again (S1 MCP leg)."""
+    failed = await failed_import_factory()
+
+    async with _mcp_session(smoke_server) as mcp:
+        before = await _mcp_job(mcp, "get_job", failed.job_id)
+        resumed = await _mcp_job(mcp, "resume_job", failed.job_id)
+        ended = await _wait_mcp_job_ends(mcp, failed.job_id)
+
+    assert before["status"] == _FAILED, before
+    assert resumed["job_id"] == failed.job_id
+    assert resumed["status"] == _QUEUED, resumed
+    assert resumed["job_type"] == "import"
+    assert resumed["collection"] == failed.collection
+    assert set(resumed) == set(before)
+    # The task really started again: the corrupt line is still there, so it ends ``FAILED`` once more.
+    assert ended["status"] == _FAILED, ended
+    assert ended["job_id"] == failed.job_id
+
+
+async def test_e2e_mcp_resume_with_the_archive_unlinked_answers_source_not_found(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """Without its archive an import cannot resume: ``source_not_found`` with the fixed text, and the job is still ``FAILED`` (S4 MCP leg)."""
+    failed = await failed_import_factory()
+    failed.archive.unlink()
+
+    async with _mcp_session(smoke_server) as mcp:
+        refusal = await _mcp_call(mcp, "resume_job", {"job_id": failed.job_id})
+        after = await _mcp_job(mcp, "get_job", failed.job_id)
+
+    assert refusal["code"] == SOURCE_NOT_FOUND_CODE, refusal
+    assert refusal["error"] == JOB_SOURCE_NOT_FOUND_DETAIL
+    assert after["status"] == _FAILED, after
+
+
+async def test_e2e_mcp_resume_of_a_done_export_names_done(smoke_server: SmokeServer, exported_archive: _ExportedArchive) -> None:
+    """A ``DONE`` export is not resumable: ``job_not_failed`` whose text names ``DONE``, and the job is unchanged (S6 MCP leg)."""
+    async with _mcp_session(smoke_server) as mcp:
+        before = await _mcp_job(mcp, "get_job", exported_archive.job_id)
+        refusal = await _mcp_call(mcp, "resume_job", {"job_id": exported_archive.job_id})
+        after = await _mcp_job(mcp, "get_job", exported_archive.job_id)
+
+    assert refusal["code"] == JOB_NOT_FAILED_CODE, refusal
+    assert refusal["error"] == f"job is {_DONE}; {_ONLY_FAILED_RESUMES_TEXT}"
+    assert before == after
+    assert after["status"] == _DONE
+
+
+@pytest.mark.parametrize("tool", ["resume_job", "cancel_job"])
+async def test_e2e_mcp_resume_and_cancel_of_an_unknown_id_answer_not_found(smoke_server: SmokeServer, tool: str) -> None:
+    """An unknown id answers ``not_found`` with ``Job not found`` on both tools (S7, S19 MCP legs)."""
+    async with _mcp_session(smoke_server) as mcp:
+        refusal = await _mcp_call(mcp, tool, {"job_id": _UNKNOWN_JOB_ID})
+
+    assert refusal == {"error": _JOB_NOT_FOUND_TEXT, "code": NOT_FOUND_CODE}
+
+
+async def test_e2e_mcp_cancel_of_a_done_export_returns_it_unchanged(smoke_server: SmokeServer, exported_archive: _ExportedArchive) -> None:
+    """Cancelling a finished job writes nothing: the body equals ``get_job``'s before and after, field for field (S17 MCP leg)."""
+    async with _mcp_session(smoke_server) as mcp:
+        before = await _mcp_job(mcp, "get_job", exported_archive.job_id)
+        cancelled = await _mcp_job(mcp, "cancel_job", exported_archive.job_id)
+        after = await _mcp_job(mcp, "get_job", exported_archive.job_id)
+
+    assert before["status"] == _DONE, before
+    assert len(before) == _JOB_BODY_KEYS
+    assert cancelled == before == after
+
+
+async def test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_27_tools(smoke_server: SmokeServer) -> None:
+    """On the real server (key store configured) both tools are listed with their ``job_id`` argument among exactly 27 tools; ``cancel_job`` is the destructive one (S27)."""
+    async with _mcp_session(smoke_server) as mcp:
+        tools = await mcp.list_tools()
+
+    by_name = {tool.name: tool for tool in tools}
+    assert len(tools) == len(by_name) == _TOOL_COUNT_WITH_A_KEY_STORE, sorted(by_name)
+    for name in ("resume_job", "cancel_job"):
+        schema = by_name[name].input_schema
+        assert schema["required"] == ["job_id"], (name, schema)
+        assert set(schema["properties"]) == {"job_id"}, (name, schema)
+    assert by_name["cancel_job"].annotations is not None
+    assert by_name["cancel_job"].annotations.destructive_hint is True
+    assert by_name["resume_job"].annotations is not None
+    assert by_name["resume_job"].annotations.destructive_hint is False
