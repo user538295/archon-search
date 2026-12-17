@@ -17,8 +17,8 @@ Nothing here imports a transport (``fastapi``, ``fastmcp``, ``click``, ``httpx``
 from __future__ import annotations
 
 import logging
+import os.path
 from dataclasses import dataclass
-from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from archon_search.jobs.model import (
@@ -140,7 +140,9 @@ class JobsService:
             raise ServiceError(ServiceErrorKind.JOB_NOT_RESUMABLE)
         if job.status is not JobStatus.FAILED:
             raise _not_failed(job)
-        if isinstance(job, ImportJob) and not Path(job.archive_path).exists():
+        # ``isfile`` answers ``False`` for a missing, replaced-by-a-directory or unreadable archive and never raises: an
+        # ``OSError`` from here would bypass the ``ServiceError`` contract and could name the path.
+        if isinstance(job, ImportJob) and not os.path.isfile(job.archive_path):
             raise ServiceError(ServiceErrorKind.JOB_SOURCE_NOT_FOUND)
         try:
             updated = self._store.transition(job.job_id, {JobStatus.FAILED}, JobStatus.QUEUED)

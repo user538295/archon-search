@@ -431,6 +431,18 @@ def test_resume_source_check_is_for_imports_only(tmp_path: Path) -> None:
     assert store.get(imported.job_id).status is JobStatus.FAILED  # type: ignore[union-attr]
 
 
+def test_resume_import_whose_archive_path_is_a_directory_is_source_not_found(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    imported = _failed(store, _import(store, tmp_path, archive=False))
+    (tmp_path / "in.tar.gz").mkdir()  # the archive was replaced by a directory: nothing an import could read
+    service = JobsService(store)
+
+    error = _resume_error(service, imported.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+    assert store.get(imported.job_id).status is JobStatus.FAILED  # type: ignore[union-attr]
+
+
 @pytest.mark.parametrize(
     "build",
     [

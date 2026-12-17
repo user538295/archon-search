@@ -84,7 +84,8 @@ METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = (
 )
 
 # Wire-facing body of a sanitized REST ``500`` whose cause is logged only (a job-store write failure among them): a store
-# ``OSError`` names the job file path, so the cause is never sent. MCP has its own, different text (``server/mcp.py``).
+# ``OSError`` names the job file path, so the cause is never sent. It is also the fixed text of ``JOB_STORE_WRITE_FAILED``,
+# so the MCP ``resume_job`` and ``cancel_job`` answer it too; the other MCP tools keep their own text (``server/mcp.py``).
 REST_INTERNAL_ERROR_DETAIL: Final[str] = "internal error"
 
 # Wire-safe text for a rejected filter value: a Pydantic ``ValidationError`` embeds the rejected input, so it is never echoed.
