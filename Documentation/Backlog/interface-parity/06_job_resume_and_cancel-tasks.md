@@ -422,7 +422,7 @@ flowchart LR
     - needs BE-16, FE-4 · completes S45
     - Tests
         - #unit_test — `tests/test_docs.py` (lines 8-36 and 138), `tests/test_readme_contract.py`, `tests/test_mcp_tool_count_docs.py`, `tests/test_sanitized_wire_text_docs.py` (existing) — still green after the rewrites
-- [ ] **BE-18** — Move the C5 pair `api-contracts/06_job_resume_and_cancel-c5-rest-resume-cancel.tsp` and `.openapi.yaml` to [tsp_contract](../../../tsp_contract) as the S2–S5 slices did (the eight core files are already there); compile the core files with `tsp compile <file> --no-emit` and the REST file with the `@typespec/openapi3` emitter from `api-contracts/`; check the emitted component names against the snapshots, rewrite the regenerate comment as `tsp_contract/03_explain-c5-rest-explain.tsp` does, and re-point the C5 links in the plan, the brief and this file #backend-role
+- [x] **BE-18** — Move the C5 pair `api-contracts/06_job_resume_and_cancel-c5-rest-resume-cancel.tsp` and `.openapi.yaml` to [tsp_contract](../../../tsp_contract) as the S2–S5 slices did (the eight core files are already there); compile the core files with `tsp compile <file> --no-emit` and the REST file with the `@typespec/openapi3` emitter from `api-contracts/`; check the emitted component names against the snapshots, rewrite the regenerate comment as `tsp_contract/03_explain-c5-rest-explain.tsp` does, and re-point the C5 links in the plan, the brief and this file #backend-role
     - Framework & Driver · 1.5h
     - needs BE-9 · completes C5
     - Tests

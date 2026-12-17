@@ -1,0 +1,162 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST job resume and cancel (S6)
+  version: 0.0.0
+tags: []
+paths:
+  /jobs/{job_id}:
+    delete:
+      operationId: JobLifecycle_cancel
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+  /jobs/{job_id}/resume:
+    post:
+      operationId: JobLifecycle_resume
+      parameters:
+        - name: job_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    JobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - created_at
+        - updated_at
+        - namespace
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        result:
+          anyOf:
+            - type: string
+            - type: object
+              additionalProperties: {}
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        namespace:
+          type: string
+        progress:
+          type: object
+          additionalProperties: {}
+          nullable: true
+        source:
+          type: string
+          default: user
+        source_path:
+          type: string
+          default: ''
+        collection:
+          type: string
+          default: ''
+        retry_count:
+          type: integer
+          default: 0
+        output_path:
+          type: string
+          nullable: true
+        archive_path:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          nullable: true
+        migrations_applied:
+          type: array
+          items:
+            type: string
+          nullable: true
+        backup_confirmed:
+          type: boolean
+          nullable: true
+        job_type:
+          type: string
+          default: ingest
