@@ -254,7 +254,7 @@ flowchart LR
 
 ### Phase 2 · An API client resumes and cancels over REST from the same service *(REST answers with the same rules, errors in `{"detail": text}`, a `QUEUED` cancel stops being a 500)*
 
-- [ ] **BE-8** — Extend the REST characterization tests in `tests/test_routes_jobs_characterization.py` (GET-only today) with the resume and cancel behaviour that stays, before any handler changes; only the gaps, since most is pinned already in `tests/test_routes_jobs.py` and `tests/test_jobs_list_resume.py` (PC3) #backend-role
+- [x] **BE-8** — Extend the REST characterization tests in `tests/test_routes_jobs_characterization.py` (GET-only today) with the resume and cancel behaviour that stays, before any handler changes; only the gaps, since most is pinned already in `tests/test_routes_jobs.py` and `tests/test_jobs_list_resume.py` (PC3) #backend-role
     - Interface Adapter · 3.0h
     - needs K1 · completes S44
     - Tests
