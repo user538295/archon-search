@@ -91,7 +91,7 @@ def test_resume_404_prints_job_not_found_and_409_422_500_print_the_server_detail
     ],
     ids=["401", "non-object", "non-json", "unhashable-status", "empty-object"],
 )
-def test_resume_bare_401_stopped_server_missing_key_and_unexpected_bodies_exit_1_with_one_message(
+def test_resume_bare_401_and_unexpected_bodies_exit_1_with_one_message(
     response: httpx.Response, expected: str | None, as_json: bool
 ) -> None:
     flags = ("--json",) if as_json else ()

@@ -24,6 +24,7 @@ corpus), the numbers Q38 and Q40 asked for:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import gc
 import io
 import json
@@ -84,6 +85,7 @@ _REST_ERROR_KEYS_OF_THE_OLD_BODY = ("error", "reason", "current_status")
 _ONLY_FAILED_RESUMES_TEXT = "only a FAILED job can be resumed"
 _CLI_RUN_TIMEOUT_S = 60.0
 _CLI_WAIT_TIMEOUT_S = 90  # ``--timeout`` of a ``--wait`` run: far above one tick plus a failing validation pass
+_CLI_WAIT_RUN_TIMEOUT_S = _CLI_WAIT_TIMEOUT_S + 30.0  # the process outlives its own ``--timeout``, so the CLI's message wins
 _GENERAL_FAILURE_EXIT_CODE = 1
 _NO_API_KEY_TEXT = "No API key found"
 _INTERFACES = ("rest", "mcp", "cli")
@@ -217,8 +219,10 @@ def _jobs_cli_command(server: SmokeServer, *args: str, with_key: bool = True) ->
     return [*command, "--api-key", server.api_key] if with_key else command
 
 
-def _run_cli(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-    """Run *command* with stdin closed (a prompt would read end-of-file and fail instead of hanging) and wait; on a timeout kill the whole process group (``uv run`` starts the CLI as a child)."""
+def _run_cli(
+    command: list[str], *, env: dict[str, str] | None = None, timeout: float = _CLI_RUN_TIMEOUT_S
+) -> subprocess.CompletedProcess[str]:
+    """Run *command* with stdin closed (a prompt would read end-of-file and fail instead of hanging) and wait up to *timeout*; on a timeout kill the whole process group (``uv run`` starts the CLI as a child)."""
     with subprocess.Popen(
         command,
         stdin=subprocess.DEVNULL,
@@ -229,18 +233,25 @@ def _run_cli(command: list[str], *, env: dict[str, str] | None = None) -> subpro
         start_new_session=True,
     ) as process:
         try:
-            stdout, stderr = process.communicate(timeout=_CLI_RUN_TIMEOUT_S)
+            stdout, stderr = process.communicate(timeout=timeout)
         except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGKILL)
             raise
         return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
 
 
 async def _cli_jobs(
-    server: SmokeServer, *args: str, with_key: bool = True, env: dict[str, str] | None = None
+    server: SmokeServer,
+    *args: str,
+    with_key: bool = True,
+    env: dict[str, str] | None = None,
+    timeout: float = _CLI_RUN_TIMEOUT_S,
 ) -> subprocess.CompletedProcess[str]:
     """``archon-search jobs <args> --api-url <server> --api-key <key>`` in a real process, off the event loop."""
-    return await asyncio.to_thread(_run_cli, _jobs_cli_command(server, *args, with_key=with_key), env=env)
+    return await asyncio.to_thread(
+        _run_cli, _jobs_cli_command(server, *args, with_key=with_key), env=env, timeout=timeout
+    )
 
 
 async def _cli_job(server: SmokeServer, command: str, job_id: str, *, exit_code: int = 0) -> dict[str, Any]:
@@ -606,7 +617,16 @@ async def test_e2e_cli_jobs_resume_wait_on_a_job_that_fails_again_exits_1(
     """``--wait`` polls the resumed job to its end: it fails on the corrupt line again, so the exit code is 1 and ``--json`` stdout holds only the final body (S34)."""
     failed = await failed_import_factory()
 
-    completed = await _cli_jobs(smoke_server, "resume", failed.job_id, "--wait", "--json", "--timeout", str(_CLI_WAIT_TIMEOUT_S))
+    completed = await _cli_jobs(
+        smoke_server,
+        "resume",
+        failed.job_id,
+        "--wait",
+        "--json",
+        "--timeout",
+        str(_CLI_WAIT_TIMEOUT_S),
+        timeout=_CLI_WAIT_RUN_TIMEOUT_S,
+    )
 
     assert completed.returncode == _GENERAL_FAILURE_EXIT_CODE, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
     body = json.loads(completed.stdout)  # nothing but the body: progress lines go to stderr
