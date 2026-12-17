@@ -1,7 +1,7 @@
 **Purpose**: Table of contents and reading order for the archon-search User Manual.
 **Audience**: End users / operators running archon-search on their own machine.
 **Status**: Stable
-**Last reviewed**: 2026-11-23 / **Next review**: 2027-11-23
+**Last reviewed**: 2026-12-17 / **Next review**: 2027-12-17
 
 # archon-search User Manual
 
