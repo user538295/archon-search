@@ -54,7 +54,6 @@ from archon_search.server.routes_export import (
     _export_task,
     _import_task,
 )
-from archon_search.server.routes_jobs import _ACTIVE_STATUSES
 from archon_search.store import _META_MAX_VAL_LEN, META_MAX_FIELDS, SearchStore
 from archon_search.types import (
     CommunityRebuildJob,
@@ -73,6 +72,8 @@ from tests.test_store import _EXPIRES_AT_BEFORE_UTC_YEAR_1, _FLOAT_OVERFLOW_DIGI
 # ---------------------------------------------------------------------------
 
 _DIM = 4
+#: The statuses a cancel request moves to ``CANCELLING``.
+_ACTIVE_STATUSES = {JobStatus.RUNNING, JobStatus.PENDING}
 _DEFAULT_MODEL = "BAAI/bge-small-en-v1.5"
 #: ``doc_overrides`` value that removes the field from the archived document.
 _DROP = object()

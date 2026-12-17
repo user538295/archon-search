@@ -679,7 +679,7 @@ def test_delete_job_transition_oserror_returns_500_envelope(
     store.transition.side_effect = error
     client = _make_client_with_store(tmp_path, store, auth_headers)
 
-    with caplog.at_level(logging.ERROR, logger="archon_search.server.routes_jobs"):
+    with caplog.at_level(logging.ERROR, logger="archon_search.services.jobs_service"):
         response = client.delete(f"/jobs/{active_job.job_id}")
 
     assert response.status_code == 500
@@ -729,27 +729,35 @@ def test_delete_job_transition_non_oserror_returns_sanitized_500(
 
     job = tmp_store.create()
     tmp_store.update(job.job_id, status=JobStatus.RUNNING)
-    routes_jobs_logger = "archon_search.server.routes_jobs"
-    caplog.set_level(logging.ERROR, logger=routes_jobs_logger)
+    jobs_service_logger = "archon_search.services.jobs_service"
+    caplog.set_level(logging.ERROR, logger=jobs_service_logger)
 
     with failing_job_writes(exc=TypeError("simulated serialization failure /secret/path")):
         response = client.delete(f"/jobs/{job.job_id}")
 
     assert response.status_code == 500
     assert response.json() == {"detail": "internal error"}
-    assert_error_logged_with_traceback(caplog, routes_jobs_logger)
+    assert_error_logged_with_traceback(caplog, jobs_service_logger)
     assert tmp_store.get(job.job_id).status == JobStatus.RUNNING  # type: ignore[union-attr]
 
 
-def test_delete_job_in_unhandled_status_names_the_status_value(client: TestClient, tmp_store: JobStore) -> None:
-    """DELETE on a QUEUED job (a status DELETE does not handle) answers 500 with the documented body
-    ``Unknown job status: <status>`` — the bare status value, not the enum repr ``JobStatus.QUEUED``."""
-    job = tmp_store.create_migration("col", MigrationKind.REWRITE, True)  # created QUEUED
+def test_delete_of_a_queued_export_import_migration_job_answers_200_cancelled(
+    client: TestClient, tmp_store: JobStore, tmp_path: Path
+) -> None:
+    """A ``QUEUED`` export, import or migration job has no task yet: DELETE settles it to ``CANCELLED`` and answers
+    ``200`` (the old ``500`` ``Unknown job status: QUEUED`` is gone)."""
+    created = [
+        tmp_store.create_export("col", str(tmp_path / "out.tar.gz"), str(tmp_path / "out.jsonl.tmp")),
+        tmp_store.create_import("col", str(tmp_path / "in.tar.gz"), False, False, "fail"),
+        tmp_store.create_migration("col", MigrationKind.REWRITE, True),
+    ]
 
-    response = client.delete(f"/jobs/{job.job_id}")
+    responses = [client.delete(f"/jobs/{job.job_id}") for job in created]
 
-    assert response.status_code == 500
-    assert response.json() == {"detail": f"Unknown job status: {JobStatus.QUEUED.value}"}
+    assert [response.status_code for response in responses] == [200, 200, 200]
+    assert [response.json()["status"] for response in responses] == ["CANCELLED"] * 3
+    assert [tmp_store.get(job.job_id).status for job in created] == [JobStatus.CANCELLED] * 3  # type: ignore[union-attr]
+    assert all(tmp_store.get(job.job_id).cancel_requested for job in created)  # type: ignore[union-attr]
 
 
 @pytest.mark.parametrize("job_cls", [CommunityRebuildJob, MetadataReindexJob, SyncJob], ids=lambda cls: cls.__name__)

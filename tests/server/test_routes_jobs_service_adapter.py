@@ -24,10 +24,15 @@ from archon_search.jobs.store import JobStore
 from archon_search.server import routes_jobs
 from archon_search.server.app import create_app
 from archon_search.services.authz import AuthIdentity
-from archon_search.services.jobs_command import JobsGetCommand, JobsListCommand
+from archon_search.services.jobs_command import (
+    JobsCancelCommand,
+    JobsGetCommand,
+    JobsListCommand,
+    JobsResumeCommand,
+)
 from archon_search.services.jobs_service import JobsListOutcome
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.types import JobStatus
+from archon_search.types import IngestJob, JobStatus
 
 _NAMESPACE = "tenant-a"
 _FACTORY = "archon_search.server.routes_jobs.build_jobs_service_from_state"
@@ -321,3 +326,123 @@ def test_openapi_declares_the_string_detail_422_only_on_the_list_route(tmp_path:
     }
     assert paths["/jobs"]["get"]["operationId"] == "list_jobs_jobs_get"
     assert paths["/jobs/{job_id}"]["get"]["operationId"] == "get_job_jobs__job_id__get"
+
+
+# --- ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` (BE-9) ------------------------------------------------------
+
+_RESUME_PATH = f"/jobs/{_JOB_ID}/resume"
+_DELETE_PATH = f"/jobs/{_JOB_ID}"
+_STAMP = "2030-01-01T00:00:00+00:00"
+
+
+def _job(status: JobStatus) -> IngestJob:
+    return IngestJob(job_id=_JOB_ID, status=status, created_at=_STAMP, updated_at=_STAMP, namespace=_NAMESPACE)
+
+
+def _write_calls(client: TestClient, verb: str) -> object:
+    return client.post(_RESUME_PATH) if verb == "resume" else client.delete(_DELETE_PATH)
+
+
+@pytest.mark.parametrize("verb", ["resume", "delete"])
+@pytest.mark.parametrize(("kind", "status", "body"), _ERROR_TABLE, ids=[row[0].value for row in _ERROR_TABLE])
+def test_resume_and_delete_answer_the_one_error_table(
+    stub_service: MagicMock, verb: str, kind: ServiceErrorKind, status: int, body: dict
+) -> None:
+    error = ServiceError(kind, _DETAIL_FOR_KIND.get(kind))
+    stub_service.resume = MagicMock(side_effect=error)
+    stub_service.cancel = MagicMock(side_effect=error)
+
+    response = _write_calls(_client(_app()), verb)
+
+    assert response.status_code == status  # type: ignore[attr-defined]
+    assert response.json() == body  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        ServiceErrorKind.JOB_NOT_FOUND,
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        ServiceErrorKind.JOB_NOT_FAILED,
+        ServiceErrorKind.JOB_SOURCE_NOT_FOUND,
+        ServiceErrorKind.JOB_STORE_WRITE_FAILED,
+    ],
+    ids=lambda kind: kind.value,
+)
+def test_resume_error_bodies_have_no_error_reason_current_status_keys(
+    stub_service: MagicMock, kind: ServiceErrorKind
+) -> None:
+    """S11: every resume error is exactly ``{"detail": text}``; the old ``error``/``reason``/``current_status`` keys are gone."""
+    stub_service.resume = MagicMock(side_effect=ServiceError(kind, _DETAIL_FOR_KIND.get(kind)))
+
+    response = _client(_app()).post(_RESUME_PATH)
+
+    assert list(response.json()) == ["detail"]
+
+
+def test_resume_hands_the_service_the_job_id_and_the_resolved_caller_and_answers_202(stub_service: MagicMock) -> None:
+    stub_service.resume = MagicMock(return_value=_job(JobStatus.QUEUED))
+
+    response = _client(_app()).post(_RESUME_PATH)
+
+    assert response.status_code == 202
+    assert (response.json()["job_id"], response.json()["status"]) == (_JOB_ID, "QUEUED")
+    command, caller = stub_service.resume.call_args.args
+    assert command == JobsResumeCommand(job_id=_JOB_ID)
+    assert caller == AuthIdentity(namespace=_NAMESPACE, admin=False)
+
+
+@pytest.mark.parametrize("status", list(JobStatus), ids=lambda status: status.value)
+def test_delete_answers_202_only_for_a_cancelling_job_and_200_for_every_other_status(
+    stub_service: MagicMock, status: JobStatus
+) -> None:
+    """The status code comes from the status the service returns, never from what the adapter read before."""
+    stub_service.cancel = MagicMock(return_value=_job(status))
+
+    response = _client(_app()).delete(_DELETE_PATH)
+
+    assert response.status_code == (202 if status is JobStatus.CANCELLING else 200)
+    assert response.json()["status"] == status.value
+    command, caller = stub_service.cancel.call_args.args
+    assert command == JobsCancelCommand(job_id=_JOB_ID)
+    assert caller == AuthIdentity(namespace=_NAMESPACE, admin=False)
+
+
+def test_resume_and_delete_without_an_identity_are_401_before_the_service() -> None:
+    with patch(_FACTORY) as factory:
+        client = _client(_app(authenticated=False))
+        responses = [client.post(_RESUME_PATH), client.delete(_DELETE_PATH)]
+
+    assert [response.status_code for response in responses] == [401, 401]
+    assert [response.json() for response in responses] == [{"detail": "authentication required"}] * 2
+    factory.assert_not_called()
+
+
+def test_resume_and_delete_keep_their_handler_names_and_operation_ids() -> None:
+    paths = _app().openapi()["paths"]
+
+    assert paths["/jobs/{job_id}/resume"]["post"]["operationId"] == "resume_job_jobs__job_id__resume_post"
+    assert paths["/jobs/{job_id}"]["delete"]["operationId"] == "delete_job_jobs__job_id__delete"
+    assert (routes_jobs.resume_job.__name__, routes_jobs.delete_job.__name__) == ("resume_job", "delete_job")
+
+
+def test_the_private_status_sets_and_literals_left_the_module() -> None:
+    source = Path(routes_jobs.__file__).read_text()
+
+    assert not hasattr(routes_jobs, "_TERMINAL_STATUSES")
+    assert not hasattr(routes_jobs, "_ACTIVE_STATUSES")
+    assert "Unknown job status" not in source
+    assert '"Job not found"' not in source
+
+
+def test_the_delete_descriptions_name_the_new_conflicts_and_no_longer_a_queued_500() -> None:
+    responses = _app().openapi()["paths"]["/jobs/{job_id}"]["delete"]["responses"]
+
+    for text in (
+        "a running migration cannot be cancelled; it cannot stop safely",
+        "a running community rebuild cannot be cancelled; it cannot stop safely",
+        "a running metadata reindex cannot be cancelled; it cannot stop safely",
+    ):
+        assert text in responses["409"]["description"]
+    assert "QUEUED" not in responses["500"]["description"]
+    assert "Unknown job status" not in responses["500"]["description"]

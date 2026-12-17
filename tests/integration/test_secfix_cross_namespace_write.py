@@ -18,8 +18,8 @@ from archon_search.jobs.export_archive import (
     ARCHIVE_NAMESPACE_MISMATCH_DETAIL,
     exports_dir,
 )
+from archon_search.jobs.store import _TERMINAL_STATUSES
 from archon_search.paths import get_data_dir
-from archon_search.server.routes_jobs import _TERMINAL_STATUSES
 from archon_search.store import COLLECTION_UNAVAILABLE_DETAIL
 from archon_search.types import JobStatus
 from tests.integration.conftest import (

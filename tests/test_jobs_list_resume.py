@@ -20,7 +20,7 @@ from tests._job_store_faults import (
     persisted_statuses,
 )
 
-_ROUTES_JOBS_LOGGER = "archon_search.server.routes_jobs"
+_JOBS_SERVICE_LOGGER = "archon_search.services.jobs_service"
 
 
 # ---------------------------------------------------------------------------
@@ -335,7 +335,7 @@ def test_resume_failed_import_job(client: TestClient, tmp_store: JobStore, tmp_p
 
 @pytest.mark.integration
 def test_resume_non_failed_job(client: TestClient, tmp_store: JobStore, tmp_path: Path) -> None:
-    """A RUNNING ExportJob returns 409 with error=job_not_failed."""
+    """A RUNNING ExportJob returns 409 whose ``detail`` names the current status."""
     job = tmp_store.create_export(
         collection="col",
         output_path=str(tmp_path / "out.tar.gz"),
@@ -346,9 +346,7 @@ def test_resume_non_failed_job(client: TestClient, tmp_store: JobStore, tmp_path
 
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 409
-    data = response.json()
-    assert data["error"] == "job_not_failed"
-    assert data["current_status"] == "RUNNING"
+    assert response.json() == {"detail": "job is RUNNING; only a FAILED job can be resumed"}
 
 
 @pytest.mark.integration
@@ -366,21 +364,18 @@ def test_resume_missing_archive(client: TestClient, tmp_store: JobStore, tmp_pat
 
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 422
-    data = response.json()
-    assert data["error"] == "source_not_found"
+    assert response.json() == {"detail": "source archive not found; cannot resume"}
 
 
 @pytest.mark.integration
 def test_resume_ingest_job_not_resumable(client: TestClient, tmp_store: JobStore) -> None:
-    """A FAILED IngestJob returns 409 with error=job_not_resumable."""
+    """A FAILED IngestJob returns 409 with the not-resumable ``detail``."""
     job = tmp_store.create(namespace=DEFAULT_NAMESPACE)
     tmp_store.update(job.job_id, status=JobStatus.FAILED)
 
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 409
-    data = response.json()
-    assert data["error"] == "job_not_resumable"
-    assert "only export, import, and migration jobs" in data["reason"]
+    assert response.json() == {"detail": "only export, import, and migration jobs support resume"}
 
 
 @pytest.mark.integration
@@ -405,8 +400,7 @@ def test_resume_wrong_namespace(tmp_path: Path, tmp_store: JobStore, auth_header
     client = TestClient(app, headers=auth_headers)
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 404
-    data = response.json()
-    assert data["error"] == "not_found"
+    assert response.json() == {"detail": "Job not found"}
 
 
 # ---------------------------------------------------------------------------
@@ -438,7 +432,7 @@ def test_resume_migration_job_transitions_failed_to_queued(
 def test_resume_migration_job_not_failed_returns_409(
     client: TestClient, tmp_store: JobStore
 ) -> None:
-    """A RUNNING MigrationJob returns 409 with error=job_not_failed."""
+    """A RUNNING MigrationJob returns 409 whose ``detail`` names RUNNING."""
     job = tmp_store.create_migration(
         collection="col",
         kind=MigrationKind.IN_PLACE,
@@ -449,14 +443,12 @@ def test_resume_migration_job_not_failed_returns_409(
 
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 409
-    data = response.json()
-    assert data["error"] == "job_not_failed"
-    assert data["current_status"] == "RUNNING"
+    assert response.json() == {"detail": "job is RUNNING; only a FAILED job can be resumed"}
 
 
 @pytest.mark.integration
 def test_resume_migration_job_queued_returns_409(client: TestClient, tmp_store: JobStore) -> None:
-    """A QUEUED MigrationJob returns 409 with error=job_not_failed."""
+    """A QUEUED MigrationJob returns 409 whose ``detail`` names QUEUED."""
     job = tmp_store.create_migration(
         collection="col",
         kind=MigrationKind.IN_PLACE,
@@ -467,14 +459,12 @@ def test_resume_migration_job_queued_returns_409(client: TestClient, tmp_store: 
 
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 409
-    data = response.json()
-    assert data["error"] == "job_not_failed"
-    assert data["current_status"] == "QUEUED"
+    assert response.json() == {"detail": "job is QUEUED; only a FAILED job can be resumed"}
 
 
 @pytest.mark.integration
 def test_resume_migration_job_done_returns_409(client: TestClient, tmp_store: JobStore) -> None:
-    """A DONE MigrationJob returns 409 with error=job_not_failed."""
+    """A DONE MigrationJob returns 409 whose ``detail`` names DONE."""
     job = tmp_store.create_migration(
         collection="col",
         kind=MigrationKind.REWRITE,
@@ -485,9 +475,7 @@ def test_resume_migration_job_done_returns_409(client: TestClient, tmp_store: Jo
 
     response = client.post(f"/jobs/{job.job_id}/resume")
     assert response.status_code == 409
-    data = response.json()
-    assert data["error"] == "job_not_failed"
-    assert data["current_status"] == "DONE"
+    assert response.json() == {"detail": "job is DONE; only a FAILED job can be resumed"}
 
 
 @pytest.mark.integration
@@ -538,7 +526,7 @@ def test_resume_transition_write_failure_returns_sanitized_500_and_keeps_job_fai
 
     # The failing write reaches disk (QUEUED in the file) before raising; the corrective rewrite restores
     # FAILED there — so the on-disk assertion below is not satisfied by an untouched file.
-    caplog.set_level(logging.ERROR, logger=_ROUTES_JOBS_LOGGER)
+    caplog.set_level(logging.ERROR, logger=_JOBS_SERVICE_LOGGER)
     with failing_job_writes(count=1, exc=write_error, fail_after_write=1) as writes:
         response = client.post(f"/jobs/{job.job_id}/resume")  # must not raise: the route answers 500
 
@@ -546,7 +534,7 @@ def test_resume_transition_write_failure_returns_sanitized_500_and_keeps_job_fai
 
     assert response.status_code == 500
     assert response.json() == {"detail": "internal error"}
-    assert_error_logged_with_traceback(caplog, _ROUTES_JOBS_LOGGER)
+    assert_error_logged_with_traceback(caplog, _JOBS_SERVICE_LOGGER)
     in_memory = tmp_store.get(job.job_id)
     assert in_memory is not None
     assert in_memory.status == JobStatus.FAILED

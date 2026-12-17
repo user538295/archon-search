@@ -1,4 +1,4 @@
-"""Tests for BE-4 — FAILED_EXPIRED terminal state in JobStatus enum and all _TERMINAL_STATUSES sets."""
+"""Tests for BE-4 — FAILED_EXPIRED terminal state in JobStatus enum and the _TERMINAL_STATUSES sets."""
 from archon_search.types import JobStatus
 
 
@@ -12,12 +12,6 @@ def test_failed_expired_is_terminal_in_store():
     """jobs/store.py _TERMINAL_STATUSES includes FAILED_EXPIRED."""
     import archon_search.jobs.store as store_mod
     assert JobStatus.FAILED_EXPIRED in store_mod._TERMINAL_STATUSES
-
-
-def test_failed_expired_is_terminal_in_routes_jobs():
-    """server/routes_jobs.py _TERMINAL_STATUSES includes FAILED_EXPIRED."""
-    import archon_search.server.routes_jobs as routes_mod
-    assert JobStatus.FAILED_EXPIRED in routes_mod._TERMINAL_STATUSES
 
 
 def test_cli_commands_share_helpers_terminal_statuses():

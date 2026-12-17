@@ -6991,7 +6991,7 @@
                 }
               }
             },
-            "description": "The job is a non-terminal sync, which cannot be cancelled (body {\"detail\": \"a sync cannot be cancelled\"}), or a non-terminal description job, which cannot be cancelled either (body {\"detail\": \"a description job cannot be cancelled\"})"
+            "description": "The job cannot be cancelled while it is not finished: a sync (body {\"detail\": \"a sync cannot be cancelled\"}), a description job (body {\"detail\": \"a description job cannot be cancelled\"}), a running migration (body {\"detail\": \"a running migration cannot be cancelled; it cannot stop safely\"}), a community rebuild (body {\"detail\": \"a running community rebuild cannot be cancelled; it cannot stop safely\"}) or a metadata reindex (body {\"detail\": \"a running metadata reindex cannot be cancelled; it cannot stop safely\"})"
           },
           "422": {
             "content": {
@@ -7011,7 +7011,7 @@
                 }
               }
             },
-            "description": "Persisting the cancel failed (body {\"detail\": \"internal error\"}), or the job is in a status DELETE does not handle, e.g. QUEUED (body {\"detail\": \"Unknown job status: <status>\"})"
+            "description": "Persisting the cancel failed (body {\"detail\": \"internal error\"})"
           }
         },
         "security": [

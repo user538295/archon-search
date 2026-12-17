@@ -110,7 +110,10 @@ def test_kind_filter_selects_description_jobs_and_resume_refuses_them(tmp_path, 
 
         assert [item["job_id"] for item in listed["items"]] == [description.job_id]
         assert ingest.job_id not in {item["job_id"] for item in listed["items"]}
-        assert (resume.status_code, resume.json()["error"]) == (409, "job_not_resumable")
+        assert (resume.status_code, resume.json()) == (
+            409,
+            {"detail": "only export, import, and migration jobs support resume"},
+        )
 
 
 def test_delete_job_openapi_409_names_the_description_job(tmp_path, monkeypatch) -> None:

@@ -57,9 +57,17 @@ from archon_search.server.schemas import (
     render_jobs_list_outcome,
 )
 from archon_search.services.container import build_jobs_service_from_state
-from archon_search.services.jobs_command import JobsGetCommand, JobsListCommand
+from archon_search.services.jobs_command import (
+    JobsCancelCommand,
+    JobsGetCommand,
+    JobsListCommand,
+    JobsResumeCommand,
+)
 from archon_search.services.service_error import (
+    COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
     DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
+    METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL,
+    MIGRATION_JOB_NOT_CANCELLABLE_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
     SYNC_JOB_NOT_CANCELLABLE_DETAIL,
     ServiceError,
@@ -67,23 +75,14 @@ from archon_search.services.service_error import (
 )
 from archon_search.store import CollectionOwnershipError, SearchStore
 from archon_search.types import (
-    DescriptionJob,
-    ExportJob,
-    ImportJob,
     IngestOptions,
-    MigrationJob,
     ReindexJob,
-    SyncJob,
 )
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Terminal statuses — DELETE is idempotent for these
-_TERMINAL_STATUSES = {JobStatus.DONE, JobStatus.FAILED, JobStatus.FAILED_EXPIRED, JobStatus.CANCELLED}
-# Active statuses — DELETE sets CANCELLING
-_ACTIVE_STATUSES = {JobStatus.RUNNING, JobStatus.PENDING}
 
 #: Wire-facing job ``error`` (served by GET /jobs) for an unexpected ingest / reindex failure; the
 #: exception text can embed server paths and library internals, so it is logged only.
@@ -1053,52 +1052,13 @@ async def get_job(job_id: str, request: Request) -> JobResponse | JSONResponse:
 )
 async def resume_job(job_id: str, request: Request) -> JobResponse | JSONResponse:
     """Transition a FAILED export, import, or migration job back to QUEUED so the scheduler can retry it."""
-    store: JobStore = request.app.state.job_store
-    job = store.get(job_id)
-
-    # 404 if missing or from a different namespace
-    if job is None or job.namespace != request.state.namespace:
-        return JSONResponse({"error": "not_found"}, status_code=404)
-
-    # Only bulk jobs (ExportJob, ImportJob, MigrationJob) support resume
-    if not isinstance(job, (ExportJob, ImportJob, MigrationJob)):
-        return JSONResponse(
-            {"error": "job_not_resumable", "reason": "only export, import, and migration jobs support resume"},
-            status_code=409,
-        )
-
-    # Job must be in FAILED state
-    if job.status != JobStatus.FAILED:
-        return JSONResponse(
-            {"error": "job_not_failed", "current_status": job.status.value},
-            status_code=409,
-        )
-
-    # Validate that the required file(s) still exist
-    if isinstance(job, ExportJob):
-        # tmp file missing AND there is a checkpoint → can't resume from where we left off
-        if job.progress is not None and not Path(job.tmp_path).exists():
-            return JSONResponse({"error": "source_not_found"}, status_code=422)
-    elif isinstance(job, ImportJob) and not Path(job.archive_path).exists():
-        return JSONResponse({"error": "source_not_found"}, status_code=422)
-
-    # Atomically transition FAILED → QUEUED
+    caller = caller_identity(request)
+    service = build_jobs_service_from_state(request.app.state)
     try:
-        updated = store.transition(job_id, {JobStatus.FAILED}, JobStatus.QUEUED)
-    except Exception:
-        logger.exception("Failed to persist the resume of job %s", job_id)
-        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
-    if updated is None:
-        # Race: status changed between our check and transition
-        job = store.get(job_id)
-        if job is None:
-            return JSONResponse({"error": "not_found"}, status_code=404)
-        return JSONResponse(
-            {"error": "job_not_failed", "current_status": job.status.value},
-            status_code=409,
-        )
-
-    return JSONResponse(job_to_dict(updated), status_code=202)
+        job = service.resume(JobsResumeCommand(job_id=job_id), caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_job_outcome(job)
 
 
 @router.delete(
@@ -1112,63 +1072,28 @@ async def resume_job(job_id: str, request: Request) -> JobResponse | JSONRespons
         409: {
             "model": ErrorDetail,
             "description": (
-                f'The job is a non-terminal sync, which cannot be cancelled (body {{"detail": "{SYNC_JOB_NOT_CANCELLABLE_DETAIL}"}}), '
-                "or a non-terminal description job, which cannot be cancelled either "
-                f'(body {{"detail": "{DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}"}})'
+                "The job cannot be cancelled while it is not finished: a sync "
+                f'(body {{"detail": "{SYNC_JOB_NOT_CANCELLABLE_DETAIL}"}}), '
+                f'a description job (body {{"detail": "{DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}"}}), '
+                f'a running migration (body {{"detail": "{MIGRATION_JOB_NOT_CANCELLABLE_DETAIL}"}}), '
+                f'a community rebuild (body {{"detail": "{COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL}"}}) '
+                f'or a metadata reindex (body {{"detail": "{METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL}"}})'
             ),
         },
         500: {
             "model": ErrorDetail,
-            "description": (
-                f'Persisting the cancel failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}}), or the job is in a '
-                'status DELETE does not handle, e.g. QUEUED (body {"detail": "Unknown job status: <status>"})'
-            ),
+            "description": f'Persisting the cancel failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})',
         },
     },
 )
 async def delete_job(job_id: str, request: Request, response: Response) -> JobResponse | JSONResponse:
-    store: JobStore = request.app.state.job_store
-    job = store.get(job_id)
-    if job is None:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job.namespace != request.state.namespace:
-        raise HTTPException(status_code=404, detail="Job not found")
-    if job.status in _TERMINAL_STATUSES:
-        return JobResponse(**job_to_dict(job))
-    if isinstance(job, SyncJob):
-        return JSONResponse({"detail": SYNC_JOB_NOT_CANCELLABLE_DETAIL}, status_code=409)
-    if isinstance(job, DescriptionJob):
-        return JSONResponse({"detail": DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}, status_code=409)
-    if job.status in _ACTIVE_STATUSES:
-        # Use transition() to avoid TOCTOU race: only updates if still active
-        try:
-            # cancel_requested (off the wire) tells this client's cancel from a CANCELLED a shutdown writes;
-            # cancelled_before_start tells a cancel that landed before the job's task claimed it RUNNING (nothing ran)
-            # from one that did not (the task keeps running), for a restart that finds the job still CANCELLING.
-            updated = store.transition(
-                job.job_id,
-                _ACTIVE_STATUSES,
-                JobStatus.CANCELLING,
-                cancel_requested=True,
-                cancelled_before_start=job.status == JobStatus.PENDING,
-            )
-        except Exception:
-            logger.exception("Failed to persist the cancel of job %s", job_id)
-            return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
-        if updated is None:
-            # Race: job became terminal between get() and transition() — idempotent 200
-            job = store.get(job_id)
-            if job is None:
-                raise HTTPException(status_code=404, detail="Job not found")
-            return JobResponse(**job_to_dict(job))
+    # No docstring: it would become the OpenAPI operation description.  ``202`` only while the job is ``CANCELLING``.
+    caller = caller_identity(request)
+    service = build_jobs_service_from_state(request.app.state)
+    try:
+        job = service.cancel(JobsCancelCommand(job_id=job_id), caller)
+    except ServiceError as error:
+        return _error_response(error)
+    if job.status is JobStatus.CANCELLING:
         response.status_code = 202
-        return JobResponse(**job_to_dict(updated))
-    elif job.status == JobStatus.CANCELLING:
-        response.status_code = 202
-        return JobResponse(**job_to_dict(job))
-    else:
-        logger.error("DELETE /jobs/%s: unknown status %s", job_id, job.status)
-        return JSONResponse(
-            content={"detail": f"Unknown job status: {job.status.value}"},
-            status_code=500,
-        )
+    return render_job_outcome(job)

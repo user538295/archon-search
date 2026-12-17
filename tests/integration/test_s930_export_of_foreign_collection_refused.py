@@ -16,8 +16,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.jobs.export_archive import exports_dir
+from archon_search.jobs.store import _TERMINAL_STATUSES
 from archon_search.paths import get_data_dir
-from archon_search.server.routes_jobs import _TERMINAL_STATUSES
 from archon_search.store import COLLECTION_UNAVAILABLE_DETAIL
 from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
 

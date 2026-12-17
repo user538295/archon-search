@@ -406,7 +406,7 @@ def wait_for_job_done(client: TestClient, job_id: str, *, what: str, timeout_s: 
     the job object (``result``, ``error``) and the store is what that route serves, so
     polling it skips per-poll auth and serialization without changing what is observed.
     """
-    from archon_search.server.routes_jobs import _TERMINAL_STATUSES
+    from archon_search.jobs.store import _TERMINAL_STATUSES
     from archon_search.types import JobStatus
 
     job_store = client.app.state.job_store
