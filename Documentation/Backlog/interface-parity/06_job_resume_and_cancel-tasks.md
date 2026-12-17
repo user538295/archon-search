@@ -281,7 +281,7 @@ flowchart LR
         - #unit_test — `test_scan_flags_a_store_call_in_a_new_mcp_tool_body` — synthetic twin that must fail
         - #unit_test — `test_scan_ignores_store_writes_outside_the_four_bodies` — `_ingest_task` and `_reindex_task` stay allowed
         - #integration_test — `test_layer_import_boundary` (existing) — `routes_jobs.py` holds no forbidden import; the four importer edges are gone with BE-2, no new edge
-- [ ] **BE-11** — Prove resume and cancel on a real app and store over REST and MCP, one job per interface: bodies equal minus `updated_at`, same conflict or not-found text, nothing written on refusals; two namespaces; the scheduler paused with `patch.object(JobScheduler, "_tick", ...)` as `tests/integration/test_migrate_crash_resume_e2e.py` does (CLI legs are added in BE-14) #backend-role
+- [x] **BE-11** — Prove resume and cancel on a real app and store over REST and MCP, one job per interface: bodies equal minus `updated_at`, same conflict or not-found text, nothing written on refusals; two namespaces; the scheduler paused with `patch.object(JobScheduler, "_tick", ...)` as `tests/integration/test_migrate_crash_resume_e2e.py` does (CLI legs are added in BE-14) #backend-role
     - Framework & Driver · 6.0h
     - needs BE-6, BE-9 · completes S1, S4, S7, S14, S15, S16, S18, S19, S25, S47, S54
     - Tests
