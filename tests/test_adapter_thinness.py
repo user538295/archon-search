@@ -11,11 +11,17 @@ keeps its forbidden imports for the other tools (ingest and the rest), so only t
 ``explain`` tool bodies are scanned: the names one uses that resolve to a forbidden module (and any forbidden import written
 inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
 
-``routes_jobs.py`` (the jobs REST adapter) joins the whole-module set and the ``list_jobs`` and ``get_job`` tool bodies the
-scanned MCP set.
+``routes_jobs.py`` (the jobs REST adapter) joins the whole-module set and the ``list_jobs``, ``get_job``, ``resume_job`` and
+``cancel_job`` tool bodies the scanned MCP set.
 
-Accepted blind spots (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a module, ``from pkg import *``,
-a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
+A second check (:func:`store_call_violations`) scans only the ``resume_job`` and ``delete_job`` handler bodies of
+``routes_jobs.py`` and the ``resume_job`` and ``cancel_job`` tool bodies of ``mcp.py`` for a job-store use: the service owns
+every ``JobStore`` call of resume and cancel. It cannot be module-wide, since both modules keep other store writes (the ingest
+and reindex tasks, the export and import tools). It matches names, not types, so a store reached under another name or inside
+a helper the body calls is a blind spot.
+
+Accepted blind spots of the import scan (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a
+module, ``from pkg import *``, a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
 attribute of an allowed one (``services.container`` re-exporting it). A violation whose module reads ``helper X`` means the
 scanned tool calls the function ``X``, which uses a forbidden module.
 """
@@ -49,7 +55,13 @@ _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
 _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
 _ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
 _ROUTES_JOBS = f"{_SERVER}/routes_jobs.py"
-_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list_jobs", "get_job")
+_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list_jobs", "get_job", "resume_job", "cancel_job")
+# Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps ``_ingest_task`` and
+# ``_reindex_task`` and the MCP module keeps ``ingest_file``, which write the store).
+_STORE_CALL_MCP_TOOLS = ("resume_job", "cancel_job")
+_STORE_CALL_ROUTE_HANDLERS = ("resume_job", "delete_job")
+_STORE_NAMES = frozenset({"job_store", "_job_store", "JobStore"})
+_STORE_HELPERS = frozenset({"_persist_job_status", "_finish_requested_cancel", "_is_cancelling"})
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
 
 
@@ -213,6 +225,18 @@ def function_body_violations(source: str, file: str, function: str) -> set[Thinn
     return found
 
 
+def store_call_violations(source: str, file: str, function: str) -> set[ThinnessViolation]:
+    """Job-store uses inside the one function named `function`: any name or attribute spelled like the store
+    (:data:`_STORE_NAMES`) and any call of a module helper that takes it (:data:`_STORE_HELPERS`). The violation's module
+    reads ``store <name>``. Names are matched whole, so ``JOB_STORE_NOT_CONFIGURED_DETAIL`` is not a store use."""
+    target = _find_function(ast.parse(source, filename=file), function, file)
+    scope = f"function {function}"
+    used = {node.id for node in ast.walk(target) if isinstance(node, ast.Name)} | {
+        node.attr for node in ast.walk(target) if isinstance(node, ast.Attribute)
+    }
+    return {ThinnessViolation(file, f"store {name}", scope) for name in sorted(used & (_STORE_NAMES | _STORE_HELPERS))}
+
+
 def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
     """The thinness violations of the Search, search-with-context and jobs adapters under `root`; a missing adapter file raises."""
     found: set[ThinnessViolation] = set()
@@ -221,15 +245,45 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
     mcp_source = (root / _MCP).read_text(encoding="utf-8")
     for tool in _MCP_SCANNED_TOOLS:
         found |= function_body_violations(mcp_source, _MCP, tool)
+    for tool in _STORE_CALL_MCP_TOOLS:
+        found |= store_call_violations(mcp_source, _MCP, tool)
+    routes_source = (root / _ROUTES_JOBS).read_text(encoding="utf-8")
+    for handler in _STORE_CALL_ROUTE_HANDLERS:
+        found |= store_call_violations(routes_source, _ROUTES_JOBS, handler)
     return found
 
 
+# The jobs route handlers as the scan wants to find them, beside the task helpers that keep their store writes.
+_ROUTES_JOBS_HANDLERS = """\
+
+
+async def resume_job(job_id, request):
+    return render(service.resume(job_id))
+
+
+async def delete_job(job_id, request, response):
+    return render(service.cancel(job_id))
+
+
+def _ingest_task(job_store, job_id):
+    job_store.update(job_id, status="DONE")
+
+
+async def _reindex_task(job_store, job_id):
+    _persist_job_status(job_store, job_id, "DONE")
+"""
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
+    """A tree of the scanned adapters; the jobs route gets the clean handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(files.get(relative, ""), encoding="utf-8")
+        source = files.get(relative, "")
+        if relative == _ROUTES_JOBS and not any(f"def {handler}" in source for handler in _STORE_CALL_ROUTE_HANDLERS):
+            source += _ROUTES_JOBS_HANDLERS
+        path.write_text(source, encoding="utf-8")
     return root
 
 
@@ -266,7 +320,16 @@ def create_app():
         return await service.get_job(query)
 
     @app.tool()
+    async def resume_job(query):
+        return await service.resume(query)
+
+    @app.tool()
+    async def cancel_job(query):
+        return await service.cancel(query)
+
+    @app.tool()
     async def ingest_file(query):
+        job_store.create_import(query)
         hyde = RequestHyDE()
         budget = SearchBudget()
         validate_top_k(1)
@@ -327,7 +390,9 @@ def test_thinness_scan_flags_the_swc_tool_calling_a_helper_that_uses_a_forbidden
         "    async def explain(q):\n        return q\n\n"
         "    async def route(q):\n        return q\n\n"
         "    async def list_jobs(q):\n        return q\n\n"
-        "    async def get_job(q):\n        return q\n"
+        "    async def get_job(q):\n        return q\n\n"
+        "    async def resume_job(q):\n        return q\n\n"
+        "    async def cancel_job(q):\n        return q\n"
     )
     found = scan_adapters(_make_tree(tmp_path, {_MCP: source}))
     assert found == {ThinnessViolation(_MCP, "helper _check", "function search_with_context")}
@@ -475,6 +540,29 @@ def test_thinness_scan_refuses_an_mcp_module_without_the_get_job_tool(tmp_path: 
         scan_adapters(_make_tree(tmp_path, {_MCP: source}))
 
 
+def test_thinness_scan_refuses_an_mcp_module_without_the_resume_job_tool(tmp_path: Path) -> None:
+    source = f"{_FOUR_SEARCH_TOOLS}\n    async def list_jobs(q):\n        return q\n\n    async def get_job(q):\n        return q\n"
+    with pytest.raises(LookupError, match="exactly one function named 'resume_job'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+def test_thinness_scan_refuses_an_mcp_module_without_the_cancel_job_tool(tmp_path: Path) -> None:
+    source = (
+        f"{_FOUR_SEARCH_TOOLS}\n    async def list_jobs(q):\n        return q\n\n    async def get_job(q):\n        return q\n\n"
+        "    async def resume_job(q):\n        return q\n"
+    )
+    with pytest.raises(LookupError, match="exactly one function named 'cancel_job'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+@pytest.mark.parametrize("handler", _STORE_CALL_ROUTE_HANDLERS)
+def test_thinness_scan_refuses_a_jobs_route_without_the_resume_or_delete_handler(tmp_path: Path, handler: str) -> None:
+    other = next(name for name in _STORE_CALL_ROUTE_HANDLERS if name != handler)
+    route = f"async def {other}(job_id, request):\n    return job_id\n"
+    with pytest.raises(LookupError, match=f"exactly one function named '{handler}'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN, _ROUTES_JOBS: route}))
+
+
 def test_thinness_scan_raises_filenotfound_for_a_missing_routes_jobs(tmp_path: Path) -> None:
     root = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
     (root / _ROUTES_JOBS).unlink()
@@ -494,3 +582,58 @@ def test_thinness_scan_flags_a_forbidden_import_in_routes_jobs_or_in_a_tool_body
         ThinnessViolation(_MCP, f"{_PKG}.services.search_budget", "function list_jobs"),
         ThinnessViolation(_MCP, "helper _check", "function get_job"),
     }
+
+
+@pytest.mark.parametrize("handler", _STORE_CALL_ROUTE_HANDLERS)
+@pytest.mark.parametrize(
+    ("call", "reference"),
+    [
+        ("request.app.state.job_store.get(job_id)", "job_store"),
+        ("job_store.update(job_id, status='QUEUED')", "job_store"),
+        ("self._job_store.transition(job_id)", "_job_store"),
+        ("_persist_job_status(job_store, job_id, 'QUEUED')", "_persist_job_status"),
+        ("_finish_requested_cancel(request.app.state.job_store, job_id)", "_finish_requested_cancel"),
+    ],
+)
+def test_scan_flags_a_store_call_in_the_resume_or_delete_handler_body(
+    tmp_path: Path, handler: str, call: str, reference: str
+) -> None:
+    route = _ROUTES_JOBS_HANDLERS.replace(
+        "service.resume(job_id)" if handler == "resume_job" else "service.cancel(job_id)", call
+    )
+    found = scan_adapters(_make_tree(tmp_path, {_ROUTES_JOBS: route, _MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}))
+    assert ThinnessViolation(_ROUTES_JOBS, f"store {reference}", f"function {handler}") in found
+    assert {violation.scope for violation in found} == {f"function {handler}"}
+    assert all(violation.file == _ROUTES_JOBS for violation in found)
+
+
+@pytest.mark.parametrize("tool", _STORE_CALL_MCP_TOOLS)
+def test_scan_flags_a_store_call_in_a_new_mcp_tool_body(tmp_path: Path, tool: str) -> None:
+    call = "service.resume(query)" if tool == "resume_job" else "service.cancel(query)"
+    source = _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN.replace(f"return await {call}", "return job_store.get(query)")
+    assert source != _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN
+    found = scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+    assert found == {ThinnessViolation(_MCP, "store job_store", f"function {tool}")}
+
+
+def test_scan_ignores_store_writes_outside_the_four_bodies(tmp_path: Path) -> None:
+    # The route module keeps `_ingest_task` and `_reindex_task`, the MCP module keeps `ingest_file`: all write the store.
+    tree = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
+    assert "job_store.update" in (tree / _ROUTES_JOBS).read_text(encoding="utf-8")
+    assert "job_store.create_import" in (tree / _MCP).read_text(encoding="utf-8")
+    assert scan_adapters(tree) == set()
+
+
+def test_store_call_scan_matches_whole_names_only() -> None:
+    source = "def resume_job(job_id):\n    return JOB_STORE_NOT_CONFIGURED_DETAIL, my_job_store_name, service.job_store_ready\n"
+    assert store_call_violations(source, _ROUTES_JOBS, "resume_job") == set()
+
+
+def test_store_call_scan_ignores_the_store_in_the_other_functions_of_the_module() -> None:
+    source = "def other(job_store):\n    return job_store.get(1)\n\n\ndef resume_job(job_id):\n    return service.resume(job_id)\n"
+    assert store_call_violations(source, _ROUTES_JOBS, "resume_job") == set()
+
+
+def test_store_call_scan_refuses_a_source_without_exactly_one_such_function() -> None:
+    with pytest.raises(LookupError, match="exactly one function named 'resume_job'"):
+        store_call_violations("def other(): ...\n", _ROUTES_JOBS, "resume_job")
