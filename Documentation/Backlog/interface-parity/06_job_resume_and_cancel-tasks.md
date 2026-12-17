@@ -417,7 +417,7 @@ flowchart LR
     - needs BE-10, BE-13, BE-15 · completes S45
     - Tests
         - #unit_test — `tests/test_docs.py`, `tests/test_sanitized_wire_text_docs.py`, `tests/test_mcp_tool_count_docs.py` (existing) — still green; every edited page's `Last reviewed` and `Next review` moved as `990` requires
-- [ ] **BE-17** — Update the user, operator, developer and repo docs from the plan's list: `UserManual/100_jobs_and_async_operations.md` (must keep naming `items`, `next_cursor`, `total`), `90_export_import.md` (a resumed export starts over; S52 and S53 stated), `00_index.md`, `DeveloperGuide/05_mcp_integration.md` (the remaining sections), `06_error_handling.md`, `07_versioning_and_breaking_changes.md`, `01_overview.md`, `OperatorGuide/90_incident_runbook.md`, [AGENTS.md](../../../AGENTS.md), [tests/CLAUDE.md](../../../tests/CLAUDE.md) (smoke module, parity and thinness entries); "16 schema-validated" → 18 everywhere it is stated #backend-role
+- [x] **BE-17** — Update the user, operator, developer and repo docs from the plan's list: `UserManual/100_jobs_and_async_operations.md` (must keep naming `items`, `next_cursor`, `total`), `90_export_import.md` (a resumed export starts over; S52 and S53 stated), `00_index.md`, `DeveloperGuide/05_mcp_integration.md` (the remaining sections), `06_error_handling.md`, `07_versioning_and_breaking_changes.md`, `01_overview.md`, `OperatorGuide/90_incident_runbook.md`, [AGENTS.md](../../../AGENTS.md), [tests/CLAUDE.md](../../../tests/CLAUDE.md) (smoke module, parity and thinness entries); "16 schema-validated" → 18 everywhere it is stated #backend-role
     - Framework & Driver · 5.0h
     - needs BE-16, FE-4 · completes S45
     - Tests

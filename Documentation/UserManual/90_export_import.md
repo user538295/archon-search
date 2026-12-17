@@ -1,7 +1,7 @@
 **Purpose**: Move a collection between instances (or back it up) as a portable `.tar.gz` archive.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-23 / **Next review**: 2027-11-23
+**Last reviewed**: 2026-12-17 / **Next review**: 2027-12-17
 
 # Export and import
 
@@ -145,14 +145,19 @@ Path safety is the same as REST: `import_collection` accepts archives inside the
 
 ## Tracking a job
 
-Export and import are **checkpointed, resumable jobs**. Progress is written to the job record as `{processed, total, phase}` every `[jobs].checkpoint_interval` documents (default 100). Phases are:
+Export and import are **resumable jobs**. Progress is written to the job record as `{processed, total, phase}` every `[jobs].checkpoint_interval` documents (default 100). An import continues from it when it is resumed; an export only reports it, because a resumed export starts over (see below). Phases are:
 
 - **Export**: `reading` → `writing` → `packaging`
 - **Import**: `validating` → `ingesting` → `indexing`
 
-Because they're bulk jobs, they may sit in `QUEUED` behind another export/import until a slot frees up (concurrency is capped by `[jobs].max_concurrent_bulk`, default 1). An import holds its slot through the final model warm-up too, so on a server whose models are still building, a queued export or backup can wait up to that warm-up's ceiling longer. If the server restarts mid-run, the job becomes `FAILED` but its checkpoint is preserved — call `POST /jobs/{job_id}/resume` to re-enqueue from the last checkpoint (export re-opens its `.export-<job_id>.jsonl.tmp` temp file; import resumes after the last archive line it had consumed, so documents skipped before the checkpoint are neither re-imported nor dropped from the `skipped` count). See [Resuming an import](#resuming-an-import) for when a resumed import continues and when it starts over.
+Because they're bulk jobs, they may sit in `QUEUED` behind another export/import until a slot frees up (concurrency is capped by `[jobs].max_concurrent_bulk`, default 1). An import holds its slot through the final model warm-up too, so on a server whose models are still building, a queued export or backup can wait up to that warm-up's ceiling longer. If the run fails or the server restarts mid-run, the job becomes `FAILED` and keeps its record — resume it with `POST /jobs/{job_id}/resume`, `archon-search jobs resume <job_id>` or the MCP `resume_job` tool, which puts it back in `QUEUED`. **A resumed export starts over**: its writer truncates the `.export-<job_id>.jsonl.tmp` temp file, so a stale file the failed run left behind is discarded, every document is written exactly once, and the progress counters restart from zero. A resume of an export is never refused because that temp file is gone. An import resumes after the last archive line it had consumed, so documents skipped before the checkpoint are neither re-imported nor dropped from the `skipped` count; it needs its archive file still on the server, and a resume of an import whose archive is gone is refused (`422` `source archive not found; cannot resume`, MCP `source_not_found`). See [Resuming an import](#resuming-an-import) for when a resumed import continues and when it starts over.
 
-Cancelling an import (`DELETE /jobs/{job_id}`) never rolls anything back. Cancelled during `ingesting`, the job ends `CANCELLED` with the batches written so far left in place — a partial collection, with no FTS index rebuild or centroid recompute. Cancelled during that final warm-up, every document is already written, so the fully imported collection stays — as with an ingest cancelled at the same point. Either way, with `--force-overwrite` the original collection was already dropped before ingesting began. To import the archive again, pass `--force-overwrite` (`force_overwrite=true`). Without it, a re-run after a warm-up cancel is refused with `409` `collection_exists`; after a mid-`ingesting` cancel the partial collection is not a finished one (its FTS rebuild and centroid recompute run only in the `indexing` phase), so the up-front check lets the request through (`202`) and the job ends `FAILED` with `collection '<name>' already exists; use force_overwrite=true to overwrite` (`import --wait` exits `2`). The server recognises the leftover from the cancelled import job's record, so once that job is evicted from the job store (7 days after its last update) a re-run without `--force-overwrite` is refused with `409` again.
+Cancelling an import (`DELETE /jobs/{job_id}`, `archon-search jobs cancel <job_id>` or the MCP `cancel_job` tool) never rolls anything back. Cancelled during `ingesting`, the job ends `CANCELLED` with the batches written so far left in place — a partial collection, with no FTS index rebuild or centroid recompute. Cancelled during that final warm-up, every document is already written, so the fully imported collection stays — as with an ingest cancelled at the same point. Either way, with `--force-overwrite` the original collection was already dropped before ingesting began. To import the archive again, pass `--force-overwrite` (`force_overwrite=true`). Without it, a re-run after a warm-up cancel is refused with `409` `collection_exists`; after a mid-`ingesting` cancel the partial collection is not a finished one (its FTS rebuild and centroid recompute run only in the `indexing` phase), so the up-front check lets the request through (`202`) and the job ends `FAILED` with `collection '<name>' already exists; use force_overwrite=true to overwrite` (`import --wait` exits `2`). The server recognises the leftover from the cancelled import job's record, so once that job is evicted from the job store (7 days after its last update) a re-run without `--force-overwrite` is refused with `409` again.
+
+Two cases follow from cancelling a job that was resumed and is still in `QUEUED` (a `QUEUED` job has not started, so the cancel settles it `CANCELLED` at once, with `200`):
+
+- **A cancelled resumed import (S52).** A `FAILED` import that stopped in its `ingesting` phase keeps its claim on the partial collection and its phase. Resumed and cancelled while it waits, it ends `CANCELLED` with both, so the partial collection counts as an `ingesting` cancel leftover, exactly as above: a new import of that name without `--force-overwrite` is let through (`202`) and ends `FAILED` with `already exists`, and the partial collection is never overwritten. Pass `--force-overwrite` to replace it.
+- **A cancelled queued export (S53).** A resumed export that is cancelled before it starts never runs, so it never cleans up: the partial `.export-<job_id>.jsonl.tmp` file a failed run left behind (typically after a server restart mid-export) stays in `<data dir>/exports/<namespace>/`. The cancel produces no archive, nothing reads that file again, and you can delete it by hand.
 
 Track a job without `--wait` using the CLI:
 
@@ -160,7 +165,7 @@ Track a job without `--wait` using the CLI:
 archon-search jobs show <job_id>
 ```
 
-See [Jobs and async operations](100_jobs_and_async_operations.md) for the full job lifecycle, list/filter/resume semantics, and the `QUEUED` scheduler.
+See [Jobs and async operations](100_jobs_and_async_operations.md) for the full job lifecycle, list/filter/resume/cancel semantics, and the `QUEUED` scheduler.
 
 ### Resuming an import
 
