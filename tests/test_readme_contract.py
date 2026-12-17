@@ -17,8 +17,15 @@ README_PATH = _REPO_ROOT / "README.md"
 MCP_PATH = _REPO_ROOT / "archon_search" / "server" / "mcp.py"
 
 
-def test_readme_mcp_tool_count_matches_source() -> None:
-    mcp_lines = MCP_PATH.read_text(encoding="utf-8").splitlines()
+# ``@app.tool(`` opens every registration, with or without arguments: a multi-line decorator such as
+# ``@app.tool(annotations=...)`` must be counted and named like a bare ``@app.tool()``.
+_TOOL_DECORATOR = "@app.tool("
+_TOOL_NAME = re.compile(r"@app\.tool\([^)]*\)\s*\n\s*async def (\w+)")
+
+
+def _scan_tool_registrations(mcp_source: str) -> tuple[int, int, list[str]]:
+    """Return ``(unconditional, gated, names)``: the tools registered always, those under ``if key_store is not None:``, every name."""
+    mcp_lines = mcp_source.splitlines()
     gate_index = next(
         i for i, line in enumerate(mcp_lines) if "if key_store is not None:" in line
     )
@@ -29,23 +36,54 @@ def test_readme_mcp_tool_count_matches_source() -> None:
         if line.strip() and (len(line) - len(line.lstrip())) <= gate_indent
     )
 
-    tool_line_indexes = [i for i, line in enumerate(mcp_lines) if "@app.tool()" in line]
+    tool_line_indexes = [i for i, line in enumerate(mcp_lines) if _TOOL_DECORATOR in line]
     gated = sum(1 for i in tool_line_indexes if gate_index < i < gate_end_index)
-    unconditional = len(tool_line_indexes) - gated
-    total = unconditional + gated
+    return len(tool_line_indexes) - gated, gated, _TOOL_NAME.findall(mcp_source)
 
-    assert total == 25, f"expected 25 @app.tool() registrations, found {total}"
-    assert unconditional == 21
+
+def test_readme_mcp_tool_count_matches_source() -> None:
+    mcp_source = MCP_PATH.read_text(encoding="utf-8")
+    unconditional, gated, tool_names = _scan_tool_registrations(mcp_source)
+
+    assert unconditional + gated == 27, f"expected 27 @app.tool( registrations, found {unconditional + gated}"
+    assert unconditional == 23
     assert gated == 4
+    assert len(tool_names) == 27
 
     readme = README_PATH.read_text(encoding="utf-8")
-    assert re.search(r"21 tools always register", readme)
-    assert re.search(r"\b25 total\b", readme)
+    assert re.search(r"23 tools always register", readme)
+    assert re.search(r"\b27 total\b", readme)
 
-    mcp_source = MCP_PATH.read_text(encoding="utf-8")
-    tool_names = re.findall(r"@app\.tool\(\)\s*\n\s*async def (\w+)", mcp_source)
     for name in tool_names:
         assert re.search(rf"`{name}`", readme), f"README MCP tools section must document `{name}`"
+    assert {"resume_job", "cancel_job"} <= set(tool_names)
+
+
+def test_scan_counts_a_multiline_annotated_tool_decorator() -> None:
+    source = """
+def create_app():
+    @app.tool()
+    async def plain() -> None: ...
+
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": True},
+    )
+    async def annotated(job_id: str) -> None: ...
+
+    if key_store is not None:
+        @app.tool(annotations={"openWorldHint": False})
+        async def gated_annotated() -> None: ...
+
+        @app.tool()
+        async def gated_plain() -> None: ...
+
+    return app
+"""
+
+    unconditional, gated, names = _scan_tool_registrations(source)
+
+    assert (unconditional, gated) == (2, 2)
+    assert names == ["plain", "annotated", "gated_annotated", "gated_plain"]
 
 
 def test_readme_default_port_matches_config(
