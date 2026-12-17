@@ -1,6 +1,6 @@
-"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools on a real server (S1, S4, S6, S7, S16, S17, S19, S27, S49).
+"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools and the REST ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` routes on a real server (S1, S4, S6, S7, S11, S16, S17, S19, S27, S49).
 
-The REST and CLI legs join this module in later tasks, so the helpers here (``_FailedImport``, the factory fixture) are
+The CLI legs join this module in later tasks, so the helpers here (``_FailedImport``, the factory fixture) are
 the shared ground. A ``FAILED`` import is made on the real server the way a real one fails: export ``smoke`` through
 the server, corrupt a copy of the archive (one ``NOT_JSON`` line appended to ``documents.jsonl``, every valid line
 before it intact) and import it into a unique new collection with ``on_error`` set to ``fail``. The reader accepts the
@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import io
+import json
 import tarfile
 import time
 import uuid
@@ -73,6 +74,9 @@ _UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
 _CORRUPT_LINE = b"NOT_JSON\n"
 _TOOL_COUNT_WITH_A_KEY_STORE = 27
 _JOB_BODY_KEYS = 18  # ``job_to_dict`` returns the same 18 keys for every job
+#: What differs between two jobs of the same kind that were resumed the same way: their identity and their clock.
+_VOLATILE_KEYS = ("created_at", "updated_at")
+_REST_ERROR_KEYS_OF_THE_OLD_BODY = ("error", "reason", "current_status")
 _ONLY_FAILED_RESUMES_TEXT = "only a FAILED job can be resumed"
 
 
@@ -197,6 +201,25 @@ async def _resume_then_cancel_straight_away(
         assert ended["status"] in {_CANCELLED, _FAILED}, ended
         missed.append(f"{cancelled['status']} then {ended['status']}")
     pytest.fail(f"the scheduler promoted the resumed job before the cancel in all {_STRAIGHT_AWAY_ATTEMPTS} attempts: {missed}")
+
+
+def _comparable(body: dict[str, Any], failed: _FailedImport) -> dict[str, Any]:
+    """*body* with *failed*'s own archive path, collection name and job id replaced by placeholders and the clock fields dropped.
+
+    Two failed imports of the same corrupted archive differ only in those names, so their bodies compare equal after a
+    resume exactly when the interfaces agree (S1). ``updated_at`` is the volatile field the plan names; ``created_at`` is
+    the other timestamp of a job made at another moment.
+    """
+    text = json.dumps(body, sort_keys=True)
+    for value, placeholder in ((str(failed.archive), "<archive>"), (failed.job_id, "<job_id>"), (failed.collection, "<collection>")):
+        text = text.replace(value, placeholder)
+    return {key: value for key, value in json.loads(text).items() if key not in _VOLATILE_KEYS}
+
+
+def _rest_job_body(response: httpx.Response, *statuses: HTTPStatus) -> dict[str, Any]:
+    """The job body of a REST answer that must have one of *statuses*."""
+    assert response.status_code in statuses, f"{response.request.method} {response.request.url.path}: {response.status_code} {response.text}"
+    return response.json()
 
 
 def _corrupted_copy(source: Path, target: Path) -> None:
@@ -361,6 +384,70 @@ async def test_e2e_mcp_resume_then_cancel_straight_away_ends_cancelled(
     assert after == run.cancelled  # the scheduler never started it: not a field moved, ``updated_at`` included
     assert later_resume["code"] == JOB_NOT_FAILED_CODE, later_resume
     assert later_resume["error"] == f"job is {_CANCELLED}; {_ONLY_FAILED_RESUMES_TEXT}"
+
+
+async def test_e2e_rest_resume_of_a_failed_import_equals_the_mcp_body_minus_updated_at(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """One failed import per interface, each resumed: REST ``202`` and ``resume_job`` return the same body, status ``QUEUED``, and both jobs then fail again (S1 REST leg)."""
+    rest_failed = await failed_import_factory()
+    mcp_failed = await failed_import_factory()
+
+    rest_response = _rest_send(smoke_server, "POST", f"/jobs/{rest_failed.job_id}/resume")
+    async with _mcp_session(smoke_server) as mcp:
+        mcp_body = await _mcp_job(mcp, "resume_job", mcp_failed.job_id)
+    rest_body = _rest_job_body(rest_response, HTTPStatus.ACCEPTED)
+    rest_ended = await _wait_rest_job_ends(smoke_server, rest_failed.job_id)
+    mcp_ended = await _wait_rest_job_ends(smoke_server, mcp_failed.job_id)
+
+    assert rest_body["status"] == mcp_body["status"] == _QUEUED
+    assert len(rest_body) == len(mcp_body) == _JOB_BODY_KEYS
+    assert rest_body["job_id"] == rest_failed.job_id
+    assert mcp_body["job_id"] == mcp_failed.job_id
+    assert _comparable(rest_body, rest_failed) == _comparable(mcp_body, mcp_failed)
+    # The scheduler started both again: the corrupt line is still there.
+    assert rest_ended["status"] == mcp_ended["status"] == _FAILED
+
+
+async def test_e2e_rest_resume_errors_are_detail_bodies(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]], exported_archive: _ExportedArchive
+) -> None:
+    """Every REST resume error is ``{"detail": text}`` and nothing else: archive unlinked ``422``, ``DONE`` export ``409`` naming ``DONE``, unknown id ``404`` (S4, S6, S7, S11)."""
+    failed = await failed_import_factory()
+    failed.archive.unlink()
+
+    source_missing = _rest_send(smoke_server, "POST", f"/jobs/{failed.job_id}/resume")
+    not_failed = _rest_send(smoke_server, "POST", f"/jobs/{exported_archive.job_id}/resume")
+    unknown = _rest_send(smoke_server, "POST", f"/jobs/{_UNKNOWN_JOB_ID}/resume")
+    after = _rest_send(smoke_server, "GET", f"/jobs/{failed.job_id}")
+
+    assert source_missing.status_code == HTTPStatus.UNPROCESSABLE_ENTITY, source_missing.text
+    assert source_missing.json() == {"detail": JOB_SOURCE_NOT_FOUND_DETAIL}
+    assert not_failed.status_code == HTTPStatus.CONFLICT, not_failed.text
+    assert not_failed.json() == {"detail": f"job is {_DONE}; {_ONLY_FAILED_RESUMES_TEXT}"}
+    assert unknown.status_code == HTTPStatus.NOT_FOUND, unknown.text
+    assert unknown.json() == {"detail": _JOB_NOT_FOUND_TEXT}
+    for refusal in (source_missing, not_failed, unknown):
+        assert set(refusal.json()) == {"detail"}, refusal.json()
+        assert not set(_REST_ERROR_KEYS_OF_THE_OLD_BODY) & set(refusal.json())
+    assert after.json()["status"] == _FAILED, after.text  # the refusal left the job alone
+
+
+async def test_e2e_rest_cancel_of_a_done_export_answers_200_unchanged_and_unknown_id_404(
+    smoke_server: SmokeServer, exported_archive: _ExportedArchive
+) -> None:
+    """``DELETE`` of a finished job writes nothing and answers ``200`` with the body ``GET`` reads before and after; an unknown id is ``404`` ``Job not found`` (S17, S19)."""
+    path = f"/jobs/{exported_archive.job_id}"
+    before = _rest_job_body(_rest_send(smoke_server, "GET", path), HTTPStatus.OK)
+    cancelled = _rest_job_body(_rest_send(smoke_server, "DELETE", path), HTTPStatus.OK)
+    after = _rest_job_body(_rest_send(smoke_server, "GET", path), HTTPStatus.OK)
+    unknown = _rest_send(smoke_server, "DELETE", f"/jobs/{_UNKNOWN_JOB_ID}")
+
+    assert before["status"] == _DONE, before
+    assert len(before) == _JOB_BODY_KEYS
+    assert cancelled == before == after
+    assert unknown.status_code == HTTPStatus.NOT_FOUND, unknown.text
+    assert unknown.json() == {"detail": _JOB_NOT_FOUND_TEXT}
 
 
 async def test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_27_tools(smoke_server: SmokeServer) -> None:

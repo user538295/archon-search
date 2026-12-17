@@ -304,7 +304,7 @@ flowchart LR
         - #integration_test — `test_queued_backup_sourced_export_cancelled_is_dropped_by_the_backup_loop` — locate the existing `BackupLoop` fixture first (Q35) (S50)
         - #integration_test — `test_resumed_then_cancelled_ingesting_import_lets_a_same_name_import_through_to_already_exists` — REST `POST /import` and MCP `import_collection` (S52)
         - #integration_test — `test_queued_export_with_a_stale_tmp_file_cancelled_leaves_the_file` — asserted as the accepted leak (S53)
-- [ ] **T-3** — Add the REST legs to the smoke module with a status-agnostic REST helper (the existing `_rest_post` asserts `202`) and the two-way REST and MCP body comparison #tester-role
+- [x] **T-3** — Add the REST legs to the smoke module with a status-agnostic REST helper (the existing `_rest_post` asserts `202`) and the two-way REST and MCP body comparison #tester-role
     - — · 3.0h
     - needs BE-9, T-1 · completes S4, S6, S7, S11, S17, S19
     - Tests
