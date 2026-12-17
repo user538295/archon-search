@@ -1,32 +1,42 @@
-"""``JobsService``: the one implementation of a jobs list and a single-job read that every interface shares (C1).
+"""``JobsService``: the one implementation of a jobs list, a single-job read and a job resume that every interface shares (C1).
 
-REST and MCP build a :class:`JobsListCommand` or :class:`JobsGetCommand`, call :meth:`JobsService.list` or
-:meth:`JobsService.get` with the resolved caller and render the outcome.  The service holds only the job store, records
-no telemetry and logs nothing; every failure is a :class:`ServiceError`.
+REST and MCP build a :class:`JobsListCommand`, :class:`JobsGetCommand` or :class:`JobsResumeCommand`, call
+:meth:`JobsService.list`, :meth:`JobsService.get` or :meth:`JobsService.resume` with the resolved caller and render the
+outcome.  The service holds only the job store and records no telemetry; the one thing it logs is the cause of a store
+write failure (:meth:`JobsService.resume` answers the fixed ``internal error`` text and keeps the cause on ``__cause__``);
+every failure is a :class:`ServiceError`.
 
-``list`` and ``get`` are plain synchronous methods: the store reads are synchronous and the flow has no ``await``, so on
-the one event-loop thread nothing runs between the single ``store.list()`` copy and the page built from it.
+``list``, ``get`` and ``resume`` are plain synchronous methods: the store reads are synchronous and the flow has no
+``await``, so on the one event-loop thread nothing runs between the single ``store.list()`` copy and the page built from
+it, or between the read, the rule checks and the compare-and-set of a resume.
 
 Nothing here imports a transport (``fastapi``, ``fastmcp``, ``click``, ``httpx``): ADR 20 rule 1.
 """
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from archon_search.jobs.model import KIND_FILTER_CLASSES
+from archon_search.jobs.model import KIND_FILTER_CLASSES, is_resumable
 from archon_search.services.jobs_command import (
     JobsGetCommand,
     JobsListCommand,
+    JobsResumeCommand,
     normalize_jobs_get_command,
     normalize_jobs_list_command,
+    normalize_jobs_resume_command,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.types import ImportJob, JobStatus
 
 if TYPE_CHECKING:
     from archon_search.jobs.store import JobStore
     from archon_search.services.authz import AuthIdentity
     from archon_search.types import IngestJob
+
+logger = logging.getLogger(__name__)
 
 #: Rule 5, the cursor: its text never echoes the rejected value.
 CURSOR_STALE_DETAIL: Final[str] = "cursor does not match a job in this listing; restart the listing without a cursor"
@@ -42,7 +52,7 @@ class JobsListOutcome:
 
 
 class JobsService:
-    """Reads jobs for a resolved caller.  One class and one code path; each adapter builds its own instance."""
+    """Reads and resumes jobs for a resolved caller.  One class and one code path; each adapter builds its own instance."""
 
     def __init__(self, store: JobStore) -> None:
         self._store = store
@@ -72,11 +82,45 @@ class JobsService:
 
     def get(self, command: JobsGetCommand, caller: AuthIdentity) -> IngestJob:
         """Return the job *command* names; an unknown id and another namespace's job both raise ``JOB_NOT_FOUND``."""
-        command = normalize_jobs_get_command(command)
-        job = self._store.get(command.job_id)
+        return self._get_scoped(normalize_jobs_get_command(command).job_id, caller)
+
+    def resume(self, command: JobsResumeCommand, caller: AuthIdentity) -> IngestJob:
+        """Move a ``FAILED`` export, import or migration job back to ``QUEUED`` and return it as stored.
+
+        The first failing rule wins: ``JOB_NOT_FOUND`` (unknown id or another namespace's job), ``JOB_NOT_RESUMABLE``
+        (any other job class), ``JOB_NOT_FAILED`` (the text names the current status), ``JOB_SOURCE_NOT_FOUND`` (an
+        import whose archive is gone; an export starts over and a migration needs no file).  Then one compare-and-set
+        ``FAILED`` to ``QUEUED`` that changes no other field.  A compare-and-set miss re-reads the job: gone is
+        ``JOB_NOT_FOUND``, else ``JOB_NOT_FAILED`` naming the new status.  A store write failure of any kind is logged
+        here and raised as ``JOB_STORE_WRITE_FAILED`` (fixed text, cause on ``__cause__``) with the status unchanged.
+        """
+        command = normalize_jobs_resume_command(command)
+        job = self._get_scoped(command.job_id, caller)
+        if not is_resumable(job):
+            raise ServiceError(ServiceErrorKind.JOB_NOT_RESUMABLE)
+        if job.status is not JobStatus.FAILED:
+            raise _not_failed(job)
+        if isinstance(job, ImportJob) and not Path(job.archive_path).exists():
+            raise ServiceError(ServiceErrorKind.JOB_SOURCE_NOT_FOUND)
+        try:
+            updated = self._store.transition(job.job_id, {JobStatus.FAILED}, JobStatus.QUEUED)
+        except Exception as exc:
+            logger.exception("Failed to persist the resume of job %s", job.job_id)
+            raise ServiceError(ServiceErrorKind.JOB_STORE_WRITE_FAILED) from exc
+        if updated is None:
+            raise _not_failed(self._get_scoped(job.job_id, caller))
+        return updated
+
+    def _get_scoped(self, job_id: str, caller: AuthIdentity) -> IngestJob:
+        job = self._store.get(job_id)
         if job is None or job.namespace != caller.namespace:
             raise ServiceError(ServiceErrorKind.JOB_NOT_FOUND)
         return job
+
+
+def _not_failed(job: IngestJob) -> ServiceError:
+    """The resume conflict for a job that is not ``FAILED``; the text names its current status."""
+    return ServiceError(ServiceErrorKind.JOB_NOT_FAILED, f"job is {job.status.value}; only a FAILED job can be resumed")
 
 
 def _after_cursor(jobs: list[IngestJob], cursor: str) -> int:

@@ -1,13 +1,17 @@
 """``JobsService.list`` and ``JobsService.get`` on a store fake (unit): namespace scoping, filters, order, total, cursor, one read."""
 from __future__ import annotations
 
+import dataclasses
 import inspect
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
 from archon_search.jobs.model import JOB_CLASS_KINDS, JOB_KINDS
+from archon_search.jobs.store import JobStore
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.jobs_command import (
     KIND_NOT_ALLOWED_DETAIL,
@@ -16,6 +20,8 @@ from archon_search.services.jobs_command import (
     STATUS_NOT_ALLOWED_DETAIL,
     JobsGetCommand,
     JobsListCommand,
+    JobsResumeCommand,
+    normalize_jobs_resume_command,
 )
 from archon_search.services.jobs_service import (
     CURSOR_STALE_DETAIL,
@@ -24,10 +30,25 @@ from archon_search.services.jobs_service import (
 )
 from archon_search.services.service_error import (
     JOB_NOT_FOUND_DETAIL,
+    JOB_NOT_RESUMABLE_DETAIL,
+    JOB_SOURCE_NOT_FOUND_DETAIL,
+    REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
     ServiceErrorKind,
 )
-from archon_search.types import ExportJob, IngestJob, JobStatus
+from archon_search.types import (
+    ExportJob,
+    ImportJob,
+    IngestJob,
+    JobStatus,
+    MigrationJob,
+    MigrationKind,
+)
+from tests._job_store_faults import (
+    JOB_WRITE_FAILURES,
+    assert_error_logged_with_traceback,
+    failing_job_writes,
+)
 
 SENTINEL = "SENTINEL-do-not-echo-9f3a"
 ALICE = AuthIdentity(namespace="alice", admin=False)
@@ -319,3 +340,281 @@ def test_service_records_no_telemetry_and_never_logs_a_rejected_value(caplog: py
         service.get(JobsGetCommand(SENTINEL), ALICE)
     assert SENTINEL not in caught.value.detail
     assert caplog.records == []
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# resume (BE-3)
+# ---------------------------------------------------------------------------------------------------------------------
+
+_SERVICE_LOGGER = "archon_search.services.jobs_service"
+_OTHER_STATUSES = [status for status in JobStatus if status is not JobStatus.FAILED]
+
+
+def _real_store(tmp_path: Path) -> JobStore:
+    return JobStore(path=tmp_path / "jobs.json")
+
+
+def _failed(store: JobStore, job: IngestJob, **fields: object) -> IngestJob:
+    return store.update(job.job_id, status=JobStatus.FAILED, **fields)
+
+
+def _export(store: JobStore, tmp_path: Path, namespace: str = "alice") -> ExportJob:
+    return store.create_export("docs", str(tmp_path / "out.tar.gz"), str(tmp_path / ".export.tmp"), namespace=namespace)
+
+
+def _import(store: JobStore, tmp_path: Path, *, archive: bool = True, namespace: str = "alice") -> ImportJob:
+    archive_path = tmp_path / "in.tar.gz"
+    if archive:
+        archive_path.write_bytes(b"x")
+    return store.create_import("docs", str(archive_path), False, False, "fail", namespace=namespace)
+
+
+def _migration(store: JobStore, namespace: str = "alice") -> MigrationJob:
+    return store.create_migration("docs", MigrationKind.IN_PLACE, None, namespace=namespace)
+
+
+def _resume(service: JobsService, job: IngestJob, caller: AuthIdentity = ALICE) -> IngestJob:
+    return service.resume(JobsResumeCommand(job.job_id), caller)
+
+
+def _resume_error(service: JobsService, job_id: str, caller: AuthIdentity = ALICE) -> ServiceError:
+    with pytest.raises(ServiceError) as caught:
+        service.resume(JobsResumeCommand(job_id), caller)
+    return caught.value
+
+
+@pytest.mark.parametrize("progress", [None, {"processed": 3, "total": 9, "phase": "exporting"}])
+def test_resume_failed_export_with_and_without_progress_and_no_tmp_file_is_queued(
+    tmp_path: Path, progress: dict | None
+) -> None:
+    store = _real_store(tmp_path)
+    export = _failed(store, _export(store, tmp_path), progress=progress)
+    assert not Path(export.tmp_path).exists()  # type: ignore[attr-defined]
+
+    resumed = _resume(JobsService(store), export)
+
+    assert resumed.status is JobStatus.QUEUED
+    assert resumed.job_id == export.job_id
+    assert store.get(export.job_id).status is JobStatus.QUEUED  # type: ignore[union-attr]
+
+
+def test_resume_failed_migration_and_import_with_its_archive_are_queued(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    migration = _failed(store, _migration(store))
+    imported = _failed(store, _import(store, tmp_path))
+    service = JobsService(store)
+
+    assert _resume(service, migration).status is JobStatus.QUEUED
+    assert _resume(service, imported).status is JobStatus.QUEUED
+
+
+def test_resume_source_check_is_for_imports_only(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    imported = _failed(store, _import(store, tmp_path, archive=False))
+    service = JobsService(store)
+
+    error = _resume_error(service, imported.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+    assert error.detail == JOB_SOURCE_NOT_FOUND_DETAIL == "source archive not found; cannot resume"
+    assert store.get(imported.job_id).status is JobStatus.FAILED  # type: ignore[union-attr]
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        pytest.param(lambda s, t: s.create("docs"), id="ingest"),
+        pytest.param(lambda s, t: s.create_reindex("docs"), id="reindex"),
+        pytest.param(lambda s, t: s.create_sync(), id="sync"),
+        pytest.param(lambda s, t: s.create_description("docs"), id="description"),
+        pytest.param(lambda s, t: s.create_community_rebuild("docs"), id="community_rebuild"),
+        pytest.param(lambda s, t: s.create_metadata_reindex("docs"), id="metadata_reindex"),
+    ],
+)
+def test_resume_kind_check_runs_before_status_check(tmp_path: Path, build: Callable[[JobStore, Path], IngestJob]) -> None:
+    store = _real_store(tmp_path)
+    job = build(store, tmp_path)
+    store.update(job.job_id, status=JobStatus.RUNNING, namespace="alice")
+    service = JobsService(store)
+
+    running = _resume_error(service, job.job_id)
+    store.update(job.job_id, status=JobStatus.FAILED)
+    failed = _resume_error(service, job.job_id)
+
+    for error in (running, failed):
+        assert error.kind is ServiceErrorKind.JOB_NOT_RESUMABLE
+        assert error.detail == JOB_NOT_RESUMABLE_DETAIL
+
+
+_BULK_BUILDERS = {
+    "export": lambda store, tmp_path: _export(store, tmp_path),
+    "import": lambda store, tmp_path: _import(store, tmp_path),
+    "migration": lambda store, tmp_path: _migration(store),
+}
+
+
+@pytest.mark.parametrize("status", _OTHER_STATUSES)
+@pytest.mark.parametrize("kind", sorted(_BULK_BUILDERS))
+def test_resume_every_non_failed_status_names_the_status_and_leaves_the_job_unchanged(
+    tmp_path: Path, kind: str, status: JobStatus
+) -> None:
+    store = _real_store(tmp_path)
+    job = _BULK_BUILDERS[kind](store, tmp_path)
+    before = store.update(job.job_id, status=status)
+
+    error = _resume_error(JobsService(store), job.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_NOT_FAILED
+    assert error.detail == f"job is {status.value}; only a FAILED job can be resumed"
+    assert store.get(job.job_id) == before
+
+
+def test_resume_reports_the_first_failing_rule(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    service = JobsService(store)
+    # foreign namespace + not resumable + not FAILED + source missing: not found wins
+    foreign_ingest = store.create(namespace="bob", collection="docs")
+    assert _resume_error(service, foreign_ingest.job_id).kind is ServiceErrorKind.JOB_NOT_FOUND
+    # not resumable + not FAILED: the kind wins
+    ingest = store.create(namespace="alice")
+    assert _resume_error(service, ingest.job_id).kind is ServiceErrorKind.JOB_NOT_RESUMABLE
+    # not FAILED + source missing: the status wins
+    queued_import = _import(store, tmp_path, archive=False)
+    assert _resume_error(service, queued_import.job_id).kind is ServiceErrorKind.JOB_NOT_FAILED
+    # only the source is missing
+    failed_import = _failed(store, queued_import)
+    assert _resume_error(service, failed_import.job_id).kind is ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+
+
+def test_resume_of_an_unknown_id_and_another_namespaces_job_answer_the_same_not_found(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    foreign = _failed(store, _export(store, tmp_path, namespace="bob"))
+    service = JobsService(store)
+
+    unknown = _resume_error(service, "no-such-id")
+    other = _resume_error(service, foreign.job_id)
+
+    assert (unknown.kind, unknown.detail) == (other.kind, other.detail) == (ServiceErrorKind.JOB_NOT_FOUND, JOB_NOT_FOUND_DETAIL)
+    assert store.get(foreign.job_id).status is JobStatus.FAILED  # type: ignore[union-attr]
+
+
+class _MissingOnceStore:
+    """A store whose first ``transition`` misses and applies a competing writer's resume instead."""
+
+    def __init__(self, inner: JobStore, *, evict: bool = False) -> None:
+        self._inner = inner
+        self._evict = evict
+        self.misses = 0
+
+    def get(self, job_id: str) -> IngestJob | None:
+        return self._inner.get(job_id)
+
+    def transition(self, job_id: str, from_statuses: set[JobStatus], to_status: JobStatus, **fields: object):
+        if self.misses == 0:
+            self.misses += 1
+            if self._evict:
+                self._inner._jobs.pop(job_id)
+            else:
+                self._inner.transition(job_id, from_statuses, to_status, **fields)
+            return None
+        return self._inner.transition(job_id, from_statuses, to_status, **fields)
+
+
+def test_second_resume_sees_queued_after_a_compare_and_set_miss(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    export = _failed(store, _export(store, tmp_path))
+    service = JobsService(_MissingOnceStore(store))  # type: ignore[arg-type]
+
+    error = _resume_error(service, export.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_NOT_FAILED
+    assert error.detail == "job is QUEUED; only a FAILED job can be resumed"
+    assert store.get(export.job_id).status is JobStatus.QUEUED  # type: ignore[union-attr]
+
+
+def test_resume_of_an_evicted_job_is_not_found(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    export = _failed(store, _export(store, tmp_path))
+    service = JobsService(_MissingOnceStore(store, evict=True))  # type: ignore[arg-type]
+
+    error = _resume_error(service, export.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_NOT_FOUND
+    assert error.detail == JOB_NOT_FOUND_DETAIL
+
+
+@pytest.mark.parametrize("write_error", JOB_WRITE_FAILURES)
+def test_resume_write_failure_keeps_status_logs_once_and_raises_the_fixed_text(
+    tmp_path: Path, write_error: BaseException, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = _real_store(tmp_path)
+    export = _failed(store, _export(store, tmp_path))
+    service = JobsService(store)
+
+    with caplog.at_level(logging.DEBUG), failing_job_writes(count=1, exc=write_error):
+        error = _resume_error(service, export.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_STORE_WRITE_FAILED
+    assert error.detail == REST_INTERNAL_ERROR_DETAIL == "internal error"
+    assert error.__cause__ is write_error
+    assert store.get(export.job_id).status is JobStatus.FAILED  # type: ignore[union-attr]
+    assert_error_logged_with_traceback(caplog, _SERVICE_LOGGER)
+    assert [r for r in caplog.records if r.name == _SERVICE_LOGGER] == [
+        r for r in caplog.records if r.name == _SERVICE_LOGGER and r.levelno == logging.ERROR
+    ]
+    assert len([r for r in caplog.records if r.name == _SERVICE_LOGGER]) == 1
+    assert export.job_id in caplog.text
+    assert str(write_error) not in error.detail
+
+
+def test_resume_keeps_error_progress_result_and_flags(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    progress = {"processed": 2, "total": 4, "phase": "exporting"}
+    result = {"doc_count": 2}
+    export = _failed(
+        store,
+        _export(store, tmp_path),
+        error="process_restart",
+        progress=progress,
+        result=result,
+        cancel_requested=True,
+        cancelled_before_start=True,
+    )
+
+    resumed = _resume(JobsService(store), export)
+
+    changed = {
+        f.name
+        for f in dataclasses.fields(export)
+        if getattr(resumed, f.name) != getattr(export, f.name)
+    }
+    assert changed == {"status", "updated_at"}
+    assert resumed.error == "process_restart"
+    assert resumed.progress == progress
+    assert resumed.result == result
+    assert resumed.cancel_requested is True
+    assert resumed.cancelled_before_start is True
+
+
+def test_resume_on_a_real_job_store_reloaded_from_file(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.json"
+    store = JobStore(path=path)
+    export = _failed(store, _export(store, tmp_path))
+    migration = _failed(store, _migration(store))
+    service = JobsService(store)
+
+    _resume(service, export)
+    _resume(service, migration)
+
+    reloaded = JobStore(path=path)
+    assert reloaded.get(export.job_id).status is JobStatus.QUEUED  # type: ignore[union-attr]
+    assert reloaded.get(migration.job_id).status is JobStatus.QUEUED  # type: ignore[union-attr]
+
+
+def test_resume_is_a_plain_synchronous_method_and_the_command_is_frozen_and_normalised_unchanged() -> None:
+    assert not inspect.iscoroutinefunction(JobsService.resume)
+    command = JobsResumeCommand(job_id="")
+    assert normalize_jobs_resume_command(command) == command
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        command.job_id = "x"  # type: ignore[misc]
+    assert not hasattr(command, "__dict__")

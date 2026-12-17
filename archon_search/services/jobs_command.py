@@ -1,4 +1,4 @@
-"""``JobsListCommand``, ``JobsGetCommand`` and their normalisers (C1, C2).
+"""``JobsListCommand``, ``JobsGetCommand``, ``JobsResumeCommand`` and their normalisers (C1, C2).
 
 Every interface (REST, MCP) hands the jobs service the same transport-free commands.  ``status``, ``kind`` and ``source``
 are repeatable (an empty tuple means no filter); matching is case-insensitive: ``status`` is upper-cased, ``kind`` and
@@ -47,6 +47,13 @@ class JobsListCommand:
 @dataclass(frozen=True, slots=True)
 class JobsGetCommand:
     """What an adapter asks of ``JobsService.get``: the job id, unchanged (an unknown or empty id is not-found)."""
+
+    job_id: str
+
+
+@dataclass(frozen=True, slots=True)
+class JobsResumeCommand:
+    """What an adapter asks of ``JobsService.resume``: the job id, unchanged (an unknown or empty id is not-found)."""
 
     job_id: str
 
@@ -100,5 +107,10 @@ def normalize_jobs_list_command(command: JobsListCommand) -> JobsListCommand:
 
 
 def normalize_jobs_get_command(command: JobsGetCommand) -> JobsGetCommand:
+    """Return *command* unchanged: an empty or unknown id is the service's not-found answer, not a validation error."""
+    return command
+
+
+def normalize_jobs_resume_command(command: JobsResumeCommand) -> JobsResumeCommand:
     """Return *command* unchanged: an empty or unknown id is the service's not-found answer, not a validation error."""
     return command
