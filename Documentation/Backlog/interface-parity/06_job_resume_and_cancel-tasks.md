@@ -191,7 +191,7 @@ flowchart LR
         - #unit_test — `test_resume_keeps_error_progress_result_and_flags` — only status and `updated_at` change (S12)
         - #unit_test — `test_resume_of_an_evicted_job_is_not_found` — the job vanishes between read and write (S13)
         - #integration_test — `test_resume_on_a_real_job_store_reloaded_from_file` — a real `JobStore(path=tmp)`: a `FAILED` export and migration resume to `QUEUED` and survive a reload
-- [ ] **BE-4** — Add `JobsCancelCommand` and `JobsService.cancel`: not found, terminal returned unchanged for every kind (before the refusal rules), the not-cancellable rules with their matching text, `QUEUED` → `CANCELLED` with `cancel_requested` set and `cancelled_before_start` not set, `PENDING`/`RUNNING` → `CANCELLING`, one re-read after a compare-and-set miss and then the re-read job as it is, the store-write-failure log #backend-role
+- [x] **BE-4** — Add `JobsCancelCommand` and `JobsService.cancel`: not found, terminal returned unchanged for every kind (before the refusal rules), the not-cancellable rules with their matching text, `QUEUED` → `CANCELLED` with `cancel_requested` set and `cancelled_before_start` not set, `PENDING`/`RUNNING` → `CANCELLING`, one re-read after a compare-and-set miss and then the re-read job as it is, the store-write-failure log #backend-role
     - Use Case · 5.0h
     - needs BE-3 · completes S13, S14, S15, S17, S18, S20, S21, S22, S23, S25, S54
     - Tests

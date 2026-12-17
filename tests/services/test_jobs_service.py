@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from archon_search.jobs.model import JOB_CLASS_KINDS, JOB_KINDS
+from archon_search.jobs.model import JOB_CLASS_KINDS, JOB_KINDS, NOT_CANCELLABLE_WHILE
 from archon_search.jobs.store import JobStore
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.jobs_command import (
@@ -18,9 +18,11 @@ from archon_search.services.jobs_command import (
     LIMIT_OUT_OF_RANGE_DETAIL,
     SOURCE_NOT_ALLOWED_DETAIL,
     STATUS_NOT_ALLOWED_DETAIL,
+    JobsCancelCommand,
     JobsGetCommand,
     JobsListCommand,
     JobsResumeCommand,
+    normalize_jobs_cancel_command,
     normalize_jobs_resume_command,
 )
 from archon_search.services.jobs_service import (
@@ -29,20 +31,29 @@ from archon_search.services.jobs_service import (
     JobsService,
 )
 from archon_search.services.service_error import (
+    COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
+    DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
     JOB_NOT_FOUND_DETAIL,
     JOB_NOT_RESUMABLE_DETAIL,
     JOB_SOURCE_NOT_FOUND_DETAIL,
+    METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL,
+    MIGRATION_JOB_NOT_CANCELLABLE_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
+    SYNC_JOB_NOT_CANCELLABLE_DETAIL,
     ServiceError,
     ServiceErrorKind,
 )
 from archon_search.types import (
+    CommunityRebuildJob,
+    DescriptionJob,
     ExportJob,
     ImportJob,
     IngestJob,
     JobStatus,
+    MetadataReindexJob,
     MigrationJob,
     MigrationKind,
+    SyncJob,
 )
 from tests._job_store_faults import (
     JOB_WRITE_FAILURES,
@@ -618,3 +629,353 @@ def test_resume_is_a_plain_synchronous_method_and_the_command_is_frozen_and_norm
     with pytest.raises(dataclasses.FrozenInstanceError):
         command.job_id = "x"  # type: ignore[misc]
     assert not hasattr(command, "__dict__")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# cancel (BE-4)
+# ---------------------------------------------------------------------------------------------------------------------
+
+_TERMINAL = [JobStatus.DONE, JobStatus.FAILED, JobStatus.FAILED_EXPIRED, JobStatus.CANCELLED]
+
+#: kind -> (builder, the not-cancellable text of its class, or None for a class a cancel always handles)
+_CANCEL_BUILDERS: dict[str, tuple[Callable[[JobStore, Path], IngestJob], str | None]] = {
+    "ingest": (lambda s, t: s.create(namespace="alice"), None),
+    "export": (lambda s, t: _export(s, t), None),
+    "import": (lambda s, t: _import(s, t), None),
+    "migration": (lambda s, t: _migration(s), MIGRATION_JOB_NOT_CANCELLABLE_DETAIL),
+    "sync": (lambda s, t: s.create_sync(namespace="alice"), SYNC_JOB_NOT_CANCELLABLE_DETAIL),
+    "description": (lambda s, t: s.create_description("docs", namespace="alice"), DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL),
+    "community_rebuild": (
+        lambda s, t: s.create_community_rebuild("docs", namespace="alice"),
+        COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
+    ),
+    "metadata_reindex": (
+        lambda s, t: s.create_metadata_reindex("docs", namespace="alice"),
+        METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL,
+    ),
+}
+
+
+def _in_status(store: JobStore, tmp_path: Path, kind: str, status: JobStatus, **fields: object) -> IngestJob:
+    job = _CANCEL_BUILDERS[kind][0](store, tmp_path)
+    return store.update(job.job_id, status=status, **fields)
+
+
+def _cancel(service: JobsService, job: IngestJob, caller: AuthIdentity = ALICE) -> IngestJob:
+    return service.cancel(JobsCancelCommand(job.job_id), caller)
+
+
+def _cancel_error(service: JobsService, job_id: str, caller: AuthIdentity = ALICE) -> ServiceError:
+    with pytest.raises(ServiceError) as caught:
+        service.cancel(JobsCancelCommand(job_id), caller)
+    return caught.value
+
+
+@pytest.mark.parametrize("kind", ["ingest", "export", "import"])
+def test_cancel_pending_and_running_become_cancelling_and_only_pending_sets_cancelled_before_start(
+    tmp_path: Path, kind: str
+) -> None:
+    store = _real_store(tmp_path)
+    service = JobsService(store)
+    pending = _in_status(store, tmp_path, kind, JobStatus.PENDING)
+    running = _in_status(store, tmp_path, kind, JobStatus.RUNNING)
+
+    cancelled_pending = _cancel(service, pending)
+    cancelled_running = _cancel(service, running)
+
+    assert cancelled_pending.status is JobStatus.CANCELLING
+    assert cancelled_pending.cancel_requested is True
+    assert cancelled_pending.cancelled_before_start is True
+    assert cancelled_running.status is JobStatus.CANCELLING
+    assert cancelled_running.cancel_requested is True
+    assert cancelled_running.cancelled_before_start is False
+    assert store.get(pending.job_id) == cancelled_pending
+    assert store.get(running.job_id) == cancelled_running
+
+
+@pytest.mark.parametrize("kind", ["export", "import", "migration"])
+def test_cancel_queued_export_import_migration_ends_cancelled_without_cancelled_before_start(
+    tmp_path: Path, kind: str
+) -> None:
+    store = _real_store(tmp_path)
+    queued = _in_status(store, tmp_path, kind, JobStatus.QUEUED)
+
+    cancelled = _cancel(JobsService(store), queued)
+
+    assert cancelled.status is JobStatus.CANCELLED
+    assert cancelled.cancel_requested is True
+    assert cancelled.cancelled_before_start is False
+    assert store.get(queued.job_id) == cancelled
+    assert store.list_queued_bulk() == []  # the scheduler never starts it
+
+
+class _WriteSpy:
+    """A store wrapper that records every ``transition`` and ``update`` attempt."""
+
+    def __init__(self, inner: JobStore) -> None:
+        self._inner = inner
+        self.writes = 0
+
+    def get(self, job_id: str) -> IngestJob | None:
+        return self._inner.get(job_id)
+
+    def transition(self, *args: object, **kwargs: object) -> IngestJob | None:
+        self.writes += 1
+        return self._inner.transition(*args, **kwargs)  # type: ignore[arg-type]
+
+    def update(self, *args: object, **kwargs: object) -> IngestJob:
+        self.writes += 1
+        return self._inner.update(*args, **kwargs)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("status", _TERMINAL)
+@pytest.mark.parametrize("kind", sorted(_CANCEL_BUILDERS))
+def test_cancel_terminal_job_of_any_kind_is_returned_unchanged_and_writes_nothing(
+    tmp_path: Path, kind: str, status: JobStatus
+) -> None:
+    store = _real_store(tmp_path)
+    job = _in_status(store, tmp_path, kind, status)
+    spy = _WriteSpy(store)
+
+    result = _cancel(JobsService(spy), job)  # type: ignore[arg-type]
+
+    assert result == job
+    assert spy.writes == 0
+
+
+@pytest.mark.parametrize("status", [JobStatus.CANCELLING])
+@pytest.mark.parametrize("kind", ["ingest", "export", "import"])
+def test_cancel_of_a_cancelling_job_is_returned_unchanged_and_writes_nothing(
+    tmp_path: Path, kind: str, status: JobStatus
+) -> None:
+    store = _real_store(tmp_path)
+    job = _in_status(store, tmp_path, kind, status, cancel_requested=True)
+    spy = _WriteSpy(store)
+
+    assert _cancel(JobsService(spy), job) == job  # type: ignore[arg-type]
+    assert spy.writes == 0
+
+
+@pytest.mark.parametrize("status", [s for s in JobStatus if s not in _TERMINAL])
+@pytest.mark.parametrize(
+    ("kind", "text"),
+    [("sync", SYNC_JOB_NOT_CANCELLABLE_DETAIL), ("description", DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL)],
+)
+def test_cancel_unfinished_sync_and_description_answer_their_conflict_text(
+    tmp_path: Path, kind: str, text: str, status: JobStatus
+) -> None:
+    store = _real_store(tmp_path)
+    job = _in_status(store, tmp_path, kind, status)
+
+    error = _cancel_error(JobsService(store), job.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_NOT_CANCELLABLE
+    assert error.code == "job_not_cancellable"
+    assert error.detail == text
+    assert store.get(job.job_id) == job
+
+
+def test_cancel_running_and_cancelling_migration_is_refused_but_queued_is_cancelled(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    service = JobsService(store)
+    for status in (JobStatus.RUNNING, JobStatus.CANCELLING):
+        job = _in_status(store, tmp_path, "migration", status)
+
+        error = _cancel_error(service, job.job_id)
+
+        assert error.kind is ServiceErrorKind.JOB_NOT_CANCELLABLE
+        assert error.detail == MIGRATION_JOB_NOT_CANCELLABLE_DETAIL == (
+            "a running migration cannot be cancelled; it cannot stop safely"
+        )
+        assert store.get(job.job_id) == job
+    queued = _in_status(store, tmp_path, "migration", JobStatus.QUEUED)
+    assert _cancel(service, queued).status is JobStatus.CANCELLED
+
+
+@pytest.mark.parametrize("status", [s for s in JobStatus if s not in _TERMINAL])
+@pytest.mark.parametrize(
+    ("kind", "text"),
+    [
+        ("community_rebuild", "a running community rebuild cannot be cancelled; it cannot stop safely"),
+        ("metadata_reindex", "a running metadata reindex cannot be cancelled; it cannot stop safely"),
+    ],
+)
+def test_cancel_unfinished_community_rebuild_and_metadata_reindex_refused_each_with_its_own_text_in_each_status(
+    tmp_path: Path, kind: str, text: str, status: JobStatus
+) -> None:
+    store = _real_store(tmp_path)
+    job = _in_status(store, tmp_path, kind, status)
+    spy = _WriteSpy(store)
+
+    error = _cancel_error(JobsService(spy), job.job_id)  # type: ignore[arg-type]
+
+    assert error.kind is ServiceErrorKind.JOB_NOT_CANCELLABLE
+    assert error.detail == text
+    assert spy.writes == 0
+    assert store.get(job.job_id) == job
+
+
+def test_every_not_cancellable_class_has_its_own_refusal_text() -> None:
+    texts = {text for _, text in _CANCEL_BUILDERS.values() if text is not None}
+    assert len(texts) == len(NOT_CANCELLABLE_WHILE) == 5
+    for cls in NOT_CANCELLABLE_WHILE:
+        assert cls in {SyncJob, DescriptionJob, MigrationJob, CommunityRebuildJob, MetadataReindexJob}
+
+
+class _PromotingStore:
+    """A store that moves *job_id* to *promote_to* the first *misses* times a transition is attempted, then misses."""
+
+    def __init__(self, inner: JobStore, promote_to: list[JobStatus]) -> None:
+        self._inner = inner
+        self._promote_to = list(promote_to)
+        self.attempts = 0
+
+    def get(self, job_id: str) -> IngestJob | None:
+        return self._inner.get(job_id)
+
+    def transition(self, job_id: str, from_statuses: set[JobStatus], to_status: JobStatus, **fields: object):
+        self.attempts += 1
+        if self._promote_to:
+            self._inner.update(job_id, status=self._promote_to.pop(0))
+            return None
+        return self._inner.transition(job_id, from_statuses, to_status, **fields)
+
+
+@pytest.mark.parametrize("kind", ["export", "import"])
+def test_cancel_promoted_between_read_and_write_is_handled_as_running_after_one_reread(
+    tmp_path: Path, kind: str
+) -> None:
+    store = _real_store(tmp_path)
+    queued = _in_status(store, tmp_path, kind, JobStatus.QUEUED)
+    service = JobsService(_PromotingStore(store, [JobStatus.RUNNING]))  # type: ignore[arg-type]
+
+    result = _cancel(service, queued)
+
+    assert result.status is JobStatus.CANCELLING
+    assert result.cancel_requested is True
+    assert result.cancelled_before_start is False
+
+
+def test_cancel_of_a_promoted_migration_answers_the_running_migration_conflict(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    queued = _in_status(store, tmp_path, "migration", JobStatus.QUEUED)
+    service = JobsService(_PromotingStore(store, [JobStatus.RUNNING]))  # type: ignore[arg-type]
+
+    error = _cancel_error(service, queued.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_NOT_CANCELLABLE
+    assert error.detail == MIGRATION_JOB_NOT_CANCELLABLE_DETAIL
+    assert store.get(queued.job_id).status is JobStatus.RUNNING  # type: ignore[union-attr]
+
+
+def test_cancel_after_a_second_miss_returns_the_reread_job_as_it_is(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    queued = _in_status(store, tmp_path, "export", JobStatus.QUEUED)
+    # QUEUED -> RUNNING on the first miss, RUNNING -> PENDING on the second (still active): bounded at two attempts
+    spy = _PromotingStore(store, [JobStatus.RUNNING, JobStatus.PENDING])
+    service = JobsService(spy)  # type: ignore[arg-type]
+
+    result = _cancel(service, queued)
+
+    assert spy.attempts == 2
+    assert result.status is JobStatus.PENDING
+    assert result.cancel_requested is False
+    assert store.get(queued.job_id) == result
+
+
+@pytest.mark.parametrize("ended", [JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED])
+def test_cancel_of_a_job_that_ended_between_read_and_write_returns_it_as_it_is(
+    tmp_path: Path, ended: JobStatus
+) -> None:
+    store = _real_store(tmp_path)
+    running = _in_status(store, tmp_path, "export", JobStatus.RUNNING)
+    spy = _PromotingStore(store, [ended])
+
+    result = _cancel(JobsService(spy), running)  # type: ignore[arg-type]
+
+    assert result.status is ended
+    assert spy.attempts == 1
+    assert result.cancel_requested is False
+
+
+@pytest.mark.parametrize("write_error", JOB_WRITE_FAILURES)
+@pytest.mark.parametrize("status", [JobStatus.PENDING, JobStatus.RUNNING, JobStatus.QUEUED])
+def test_cancel_write_failure_keeps_status_logs_once_and_raises_the_fixed_text(
+    tmp_path: Path, write_error: BaseException, status: JobStatus, caplog: pytest.LogCaptureFixture
+) -> None:
+    store = _real_store(tmp_path)
+    job = _in_status(store, tmp_path, "export", status)
+    service = JobsService(store)
+
+    with caplog.at_level(logging.DEBUG), failing_job_writes(count=1, exc=write_error):
+        error = _cancel_error(service, job.job_id)
+
+    assert error.kind is ServiceErrorKind.JOB_STORE_WRITE_FAILED
+    assert error.detail == REST_INTERNAL_ERROR_DETAIL == "internal error"
+    assert error.__cause__ is write_error
+    assert store.get(job.job_id) == job
+    assert_error_logged_with_traceback(caplog, _SERVICE_LOGGER)
+    assert len([r for r in caplog.records if r.name == _SERVICE_LOGGER]) == 1
+    assert job.job_id in caplog.text
+    assert str(write_error) not in error.detail
+
+
+def test_cancel_of_an_evicted_job_is_not_found(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    queued = _in_status(store, tmp_path, "export", JobStatus.QUEUED)
+    service = JobsService(_MissingOnceStore(store, evict=True))  # type: ignore[arg-type]
+
+    error = _cancel_error(service, queued.job_id)
+
+    assert (error.kind, error.detail) == (ServiceErrorKind.JOB_NOT_FOUND, JOB_NOT_FOUND_DETAIL)
+
+
+def test_cancel_of_an_unknown_id_and_another_namespaces_job_answer_the_same_not_found(tmp_path: Path) -> None:
+    store = _real_store(tmp_path)
+    foreign = _export(store, tmp_path, namespace="bob")
+    service = JobsService(store)
+
+    unknown = _cancel_error(service, "no-such-id")
+    other = _cancel_error(service, foreign.job_id)
+
+    assert (unknown.kind, unknown.detail) == (other.kind, other.detail) == (ServiceErrorKind.JOB_NOT_FOUND, JOB_NOT_FOUND_DETAIL)
+    assert store.get(foreign.job_id) == foreign
+
+
+def test_cancel_on_a_real_job_store_reloaded_from_file(tmp_path: Path) -> None:
+    path = tmp_path / "jobs.json"
+    store = JobStore(path=path)
+    queued = {kind: _in_status(store, tmp_path, kind, JobStatus.QUEUED) for kind in ("export", "import", "migration")}
+    live = JobStore(path=path)  # the cancel works on a store reloaded from the file (a PENDING row would load FAILED)
+    ingest = live.create(namespace="alice")
+    service = JobsService(live)
+    for job in queued.values():
+        assert _cancel(service, job).status is JobStatus.CANCELLED
+    assert _cancel(service, ingest).status is JobStatus.CANCELLING
+
+    reloaded = JobStore(path=path)
+    for job in queued.values():
+        assert reloaded.get(job.job_id).status is JobStatus.CANCELLED  # type: ignore[union-attr]
+        assert reloaded.get(job.job_id).cancel_requested is True  # type: ignore[union-attr]
+    loaded_ingest = reloaded.get(ingest.job_id)
+    assert loaded_ingest is not None
+    assert loaded_ingest.cancelled_before_start is True
+    assert loaded_ingest.status is JobStatus.CANCELLED  # a PENDING + CANCELLING job that never started loads CANCELLED
+
+
+def test_cancel_is_a_plain_synchronous_method_and_the_commands_are_frozen_and_normalised_unchanged() -> None:
+    assert not inspect.iscoroutinefunction(JobsService.cancel)
+    for command_type, normalise in (
+        (JobsResumeCommand, normalize_jobs_resume_command),
+        (JobsCancelCommand, normalize_jobs_cancel_command),
+    ):
+        command = command_type(job_id="")
+        assert normalise(command) == command  # type: ignore[operator]
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            command.job_id = "x"  # type: ignore[misc]
+        assert not hasattr(command, "__dict__")
+
+
+def test_cancel_with_an_empty_id_is_a_service_not_found() -> None:
+    service, _ = _service([])
+    assert _cancel_error(service, "").kind is ServiceErrorKind.JOB_NOT_FOUND

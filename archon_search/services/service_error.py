@@ -73,6 +73,15 @@ SYNC_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = "a sync cannot be cancelled"
 # A description generation is shared by every caller of its collection (single-flight) and cannot be detached from
 # them, so nothing would stop if the row moved to ``CANCELLING``, a crash status a restart would read as ``process_restart``.
 DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = "a description job cannot be cancelled"
+# ``_migration_task``, the community-rebuild task and the metadata-reindex task never read ``CANCELLING``: a cancel of a
+# migration that runs, and of a community rebuild or metadata reindex that is not finished, would be accepted and ignored.
+MIGRATION_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = "a running migration cannot be cancelled; it cannot stop safely"
+COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = (
+    "a running community rebuild cannot be cancelled; it cannot stop safely"
+)
+METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = (
+    "a running metadata reindex cannot be cancelled; it cannot stop safely"
+)
 
 # Wire-facing body of a sanitized REST ``500`` whose cause is logged only (a job-store write failure among them): a store
 # ``OSError`` names the job file path, so the cause is never sent. MCP has its own, different text (``server/mcp.py``).

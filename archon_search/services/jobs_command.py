@@ -1,4 +1,4 @@
-"""``JobsListCommand``, ``JobsGetCommand``, ``JobsResumeCommand`` and their normalisers (C1, C2).
+"""``JobsListCommand``, ``JobsGetCommand``, ``JobsResumeCommand``, ``JobsCancelCommand`` and their normalisers (C1, C2).
 
 Every interface (REST, MCP) hands the jobs service the same transport-free commands.  ``status``, ``kind`` and ``source``
 are repeatable (an empty tuple means no filter); matching is case-insensitive: ``status`` is upper-cased, ``kind`` and
@@ -58,6 +58,13 @@ class JobsResumeCommand:
     job_id: str
 
 
+@dataclass(frozen=True, slots=True)
+class JobsCancelCommand:
+    """What an adapter asks of ``JobsService.cancel``: the job id, unchanged (an unknown or empty id is not-found)."""
+
+    job_id: str
+
+
 def _check_allowed(values: tuple[str, ...], allowed: tuple[str, ...], detail: str) -> None:
     if any(value not in allowed for value in values):
         raise ServiceError(ServiceErrorKind.VALIDATION, detail)
@@ -112,5 +119,10 @@ def normalize_jobs_get_command(command: JobsGetCommand) -> JobsGetCommand:
 
 
 def normalize_jobs_resume_command(command: JobsResumeCommand) -> JobsResumeCommand:
+    """Return *command* unchanged: an empty or unknown id is the service's not-found answer, not a validation error."""
+    return command
+
+
+def normalize_jobs_cancel_command(command: JobsCancelCommand) -> JobsCancelCommand:
     """Return *command* unchanged: an empty or unknown id is the service's not-found answer, not a validation error."""
     return command
