@@ -340,7 +340,7 @@ flowchart LR
         - #integration_test — `test_cli_jobs_resume_foreign_and_unknown_id_print_job_not_found_exit_1` — two namespaces (S7, S47)
         - #integration_test — `test_cli_jobs_resume_not_failed_and_source_missing_print_the_server_text_exit_1` — `409` naming the status, `422` text; job unchanged (S4, S6)
         - #integration_test — `test_cli_jobs_resume_wait_prints_the_final_job_and_exits_with_the_status_rule` (S34)
-- [ ] **T-4** — Add the CLI resume legs to the smoke module (`uv run archon-search jobs resume ... --api-url --api-key`) and the three-way body comparison #tester-role
+- [x] **T-4** — Add the CLI resume legs to the smoke module (`uv run archon-search jobs resume ... --api-url --api-key`) and the three-way body comparison #tester-role
     - — · 4.0h
     - needs FE-2, T-3 · completes S1, S32, S34, S36
     - Tests

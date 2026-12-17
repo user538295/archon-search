@@ -1,6 +1,6 @@
-"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools and the REST ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` routes on a real server (S1, S4, S6, S7, S11, S16, S17, S19, S27, S49).
+"""Smoke tests for resuming and cancelling a job through the MCP ``resume_job`` and ``cancel_job`` tools, the REST ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` routes and ``archon-search jobs resume`` on a real server (S1, S4, S6, S7, S11, S16, S17, S19, S27, S32, S34, S36, S49).
 
-The CLI legs join this module in later tasks, so the helpers here (``_FailedImport``, the factory fixture) are
+The ``jobs cancel`` legs join this module in a later task, so the helpers here (``_FailedImport``, the factory fixture) are
 the shared ground. A ``FAILED`` import is made on the real server the way a real one fails: export ``smoke`` through
 the server, corrupt a copy of the archive (one ``NOT_JSON`` line appended to ``documents.jsonl``, every valid line
 before it intact) and import it into a unique new collection with ``on_error`` set to ``fail``. The reader accepts the
@@ -27,6 +27,10 @@ import asyncio
 import gc
 import io
 import json
+import os
+import re
+import signal
+import subprocess
 import tarfile
 import time
 import uuid
@@ -78,6 +82,10 @@ _JOB_BODY_KEYS = 18  # ``job_to_dict`` returns the same 18 keys for every job
 _VOLATILE_KEYS = ("created_at", "updated_at")
 _REST_ERROR_KEYS_OF_THE_OLD_BODY = ("error", "reason", "current_status")
 _ONLY_FAILED_RESUMES_TEXT = "only a FAILED job can be resumed"
+_CLI_RUN_TIMEOUT_S = 60.0
+_CLI_WAIT_TIMEOUT_S = 90  # ``--timeout`` of a ``--wait`` run: far above one tick plus a failing validation pass
+_GENERAL_FAILURE_EXIT_CODE = 1
+_NO_API_KEY_TEXT = "No API key found"
 
 
 @dataclass(frozen=True)
@@ -201,6 +209,44 @@ async def _resume_then_cancel_straight_away(
         assert ended["status"] in {_CANCELLED, _FAILED}, ended
         missed.append(f"{cancelled['status']} then {ended['status']}")
     pytest.fail(f"the scheduler promoted the resumed job before the cancel in all {_STRAIGHT_AWAY_ATTEMPTS} attempts: {missed}")
+
+
+def _jobs_cli_command(server: SmokeServer, *args: str, with_key: bool = True) -> list[str]:
+    command = ["uv", "run", "archon-search", "jobs", *args, "--api-url", server.base_url]
+    return [*command, "--api-key", server.api_key] if with_key else command
+
+
+def _run_cli(command: list[str], *, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
+    """Run *command* with stdin closed (a prompt would read end-of-file and fail instead of hanging) and wait; on a timeout kill the whole process group (``uv run`` starts the CLI as a child)."""
+    with subprocess.Popen(
+        command,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        env=env,
+        start_new_session=True,
+    ) as process:
+        try:
+            stdout, stderr = process.communicate(timeout=_CLI_RUN_TIMEOUT_S)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            raise
+        return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+async def _cli_jobs(
+    server: SmokeServer, *args: str, with_key: bool = True, env: dict[str, str] | None = None
+) -> subprocess.CompletedProcess[str]:
+    """``archon-search jobs <args> --api-url <server> --api-key <key>`` in a real process, off the event loop."""
+    return await asyncio.to_thread(_run_cli, _jobs_cli_command(server, *args, with_key=with_key), env=env)
+
+
+async def _cli_job(server: SmokeServer, command: str, job_id: str) -> dict[str, Any]:
+    """The ``--json`` body of ``jobs <command> <job_id>``, which must have exited 0 with nothing but that body on stdout."""
+    completed = await _cli_jobs(server, command, job_id, "--json")
+    assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    return json.loads(completed.stdout)
 
 
 def _comparable(body: dict[str, Any], failed: _FailedImport) -> dict[str, Any]:
@@ -448,6 +494,86 @@ async def test_e2e_rest_cancel_of_a_done_export_answers_200_unchanged_and_unknow
     assert cancelled == before == after
     assert unknown.status_code == HTTPStatus.NOT_FOUND, unknown.text
     assert unknown.json() == {"detail": _JOB_NOT_FOUND_TEXT}
+
+
+async def test_e2e_cli_jobs_resume_json_equals_rest_and_mcp_for_one_failed_job_each(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """One failed import per interface, each resumed: ``jobs resume --json`` prints the REST ``202`` body and the ``resume_job`` body, status ``QUEUED`` (S1 CLI leg)."""
+    cli_failed = await failed_import_factory()
+    rest_failed = await failed_import_factory()
+    mcp_failed = await failed_import_factory()
+
+    cli_body = await _cli_job(smoke_server, "resume", cli_failed.job_id)
+    rest_body = _rest_job_body(_rest_send(smoke_server, "POST", f"/jobs/{rest_failed.job_id}/resume"), HTTPStatus.ACCEPTED)
+    async with _mcp_session(smoke_server) as mcp:
+        mcp_body = await _mcp_job(mcp, "resume_job", mcp_failed.job_id)
+
+    assert cli_body["status"] == rest_body["status"] == mcp_body["status"] == _QUEUED
+    assert cli_body["job_id"] == cli_failed.job_id
+    assert len(cli_body) == len(rest_body) == len(mcp_body) == _JOB_BODY_KEYS
+    assert _comparable(cli_body, cli_failed) == _comparable(rest_body, rest_failed) == _comparable(mcp_body, mcp_failed)
+
+
+async def test_e2e_cli_jobs_resume_text_mode_prints_the_detail_exit_0(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """Without ``--json`` the queued job prints as the detail (``key  value`` rows), exit 0 (S32)."""
+    failed = await failed_import_factory()
+
+    completed = await _cli_jobs(smoke_server, "resume", failed.job_id)
+
+    assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    assert re.search(rf"^job_id\s+{re.escape(failed.job_id)}$", completed.stdout, re.MULTILINE), completed.stdout
+    assert re.search(rf"^status\s+{_QUEUED}$", completed.stdout, re.MULTILINE), completed.stdout
+    assert re.search(rf"^collection\s+{re.escape(failed.collection)}$", completed.stdout, re.MULTILINE), completed.stdout
+    assert not completed.stdout.lstrip().startswith("{")  # the detail, not JSON
+
+
+async def test_e2e_cli_jobs_resume_errors_print_server_text_exit_1(
+    smoke_server: SmokeServer,
+    failed_import_factory: Callable[[], Awaitable[_FailedImport]],
+    exported_archive: _ExportedArchive,
+    tmp_path: Path,
+) -> None:
+    """Each refusal prints one message on stderr and exits 1 with nothing on stdout: unknown id ``Job <id> not found.``, archive gone the ``422`` text, ``DONE`` export the ``409`` text, a missing ``--api-key`` the key hint (S36)."""
+    failed = await failed_import_factory()
+    failed.archive.unlink()
+    no_key_env = {k: v for k, v in os.environ.items() if k not in ("ARCHON_SEARCH_API_KEY", "ARCHON_SEARCH_KEY_FILE")}
+    no_key_env["ARCHON_SEARCH_DATA_DIR"] = str(tmp_path)  # an empty data dir: no key file to fall back on
+
+    unknown = await _cli_jobs(smoke_server, "resume", _UNKNOWN_JOB_ID)
+    source_missing = await _cli_jobs(smoke_server, "resume", failed.job_id)
+    not_failed = await _cli_jobs(smoke_server, "resume", exported_archive.job_id)
+    no_key = await _cli_jobs(smoke_server, "resume", exported_archive.job_id, with_key=False, env=no_key_env)
+
+    expected = (
+        (unknown, f"Job {_UNKNOWN_JOB_ID} not found."),
+        (source_missing, JOB_SOURCE_NOT_FOUND_DETAIL),
+        (not_failed, f"job is {_DONE}; {_ONLY_FAILED_RESUMES_TEXT}"),
+        (no_key, _NO_API_KEY_TEXT),
+    )
+    for completed, text in expected:
+        assert completed.returncode == _GENERAL_FAILURE_EXIT_CODE, f"{text!r}: stdout={completed.stdout!r} stderr={completed.stderr!r}"
+        assert text in completed.stderr, completed.stderr
+        assert completed.stdout == ""
+    after = _rest_send(smoke_server, "GET", f"/jobs/{failed.job_id}")
+    assert after.json()["status"] == _FAILED  # the refusal left the job alone
+
+
+async def test_e2e_cli_jobs_resume_wait_on_a_job_that_fails_again_exits_1(
+    smoke_server: SmokeServer, failed_import_factory: Callable[[], Awaitable[_FailedImport]]
+) -> None:
+    """``--wait`` polls the resumed job to its end: it fails on the corrupt line again, so the exit code is 1 and ``--json`` stdout holds only the final body (S34)."""
+    failed = await failed_import_factory()
+
+    completed = await _cli_jobs(smoke_server, "resume", failed.job_id, "--wait", "--json", "--timeout", str(_CLI_WAIT_TIMEOUT_S))
+
+    assert completed.returncode == _GENERAL_FAILURE_EXIT_CODE, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
+    body = json.loads(completed.stdout)  # nothing but the body: progress lines go to stderr
+    assert body["job_id"] == failed.job_id
+    assert body["status"] == _FAILED, body
+    assert body == _rest_job_body(_rest_send(smoke_server, "GET", f"/jobs/{failed.job_id}"), HTTPStatus.OK)
 
 
 async def test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_27_tools(smoke_server: SmokeServer) -> None:
