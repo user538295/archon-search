@@ -5,6 +5,10 @@ Vocabulary (C3): ``JOB_CLASS_KINDS`` is the one ordered class-to-kind table (``_
 ``JOB_KINDS``, ``JOB_STATUSES`` and ``JOB_SOURCES`` are the allowed filter values. A job class missing
 from the table is caught by a guard test, not at import time (``store.py`` imports this module).
 
+Kind rules (06-JOBCTL C3): ``RESUMABLE_JOB_CLASSES`` are the classes a ``FAILED`` job may restart as, and
+``NOT_CANCELLABLE_WHILE`` maps a class whose task cannot be interrupted to the statuses in which a cancel is
+refused. The refusal texts belong to the service (this module must not import ``services/``).
+
 Path resolution (C9 Task 2.4): the jobs JSON file location is resolved lazily
 via ``get_jobs_file()`` on every call so ``ARCHON_SEARCH_DATA_DIR`` (the
 container-friendly base data dir) redirects the jobs file. No module-level
@@ -14,6 +18,7 @@ package is loaded.
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
 from archon_search.paths import get_data_dir
@@ -59,6 +64,38 @@ JOB_CLASS_KINDS: tuple[tuple[type[IngestJob], str], ...] = (
 
 #: ``kind`` filter value -> the exact job class it matches (the reverse of ``JOB_CLASS_KINDS``).
 KIND_FILTER_CLASSES: dict[str, type[IngestJob]] = {kind: cls for cls, kind in JOB_CLASS_KINDS}
+
+#: Job classes a ``FAILED`` job can be resumed as (an import continues, an export and a migration start over).
+RESUMABLE_JOB_CLASSES: frozenset[type[IngestJob]] = frozenset({ExportJob, ImportJob, MigrationJob})
+
+_NOT_FINISHED: frozenset[JobStatus] = frozenset(
+    {JobStatus.PENDING, JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.CANCELLING}
+)
+
+#: Job class -> the statuses in which a cancel is refused, because nothing can interrupt the task. Sync,
+#: description, community-rebuild and metadata-reindex tasks never read ``CANCELLING``: refused until finished.
+#: A migration is refused only while it runs; a ``QUEUED`` (resumed, never started) one cancels straight away.
+NOT_CANCELLABLE_WHILE: Mapping[type[IngestJob], frozenset[JobStatus]] = {
+    SyncJob: _NOT_FINISHED,
+    DescriptionJob: _NOT_FINISHED,
+    CommunityRebuildJob: _NOT_FINISHED,
+    MetadataReindexJob: _NOT_FINISHED,
+    MigrationJob: frozenset({JobStatus.RUNNING, JobStatus.CANCELLING}),
+}
+
+
+def is_resumable(job: IngestJob) -> bool:
+    """True when *job* is of a class that can restart after a failure (the status is not checked)."""
+    return isinstance(job, tuple(RESUMABLE_JOB_CLASSES))
+
+
+def cancel_refused_while(job: IngestJob) -> frozenset[JobStatus]:
+    """The statuses in which a cancel of *job* is refused; empty for a class that can always be cancelled."""
+    for cls, statuses in NOT_CANCELLABLE_WHILE.items():
+        if isinstance(job, cls):
+            return statuses
+    return frozenset()
+
 
 #: Allowed ``kind`` filter values, in the display order of the validation message.
 JOB_KINDS: tuple[str, ...] = (
@@ -127,8 +164,12 @@ __all__ = [
     "JOB_SOURCES",
     "JOB_STATUSES",
     "KIND_FILTER_CLASSES",
+    "NOT_CANCELLABLE_WHILE",
+    "RESUMABLE_JOB_CLASSES",
     "IngestJob",
     "JobStatus",
+    "cancel_refused_while",
     "get_jobs_file",
+    "is_resumable",
     "job_to_dict",
 ]

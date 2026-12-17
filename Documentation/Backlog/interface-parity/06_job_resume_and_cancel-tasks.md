@@ -161,7 +161,7 @@ flowchart LR
 
 ### Phase 1 · An MCP agent resumes a failed job and cancels a waiting or running one *(the walking skeleton: the thinnest end-to-end path through the entities, the service and the MCP adapter; it carries the rules, the five kinds and the export-writer fix)*
 
-- [ ] **BE-1** — Put the resumable class set and the not-cancellable rules into [jobs/model.py](../../../archon_search/jobs/model.py) beside `KIND_FILTER_CLASSES`, with a guard test over every job class; module-level constants only, no import-time assert (see Q32 for where the refusal texts live) #backend-role
+- [x] **BE-1** — Put the resumable class set and the not-cancellable rules into [jobs/model.py](../../../archon_search/jobs/model.py) beside `KIND_FILTER_CLASSES`, with a guard test over every job class; module-level constants only, no import-time assert (see Q32 for where the refusal texts live) #backend-role
     - Entity · 2.5h
     - needs K1 · completes C3, S42
     - Tests
