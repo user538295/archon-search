@@ -292,7 +292,7 @@ flowchart LR
         - #integration_test — `test_resume_then_cancel_with_a_paused_scheduler_ends_cancelled_and_a_later_resume_names_cancelled` (S16)
         - #integration_test — `test_unfinished_sync_and_description_jobs_answer_their_conflict_on_rest_and_mcp` (S18)
         - #integration_test — `test_running_migration_and_unfinished_rebuild_and_reindex_are_refused_and_nothing_is_written` — migration created `RUNNING`, a metadata-reindex job created by its route with `_reindex_metadata_task` held, a community-rebuild job per Q36; a `QUEUED` migration cancels; the three tasks' modules are not edited (S25, S54)
-- [ ] **BE-12** — Prove the service behaviour on a real app and store that the interface tests cannot: persist failures, the cancel-versus-promotion race, a held import, a reloaded store, a backup export, and the two accepted leftovers #backend-role
+- [x] **BE-12** — Prove the service behaviour on a real app and store that the interface tests cannot: persist failures, the cancel-versus-promotion race, a held import, a reloaded store, a backup export, and the two accepted leftovers #backend-role
     - Framework & Driver · 6.0h
     - needs BE-5, BE-9 · completes S10, S20, S22, S24, S26, S48, S50, S52, S53
     - Tests
