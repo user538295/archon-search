@@ -1,4 +1,4 @@
-"""POST /ingest, GET /jobs, GET /jobs/{job_id}, DELETE /jobs/{job_id} endpoints."""
+"""POST /ingest, GET /jobs, GET /jobs/{job_id}, POST /jobs/{job_id}/resume, DELETE /jobs/{job_id} endpoints."""
 from __future__ import annotations
 
 import asyncio
@@ -949,7 +949,7 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
 
 
 def _error_response(error: ServiceError) -> JSONResponse:
-    """The one error table of the jobs read routes: a :class:`ServiceError` kind to its REST body and status.
+    """The one error table of the jobs routes (list, get, resume, cancel): a :class:`ServiceError` kind to its REST body and status.
 
     The service raises ``VALIDATION`` (a rejected filter or cursor, ``422``), ``JOB_NOT_FOUND`` (``404``) and, for resume
     and cancel, ``JOB_NOT_RESUMABLE``, ``JOB_NOT_FAILED`` and ``JOB_NOT_CANCELLABLE`` (``409``),

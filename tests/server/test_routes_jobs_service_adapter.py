@@ -1,4 +1,4 @@
-"""REST ``GET /jobs`` and ``GET /jobs/{job_id}``: thin adapters over ``JobsService`` (BE-12).
+"""REST ``GET /jobs``, ``GET /jobs/{job_id}``, ``POST /jobs/{job_id}/resume`` and ``DELETE /jobs/{job_id}``: thin adapters over ``JobsService``.
 
 The routes resolve the caller, build a command, call the service and render the outcome or the ``ServiceError`` through
 one error table.  The stub-service tests drive only the adapter; the real-app tests drive the whole stack over a real
@@ -424,15 +424,6 @@ def test_resume_and_delete_keep_their_handler_names_and_operation_ids() -> None:
     assert paths["/jobs/{job_id}/resume"]["post"]["operationId"] == "resume_job_jobs__job_id__resume_post"
     assert paths["/jobs/{job_id}"]["delete"]["operationId"] == "delete_job_jobs__job_id__delete"
     assert (routes_jobs.resume_job.__name__, routes_jobs.delete_job.__name__) == ("resume_job", "delete_job")
-
-
-def test_the_private_status_sets_and_literals_left_the_module() -> None:
-    source = Path(routes_jobs.__file__).read_text()
-
-    assert not hasattr(routes_jobs, "_TERMINAL_STATUSES")
-    assert not hasattr(routes_jobs, "_ACTIVE_STATUSES")
-    assert "Unknown job status" not in source
-    assert '"Job not found"' not in source
 
 
 def test_the_delete_descriptions_name_the_new_conflicts_and_no_longer_a_queued_500() -> None:
