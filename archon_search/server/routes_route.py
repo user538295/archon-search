@@ -59,6 +59,11 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED
             | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
             | ServiceErrorKind.JOB_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_RESUMABLE
+            | ServiceErrorKind.JOB_NOT_FAILED
+            | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_CANCELLABLE
+            | ServiceErrorKind.JOB_STORE_WRITE_FAILED
         ):
             # Route never raises these (only another endpoint does); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)

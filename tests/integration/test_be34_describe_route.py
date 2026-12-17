@@ -22,7 +22,7 @@ from archon_search.constants import (
     DESCRIBE_NOT_CONFIGURED_DETAIL,
 )
 from archon_search.server.routes_collections import DESCRIBE_SHUTTING_DOWN_DETAIL
-from archon_search.server.routes_jobs import INTERNAL_ERROR_DETAIL
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from tests._fake_model_server import (
     FakeModelServer,
     keep_loopback_out_of_proxies,
@@ -328,7 +328,7 @@ def test_describe_job_that_breaks_unexpectedly_ends_failed_with_the_sanitized_er
         response = _describe(client, api_key)
         job = _settled_job(client, api_key, response.json()["job_id"])
 
-    assert (job["status"], job["error"]) == ("FAILED", INTERNAL_ERROR_DETAIL)
+    assert (job["status"], job["error"]) == ("FAILED", REST_INTERNAL_ERROR_DETAIL)
 
 
 def test_describe_job_that_cannot_be_saved_answers_500_and_starts_nothing(booted, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -343,7 +343,7 @@ def test_describe_job_that_cannot_be_saved_answers_500_and_starts_nothing(booted
 
         response = _describe(client, api_key)
 
-    assert (response.status_code, response.json()) == (500, {"detail": INTERNAL_ERROR_DETAIL})
+    assert (response.status_code, response.json()) == (500, {"detail": REST_INTERNAL_ERROR_DETAIL})
     assert len(server.requests_to("/api/chat")) == chats_before
 
 

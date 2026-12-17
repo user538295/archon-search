@@ -37,7 +37,6 @@ from archon_search.jobs.store import (
 from archon_search.server.app import create_app
 from archon_search.server.routes_jobs import (
     INGEST_FAILED_DETAIL,
-    JOB_STORE_WRITE_FAILED_DETAIL,
     REINDEX_FAILED_DETAIL,
     IngestRequest,
     _default_ingest_task,
@@ -46,6 +45,7 @@ from archon_search.server.routes_jobs import (
     _run_pipeline,
     make_retry_dispatcher,
 )
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.types import (
     CommunityRebuildJob,
     IngestJob,
@@ -656,7 +656,7 @@ def test_job_create_oserror_returns_500_envelope(
         response = client.post("/ingest", json={"collection": "docs"})
 
     assert response.status_code == 500
-    assert response.json() == {"detail": JOB_STORE_WRITE_FAILED_DETAIL}
+    assert response.json() == {"detail": REST_INTERNAL_ERROR_DETAIL}
     assert LEAK_NEEDLE not in response.text
     assert_logged_with_traceback(caplog, str(error))
 
@@ -683,7 +683,7 @@ def test_delete_job_transition_oserror_returns_500_envelope(
         response = client.delete(f"/jobs/{active_job.job_id}")
 
     assert response.status_code == 500
-    assert response.json() == {"detail": JOB_STORE_WRITE_FAILED_DETAIL}
+    assert response.json() == {"detail": REST_INTERNAL_ERROR_DETAIL}
     assert LEAK_NEEDLE not in response.text
     assert_logged_with_traceback(caplog, str(error))
 

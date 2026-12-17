@@ -15,12 +15,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.server import routes_sync
-from archon_search.server.routes_jobs import (
-    _SYNC_JOB_NOT_CANCELLABLE_DETAIL,
-    INTERNAL_ERROR_DETAIL,
-    JOB_SUPERSEDED_DETAIL,
-)
+from archon_search.server.routes_jobs import JOB_SUPERSEDED_DETAIL
 from archon_search.server.routes_sync import _SYNC_FAILED_DETAIL
+from archon_search.services.service_error import (
+    REST_INTERNAL_ERROR_DETAIL,
+    SYNC_JOB_NOT_CANCELLABLE_DETAIL,
+)
 from archon_search.types import JobStatus
 from tests._job_store_faults import (
     JOB_WRITE_FAILURES,
@@ -186,7 +186,7 @@ def test_post_sync_job_result_contains_all_sync_result_fields(tmp_path, monkeypa
 # lock released.
 # ---------------------------------------------------------------------------
 
-_SANITIZED_500 = {"detail": INTERNAL_ERROR_DETAIL}
+_SANITIZED_500 = {"detail": REST_INTERNAL_ERROR_DETAIL}
 _ROUTES_SYNC_LOGGER = "archon_search.server.routes_sync"
 #: ``_persist_job_status`` (the best-effort FAILED write) logs under ``routes_jobs``.
 _ROUTES_JOBS_LOGGER = "archon_search.server.routes_jobs"
@@ -471,7 +471,7 @@ def test_post_sync_failed_supersede_write_still_starts_the_sync(tmp_path, monkey
 # manual, startup, or legacy QUEUED/PENDING — answers 409 and is left unchanged.
 # ---------------------------------------------------------------------------
 
-_SYNC_NOT_CANCELLABLE = {"detail": _SYNC_JOB_NOT_CANCELLABLE_DETAIL}
+_SYNC_NOT_CANCELLABLE = {"detail": SYNC_JOB_NOT_CANCELLABLE_DETAIL}
 
 
 def test_delete_running_manual_sync_job_answers_409_and_the_sync_still_ends_done(tmp_path, monkeypatch):

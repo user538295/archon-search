@@ -47,7 +47,7 @@ from archon_search.server._collection_job import (
 )
 from archon_search.server._ingest_lock import STORE_BUSY_503_DESCRIPTION
 from archon_search.server.graph_view_token import mint_view_token
-from archon_search.server.routes_jobs import INTERNAL_ERROR_DETAIL, _persist_job_status
+from archon_search.server.routes_jobs import _persist_job_status
 from archon_search.server.schemas import (
     CrossCollectionGraphInspectionResponse,
     ErrorDetail,
@@ -60,6 +60,7 @@ from archon_search.server.schemas import (
     ImpactGroupResponse,
     JobResponse,
 )
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.types import JobStatus
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ _REBUILD_ERROR_RESPONSES = {
     422: {"model": ErrorDetail},
     500: {
         "model": ErrorDetail,
-        "description": f'Creating the community rebuild job failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})',
+        "description": f'Creating the community rebuild job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})',
     },
     503: {
         "model": ErrorDetail,

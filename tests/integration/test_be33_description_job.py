@@ -7,7 +7,7 @@ import pytest
 
 import archon_search.jobs.store as store_module
 from archon_search.jobs.store import PROCESS_RESTART_ERROR, JobStore
-from archon_search.server.routes_jobs import _DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL
+from archon_search.services.service_error import DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL
 from archon_search.types import DescriptionJob, IngestJob, JobStatus
 from tests._job_store_faults import persisted_statuses, recording_job_writes
 from tests.integration.conftest import JOBS_FILE_NAME, make_real_app
@@ -85,7 +85,7 @@ def test_delete_job_answers_409_and_generation_continues(tmp_path, monkeypatch) 
             delete = client.delete(f"/jobs/{job.job_id}", headers=headers)
             foreign_delete = client.delete(f"/jobs/{foreign.job_id}", headers=headers)
 
-        assert (delete.status_code, delete.json()) == (409, {"detail": _DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL})
+        assert (delete.status_code, delete.json()) == (409, {"detail": DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL})
         assert (foreign_delete.status_code, foreign_delete.json()) == (404, {"detail": "Job not found"})
         assert writes.attempts == 0, "a refused DELETE must not write the job store"
         assert store.get(job.job_id).status is JobStatus.RUNNING
@@ -118,4 +118,4 @@ def test_delete_job_openapi_409_names_the_description_job(tmp_path, monkeypatch)
         responses = client.app.openapi()["paths"]["/jobs/{job_id}"]["delete"]["responses"]
 
         assert "description job" in responses["409"]["description"]
-        assert _DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL in responses["409"]["description"]
+        assert DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL in responses["409"]["description"]

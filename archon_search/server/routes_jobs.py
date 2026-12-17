@@ -58,7 +58,13 @@ from archon_search.server.schemas import (
 )
 from archon_search.services.container import build_jobs_service_from_state
 from archon_search.services.jobs_command import JobsGetCommand, JobsListCommand
-from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.services.service_error import (
+    DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
+    REST_INTERNAL_ERROR_DETAIL,
+    SYNC_JOB_NOT_CANCELLABLE_DETAIL,
+    ServiceError,
+    ServiceErrorKind,
+)
 from archon_search.store import CollectionOwnershipError, SearchStore
 from archon_search.types import (
     DescriptionJob,
@@ -79,25 +85,10 @@ _TERMINAL_STATUSES = {JobStatus.DONE, JobStatus.FAILED, JobStatus.FAILED_EXPIRED
 # Active statuses — DELETE sets CANCELLING
 _ACTIVE_STATUSES = {JobStatus.RUNNING, JobStatus.PENDING}
 
-# Sanitized, wire-facing ``detail`` for DELETE /jobs/{id} on any non-terminal
-# SyncJob — the startup sync, a manual POST /sync, or a legacy PENDING
-# row (CLAUDE.md hard invariant: no str(exc)/internals in a wire-facing detail
-# field). A sync is non-cancellable: nothing interrupts the task that runs it,
-# so transitioning the row to CANCELLING would be silently ignored by the sync
-# itself, which would run on and overwrite the status when it ends.
-_SYNC_JOB_NOT_CANCELLABLE_DETAIL = "a sync cannot be cancelled"
-
-# Sanitized, wire-facing ``detail`` for DELETE /jobs/{id} on any non-terminal DescriptionJob. A generation is shared by
-# every caller of its collection (single-flight) and cannot be detached from them, so nothing would stop if the row
-# moved to CANCELLING — and CANCELLING is a crash status a restart would read as ``process_restart``.
-_DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL = "a description job cannot be cancelled"
-
 #: Wire-facing job ``error`` (served by GET /jobs) for an unexpected ingest / reindex failure; the
 #: exception text can embed server paths and library internals, so it is logged only.
 INGEST_FAILED_DETAIL = "ingest failed; see the server log for details"
 REINDEX_FAILED_DETAIL = "reindex failed; see the server log for details"
-#: Wire-facing body of a sanitized 500 whose cause is logged only.
-INTERNAL_ERROR_DETAIL = "internal error"
 #: Wire-facing job ``error`` for a legacy QUEUED/PENDING community-rebuild / metadata-reindex / sync job (an older
 #: server created those QUEUED first; nothing schedules any of these kinds) that a newer request of its route
 #: supersedes (POST /graph/{collection}/rebuild-communities, POST /collections/{name}/reindex-metadata, POST /sync).
@@ -107,10 +98,6 @@ _INGEST_LOG_CONTEXT = "background ingest"
 _REINDEX_LOG_CONTEXT = "_reindex_task"
 _REINDEX_COLLECTION_LOG_CONTEXT = "reindex_collection"
 
-# ``500`` ``detail`` when a job-store write (POST /ingest job creation, DELETE /jobs/{id}
-# cancel transition) fails: an OSError names the job file path, so the cause is logged
-# with its traceback, never sent.
-JOB_STORE_WRITE_FAILED_DETAIL: Final[str] = INTERNAL_ERROR_DETAIL
 # Prefix of the not-found job ``error``; the full text is ``f"{prefix}: {path}"``.
 INGEST_PATH_NOT_FOUND_PREFIX = "path does not exist or is not a file/directory"
 
@@ -757,7 +744,7 @@ _INGEST_ERRORS: dict[int | str, dict[str, Any]] = {
         "model": CodedErrorDetail,
         "description": "A single-file path or an inline document exceeds the configured max_file_mb limit",
     },
-    500: {"model": ErrorDetail, "description": f'Creating the ingest job failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})'},
+    500: {"model": ErrorDetail, "description": f'Creating the ingest job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'},
     503: {"model": ErrorDetail, "description": f"{STORE_BUSY_503_DESCRIPTION}; or {INGEST_BUSY_503_DESCRIPTION}"},
 }
 
@@ -851,7 +838,7 @@ async def ingest(body: IngestRequest, request: Request) -> JobResponse | JSONRes
             logger.exception("Failed to create the ingest job for collection %s", body.collection)
             if lock_result is not None and lock_result.locked():
                 lock_result.release()
-            return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+            return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
         _track_background_task(
             request.app.state, _ingest_task(request.app.state, job.job_id, body, ns, lock_result), slot=slot
@@ -965,15 +952,25 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
 def _error_response(error: ServiceError) -> JSONResponse:
     """The one error table of the jobs read routes: a :class:`ServiceError` kind to its REST body and status.
 
-    The service raises only ``VALIDATION`` (a rejected filter or cursor, ``422``) and ``JOB_NOT_FOUND`` (``404``); every
-    other kind is an unreachable row that keeps the table exhaustive.
+    The service raises ``VALIDATION`` (a rejected filter or cursor, ``422``), ``JOB_NOT_FOUND`` (``404``) and, for resume
+    and cancel, ``JOB_NOT_RESUMABLE``, ``JOB_NOT_FAILED`` and ``JOB_NOT_CANCELLABLE`` (``409``),
+    ``JOB_SOURCE_NOT_FOUND`` (``422``) and ``JOB_STORE_WRITE_FAILED`` (``500``); every other kind is an unreachable row
+    that keeps the table exhaustive.
     """
     kind = error.kind
     match kind:
-        case ServiceErrorKind.VALIDATION:
+        case ServiceErrorKind.VALIDATION | ServiceErrorKind.JOB_SOURCE_NOT_FOUND:
             return JSONResponse({"detail": error.detail}, status_code=422)
         case ServiceErrorKind.JOB_NOT_FOUND:
             return JSONResponse({"detail": error.detail}, status_code=404)
+        case (
+            ServiceErrorKind.JOB_NOT_RESUMABLE
+            | ServiceErrorKind.JOB_NOT_FAILED
+            | ServiceErrorKind.JOB_NOT_CANCELLABLE
+        ):
+            return JSONResponse({"detail": error.detail}, status_code=409)
+        case ServiceErrorKind.JOB_STORE_WRITE_FAILED:
+            return JSONResponse({"detail": error.detail}, status_code=500)
         case (
             ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED
@@ -1051,7 +1048,7 @@ async def get_job(job_id: str, request: Request) -> JobResponse | JSONResponse:
         404: {"model": ErrorDetail},
         409: {"model": ErrorDetail},
         422: {"model": ErrorDetail},
-        500: {"model": ErrorDetail, "description": f'Persisting the resume failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})'},
+        500: {"model": ErrorDetail, "description": f'Persisting the resume failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'},
     },
 )
 async def resume_job(job_id: str, request: Request) -> JobResponse | JSONResponse:
@@ -1090,7 +1087,7 @@ async def resume_job(job_id: str, request: Request) -> JobResponse | JSONRespons
         updated = store.transition(job_id, {JobStatus.FAILED}, JobStatus.QUEUED)
     except Exception:
         logger.exception("Failed to persist the resume of job %s", job_id)
-        return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
     if updated is None:
         # Race: status changed between our check and transition
         job = store.get(job_id)
@@ -1115,15 +1112,15 @@ async def resume_job(job_id: str, request: Request) -> JobResponse | JSONRespons
         409: {
             "model": ErrorDetail,
             "description": (
-                f'The job is a non-terminal sync, which cannot be cancelled (body {{"detail": "{_SYNC_JOB_NOT_CANCELLABLE_DETAIL}"}}), '
+                f'The job is a non-terminal sync, which cannot be cancelled (body {{"detail": "{SYNC_JOB_NOT_CANCELLABLE_DETAIL}"}}), '
                 "or a non-terminal description job, which cannot be cancelled either "
-                f'(body {{"detail": "{_DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}"}})'
+                f'(body {{"detail": "{DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}"}})'
             ),
         },
         500: {
             "model": ErrorDetail,
             "description": (
-                f'Persisting the cancel failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}}), or the job is in a '
+                f'Persisting the cancel failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}}), or the job is in a '
                 'status DELETE does not handle, e.g. QUEUED (body {"detail": "Unknown job status: <status>"})'
             ),
         },
@@ -1139,9 +1136,9 @@ async def delete_job(job_id: str, request: Request, response: Response) -> JobRe
     if job.status in _TERMINAL_STATUSES:
         return JobResponse(**job_to_dict(job))
     if isinstance(job, SyncJob):
-        return JSONResponse({"detail": _SYNC_JOB_NOT_CANCELLABLE_DETAIL}, status_code=409)
+        return JSONResponse({"detail": SYNC_JOB_NOT_CANCELLABLE_DETAIL}, status_code=409)
     if isinstance(job, DescriptionJob):
-        return JSONResponse({"detail": _DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}, status_code=409)
+        return JSONResponse({"detail": DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL}, status_code=409)
     if job.status in _ACTIVE_STATUSES:
         # Use transition() to avoid TOCTOU race: only updates if still active
         try:
@@ -1157,7 +1154,7 @@ async def delete_job(job_id: str, request: Request, response: Response) -> JobRe
             )
         except Exception:
             logger.exception("Failed to persist the cancel of job %s", job_id)
-            return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+            return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
         if updated is None:
             # Race: job became terminal between get() and transition() — idempotent 200
             job = store.get(job_id)

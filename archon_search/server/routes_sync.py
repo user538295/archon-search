@@ -49,11 +49,11 @@ if TYPE_CHECKING:
 from archon_search.jobs.model import job_to_dict
 from archon_search.server.authz import ADMIN_ONLY_RESPONSES, require_admin_dependency
 from archon_search.server.routes_jobs import (
-    INTERNAL_ERROR_DETAIL,
     JOB_SUPERSEDED_DETAIL,
     _persist_job_status,
 )
 from archon_search.server.schemas import ErrorDetail, JobResponse, StartupSyncResult
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.sync_suppression import clear_sync_suppressed_sentinel
 from archon_search.types import JobStatus, SyncJob
 
@@ -66,7 +66,7 @@ _SYNC_ERROR_RESPONSES = {
     409: {"model": ErrorDetail},
     500: {
         "model": ErrorDetail,
-        "description": f'Creating or starting the sync job failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})',
+        "description": f'Creating or starting the sync job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})',
     },
 }
 
@@ -299,7 +299,7 @@ async def trigger_sync(request: Request) -> JSONResponse:
     except Exception:
         logger.exception("trigger_sync: failed to persist a SyncJob")
         lock.release()
-        return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
     # Build the collections list: pinned_collections + collections (mirrors old CLI sync.py).
     all_collections = list(config.pinned_collections) + list(config.collections)
@@ -312,5 +312,5 @@ async def trigger_sync(request: Request) -> JSONResponse:
         app_state=request.app.state,
     )
     if not spawned:
-        return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
     return JSONResponse(job_to_dict(running_job), status_code=202)

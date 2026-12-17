@@ -67,6 +67,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.INVALID_SCOPE_FILTER: "scope syntax text",
     ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT: "communities text",
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
+    ServiceErrorKind.JOB_NOT_FAILED: "job is QUEUED; only a FAILED job can be resumed",
+    ServiceErrorKind.JOB_NOT_CANCELLABLE: "a sync cannot be cancelled",
 }
 
 # kind -> (status, JSON body; ``None`` for the plain-text 500).  Every kind but the three the route raises answers as a
@@ -97,6 +99,15 @@ _ERROR_TABLE = [
     ),
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}),
     (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}),
+    (
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        500,
+        {"detail": "only export, import, and migration jobs support resume"},
+    ),
+    (ServiceErrorKind.JOB_NOT_FAILED, 500, {"detail": "job is QUEUED; only a FAILED job can be resumed"}),
+    (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, 500, {"detail": "source archive not found; cannot resume"}),
+    (ServiceErrorKind.JOB_NOT_CANCELLABLE, 500, {"detail": "a sync cannot be cancelled"}),
+    (ServiceErrorKind.JOB_STORE_WRITE_FAILED, 500, {"detail": "internal error"}),
 ]
 
 

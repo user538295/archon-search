@@ -177,6 +177,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.GRAPH_DISABLED: "graph disabled text",
     ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE: "scope filter text",
     ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT: "communities text",
+    ServiceErrorKind.JOB_NOT_FAILED: "job is QUEUED; only a FAILED job can be resumed",
+    ServiceErrorKind.JOB_NOT_CANCELLABLE: "a sync cannot be cancelled",
 }
 
 _ERROR_TABLE = [
@@ -228,6 +230,16 @@ _ERROR_TABLE = [
     (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}, None),
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}, None),
     (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}, None),
+    (
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        500,
+        {"detail": "only export, import, and migration jobs support resume"},
+        None,
+    ),
+    (ServiceErrorKind.JOB_NOT_FAILED, 500, {"detail": "job is QUEUED; only a FAILED job can be resumed"}, None),
+    (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, 500, {"detail": "source archive not found; cannot resume"}, None),
+    (ServiceErrorKind.JOB_NOT_CANCELLABLE, 500, {"detail": "a sync cannot be cancelled"}, None),
+    (ServiceErrorKind.JOB_STORE_WRITE_FAILED, 500, {"detail": "internal error"}, None),
 ]
 
 

@@ -42,13 +42,25 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.INVALID_SCOPE_FILTER: "scope syntax text",
     ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT: "communities text",
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
+    ServiceErrorKind.JOB_NOT_FAILED: "job is QUEUED; only a FAILED job can be resumed",
+    ServiceErrorKind.JOB_NOT_CANCELLABLE: "a sync cannot be cancelled",
 }
 
-# kind -> (status, JSON body).  ``VALIDATION`` and ``JOB_NOT_FOUND`` are what the jobs routes raise; every other kind is
-# an unreachable row (a JSON 500 with the kind's fixed detail) that keeps the table exhaustive.
+# kind -> (status, JSON body).  ``VALIDATION``, ``JOB_NOT_FOUND`` and the five resume and cancel kinds are the rows the
+# jobs routes answer; every other kind is an unreachable row (a JSON 500 with the kind's fixed detail) that keeps the
+# table exhaustive.
 _ERROR_TABLE = [
     (ServiceErrorKind.VALIDATION, 422, {"detail": "validation text"}),
     (ServiceErrorKind.JOB_NOT_FOUND, 404, {"detail": "Job not found"}),
+    (
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        409,
+        {"detail": "only export, import, and migration jobs support resume"},
+    ),
+    (ServiceErrorKind.JOB_NOT_FAILED, 409, {"detail": "job is QUEUED; only a FAILED job can be resumed"}),
+    (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, 422, {"detail": "source archive not found; cannot resume"}),
+    (ServiceErrorKind.JOB_NOT_CANCELLABLE, 409, {"detail": "a sync cannot be cancelled"}),
+    (ServiceErrorKind.JOB_STORE_WRITE_FAILED, 500, {"detail": "internal error"}),
     (ServiceErrorKind.INVALID_GRAPH_MODE, 500, {"detail": "graph mode text"}),
     (ServiceErrorKind.GRAPH_DISABLED, 500, {"detail": "graph disabled text"}),
     (ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, 500, {"detail": "scope filter text"}),

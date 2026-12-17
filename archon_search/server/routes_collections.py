@@ -69,7 +69,6 @@ from archon_search.server.authz import (
 )
 from archon_search.server.routes_jobs import (
     _REINDEX_COLLECTION_LOG_CONTEXT,
-    INTERNAL_ERROR_DETAIL,
     REINDEX_FAILED_DETAIL,
     IngestRequest,
     _ingest_task,
@@ -94,6 +93,7 @@ from archon_search.server.schemas import (
     PatchCollectionBody,
     SetDescriptionBody,
 )
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.store import (
     STORE_SCHEMA_VERSION,
     ReindexResult,
@@ -414,7 +414,7 @@ _ERROR_500_ADD_COLLECTION = {
         "model": ErrorDetail,
         "description": (
             f"{_CONFIG_PERSIST_500_DESCRIPTION}; or the collection meta write / job creation failed "
-            f'(body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})'
+            f'(body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'
         ),
     },
 }
@@ -527,7 +527,7 @@ async def _add_collection(body: AddCollectionRequest, request: Request, slot: In
     except Exception:
         logger.exception("Failed to write the stub meta row for collection %s", collection_name)
         _rollback_config_entry(config, request, resolved, "stub meta write failure")
-        return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
     # Pre-acquire the per-collection lock for the ingest task.
     lock_result = await acquire_collection_lock_or_503(search_store, collection_name)
@@ -559,7 +559,7 @@ async def _add_collection(body: AddCollectionRequest, request: Request, slot: In
                 lock_result.release()
             # Only after the release (as in DELETE): discard_lock keeps an entry a queued waiter still needs.
             search_store.discard_lock(collection_name)
-        return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
     ingest_body = IngestRequest(
         collection=collection_name, path=body.path, ingested_by=ingested_by
     ).with_resolved_path(resolved)
@@ -1095,7 +1095,7 @@ _ERROR_DESCRIBE = {
             "No job is created."
         ),
     },
-    500: {"model": ErrorDetail, "description": f'Creating the job failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})'},
+    500: {"model": ErrorDetail, "description": f'Creating the job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'},
     503: {"model": ErrorDetail, "description": f'No search store yet (body {{"detail": "{SERVICE_NOT_READY_DETAIL}"}})'},
 }
 
@@ -1145,7 +1145,7 @@ async def _describe_task(job: DescriptionJob, job_store: JobStore, lifecycle: De
         # The type only: a raw message may echo document text (S76).
         logger.error("%s: job %s failed (%s)", _DESCRIBE_TASK_LOG_CONTEXT, job.job_id, type(failure).__name__)
         _persist_job_status(
-            job_store, job.job_id, JobStatus.FAILED, context=_DESCRIBE_TASK_LOG_CONTEXT, error=INTERNAL_ERROR_DETAIL
+            job_store, job.job_id, JobStatus.FAILED, context=_DESCRIBE_TASK_LOG_CONTEXT, error=REST_INTERNAL_ERROR_DETAIL
         )
         return
     if settled.result is GenerationResult.SHUTTING_DOWN:
@@ -1190,7 +1190,7 @@ async def describe_collection(name: str, request: Request) -> JobResponse | JSON
         job = job_store.create_description(name, namespace=ns)
     except Exception:
         logger.exception("describe_collection: could not create the description job for collection %s", name)
-        return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
     _spawn_describe_task(request.app.state, job, job_store, lifecycle)
     return JobResponse(**job_to_dict(job))
 
@@ -1202,7 +1202,7 @@ _ERROR_REINDEX = {
         "model": ErrorDetail,
         "description": (
             "Creating the reindex job or recording it on the collection meta failed "
-            f'(body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})'
+            f'(body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'
         ),
     },
     503: {
@@ -1231,7 +1231,7 @@ def _reindex_not_recorded_500(job_store: JobStore, job: ReindexJob, name: str, e
     and build the sanitized 500."""
     logger.error("Failed to record the reindex job %s on collection %s", job.job_id, name, exc_info=error)
     _persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=_REINDEX_COLLECTION_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
-    return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+    return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
 
 @router.post("/{name}/reindex", status_code=202, response_model=JobResponse, responses=_ERROR_REINDEX)
@@ -1557,7 +1557,7 @@ async def migrate_collection(
             )
         except Exception:
             logger.exception("migrate_collection: failed to persist a rewrite MigrationJob for %r", name)
-            return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+            return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
         # Use the first rewrite spec (D3 scope: one rewrite migration at a time).
         spec = rewrite_specs[0]
@@ -1606,7 +1606,7 @@ _ERROR_REINDEX_METADATA = {
     409: {"model": ErrorDetail},
     500: {
         "model": ErrorDetail,
-        "description": f'Creating the metadata reindex job failed (body {{"detail": "{INTERNAL_ERROR_DETAIL}"}})',
+        "description": f'Creating the metadata reindex job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})',
     },
     503: {
         "model": ErrorDetail,

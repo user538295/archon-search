@@ -56,6 +56,28 @@ COLLECTION_NOT_FOUND_DETAIL: Final[str] = "collection not found"
 # ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
 JOB_NOT_FOUND_DETAIL: Final[str] = "Job not found"
 
+# Resume and cancel of a job (``POST /jobs/{id}/resume``, ``DELETE /jobs/{id}``, the MCP ``resume_job`` and ``cancel_job``).
+# Only an export, an import and a migration job restart; a resume of anything else is refused with the fixed text.
+JOB_NOT_RESUMABLE_CODE: Final[str] = "job_not_resumable"
+JOB_NOT_RESUMABLE_DETAIL: Final[str] = "only export, import, and migration jobs support resume"
+# A resume of a job that is not ``FAILED`` names the current status in a caller text; only the code is fixed.
+JOB_NOT_FAILED_CODE: Final[str] = "job_not_failed"
+# The archive an import resumes from is gone (an export starts over and needs no file).
+SOURCE_NOT_FOUND_CODE: Final[str] = "source_not_found"
+JOB_SOURCE_NOT_FOUND_DETAIL: Final[str] = "source archive not found; cannot resume"
+# A cancel of a job that cannot be stopped answers a caller text, one constant per job class.
+JOB_NOT_CANCELLABLE_CODE: Final[str] = "job_not_cancellable"
+# A sync is non-cancellable: nothing interrupts the task that runs it, so a ``CANCELLING`` row would be ignored by the sync,
+# which would run on and overwrite the status when it ends.
+SYNC_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = "a sync cannot be cancelled"
+# A description generation is shared by every caller of its collection (single-flight) and cannot be detached from
+# them, so nothing would stop if the row moved to ``CANCELLING``, a crash status a restart would read as ``process_restart``.
+DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = "a description job cannot be cancelled"
+
+# Wire-facing body of a sanitized REST ``500`` whose cause is logged only (a job-store write failure among them): a store
+# ``OSError`` names the job file path, so the cause is never sent. MCP has its own, different text (``server/mcp.py``).
+REST_INTERNAL_ERROR_DETAIL: Final[str] = "internal error"
+
 # Wire-safe text for a rejected filter value: a Pydantic ``ValidationError`` embeds the rejected input, so it is never echoed.
 INVALID_SEARCH_FILTERS_DETAIL: Final[str] = "invalid search filters"
 
@@ -110,6 +132,11 @@ class ServiceErrorKind(StrEnum):
     ROUTING_TIMED_OUT = "routing_timed_out"
     ROUTE_FAILED = "route_failed"
     JOB_NOT_FOUND = "job_not_found"
+    JOB_NOT_RESUMABLE = "job_not_resumable"
+    JOB_NOT_FAILED = "job_not_failed"
+    JOB_SOURCE_NOT_FOUND = "job_source_not_found"
+    JOB_NOT_CANCELLABLE = "job_not_cancellable"
+    JOB_STORE_WRITE_FAILED = "job_store_write_failed"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -145,6 +172,11 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.ROUTING_TIMED_OUT: TIMEOUT_CODE,
     ServiceErrorKind.ROUTE_FAILED: INTERNAL_ERROR_CODE,
     ServiceErrorKind.JOB_NOT_FOUND: NOT_FOUND_CODE,
+    ServiceErrorKind.JOB_NOT_RESUMABLE: JOB_NOT_RESUMABLE_CODE,
+    ServiceErrorKind.JOB_NOT_FAILED: JOB_NOT_FAILED_CODE,
+    ServiceErrorKind.JOB_SOURCE_NOT_FOUND: SOURCE_NOT_FOUND_CODE,
+    ServiceErrorKind.JOB_NOT_CANCELLABLE: JOB_NOT_CANCELLABLE_CODE,
+    ServiceErrorKind.JOB_STORE_WRITE_FAILED: INTERNAL_ERROR_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -163,6 +195,9 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.ROUTING_TIMED_OUT: ROUTING_TIMED_OUT_DETAIL,
     ServiceErrorKind.ROUTE_FAILED: ROUTE_FAILED_DETAIL,
     ServiceErrorKind.JOB_NOT_FOUND: JOB_NOT_FOUND_DETAIL,
+    ServiceErrorKind.JOB_NOT_RESUMABLE: JOB_NOT_RESUMABLE_DETAIL,
+    ServiceErrorKind.JOB_SOURCE_NOT_FOUND: JOB_SOURCE_NOT_FOUND_DETAIL,
+    ServiceErrorKind.JOB_STORE_WRITE_FAILED: REST_INTERNAL_ERROR_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

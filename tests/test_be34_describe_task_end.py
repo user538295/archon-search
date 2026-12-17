@@ -15,7 +15,7 @@ from archon_search.server.routes_collections import (
     _describe_task,
     _spawn_describe_task,
 )
-from archon_search.server.routes_jobs import INTERNAL_ERROR_DETAIL
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.types import JobStatus
 
 _SECRET = "text of a chunk the exception echoes"
@@ -79,6 +79,6 @@ def test_a_task_that_breaks_ends_the_job_failed_and_logs_the_error_type_only(
         asyncio.run(_describe_task(job, store, _BrokenLifecycle()))  # type: ignore[arg-type]
 
     ended = store.get(job.job_id)
-    assert (ended.status, ended.error) == (JobStatus.FAILED, INTERNAL_ERROR_DETAIL)
+    assert (ended.status, ended.error) == (JobStatus.FAILED, REST_INTERNAL_ERROR_DETAIL)
     assert "RuntimeError" in caplog.text
     assert _SECRET not in caplog.text

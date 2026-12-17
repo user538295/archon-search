@@ -90,6 +90,11 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.ROUTING_TIMED_OUT
             | ServiceErrorKind.ROUTE_FAILED
             | ServiceErrorKind.JOB_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_RESUMABLE
+            | ServiceErrorKind.JOB_NOT_FAILED
+            | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_CANCELLABLE
+            | ServiceErrorKind.JOB_STORE_WRITE_FAILED
         ):
             # Explain never raises these (its steps fall back to ``explain_failed``; only ``/route`` raises the two before the last, only the jobs routes the last); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)

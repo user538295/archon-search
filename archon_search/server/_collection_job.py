@@ -25,10 +25,10 @@ from fastapi.responses import JSONResponse
 
 from archon_search.server._ingest_lock import acquire_collection_lock_or_503
 from archon_search.server.routes_jobs import (
-    INTERNAL_ERROR_DETAIL,
     JOB_SUPERSEDED_DETAIL,
     _persist_job_status,
 )
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.store import CollectionLockNotHeldError
 from archon_search.types import IngestJob, JobStatus
 
@@ -122,7 +122,7 @@ async def create_collection_job[J: IngestJob](
        returns *on_pointer_write_failure*'s response, given the job and the exception; without one the failure is
        logged at WARNING with its traceback and the job is returned (best-effort pointer). A
        ``CollectionLockNotHeldError`` is a programming error, not a failed write: the job, which no task will run, is
-       marked FAILED ``INTERNAL_ERROR_DETAIL`` in *job_store* (best-effort) — else it would block DELETE until a
+       marked FAILED ``REST_INTERNAL_ERROR_DETAIL`` in *job_store* (best-effort) — else it would block DELETE until a
        restart — and the error propagates.
 
     Every refusal is returned as a response. A lock-wait timeout returns the lock helper's 503 ``store_busy``. The
@@ -144,7 +144,7 @@ async def create_collection_job[J: IngestJob](
             job = create_job(meta)
         except Exception:
             logger.exception("%s: failed to create the job for collection %r", log_context, collection)
-            return JSONResponse({"detail": INTERNAL_ERROR_DETAIL}, status_code=500)
+            return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
         if pointer_field is not None:
             # Built outside the try below: a bad field name is a bug that must surface, not a failed write.
             recorded = dataclasses.replace(meta, **{pointer_field: job.job_id})
@@ -152,7 +152,7 @@ async def create_collection_job[J: IngestJob](
                 await search_store.update_collection_meta(recorded, _locked_by_caller=True)
             except CollectionLockNotHeldError:
                 # A bug (the lock above is held), never a failed write to answer or log away; no task runs the job.
-                _persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=log_context, error=INTERNAL_ERROR_DETAIL)
+                _persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=log_context, error=REST_INTERNAL_ERROR_DETAIL)
                 raise
             except Exception as exc:
                 if on_pointer_write_failure is not None:

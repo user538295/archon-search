@@ -115,6 +115,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.INVALID_SCOPE_FILTER: "scope syntax text",
     ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT: "communities text",
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
+    ServiceErrorKind.JOB_NOT_FAILED: "job is QUEUED; only a FAILED job can be resumed",
+    ServiceErrorKind.JOB_NOT_CANCELLABLE: "a sync cannot be cancelled",
 }
 
 _ERROR_TABLE = [
@@ -166,6 +168,15 @@ _ERROR_TABLE = [
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}),
     # Only the jobs routes raise this; the row keeps the table exhaustive.
     (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}),
+    (
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        500,
+        {"detail": "only export, import, and migration jobs support resume"},
+    ),
+    (ServiceErrorKind.JOB_NOT_FAILED, 500, {"detail": _DETAIL_FOR_KIND[ServiceErrorKind.JOB_NOT_FAILED]}),
+    (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, 500, {"detail": "source archive not found; cannot resume"}),
+    (ServiceErrorKind.JOB_NOT_CANCELLABLE, 500, {"detail": _DETAIL_FOR_KIND[ServiceErrorKind.JOB_NOT_CANCELLABLE]}),
+    (ServiceErrorKind.JOB_STORE_WRITE_FAILED, 500, {"detail": "internal error"}),
 ]
 
 

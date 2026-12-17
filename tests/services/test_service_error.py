@@ -17,18 +17,27 @@ from archon_search.pipeline import (
 )
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
+    DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
     EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
     INVALID_SCOPE_FILTER_CODE,
+    JOB_NOT_CANCELLABLE_CODE,
+    JOB_NOT_FAILED_CODE,
     JOB_NOT_FOUND_DETAIL,
+    JOB_NOT_RESUMABLE_CODE,
+    JOB_NOT_RESUMABLE_DETAIL,
+    JOB_SOURCE_NOT_FOUND_DETAIL,
     NOT_FOUND_CODE,
+    REST_INTERNAL_ERROR_DETAIL,
     RETRY_AFTER_SECONDS,
     ROUTE_FAILED_DETAIL,
     ROUTING_TIMED_OUT_DETAIL,
     ROUTING_UNAVAILABLE_CODE,
     ROUTING_UNAVAILABLE_DETAIL,
     SEARCH_FAILED_DETAIL,
+    SOURCE_NOT_FOUND_CODE,
+    SYNC_JOB_NOT_CANCELLABLE_DETAIL,
     ServiceError,
     ServiceErrorKind,
     TelemetryOutcome,
@@ -45,6 +54,8 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.INVALID_SCOPE_FILTER,
         ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT,
         ServiceErrorKind.EXPLAIN_STAGE_FAILED,
+        ServiceErrorKind.JOB_NOT_FAILED,
+        ServiceErrorKind.JOB_NOT_CANCELLABLE,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -74,7 +85,13 @@ def test_kind_set_is_the_closed_plan_set() -> None:
         "routing_timed_out",
         "route_failed",
         "job_not_found",
+        "job_not_resumable",
+        "job_not_failed",
+        "job_source_not_found",
+        "job_not_cancellable",
+        "job_store_write_failed",
     }
+    assert len(ServiceErrorKind) == 26
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -110,6 +127,18 @@ def test_the_explain_wire_constants_have_their_published_values() -> None:
 def test_the_jobs_wire_constants_have_their_published_values() -> None:
     assert JOB_NOT_FOUND_DETAIL == "Job not found"
     assert NOT_FOUND_CODE == "not_found"
+    # The three texts that moved here from ``server/routes_jobs.py`` keep their published values.
+    assert SYNC_JOB_NOT_CANCELLABLE_DETAIL == "a sync cannot be cancelled"
+    assert DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL == "a description job cannot be cancelled"
+    assert REST_INTERNAL_ERROR_DETAIL == "internal error"
+    assert JOB_NOT_RESUMABLE_DETAIL == "only export, import, and migration jobs support resume"
+    assert JOB_SOURCE_NOT_FOUND_DETAIL == "source archive not found; cannot resume"
+    assert (JOB_NOT_RESUMABLE_CODE, JOB_NOT_FAILED_CODE, SOURCE_NOT_FOUND_CODE, JOB_NOT_CANCELLABLE_CODE) == (
+        "job_not_resumable",
+        "job_not_failed",
+        "source_not_found",
+        "job_not_cancellable",
+    )
 
 
 def test_the_route_wire_constants_have_their_published_values() -> None:
@@ -133,6 +162,14 @@ def test_every_kind_has_a_code_and_a_telemetry_decision() -> None:
         ServiceErrorKind.ROUTE_FAILED,
     }
     assert all(_build(kind).code for kind in ServiceErrorKind)
+    # None of the five jobs kinds records telemetry (jobs record none).
+    assert not recorded & {
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        ServiceErrorKind.JOB_NOT_FAILED,
+        ServiceErrorKind.JOB_SOURCE_NOT_FOUND,
+        ServiceErrorKind.JOB_NOT_CANCELLABLE,
+        ServiceErrorKind.JOB_STORE_WRITE_FAILED,
+    }
 
 
 def _build(kind: ServiceErrorKind) -> ServiceError:
@@ -164,6 +201,13 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         (ServiceErrorKind.ROUTING_TIMED_OUT, "timeout", "routing timed out"),
         (ServiceErrorKind.ROUTE_FAILED, INTERNAL_ERROR_CODE, "route failed"),
         (ServiceErrorKind.JOB_NOT_FOUND, "not_found", "Job not found"),
+        (
+            ServiceErrorKind.JOB_NOT_RESUMABLE,
+            "job_not_resumable",
+            "only export, import, and migration jobs support resume",
+        ),
+        (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, "source_not_found", "source archive not found; cannot resume"),
+        (ServiceErrorKind.JOB_STORE_WRITE_FAILED, INTERNAL_ERROR_CODE, "internal error"),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -183,6 +227,8 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.INVALID_SCOPE_FILTER, INVALID_SCOPE_FILTER_CODE),
         (ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT, GRAPH_COMMUNITIES_NOT_BUILT_CODE),
         (ServiceErrorKind.EXPLAIN_STAGE_FAILED, INTERNAL_ERROR_CODE),
+        (ServiceErrorKind.JOB_NOT_FAILED, "job_not_failed"),
+        (ServiceErrorKind.JOB_NOT_CANCELLABLE, "job_not_cancellable"),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(
@@ -255,6 +301,11 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED,
         ServiceErrorKind.NO_COLLECTIONS_AVAILABLE,
         ServiceErrorKind.JOB_NOT_FOUND,
+        ServiceErrorKind.JOB_NOT_RESUMABLE,
+        ServiceErrorKind.JOB_NOT_FAILED,
+        ServiceErrorKind.JOB_SOURCE_NOT_FOUND,
+        ServiceErrorKind.JOB_NOT_CANCELLABLE,
+        ServiceErrorKind.JOB_STORE_WRITE_FAILED,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:
@@ -285,6 +336,10 @@ _DUPLICATED_STRING_CONSTANTS = frozenset(
         "routing timed out",
         "route failed",
         JOB_NOT_FOUND_DETAIL,
+        SYNC_JOB_NOT_CANCELLABLE_DETAIL,
+        DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
+        JOB_NOT_RESUMABLE_DETAIL,
+        JOB_SOURCE_NOT_FOUND_DETAIL,
         "query must not be empty",
         "slots must be >= 1",
     }

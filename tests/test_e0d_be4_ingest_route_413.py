@@ -19,8 +19,8 @@ from archon_search._types import FILE_TOO_LARGE_CODE
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
 from archon_search.server.app import create_app
-from archon_search.server.routes_jobs import JOB_STORE_WRITE_FAILED_DETAIL
 from archon_search.server.schemas import CodedErrorDetail, ErrorDetail
+from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from tests._collection_access_stub import allow_collection_access
 
 TEST_KEY = os.environ.get("ARCHON_SEARCH_API_KEY", "0" * 64)
@@ -123,7 +123,7 @@ def test_ingest_job_creation_failure_body_matches_the_openapi_declared_schema(tm
 
     assert response.status_code == 500
     assert declared["content"]["application/json"]["schema"]["$ref"].endswith(f"/{ErrorDetail.__name__}")
-    assert ErrorDetail.model_validate(response.json()).detail == JOB_STORE_WRITE_FAILED_DETAIL
+    assert ErrorDetail.model_validate(response.json()).detail == REST_INTERNAL_ERROR_DETAIL
 
 
 def test_ingest_route_413_no_job_in_store(tmp_path: Path) -> None:
