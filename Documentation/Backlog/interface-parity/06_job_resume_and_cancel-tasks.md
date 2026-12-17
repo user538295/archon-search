@@ -325,7 +325,7 @@ flowchart LR
         - #unit_test — `test_resume_wait_exit_codes_done_0_failed_failed_expired_cancelled_1` (S34)
         - #unit_test — `test_resume_wait_timeout_and_interrupt_exit_0_with_nothing_on_stdout` — and `--json --wait` progress on stderr only (S34)
         - #unit_test — `test_resume_timeout_zero_is_a_usage_error_exit_2` — `--timeout` default 600 passed through
-- [ ] **FE-2** — Claim `jobs resume` in the S6 registry row of [registry.py](../../../tests/parity/registry.py) in the same change as the command (a live command without a claim is `UNCLAIMED_SURFACE`) and update the command-list pin in `tests/cli/test_main.py` (`["list","show"]` → three commands; PC4); if the registry shape cannot hold a claim next to the pending waiver for `jobs cancel`, FE-2 and FE-4 land as one change (Q34) #frontend-role
+- [x] **FE-2** — Claim `jobs resume` in the S6 registry row of [registry.py](../../../tests/parity/registry.py) in the same change as the command (a live command without a claim is `UNCLAIMED_SURFACE`) and update the command-list pin in `tests/cli/test_main.py` (`["list","show"]` → three commands; PC4); if the registry shape cannot hold a claim next to the pending waiver for `jobs cancel`, FE-2 and FE-4 land as one change (Q34) #frontend-role
     - Presentation · 1.5h
     - needs FE-1, BE-6 · completes S38
     - Tests

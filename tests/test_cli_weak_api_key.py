@@ -19,6 +19,7 @@ _EXPECTED_FRAGMENT = "ARCHON_SEARCH_API_KEY is not a valid API key"
         ["status"],
         ["key", "list"],
         ["jobs", "list"],
+        ["jobs", "resume", "job-abc-123"],
         ["maintenance", "status"],
         ["export", "docs"],
         ["ingest", "--collection", "docs", "--path", "/tmp/x"],

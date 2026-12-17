@@ -65,18 +65,18 @@ def test_main_registers_route_and_help_lists_its_options() -> None:
         assert option in result.output, f"{option!r} missing from route --help"
 
 
-def test_jobs_status_is_an_unknown_command_exit_2_and_help_lists_the_remaining_two() -> None:
+def test_jobs_status_is_an_unknown_command_exit_2_and_help_lists_the_remaining_commands() -> None:
     result = CliRunner().invoke(main, ["jobs", "status", "job-abc-123"])
     assert result.exit_code == 2
     assert "No such command" in result.output
 
     jobs_group = main.commands["jobs"]
     assert isinstance(jobs_group, click.Group)
-    assert sorted(jobs_group.commands) == ["list", "show"]
+    assert sorted(jobs_group.commands) == ["list", "resume", "show"]
 
     help_result = CliRunner().invoke(main, ["jobs", "--help"])
     assert help_result.exit_code == 0
-    for name in ("list", "show"):
+    for name in ("list", "resume", "show"):
         assert name in help_result.output
 
 

@@ -171,6 +171,11 @@ REGISTRY = [
             },
             {
                 "surface": "cli",
+                "identifier": "jobs resume",
+                "waiver": None,
+            },
+            {
+                "surface": "cli",
                 "identifier": None,
                 "waiver": {
                     "kind": "pending",
