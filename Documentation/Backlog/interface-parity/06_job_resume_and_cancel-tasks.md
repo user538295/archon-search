@@ -207,7 +207,7 @@ flowchart LR
         - #unit_test — `test_cancel_of_an_evicted_job_is_not_found` (S13)
         - #unit_test — `test_command_normalisers_are_identity_and_the_commands_are_frozen` — resume and cancel commands; an empty id is a service not-found
         - #integration_test — `test_cancel_on_a_real_job_store_reloaded_from_file` — a `QUEUED` export, import and migration survive a reload and cancel; a `PENDING`+`CANCELLING` ingest job with `cancelled_before_start` loads `CANCELLED`
-- [ ] **BE-5** — Make `ExportArchiveWriter` open its temp file truncating in [export_archive.py](../../../archon_search/jobs/export_archive.py) so a fresh or resumed export run starts from an empty file, and update the class and `_export_task` docstrings in [routes_export.py](../../../archon_search/server/routes_export.py); `_export_task` flow and `_import_task` are untouched (Q16) #backend-role
+- [x] **BE-5** — Make `ExportArchiveWriter` open its temp file truncating in [export_archive.py](../../../archon_search/jobs/export_archive.py) so a fresh or resumed export run starts from an empty file, and update the class and `_export_task` docstrings in [routes_export.py](../../../archon_search/server/routes_export.py); `_export_task` flow and `_import_task` are untouched (Q16) #backend-role
     - Framework & Driver · 3.0h
     - needs K1 · completes S51
     - Tests

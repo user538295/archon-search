@@ -222,6 +222,9 @@ _REQUIRED_MANIFEST_KEYS = frozenset({
 class ExportArchiveWriter:
     """Two-phase archive writer: stream docs to a temp JSONL file, then finalize to .tar.gz.
 
+    The temp file is opened truncating (owner-only), so every run starts from an empty file: a stale file a
+    failed or restarted export left behind is discarded, and a resumed export writes each document once.
+
     Usage::
 
         writer = ExportArchiveWriter(tmp_path)
@@ -241,10 +244,10 @@ class ExportArchiveWriter:
         self._lines_written: int = 0
         self._file: IO[bytes] | None = None
         ensure_private_dir(tmp_path.parent)
-        self._file = _open_private(tmp_path, os.O_APPEND, "ab")
+        self._file = _open_private(tmp_path, os.O_TRUNC, "wb")
 
     def write_doc(self, doc: dict) -> None:
-        """Serialize *doc* as a compact JSON line and append to the temp file."""
+        """Serialize *doc* as a compact JSON line and write it to the temp file."""
         if self._file is None:
             raise RuntimeError("ExportArchiveWriter is closed")
         line = json.dumps(doc, ensure_ascii=False) + "\n"

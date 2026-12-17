@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import io
 import json
+import stat
 import struct
 import tarfile
 from pathlib import Path
@@ -139,6 +140,37 @@ class TestExportArchiveWriter:
         assert not tmp_file.exists(), "Tmp file should be cleaned up on context manager exception"
         with pytest.raises(RuntimeError, match="closed"):
             writer.write_doc(_make_doc(2))
+
+    def test_writer_over_a_stale_tmp_file_starts_empty(self, tmp_path: Path) -> None:
+        """Junk a failed or restarted run left in the temp file is discarded: each document is written once."""
+        tmp_file = tmp_path / "docs.jsonl.tmp"
+        tmp_file.write_bytes(b'{"stale": true}\n' * 5 + b"junk-without-newline")
+        archive_path = tmp_path / "out.tar.gz"
+        writer = ExportArchiveWriter(tmp_file)
+        writer.write_doc(_make_doc(0))
+        writer.write_doc(_make_doc(1))
+        writer.finalize(_make_manifest(doc_count=2), archive_path)
+
+        with tarfile.open(archive_path, "r:gz") as tf:
+            member = tf.extractfile("documents.jsonl")
+            assert member is not None
+            lines = member.read().decode().splitlines()
+        assert [json.loads(ln) for ln in lines] == [_make_doc(0), _make_doc(1)]
+        assert writer.lines_written == 2
+
+    def test_writer_creates_the_tmp_file_owner_only_when_truncating(self, tmp_path: Path) -> None:
+        """A new temp file is owner-only, and so is a looser stale one it truncates."""
+        fresh = tmp_path / "fresh.jsonl.tmp"
+        stale = tmp_path / "stale.jsonl.tmp"
+        stale.write_bytes(b"old\n")
+        stale.chmod(0o644)
+        for path in (fresh, stale):
+            writer = ExportArchiveWriter(path)
+            try:
+                assert stat.S_IMODE(path.stat().st_mode) == 0o600
+                assert path.stat().st_size == 0
+            finally:
+                writer.cleanup()
 
 
 # ---------------------------------------------------------------------------

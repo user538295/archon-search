@@ -198,6 +198,10 @@ async def _export_task(
       2. writing phase: stream all chunks to temp JSONL; checkpoint progress periodically
       3. packaging phase: finalize tar.gz archive
       4. mark DONE on success; FAILED on any exception; CANCELLED if CANCELLING detected
+
+    Every run starts over: ``ExportArchiveWriter`` truncates the temp file, so a stale file left by a failed or
+    restarted run is discarded and a resumed export re-streams the whole collection, writing each document once.
+    The progress checkpoint is informational only; an export is resumable after any failure.
     """
     job_id = job.job_id
     try:
