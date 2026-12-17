@@ -8,6 +8,10 @@ Provides:
 
 * ``archon-search jobs show <job_id>``
   Full-detail view of one job; ``--wait`` polls until completion.
+
+* ``archon-search jobs resume <job_id>``
+  Restart a ``FAILED`` export, import or migration job (``POST /jobs/{id}/resume``); prints the queued job. ``--wait``
+  polls until the job ends and exits like ``jobs show``.
 """
 from __future__ import annotations
 
@@ -33,6 +37,8 @@ from archon_search.cli._helpers import (
 _EXIT_1_STATUSES = {"FAILED", "FAILED_EXPIRED", "CANCELLED"}
 _DEFAULT_WAIT_TIMEOUT = 600  # 10 minutes
 _OK_STATUS = 200
+_ACCEPTED_STATUS = 202
+_JOB_CONTROL_SUCCESS_STATUSES = frozenset({_OK_STATUS, _ACCEPTED_STATUS})
 _NOT_FOUND_STATUS = 404
 _ID_WIDTH = 36  # a full UUID, so an id copied from the table is accepted by ``jobs show``
 _COLUMN_GAP = "  "
@@ -106,6 +112,22 @@ def _print_job_detail(job: dict) -> None:
 def _echo_json(job: dict) -> None:
     """Print *job* as the REST body: indent 2, sorted keys, nothing else on stdout."""
     click.echo(json.dumps(job, indent=2, sort_keys=True))
+
+
+def _job_body_or_exit(resp: httpx.Response) -> dict:
+    """The job object of a successful job-control answer; any other body prints one stderr message and exits 1."""
+    try:
+        job = _json_payload(resp)
+    except ValueError as exc:
+        click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
+        raise SystemExit(1)
+    if not isinstance(job, dict):
+        click.echo("Error: server returned unexpected response: expected a JSON object", err=True)
+        raise SystemExit(1)
+    if not isinstance(job.get("status"), str):
+        click.echo("Error: server returned unexpected response: 'status' is missing or not text", err=True)
+        raise SystemExit(1)
+    return job
 
 
 def _exit_for_failure_status(job: dict) -> None:
@@ -301,3 +323,72 @@ def show_cmd(
     else:
         _print_job_detail(job)
     _exit_for_failure_status(job)
+
+
+@jobs.command("resume")
+@click.argument("job_id")
+@click.option(
+    "--wait/--no-wait",
+    default=False,
+    help="Poll until the resumed job reaches a terminal status.",
+)
+@click.option(
+    "--timeout",
+    default=_DEFAULT_WAIT_TIMEOUT,
+    show_default=True,
+    type=click.IntRange(min=1),
+    metavar="SECONDS",
+    help="Maximum seconds to wait (only with --wait).",
+)
+@click.option("--json", "json_flag", is_flag=True, default=False, help="Print the full response as JSON.")
+@click.option(
+    "--api-url",
+    default=_DEFAULT_API_URL,
+    show_default=True,
+    help="Base URL of the archon-search server.",
+)
+@click.option(
+    "--api-key",
+    default=None,
+    help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
+)
+def resume_cmd(
+    job_id: str,
+    wait: bool,
+    timeout: int,
+    json_flag: bool,
+    api_url: str,
+    api_key: str | None,
+) -> None:
+    """Restart the FAILED export, import or migration job JOB_ID. Use --wait to poll until it ends."""
+    key = _resolve_api_key(api_key)
+    headers = {"Authorization": f"Bearer {key}"}
+    base_url = api_url.rstrip("/")
+
+    resp = _send_or_exit(base_url, lambda: httpx.post(f"{base_url}/jobs/{job_id}/resume", headers=headers))
+    if resp.status_code == _NOT_FOUND_STATUS:
+        click.echo(f"Job {job_id} not found.", err=True)
+        raise SystemExit(1)
+    if resp.status_code not in _JOB_CONTROL_SUCCESS_STATUSES:
+        click.echo(_error_message(resp), err=True)
+        raise SystemExit(1)
+    job = _job_body_or_exit(resp)
+
+    if wait:
+        job = _poll_job_to_end(
+            job_id,
+            base_url,
+            headers,
+            timeout_seconds=timeout,
+            echo=functools.partial(click.echo, err=True) if json_flag else None,
+        )
+        if not job:
+            # KeyboardInterrupt or timeout — _poll_job_to_end already printed a message.
+            return
+
+    if json_flag:
+        _echo_json(job)
+    else:
+        _print_job_detail(job)
+    if wait:
+        _exit_for_failure_status(job)
