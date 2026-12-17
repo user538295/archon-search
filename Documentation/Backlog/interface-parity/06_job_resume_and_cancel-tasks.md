@@ -364,7 +364,7 @@ flowchart LR
         - #unit_test — `test_cancel_cleans_control_characters_in_text_mode_only` (S37)
         - #unit_test — `test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands` — in `tests/parity/test_parity.py` (S38)
         - #unit_test — `test_jobs_group_lists_cancel_list_resume_show` — `tests/cli/test_main.py` (existing, rewritten); `test_layer_import_boundary` and `test_cli_startup_latency` (existing) stay green
-- [ ] **FE-5** — Prove `jobs cancel` against the real app through the REST bridge (paused scheduler) #frontend-role
+- [x] **FE-5** — Prove `jobs cancel` against the real app through the REST bridge (paused scheduler) #frontend-role
     - Presentation · 3.0h
     - needs FE-3, FE-4, BE-9 · completes S14, S15, S16, S17, S18, S19, S25, S54
     - Tests

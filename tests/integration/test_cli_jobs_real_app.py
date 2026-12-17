@@ -1,8 +1,8 @@
-"""FE-3 (interface-parity 05-JOBS, C7, S1, S7, S27) and FE-3 (interface-parity 06-JOB-RESUME, S1, S4, S6, S7, S34, S47):
-``archon-search jobs show`` and ``jobs resume`` against the real app.
+"""FE-3 (interface-parity 05-JOBS, C7, S1, S7, S27), FE-3 (interface-parity 06-JOB-RESUME, S1, S4, S6, S7, S34, S47) and
+FE-5 (06-JOB-RESUME, S14-S19, S25, S54): ``archon-search jobs show``, ``jobs resume`` and ``jobs cancel`` against the real app.
 
 The real app is reached through ``cli_against_app`` (``tests/_cli_testclient_bridge.py``), so ``--json`` prints what
-``GET /jobs/{id}`` and ``POST /jobs/{id}/resume`` answer, with no port bound.
+``GET /jobs/{id}``, ``POST /jobs/{id}/resume`` and ``DELETE /jobs/{id}`` answer, with no port bound.
 """
 
 from __future__ import annotations
@@ -17,10 +17,19 @@ from types import SimpleNamespace
 import pytest
 
 from archon_search.cli.main import main
+from archon_search.jobs.model import job_to_dict
 from archon_search.jobs.scheduler import JobScheduler
-from archon_search.types import ExportJob, ImportJob, JobStatus
+from archon_search.types import (
+    ExportJob,
+    ImportJob,
+    IngestJob,
+    JobStatus,
+    MigrationJob,
+    MigrationKind,
+)
 from tests._cli_testclient_bridge import cli_against_app
-from tests.integration.conftest import make_real_app
+from tests._job_store_faults import persisted_statuses, recording_job_writes
+from tests.integration.conftest import JOBS_FILE_NAME, make_real_app
 
 pytestmark = pytest.mark.integration
 
@@ -184,9 +193,15 @@ def paused_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _seed_failed_import(
-    client, namespace: str, tmp_path: Path, *, archive: bool = True, created_at: str | None = None
+    client,
+    namespace: str,
+    tmp_path: Path,
+    *,
+    archive: bool = True,
+    created_at: str | None = None,
+    status: JobStatus = JobStatus.FAILED,
 ) -> str:
-    """Create an import directly ``FAILED`` (the scheduler never claims it); *archive* says whether its file exists."""
+    """Create an import directly ``FAILED`` (or in *status*; the scheduler never claims it); *archive* says whether its file exists."""
     now = created_at or datetime.now(UTC).isoformat()
     job_id = str(uuid.uuid4())
     archive_path = tmp_path / f"{job_id}.tar.gz"
@@ -194,7 +209,7 @@ def _seed_failed_import(
         archive_path.write_bytes(b"archive")
     job = ImportJob(
         job_id=job_id,
-        status=JobStatus.FAILED,
+        status=status,
         created_at=now,
         updated_at=now,
         namespace=namespace,
@@ -352,3 +367,292 @@ def test_cli_jobs_resume_wait_prints_the_final_job_and_exits_with_the_status_rul
     assert timeout_run.stderr == f"Timed out after 2s. Job {slow_id} continues on server.\n"
     assert len(sleeps) == 2
     assert slow_status is JobStatus.QUEUED
+
+
+# ---------------------------------------------------------------------------
+# jobs cancel (interface-parity 06-JOB-RESUME, FE-5)
+# ---------------------------------------------------------------------------
+
+_STAMP = datetime.now(UTC).isoformat()  # one stamp: two seeded twins differ in their id alone (recent: the store evicts old jobs)
+_NOT_CANCELLABLE = {
+    "sync": "a sync cannot be cancelled",
+    "description": "a description job cannot be cancelled",
+    "migration": "a running migration cannot be cancelled; it cannot stop safely",
+    "community rebuild": "a running community rebuild cannot be cancelled; it cannot stop safely",
+    "metadata reindex": "a running metadata reindex cannot be cancelled; it cannot stop safely",
+}
+
+
+def _seed_job(client, job: IngestJob) -> str:
+    return client.app.state.job_store.create_job(job).job_id
+
+
+def _seed_export(client, status: JobStatus, namespace: str = "default") -> str:
+    now = _STAMP
+    return _seed_job(
+        client,
+        ExportJob(
+            job_id=str(uuid.uuid4()),
+            status=status,
+            created_at=now,
+            updated_at=now,
+            namespace=namespace,
+            collection="docs",
+            output_path="/x/a.tar.gz",
+            tmp_path="/x/.t",
+        ),
+    )
+
+
+def _seed_ingest(client, status: JobStatus) -> str:
+    now = _STAMP
+    return _seed_job(
+        client,
+        IngestJob(job_id=str(uuid.uuid4()), status=status, created_at=now, updated_at=now, collection="docs"),
+    )
+
+
+def _seed_migration(client, status: JobStatus) -> str:
+    now = _STAMP
+    return _seed_job(
+        client,
+        MigrationJob(
+            job_id=str(uuid.uuid4()),
+            status=status,
+            created_at=now,
+            updated_at=now,
+            collection="docs",
+            kind=MigrationKind.REWRITE,
+            backup_confirmed=True,
+        ),
+    )
+
+
+def _stored_job(client, job_id: str) -> IngestJob:
+    job = client.app.state.job_store.get(job_id)
+    assert job is not None
+    return job
+
+
+def test_cli_jobs_cancel_json_equals_the_delete_body_for_running_pending_and_queued(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paused_scheduler: None
+) -> None:
+    """S14, S15: one job per interface (REST on one, the CLI on its twin); same body, exit 0 for the ``202`` and the ``200``."""
+    # (label, seed, REST status, status after, cancelled_before_start)
+    cases = [
+        ("pending", lambda client: _seed_ingest(client, JobStatus.PENDING), 202, JobStatus.CANCELLING, True),
+        ("running", lambda client: _seed_export(client, JobStatus.RUNNING), 202, JobStatus.CANCELLING, False),
+        ("queued export", lambda client: _seed_export(client, JobStatus.QUEUED), 200, JobStatus.CANCELLED, False),
+        (
+            "queued import",
+            lambda client: _seed_failed_import(client, "default", tmp_path, status=JobStatus.QUEUED, created_at=_STAMP),
+            200,
+            JobStatus.CANCELLED,
+            False,
+        ),
+        ("queued migration", lambda client: _seed_migration(client, JobStatus.QUEUED), 200, JobStatus.CANCELLED, False),
+    ]
+    with make_real_app(tmp_path, monkeypatch) as (client, _config, api_key):
+        auth = {"Authorization": f"Bearer {api_key}"}
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            for label, seed, rest_status, status_after, before_start in cases:
+                via_rest, via_cli = seed(client), seed(client)
+                rest = client.delete(f"/jobs/{via_rest}", headers=auth)
+                assert rest.status_code == rest_status, (label, rest.text)
+                run = cli.invoke(main, ["jobs", "cancel", via_cli, "--json"])
+                assert run.exit_code == 0, (label, run.output)
+                assert run.stderr == "", label
+                body = json.loads(run.stdout)
+                assert run.stdout == json.dumps(body, indent=2, sort_keys=True) + "\n", label
+                stored = _stored_job(client, via_cli)
+                assert body == job_to_dict(stored), label
+                assert body["status"] == rest.json()["status"] == status_after.value, label
+                assert body["job_id"] == via_cli
+                assert body.keys() == rest.json().keys(), label
+                # (the id, the write time and an import's id-named archive path differ by design)
+                other_keys = body.keys() - {"job_id", "updated_at", "archive_path"}
+                assert {key: body[key] for key in other_keys} == {key: rest.json()[key] for key in other_keys}, label
+                assert stored.status is status_after, label
+                assert stored.cancel_requested is True, label
+                assert stored.cancelled_before_start is before_start, label
+                assert persisted_statuses(tmp_path / JOBS_FILE_NAME)[via_cli] == status_after.value, label
+
+            # text mode: the job detail alone, no "already" line, exit 0 on the 202 as well
+            running = _seed_export(client, JobStatus.RUNNING)
+            text = cli.invoke(main, ["jobs", "cancel", running])
+    assert text.exit_code == 0, text.output
+    assert text.stderr == ""
+    assert "already" not in text.stdout
+    assert running in text.stdout
+    assert "CANCELLING" in text.stdout
+
+
+def test_cli_jobs_cancel_of_a_finished_job_prints_already_done_exit_0(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paused_scheduler: None
+) -> None:
+    """S17: a finished job (any kind) is returned unchanged, nothing written; ``already <STATUS>`` for DONE, FAILED, FAILED_EXPIRED."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _config, api_key):
+        job_store = client.app.state.job_store
+        # (job id, status, whether the CLI prints the "already" line)
+        finished = [
+            (_seed_export(client, JobStatus.DONE), JobStatus.DONE, True),
+            (_seed_failed_import(client, "default", tmp_path), JobStatus.FAILED, True),
+            (_seed_export(client, JobStatus.FAILED_EXPIRED), JobStatus.FAILED_EXPIRED, True),
+            (_seed_migration(client, JobStatus.DONE), JobStatus.DONE, True),
+            (job_store.create_sync().job_id, JobStatus.DONE, True),
+            (job_store.create_community_rebuild("docs").job_id, JobStatus.DONE, True),
+            (_seed_export(client, JobStatus.CANCELLED), JobStatus.CANCELLED, False),
+            (_seed_export(client, JobStatus.CANCELLING), JobStatus.CANCELLING, False),
+        ]
+        for job_id, status, _already in finished:
+            if _stored_job(client, job_id).status is not status:
+                job_store.update(job_id, status=status)
+        before = persisted_statuses(tmp_path / JOBS_FILE_NAME)
+        before_jobs = {job_id: job_to_dict(_stored_job(client, job_id)) for job_id, _, _ in finished}
+        auth = {"Authorization": f"Bearer {api_key}"}
+        with cli_against_app(client, api_key, monkeypatch) as cli, recording_job_writes() as writes:
+            for job_id, status, already in finished:
+                rest = client.delete(f"/jobs/{job_id}", headers=auth)
+                assert rest.status_code == (202 if status is JobStatus.CANCELLING else 200), rest.text
+                assert rest.json() == before_jobs[job_id]
+
+                text = cli.invoke(main, ["jobs", "cancel", job_id])
+                assert text.exit_code == 0, (status, text.output)
+                assert text.stderr == ""
+                lines = text.stdout.splitlines()
+                if already:
+                    assert lines[0] == f"Job {job_id} already {status.value}."
+                    assert any(line.startswith("status") and line.endswith(status.value) for line in lines[1:])
+                else:
+                    assert "already" not in text.stdout
+                    assert lines[0].startswith("job_id") and job_id in lines[0]
+                assert any(line.startswith("job_id") and job_id in line for line in lines)
+
+                as_json = cli.invoke(main, ["jobs", "cancel", job_id, "--json"])
+                assert as_json.exit_code == 0, as_json.output
+                assert as_json.stderr == ""
+                assert json.loads(as_json.stdout) == before_jobs[job_id]
+                assert "already" not in as_json.stdout
+        assert writes.attempts == 0
+        assert persisted_statuses(tmp_path / JOBS_FILE_NAME) == before
+        assert {job_id: job_to_dict(_stored_job(client, job_id)) for job_id, _, _ in finished} == before_jobs
+
+
+def test_cli_jobs_cancel_refusals_print_the_conflict_text_exit_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paused_scheduler: None
+) -> None:
+    """S18, S25, S54: an unfinished sync, description, migration, community-rebuild or metadata-reindex job is refused; a ``QUEUED`` migration cancels."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _config, api_key):
+        job_store = client.app.state.job_store
+        # (job id, text of its refusal); the CANCELLING twins of the three route-run kinds are written straight to the store
+        refused = [
+            (job_store.create_sync().job_id, _NOT_CANCELLABLE["sync"]),
+            (job_store.create_description("docs").job_id, _NOT_CANCELLABLE["description"]),
+            (_seed_migration(client, JobStatus.RUNNING), _NOT_CANCELLABLE["migration"]),
+            (_seed_migration(client, JobStatus.CANCELLING), _NOT_CANCELLABLE["migration"]),
+            (job_store.create_community_rebuild("docs").job_id, _NOT_CANCELLABLE["community rebuild"]),
+            (job_store.create_metadata_reindex("docs").job_id, _NOT_CANCELLABLE["metadata reindex"]),
+        ]
+        for create, kind in (
+            (job_store.create_community_rebuild, "community rebuild"),
+            (job_store.create_metadata_reindex, "metadata reindex"),
+        ):
+            job_id = create("docs").job_id
+            job_store.update(job_id, status=JobStatus.CANCELLING)
+            refused.append((job_id, _NOT_CANCELLABLE[kind]))
+        before = persisted_statuses(tmp_path / JOBS_FILE_NAME)
+        before_jobs = {job_id: job_to_dict(_stored_job(client, job_id)) for job_id, _ in refused}
+        auth = {"Authorization": f"Bearer {api_key}"}
+        with cli_against_app(client, api_key, monkeypatch) as cli, recording_job_writes() as writes:
+            for job_id, detail in refused:
+                rest = client.delete(f"/jobs/{job_id}", headers=auth)
+                assert rest.status_code == 409, (job_id, rest.text)
+                assert rest.json() == {"detail": detail}
+                for extra in ([], ["--json"], ["--wait"]):
+                    run = cli.invoke(main, ["jobs", "cancel", job_id, *extra])
+                    assert run.exit_code == 1, (detail, extra, run.output)
+                    assert run.stdout == ""
+                    assert run.stderr == f"Error: {detail}\n"
+        assert writes.attempts == 0
+        assert persisted_statuses(tmp_path / JOBS_FILE_NAME) == before
+        assert {job_id: job_to_dict(_stored_job(client, job_id)) for job_id, _ in refused} == before_jobs
+        assert len(set(before.values()) & {"RUNNING", "CANCELLING"}) == 2  # presence anchor: the jobs above were unfinished
+
+        # a QUEUED migration (a resumed one nothing started) still cancels: exit 0, CANCELLED
+        queued = _seed_migration(client, JobStatus.QUEUED)
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            ok = cli.invoke(main, ["jobs", "cancel", queued, "--json"])
+        assert ok.exit_code == 0, ok.output
+        assert json.loads(ok.stdout)["status"] == "CANCELLED"
+        assert _stored_job(client, queued).status is JobStatus.CANCELLED
+
+        # presence anchor: once finished, the same job kinds are returned unchanged instead of refused
+        finished = job_store.create_community_rebuild("docs").job_id
+        job_store.update(finished, status=JobStatus.DONE)
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            done = cli.invoke(main, ["jobs", "cancel", finished])
+        assert done.exit_code == 0, done.output
+        assert done.stdout.splitlines()[0] == f"Job {finished} already DONE."
+
+
+def test_cli_jobs_cancel_foreign_and_unknown_id_not_found(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paused_scheduler: None
+) -> None:
+    """S19: another namespace's job and an unknown id answer the same ``Job <id> not found.``; the foreign job is unchanged."""
+    key_a, key_b = secrets.token_hex(32), secrets.token_hex(32)
+    namespaces = {key_a: _NAMESPACE_A, key_b: _NAMESPACE_B}
+    with make_real_app(tmp_path, monkeypatch, namespaces=namespaces) as (client, _config, _default_key):
+        job_id = _seed_export(client, JobStatus.RUNNING, namespace=_NAMESPACE_A)
+        rest = client.delete(f"/jobs/{job_id}", headers={"Authorization": f"Bearer {key_b}"})
+        assert rest.status_code == 404, rest.text
+        assert rest.json() == {"detail": "Job not found"}
+        before = job_to_dict(_stored_job(client, job_id))
+        with cli_against_app(client, key_b, monkeypatch) as cli:
+            foreign = cli.invoke(main, ["jobs", "cancel", job_id])
+            foreign_json = cli.invoke(main, ["jobs", "cancel", job_id, "--json"])
+            unknown = cli.invoke(main, ["jobs", "cancel", "no-such-job"])
+        after = job_to_dict(_stored_job(client, job_id))
+
+        # presence anchor: the owner's key does cancel it
+        with cli_against_app(client, key_a, monkeypatch) as cli:
+            own = cli.invoke(main, ["jobs", "cancel", job_id, "--json"])
+
+    for run, name in ((foreign, job_id), (foreign_json, job_id), (unknown, "no-such-job")):
+        assert run.exit_code == 1
+        assert run.stdout == ""
+        assert run.stderr == f"Job {name} not found.\n"
+    assert after == before
+    assert before["status"] == "RUNNING"
+    assert own.exit_code == 0, own.output
+    assert json.loads(own.stdout)["status"] == "CANCELLING"
+
+
+def test_cli_resume_then_cancel_ends_cancelled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, paused_scheduler: None
+) -> None:
+    """S16: a ``FAILED`` import resumed and cancelled while ``QUEUED`` ends ``CANCELLED``; a later resume names ``CANCELLED``."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _config, api_key):
+        job_id = _seed_failed_import(client, "default", tmp_path)
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            resumed = cli.invoke(main, ["jobs", "resume", job_id, "--json"])
+            assert resumed.exit_code == 0, resumed.output
+            assert json.loads(resumed.stdout)["status"] == "QUEUED"
+            cancelled = cli.invoke(main, ["jobs", "cancel", job_id, "--json"])
+            stored = _stored_job(client, job_id)
+            before = persisted_statuses(tmp_path / JOBS_FILE_NAME)
+            with recording_job_writes() as writes:
+                again = cli.invoke(main, ["jobs", "resume", job_id])
+
+    assert cancelled.exit_code == 0, cancelled.output
+    assert cancelled.stderr == ""
+    body = json.loads(cancelled.stdout)
+    assert body["status"] == "CANCELLED"
+    assert body["error"] == "boom"  # the resume and the cancel change the status only
+    assert stored.status is JobStatus.CANCELLED
+    assert stored.cancel_requested is True
+    assert stored.cancelled_before_start is False
+    assert before[job_id] == "CANCELLED"
+    assert again.exit_code == 1
+    assert again.stdout == ""
+    assert again.stderr == "Error: job is CANCELLED; only a FAILED job can be resumed\n"
+    assert writes.attempts == 0
