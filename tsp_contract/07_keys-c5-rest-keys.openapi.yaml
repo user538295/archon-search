@@ -1,0 +1,346 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST keys (S7)
+  version: 0.0.0
+tags: []
+paths:
+  /keys:
+    post:
+      operationId: Keys_create
+      parameters: []
+      responses:
+        '201':
+          description: The request has succeeded and a new resource has been created as a result.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyCreateResponse'
+        '403':
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ErrorDetail'
+                  - $ref: '#/components/schemas/FrameworkValidationError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyCreateRequest'
+    get:
+      operationId: Keys_list
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum:
+              - active
+              - revoked
+              - all
+            default: active
+          explode: false
+        - name: namespace
+          in: query
+          required: false
+          schema:
+            type: string
+          explode: false
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyListResponse'
+        '403':
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ErrorDetail'
+                  - $ref: '#/components/schemas/FrameworkValidationError'
+  /keys/rotate:
+    post:
+      operationId: Keys_rotate
+      parameters: []
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyRotateResponse'
+        '403':
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/ErrorDetail'
+                  - $ref: '#/components/schemas/FrameworkValidationError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyRotateRequest'
+  /keys/{key_id}:
+    delete:
+      operationId: Keys_revoke
+      parameters:
+        - name: key_id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/KeyRevokeResponse'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    FrameworkValidationError:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationIssue'
+    KeyCreateRequest:
+      type: object
+      required:
+        - namespace
+      properties:
+        namespace:
+          type: string
+        label:
+          type: string
+          nullable: true
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        admin:
+          type: boolean
+          default: false
+    KeyCreateResponse:
+      type: object
+      required:
+        - id
+        - token
+        - namespace
+        - label
+        - created_at
+        - expires_at
+        - status
+        - admin
+      properties:
+        id:
+          type: string
+        token:
+          type: string
+        namespace:
+          type: string
+        label:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum:
+            - active
+            - revoked
+        admin:
+          type: boolean
+    KeyListResponse:
+      type: object
+      required:
+        - keys
+        - hidden_revoked_count
+      properties:
+        keys:
+          type: array
+          items:
+            $ref: '#/components/schemas/KeyResponse'
+        hidden_revoked_count:
+          type: integer
+          format: int32
+    KeyResponse:
+      type: object
+      required:
+        - id
+        - namespace
+        - label
+        - created_at
+        - expires_at
+        - status
+        - admin
+      properties:
+        id:
+          type: string
+          nullable: true
+        namespace:
+          type: string
+        label:
+          type: string
+          nullable: true
+        created_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        status:
+          type: string
+          enum:
+            - active
+            - revoked
+        admin:
+          type: boolean
+    KeyRevokeResponse:
+      type: object
+      required:
+        - id
+        - status
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum:
+            - revoked
+    KeyRotateRequest:
+      type: object
+      properties:
+        grace_seconds:
+          type: integer
+          format: int32
+          nullable: true
+    KeyRotateResponse:
+      type: object
+      required:
+        - new_key_id
+        - token
+        - status
+      properties:
+        new_key_id:
+          type: string
+        token:
+          type: string
+        status:
+          type: string
+          enum:
+            - active
+        old_key_id:
+          type: string
+          nullable: true
+        old_key_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+        old_key_status:
+          type: string
+          enum:
+            - active
+            - revoked
+          nullable: true
+    ValidationIssue:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+                format: int32
+        msg:
+          type: string
+        type:
+          type: string
+        input: {}
