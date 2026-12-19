@@ -1,0 +1,378 @@
+{
+  "version": 1,
+  "id": "06-JOBCTL",
+  "name": "S6 Job resume and cancel on one shared service",
+  "description": "Job resume and cancel move onto JobsService behind REST, two new MCP write tools and two new CLI commands with --wait. Queued jobs become cancellable, unstoppable running jobs are refused, a resumed export starts over from a clean temp file, resume errors use the detail shape.",
+  "effort": "Two service methods with atomic transitions and a bounded race retry, five new error kinds in every exhaustive table, four REST behaviour changes, a small export writer change, two MCP tools, two CLI commands. Wide docs, parity, smoke and manual checks.",
+  "status": "delivered",
+  "storyPoints": 20,
+  "updatedStoryPoints": 20,
+  "estimatedAt": "2026-12-15",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "plan": {
+    "phases": 6,
+    "tasks": 33,
+    "estimatedHours": 132.0
+  },
+  "git": {
+    "commits": 35,
+    "linesAdded": 8468,
+    "linesRemoved": 592
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 3,
+    "agentTimeMinutes": 188,
+    "tokens": {
+      "input": 369367,
+      "output": 1567572,
+      "reasoning": 514215,
+      "cacheRead": 276173028,
+      "cacheWrite": 7870224,
+      "total": 285980191
+    },
+    "costUsd": 85.48
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/06_job_resume_and_cancel-brief.md",
+      "Documentation/Backlog/interface-parity/06_job_resume_and_cancel-team-plan.md",
+      "Documentation/Backlog/interface-parity/06_job_resume_and_cancel-tasks.md"
+    ],
+    "files": [
+      "archon_search/jobs/model.py",
+      "archon_search/services/jobs_command.py",
+      "archon_search/services/jobs_service.py",
+      "archon_search/jobs/export_archive.py",
+      "archon_search/server/routes_export.py",
+      "archon_search/server/mcp.py",
+      "tests/parity/registry.py",
+      "archon_search/server/routes_jobs.py",
+      "tests/test_adapter_thinness.py",
+      "archon_search/cli/jobs_cmd.py",
+      "archon_search/types.py",
+      "archon_search/jobs/store.py",
+      "archon_search/services/service_error.py",
+      "archon_search/services/container.py",
+      "archon_search/server/schemas.py",
+      "archon_search/jobs/scheduler.py",
+      "archon_search/server/routes_collections.py",
+      "archon_search/server/routes_graph.py",
+      "archon_search/cli/main.py",
+      "archon_search/cli/_helpers.py",
+      "archon_search/services/authz.py",
+      "archon_search/server/routes_search.py",
+      "archon_search/server/routes_search_with_context.py",
+      "archon_search/server/routes_explain.py",
+      "archon_search/server/routes_route.py",
+      "tests/parity/field_registry.py",
+      "archon_search/server/app.py",
+      "tests/parity/test_parity.py",
+      "tests/test_layer_import_boundary.py",
+      "tests/_job_store_faults.py",
+      "tests/test_no_raw_durable_writes.py",
+      "tests/integration/test_migrate_rewrite_dispatch_e2e.py",
+      "tests/test_readme_contract.py",
+      "tests/integration/test_mcp_slice1_be3.py",
+      "tests/server/test_mcp_explain.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/test_mcp_export.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "tests/smoke/test_rest.py",
+      "archon_search/jobs/maintenance_loop.py",
+      "archon_search/jobs/backup_loop.py",
+      "tsp_contract/06_job_resume_and_cancel-c1-jobs-resume-cancel-service.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c2-service-error-kinds.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c3-job-kind-rules.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c4-service-construction.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c5-rest-resume-cancel.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c5-rest-resume-cancel.openapi.yaml",
+      "tsp_contract/06_job_resume_and_cancel-c6-mcp-resume-cancel-tools.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c7-cli-jobs-resume-cancel.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c8-shared-job-render.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp",
+      "tests/test_job_store.py",
+      "archon_search/cli/route.py",
+      "tests/_cli_testclient_bridge.py",
+      "tests/cli/test_jobs_show.py",
+      "tests/test_jobs_list_resume.py",
+      "tests/integration/test_be33_description_job.py",
+      "tests/test_routes_jobs.py",
+      "tests/test_export_archive.py",
+      "tests/test_types_failed_expired.py",
+      "tests/test_import_worker.py",
+      "tests/integration/conftest.py",
+      "tests/integration/test_s930_export_of_foreign_collection_refused.py",
+      "tests/integration/test_secfix_cross_namespace_write.py",
+      "tests/test_no_internal_error_leak_sync.py",
+      "tests/test_docker_smoke.py",
+      "archon_search/server/routes_sync.py",
+      "archon_search/server/_collection_job.py",
+      "tests/integration/test_be34_describe_route.py",
+      "tests/test_be34_describe_task_end.py",
+      "tests/server/test_csp120_be3_sync_route.py",
+      "tests/test_e0d_be4_ingest_route_413.py",
+      "tests/smoke/conftest.py",
+      "tests/smoke/test_jobs.py",
+      "tests/smoke/test_four_interface_parity.py",
+      "tests/smoke/docker/test_docker_cli.py",
+      "tsp_contract/05_jobs_get_and_list-c6-mcp-jobs-tools.tsp",
+      "archon_search/server/authz.py",
+      "Documentation/Backlog/interface-parity/api-contracts/package.json"
+    ],
+    "commits": [
+      "1a114ae55d5a3368119a56c16af0e68ef8df7d91",
+      "284a8f85eddad8b41b4453688b696ba07feae6ad",
+      "cb968d96f9f89979b0bba77fa1c5d87817759fb1",
+      "ab0b23bf1f5ecc76b9108fe9b69fde26260095ca",
+      "4f6fdbf90ccea4c647fcefc1e4cc94a403c73312",
+      "d82e3ecc1e89610dbead47124525ae6cd209520b",
+      "c179fa6066e4c2bd9472ca7f3165d17d62b19901",
+      "baac41895feb7518ba31a716023ab8fcfecde1e3",
+      "b53345eef342e63e031caf44472842baece84606",
+      "7cd8a55fe29def01544a73e813a3eb20d96d2e48",
+      "2a0f6e9ad9a06c0a614f2775a4ce49ba39726815",
+      "cb9600c79e3acb9bb5408a9769e5d7c04716df5a",
+      "59e68bc2301c71a9149d9cdd9074b8c408cf073a",
+      "fcce92e988b0eededa93fef9ddbf975d90820969",
+      "679d8d8e318afd65e97ae54170675ae3b551a5ad",
+      "38bd3a85b8b7f243790239f46c03310447a75667",
+      "0dfdb3d7fd6a81c4dccbebebca5ec4f75c545cd3",
+      "c7ebce78b44cf9128c11684762bc39a9849dbf6d",
+      "224b3354ef73a05d7e374c86df6f616a0382f003",
+      "036b9641d37465c7ab2ea802fd1e02e4c20129a1",
+      "270a12071d0a2fe75618332aea404ea8620007f5",
+      "c3bb88944c1b5e0298f4108ea74640118465e099",
+      "c9213c0d600bfcfad4feb517f156d4fe84d38182",
+      "36f6574e4a781c9338fe479d89d28efe96fc6e7f",
+      "96a3d9d6ecbcf2038b83bdbf4077d5959045024d",
+      "2cae355bb14c79626bc25f3327ae8efa0289aa56",
+      "25f108cdb0bff1d67383e1887bc0c4fbd9aa8801",
+      "eca0500da9e5845ca36741c453785e6a21998863",
+      "ad1ec129dee62d04f5cd878ec7569a4274de5342",
+      "48baa99581a29186223802b57880eccab37dc2b0",
+      "8a1706937399a7c0ae34304c3a7ba9b58a4608c8",
+      "c57bb8ff247f4c90258d84357bff1d09e41474c8",
+      "94db2d74b51af65dbc89779de44f7f7c7f058e59",
+      "1430556eb04595356a2bff65766e48baa242773a",
+      "23a3745ffc866b8a9d59a1ca6d5264bced6d65a4"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a27914-c441-75ec-b62b-82f28c358f75",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-15T09-42-13-825Z_01a27914-c441-75ec-b62b-82f28c358f75.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-15_09-42-13_01a27914-c441-75ec-b62b-82f28c358f75.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-15T09:43:41+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-15T09:47:02+00:00",
+            "text": "Q1B, Q2B",
+            "reason": "before prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-15T09:49:10+00:00",
+            "text": "Q3A, Q4A",
+            "reason": "writes Documentation/Backlog/interface-parity/06_job_resume_and_cancel-brief.md",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-15T09:52:44+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 3",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 3,
+        "tokens": {
+          "input": 3655,
+          "output": 20255,
+          "reasoning": 6852,
+          "cacheRead": 2618833,
+          "cacheWrite": 190362,
+          "total": 2833105
+        },
+        "costUsd": 0.96
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a27922-ecf2-72bb-9d2a-8400947ef932",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-15T09-57-41-746Z_01a27922-ecf2-72bb-9d2a-8400947ef932.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-15_09-57-41_01a27922-ecf2-72bb-9d2a-8400947ef932.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-15T09:57:46+00:00",
+            "text": "/plan-maker-for-team Documentation/Backlog/interface-parity/",
+            "reason": "names Documentation/Backlog/interface-parity/06_job_resume_and_cancel-brief.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-15T10:44:15+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-15T10:55:06+00:00",
+            "text": "Q15B, Q16C",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-15T11:17:46+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "names Documentation/Backlog/interface-parity/06_job_resume_and_cancel-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-12-15T12:21:59+00:00",
+            "text": "Q31B",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 6,
+            "at": "2026-12-15T12:27:10+00:00",
+            "text": "/create-tasks Documentation/Backlog/interface-parity/06_job_",
+            "reason": "names Documentation/Backlog/interface-parity/06_job_resume_and_cancel-team-plan.md; writes Documentation/Backlog/interface-parity/06_job_resume_and_cancel-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 7,
+            "at": "2026-12-15T12:42:16+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "follows prompt 6",
+            "share": 1.0
+          },
+          {
+            "number": 8,
+            "at": "2026-12-15T12:43:27+00:00",
+            "text": "mark them",
+            "reason": "follows prompt 6",
+            "share": 1.0
+          },
+          {
+            "number": 9,
+            "at": "2026-12-15T12:44:25+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 6",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 87,
+        "tokens": {
+          "input": 77210,
+          "output": 707293,
+          "reasoning": 255864,
+          "cacheRead": 131491370,
+          "cacheWrite": 3215726,
+          "total": 135491599
+        },
+        "costUsd": 43.7
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2831b-88ef-74a0-b0c5-392cc0250a80",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-17T08-25-49-551Z_01a2831b-88ef-74a0-b0c5-392cc0250a80.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-17_08-25-49_01a2831b-88ef-74a0-b0c5-392cc0250a80.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-17T08:26:12+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/06_job_resume_and_cancel-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-17T08:28:12+00:00",
+            "text": "run iterative-review ONLY after every phase and tell this to",
+            "reason": "made 2 of its commits",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-17T08:54:13+00:00",
+            "text": "parallel the tasks as you can.",
+            "reason": "made 30 of its commits",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-17T09:52:54+00:00",
+            "text": "[IMPORTANT: User invoked the \"status-report\" skill; follow i",
+            "reason": "made 2 of its commits",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-12-17T10:15:58+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 6,
+            "at": "2026-12-17T10:56:37+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 98,
+        "tokens": {
+          "input": 288502,
+          "output": 840024,
+          "reasoning": 251499,
+          "cacheRead": 142062825,
+          "cacheWrite": 4464136,
+          "total": 147655487
+        },
+        "costUsd": 40.82
+      }
+    ]
+  }
+}

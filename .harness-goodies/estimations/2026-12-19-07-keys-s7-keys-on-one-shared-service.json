@@ -1,0 +1,311 @@
+{
+  "version": 1,
+  "id": "07-KEYS",
+  "name": "S7 Keys on one shared service",
+  "description": "Key create, list, revoke and rotate move onto one KeysService shared by REST, MCP and the CLI, with a default-key revoke guard, fixed error texts, ISO dates, CLI --admin and --json, and a revocation pin on all three interfaces.",
+  "effort": "Five new error kinds in every REST error table, a new service with a default-key guard under the rotation lock, three adapters rewritten, a CLI refactor that breaks many old tests, both OpenAPI snapshots, parity tables and a smoke module. Risk: lock ordering and text pins.",
+  "status": "estimated",
+  "storyPoints": 20,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2026-12-19",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": 7,
+    "tasks": 38,
+    "estimatedHours": 151.5
+  },
+  "git": {
+    "commits": 0,
+    "linesAdded": 0,
+    "linesRemoved": 0
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 4,
+    "agentTimeMinutes": 109,
+    "tokens": {
+      "input": 112879,
+      "output": 1361375,
+      "reasoning": 595709,
+      "cacheRead": 190224170,
+      "cacheWrite": 5913570,
+      "total": 197611994
+    },
+    "costUsd": 72.78
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/07_keys-brief.md",
+      "Documentation/Backlog/interface-parity/07_keys-team-plan.md",
+      "Documentation/Backlog/interface-parity/07_keys-tasks.md"
+    ],
+    "files": [
+      "archon_search/services/service_error.py",
+      "archon_search/services/container.py",
+      "archon_search/server/schemas.py",
+      "archon_search/server/routes_keys.py",
+      "archon_search/server/mcp.py",
+      "tests/test_no_wire_str_exc.py",
+      "archon_search/key_manager.py",
+      "tests/test_adapter_thinness.py",
+      "tests/parity/registry.py",
+      "tests/_cli_testclient_bridge.py",
+      "archon_search/cli/key_cmd.py",
+      "archon_search/cli/_helpers.py",
+      "tsp_contract/05_jobs_get_and_list-c2-service-error-and-validation.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c2-service-error-kinds.tsp",
+      "tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp",
+      "archon_search/services/authz.py",
+      "archon_search/cli/jobs_cmd.py",
+      "archon_search/server/middleware_auth.py",
+      "tests/test_keystore_be6.py",
+      "tests/test_keystore_be9.py",
+      "archon_search/server/authz.py",
+      "archon_search/cli/main.py",
+      "archon_search/constants.py",
+      "archon_search/server/mcp_schemas.py",
+      "archon_search/server/app.py",
+      "archon_search/_durable_io.py",
+      "tests/test_layer_import_boundary.py",
+      "archon_search/server/routes_jobs.py",
+      "archon_search/config.py",
+      "tests/smoke/test_job_resume_cancel.py",
+      "tests/test_key_revoke_confirm.py",
+      "tests/test_keystore_fe1.py",
+      "tests/integration/test_key_revoke_confirm_e2e.py",
+      "tests/parity/field_registry.py",
+      "tsp_contract/07_keys-c1-keys-service.tsp",
+      "tsp_contract/07_keys-c2-service-error-and-validation.tsp",
+      "tests/server/test_no_internal_error_leak_mcp.py",
+      "tsp_contract/07_keys-c3-default-key-guard.tsp",
+      "tsp_contract/07_keys-c4-service-construction.tsp",
+      "tsp_contract/07_keys-c5-rest-keys.tsp",
+      "tsp_contract/07_keys-c5-rest-keys.openapi.yaml",
+      "tsp_contract/07_keys-c6-mcp-keys-tools.tsp",
+      "tsp_contract/07_keys-c7-cli-key.tsp",
+      "tsp_contract/07_keys-c8-shared-key-render.tsp",
+      "tsp_contract/07_keys-c9-field-parity.tsp",
+      "tsp_contract/07_keys-c10-revocation-pin.tsp",
+      "archon_search/server/routes_search.py",
+      "tests/server/test_no_internal_error_leak_rest.py",
+      "tests/conftest.py",
+      "tests/smoke/test_rest.py",
+      "archon-search.toml.example",
+      "tests/integration/test_mcp_smoke_t1.py",
+      "tests/integration/test_mcp_session_binding_e2e.py",
+      "tests/test_key_store_cache.py",
+      "tests/test_keystore_fe2.py",
+      "tests/test_keystore_fe3.py",
+      "tests/test_cli_260_connection_refused_ux.py",
+      "tests/test_cli_weak_api_key.py",
+      "tests/cli/test_best_effort_key_lookup.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "archon_search/cli/collection.py"
+    ],
+    "commits": [],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a28f5d-4d83-75c6-9b06-72a5adceac4a",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-19T17-33-06-307Z_01a28f5d-4d83-75c6-9b06-72a5adceac4a.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-19_17-33-06_01a28f5d-4d83-75c6-9b06-72a5adceac4a.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-19T17:33:45+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-19T17:37:34+00:00",
+            "text": "Q1A create with --admin and it can be revoked. Q2A",
+            "reason": "writes Documentation/Backlog/interface-parity/07_keys-brief.md",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-19T17:39:11+00:00",
+            "text": "is there any feature related open questions?",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-19T17:41:27+00:00",
+            "text": "And why didn't you ask it? What are the options",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-12-19T17:41:49+00:00",
+            "text": "And why didn't you ask it? What are the /options ?",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 6,
+            "at": "2026-12-19T17:46:06+00:00",
+            "text": "Q3A, Q4 it can do anytime from cli. Only the admin can run C",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 7,
+            "at": "2026-12-19T17:49:44+00:00",
+            "text": "B",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 8,
+            "at": "2026-12-19T17:50:19+00:00",
+            "text": "Then option C",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 9,
+            "at": "2026-12-19T17:51:36+00:00",
+            "text": "C, the server refuses to revoke the current default key on R",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 5,
+        "tokens": {
+          "input": 8648,
+          "output": 29994,
+          "reasoning": 12625,
+          "cacheRead": 4745916,
+          "cacheWrite": 232987,
+          "total": 5017545
+        },
+        "costUsd": 1.72
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a28f6e-644b-72d9-a36a-a7bacd55d3bc",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-19T17-51-46-251Z_01a28f6e-644b-72d9-a36a-a7bacd55d3bc.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-19_17-51-46_01a28f6e-644b-72d9-a36a-a7bacd55d3bc.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-19T17:51:54+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-brief.md; writes Documentation/Backlog/interface-parity/07_keys-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-19T18:17:04+00:00",
+            "text": "I don't think all of them are real questions. Don't ask ques",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 15,
+        "tokens": {
+          "input": 18331,
+          "output": 173911,
+          "reasoning": 31131,
+          "cacheRead": 12278678,
+          "cacheWrite": 856738,
+          "total": 13327658
+        },
+        "costUsd": 6.42
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a28f87-e393-75cb-9277-22473d52e9a8",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-19T18-19-37-235Z_01a28f87-e393-75cb-9277-22473d52e9a8.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-19_18-19-37_01a28f87-e393-75cb-9277-22473d52e9a8.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-19T18:19:43+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-19T19:21:31+00:00",
+            "text": "open questions?",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 58,
+        "tokens": {
+          "input": 51272,
+          "output": 620634,
+          "reasoning": 360527,
+          "cacheRead": 147453181,
+          "cacheWrite": 2909176,
+          "total": 151034263
+        },
+        "costUsd": 55.5
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a28fca-1a79-7118-bbd7-a5c34619993a",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-19T19-31-56-665Z_01a28fca-1a79-7118-bbd7-a5c34619993a.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-19_19-31-56_01a28fca-1a79-7118-bbd7-a5c34619993a.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-19T19:32:02+00:00",
+            "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-19T19:33:37+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "writes Documentation/Backlog/interface-parity/07_keys-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 31,
+        "tokens": {
+          "input": 34628,
+          "output": 536836,
+          "reasoning": 191426,
+          "cacheRead": 25746395,
+          "cacheWrite": 1914669,
+          "total": 28232528
+        },
+        "costUsd": 9.14
+      }
+    ]
+  }
+}

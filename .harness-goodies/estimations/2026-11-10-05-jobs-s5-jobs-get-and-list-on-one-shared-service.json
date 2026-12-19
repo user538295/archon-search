@@ -3,10 +3,10 @@
   "id": "05-JOBS",
   "name": "S5 Jobs get and list on one shared service",
   "description": "Job reads move onto one JobsService shared by REST, two new MCP tools (list and get) and the CLI. Fixes list filters, cursor handling and the kind table, removes the duplicate jobs status command and retargets every hint to jobs show.",
-  "effort": "Five phases: vocabulary table and one new error kind touching every exhaustive error table, a synchronous service, two MCP tools with pinned tool counts, a REST cutover with regenerated snapshots, and CLI rework with one command removed. No storage change. Wide docs, smoke and parity tests.",
-  "status": "estimated",
+  "effort": "Six phases: a job vocabulary table and one new error kind in every exhaustive error table, a synchronous service, two MCP tools with pinned counts, a REST cutover with regenerated snapshots, CLI rework with one command removed. No storage change. Wide docs, smoke and parity tests.",
+  "status": "delivered",
   "storyPoints": 20,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 20,
   "estimatedAt": "2026-11-11",
   "estimatedBy": {
     "harness": "omp",
@@ -14,78 +14,148 @@
       "anthropic/claude-sonnet-5-5"
     ]
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-5"
+    ]
+  },
   "plan": {
     "phases": 6,
     "tasks": 32,
-    "estimatedHours": 124.5
+    "estimatedHours": 123.0
   },
   "git": {
-    "commits": 0,
-    "linesAdded": 0,
-    "linesRemoved": 0
+    "commits": 35,
+    "linesAdded": 7126,
+    "linesRemoved": 1118
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 4,
-    "agentTimeMinutes": 647,
+    "sessions": 6,
+    "agentTimeMinutes": 1084,
     "tokens": {
-      "input": 97255,
-      "output": 1211814,
+      "input": 650612,
+      "output": 2841849,
       "reasoning": 0,
-      "cacheRead": 221596035,
-      "cacheWrite": 7105198,
-      "total": 230010302
+      "cacheRead": 526883351,
+      "cacheWrite": 17655469,
+      "total": 548031281
     },
-    "costUsd": 62.9
+    "costUsd": 169.73
   },
   "sources": {
     "docs": [
-      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md",
-      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
-      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+      "Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
     ],
-    "commits": [],
+    "files": [
+      "archon_search/types.py",
+      "archon_search/jobs/model.py",
+      "archon_search/jobs/store.py",
+      "archon_search/server/routes_jobs.py",
+      "archon_search/services/service_error.py",
+      "archon_search/services/container.py",
+      "archon_search/server/schemas.py",
+      "archon_search/cli/_helpers.py",
+      "archon_search/server/authz.py",
+      "archon_search/server/mcp.py",
+      "archon_search/server/routes_search.py",
+      "archon_search/server/routes_search_with_context.py",
+      "archon_search/server/routes_explain.py",
+      "archon_search/server/routes_route.py",
+      "archon_search/cli/jobs_cmd.py",
+      "archon_search/cli/backup_cmd.py",
+      "archon_search/cli/collection.py",
+      "archon_search/cli/ingest.py",
+      "archon_search/cli/sync.py",
+      "archon_search/cli/export_cmd.py",
+      "tests/parity/registry.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/field_parity.py",
+      "archon_search/cli/main.py",
+      "archon_search/services/authz.py",
+      "archon_search/server/app.py",
+      "tests/test_readme_contract.py",
+      "tests/integration/test_mcp_slice1_be3.py",
+      "tests/test_mcp_export.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/server/test_mcp_explain.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "tests/test_poll_job_helper.py",
+      "tests/test_jobs_cmd.py",
+      "tsp_contract/05_jobs_get_and_list-c1-jobs-service.tsp",
+      "tsp_contract/05_jobs_get_and_list-c2-service-error-and-validation.tsp",
+      "tsp_contract/05_jobs_get_and_list-c3-job-vocabulary.tsp",
+      "tsp_contract/05_jobs_get_and_list-c4-service-construction.tsp",
+      "tsp_contract/05_jobs_get_and_list-c5-rest-jobs.tsp",
+      "tsp_contract/05_jobs_get_and_list-c5-rest-jobs.openapi.yaml",
+      "tsp_contract/05_jobs_get_and_list-c6-mcp-jobs-tools.tsp",
+      "tsp_contract/05_jobs_get_and_list-c7-cli-jobs.tsp",
+      "tsp_contract/05_jobs_get_and_list-c8-shared-jobs-schemas.tsp",
+      "tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp",
+      "archon_search/cli/route.py",
+      "tests/test_cli_backup.py",
+      "tests/test_cli_export.py",
+      "tests/test_routes_jobs.py",
+      "tests/test_jobs_list_resume.py",
+      "tests/parity/test_parity.py",
+      "tests/smoke/conftest.py",
+      "tests/smoke/test_four_interface_parity.py",
+      "tests/smoke/test_route.py",
+      "tests/smoke/test_cli.py",
+      "tests/smoke/docker/test_docker_cli.py",
+      "tests/smoke/test_rest.py",
+      "archon_search/jobs/maintenance_loop.py",
+      "archon_search/jobs/backup_loop.py",
+      "archon_search/server/routes_backup.py",
+      "tests/contract/openapi_snapshot.json",
+      "tests/server/openapi_snapshot.json",
+      "Documentation/Backlog/interface-parity/api-contracts/package.json",
+      "tests/test_layer_import_boundary.py",
+      "archon_search/server/_collection_job.py",
+      "archon_search/server/routes_collections.py",
+      "archon_search/server/routes_graph.py",
+      "archon_search/server/routes_sync.py"
+    ],
+    "commits": [
+      "61d723c3474d2e3e5d4bbe4518ad7d70df1475c0",
+      "6bc0623d70c543ae02152aabcf493e65dc7a0bb7",
+      "c55a5b7448e1512722def3e62546905944d238fc",
+      "133740903e08fd149d06faf67518898243f3eac2",
+      "8f340fb8228636e1f93d9b495a680e7a237999d6",
+      "95f9da30b49f548a88febac15a0342d41132c465",
+      "1159f556a3f4004087ace25f1602257b628b73e6",
+      "27a871efbb48d29e9cda2df20bae55a6e3f67a28",
+      "984dfc19ef894c4350c96c7cc61bec0a6587c5d1",
+      "1a2f6b8cbfc875ccf1feed668c7ca9078e8e6517",
+      "077c8e1f09e6eb9de3ddbdb0080f9ef68812cccc",
+      "01479e6cf711f2da44fac9a6e5d9f52da5c944f7",
+      "620f8a09662603d59d3e9549d23b86d462c19527",
+      "e39552956c7c4abf00e90ee398cee89dd6b7c3b4",
+      "44a0b394e49358cf7496902addad32301ccf581e",
+      "f70543409cac8118a31f1bd732a5323aff6ceaa6",
+      "7db005cec50c556ae2caa52e5675c012cc0399b6",
+      "c796f2cd42a591686343872f35fe99c5b5c85b33",
+      "affe60d48df0da2b11295863fe82e8b084fca08d",
+      "758b6a702fa3f228dcb930accb5ae293bee6cdd8",
+      "ebdd061dd32708dac6352c5ea0df57ee9329c9a3",
+      "c5d8e2e96cdb98af7b2c6fdde2900385fca140c4",
+      "522fff125672c7f48d643ae294471dba3398c622",
+      "2484b899e4bc20de0b1e49d9eef892a28774f38b",
+      "7ed4075b1d75429ef193466fda9f69917318a0da",
+      "04cda61298b11c3e65c3cb333503fe4cdf5c10ff",
+      "1965e53520029dc0f322a388f15a31cac65c7b8f",
+      "073229bee69e79cc7e67c56821c5a32391152bfa",
+      "d57a3100c28470a2ceb6f278bd24dd5c19c2f84e",
+      "16681ea9ab1cd81dfc94ab0fbdd7e5f44715ef31",
+      "a39c6f39bd62fd6a6fd296659cfaac9508ca8a81",
+      "54400e1942f586e026d286cbe643b3b7eca5ff6b",
+      "57c84e12ff0f7a5a1a13d8ef5f777418bedd01ad",
+      "4c58951bdc33bfaa7a5e90b66a9ace5c43dea383",
+      "a5ede97c5ba854cbd0673c3887937cca042764d3"
+    ],
     "sessions": [
-      {
-        "harness": "omp",
-        "models": [
-          "anthropic/claude-sonnet-5-5"
-        ],
-        "id": "01a1c6f7-1eb5-75cb-9181-760de36b99e3",
-        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-10T19-37-26-453Z_01a1c6f7-1eb5-75cb-9181-760de36b99e3.jsonl",
-        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-10_19-37-26_01a1c6f7-1eb5-75cb-9181-760de36b99e3.md",
-        "prompts": [
-          {
-            "number": 1,
-            "at": "2026-11-10T19:38:02+00:00",
-            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
-            "reason": "before prompt 2"
-          },
-          {
-            "number": 2,
-            "at": "2026-11-10T19:46:28+00:00",
-            "text": "Go with recommendations",
-            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md"
-          },
-          {
-            "number": 3,
-            "at": "2026-11-10T20:00:42+00:00",
-            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
-            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md"
-          }
-        ],
-        "agentTimeMinutes": 4,
-        "tokens": {
-          "input": 900,
-          "output": 22865,
-          "reasoning": 0,
-          "cacheRead": 2470466,
-          "cacheWrite": 229600,
-          "total": 2723831
-        },
-        "costUsd": 1.4
-      },
       {
         "harness": "omp",
         "models": [
@@ -99,31 +169,36 @@
             "number": 1,
             "at": "2026-11-10T20:07:10+00:00",
             "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
-            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md; writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-brief.md, Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
+            "share": 1.0
           },
           {
             "number": 2,
             "at": "2026-11-10T20:11:22+00:00",
             "text": "also update the @Documentation/Backlog/interface-parity/road",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 1",
+            "share": 1.0
           },
           {
             "number": 3,
             "at": "2026-11-10T20:22:00+00:00",
             "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
-            "reason": "follows prompt 1"
+            "reason": "made 1 of its commits",
+            "share": 1.0
           },
           {
             "number": 4,
             "at": "2026-11-10T20:22:21+00:00",
             "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 3",
+            "share": 1.0
           },
           {
             "number": 5,
             "at": "2026-11-10T20:22:40+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 3",
+            "share": 1.0
           }
         ],
         "agentTimeMinutes": 14,
@@ -150,55 +225,64 @@
             "number": 1,
             "at": "2026-11-10T20:29:16+00:00",
             "text": "/iterative-review with 3 cycles: Documentation/Backlog/inter",
-            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
+            "share": 1.0
           },
           {
             "number": 2,
             "at": "2026-11-11T06:29:44+00:00",
             "text": "stop please",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 1",
+            "share": 1.0
           },
           {
             "number": 3,
             "at": "2026-11-11T08:09:00+00:00",
             "text": "continue",
-            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
+            "share": 1.0
           },
           {
             "number": 4,
             "at": "2026-11-11T08:18:58+00:00",
             "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
-            "reason": "follows prompt 3"
+            "reason": "follows prompt 3",
+            "share": 1.0
           },
           {
             "number": 5,
             "at": "2026-11-11T08:37:37+00:00",
             "text": "A",
-            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
+            "share": 1.0
           },
           {
             "number": 6,
             "at": "2026-11-11T09:05:30+00:00",
             "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
-            "reason": "follows prompt 5"
+            "reason": "follows prompt 5",
+            "share": 1.0
           },
           {
             "number": 7,
             "at": "2026-11-11T09:05:59+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
-            "reason": "follows prompt 5"
+            "reason": "follows prompt 5",
+            "share": 1.0
           },
           {
             "number": 8,
             "at": "2026-11-11T09:10:11+00:00",
             "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
-            "reason": "follows prompt 5"
+            "reason": "made 1 of its commits",
+            "share": 1.0
           },
           {
             "number": 9,
             "at": "2026-11-11T09:10:50+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
-            "reason": "follows prompt 5"
+            "reason": "follows prompt 8",
+            "share": 1.0
           }
         ],
         "agentTimeMinutes": 604,
@@ -225,61 +309,287 @@
             "number": 1,
             "at": "2026-11-11T09:11:21+00:00",
             "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
-            "reason": "names 05_jobs_get_and_list-team-plan.md; writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md, Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md"
+            "reason": "names 05_jobs_get_and_list-team-plan.md; writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md, Documentation/Backlog/interface-parity/05_jobs_get_and_list-team-plan.md",
+            "share": 1.0
           },
           {
             "number": 2,
             "at": "2026-11-11T10:01:40+00:00",
             "text": "Can't we split more vertically?",
-            "reason": "follows prompt 1"
+            "reason": "follows prompt 1",
+            "share": 1.0
           },
           {
             "number": 3,
             "at": "2026-11-11T11:01:32+00:00",
             "text": "apply",
-            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
           },
           {
             "number": 4,
             "at": "2026-11-11T12:01:23+00:00",
             "text": "Why does it take much more time?",
-            "reason": "follows prompt 3"
+            "reason": "follows prompt 3",
+            "share": 1.0
           },
           {
             "number": 5,
             "at": "2026-11-11T12:08:24+00:00",
             "text": "revert to the previous tasks",
-            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
           },
           {
             "number": 6,
             "at": "2026-11-11T12:23:14+00:00",
             "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
-            "reason": "follows prompt 5"
+            "reason": "made 1 of its commits",
+            "share": 1.0
           },
           {
             "number": 7,
             "at": "2026-11-11T12:32:15+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
-            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
           },
           {
             "number": 8,
             "at": "2026-11-11T12:35:17+00:00",
             "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
-            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md"
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 9,
+            "at": "2026-11-11T12:44:05+00:00",
+            "text": "[IMPORTANT: User invoked the \"commit\" skill; follow its inst",
+            "reason": "follows prompt 8",
+            "share": 1.0
+          },
+          {
+            "number": 10,
+            "at": "2026-11-11T12:45:25+00:00",
+            "text": "Is there any open questions in: @Documentation/Backlog/inter",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 11,
+            "at": "2026-11-11T12:48:01+00:00",
+            "text": "C",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 12,
+            "at": "2026-11-11T12:49:52+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 13,
+            "at": "2026-11-11T12:56:30+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 12",
+            "share": 1.0
+          },
+          {
+            "number": 14,
+            "at": "2026-11-11T14:03:26+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 12",
+            "share": 1.0
           }
         ],
-        "agentTimeMinutes": 25,
+        "agentTimeMinutes": 30,
         "tokens": {
-          "input": 2018,
-          "output": 299938,
+          "input": 2078,
+          "output": 316815,
           "reasoning": 0,
-          "cacheRead": 47461434,
-          "cacheWrite": 1536555,
-          "total": 49299945
+          "cacheRead": 50442923,
+          "cacheWrite": 1897816,
+          "total": 52659632
         },
-        "costUsd": 13.9
+        "costUsd": 15.81
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1caf6-5766-72dd-9abe-bb01ab356dc9",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-11T14-15-04-294Z_01a1caf6-5766-72dd-9abe-bb01ab356dc9.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-11_14-15-04_01a1caf6-5766-72dd-9abe-bb01ab356dc9.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-11T14:15:07+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-11-11T16:05:26+00:00",
+            "text": "please stop",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-11-11T17:11:21+00:00",
+            "text": "continue",
+            "reason": "writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-11-11T19:09:06+00:00",
+            "text": "stop please",
+            "reason": "follows prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-11-13T20:46:18+00:00",
+            "text": "continue",
+            "reason": "follows prompt 3",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 219,
+        "tokens": {
+          "input": 373900,
+          "output": 888761,
+          "reasoning": 0,
+          "cacheRead": 110607278,
+          "cacheWrite": 6017044,
+          "total": 117886983
+        },
+        "costUsd": 44.76
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a1ca0e-d04c-74a6-a1ac-75f2bb558772",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-harness-goodies/2026-11-11T10-02-10-892Z_01a1ca0e-d04c-74a6-a1ac-75f2bb558772.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/harness-goodies-df8d25b94175/session_2026-11-11_10-02-10_01a1ca0e-d04c-74a6-a1ac-75f2bb558772.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-11T10:04:54+00:00",
+            "text": "the `/estimate` skill should collect every information alway",
+            "reason": "before prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-11-11T12:31:29+00:00",
+            "text": "1,2. ok, always collect. Only two subcommand remains: init,",
+            "reason": "before prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-11-11T12:34:53+00:00",
+            "text": "Option A: split it equally. Also you should check the other",
+            "reason": "before prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-11-11T15:44:02+00:00",
+            "text": "Test the skill on this project: /Users/manczg/Documents/deve",
+            "reason": "made 1 of its commits",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-11-11T16:04:16+00:00",
+            "text": "What is the token and usd cost?",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 6,
+            "at": "2026-11-11T16:05:16+00:00",
+            "text": "No, Show me the estiamte json file for the S5 Jobs get and l",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 7,
+            "at": "2026-11-11T16:07:14+00:00",
+            "text": "I asked you to run the new updated estimate skill on this re",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          },
+          {
+            "number": 8,
+            "at": "2026-11-11T17:11:11+00:00",
+            "text": "continue",
+            "reason": "follows prompt 4",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 104,
+        "tokens": {
+          "input": 13381,
+          "output": 172248,
+          "reasoning": 0,
+          "cacheRead": 61400241,
+          "cacheWrite": 1034876,
+          "total": 62620746
+        },
+        "costUsd": 12.03
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-5"
+        ],
+        "id": "01a20769-10c7-749c-9f9f-696783173ca0",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-11-23T07-57-35-815Z_01a20769-10c7-749c-9f9f-696783173ca0.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-11-23_07-57-35_01a20769-10c7-749c-9f9f-696783173ca0.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-11-23T07:58:49+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "before prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-11-23T07:59:19+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md; writes Documentation/Backlog/interface-parity/05_jobs_get_and_list-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-11-23T09:44:30+00:00",
+            "text": "always run only 1 cycle when you use iterative-review",
+            "reason": "made 1 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 113,
+        "tokens": {
+          "input": 166916,
+          "output": 575014,
+          "reasoning": 0,
+          "cacheRead": 132768774,
+          "cacheWrite": 3366690,
+          "total": 136877394
+        },
+        "costUsd": 49.53
       }
     ]
   }
