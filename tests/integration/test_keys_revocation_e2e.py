@@ -8,7 +8,7 @@ not ``403``) until it is revoked, and is ``401`` from the next request on, with 
 
 The helpers are module-level and reusable: later tasks append more tests to this file.
 
-Scenarios: S4, S18, S22, S23, S24, S25 (contract C10).
+Scenarios: S4, S18, S19, S22, S23, S24, S25 (contract C10).
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from archon_search.cli.main import main
-from archon_search.key_manager import get_keys_file
+from archon_search.key_manager import ENV_VAR, get_keys_file
 from tests._cli_testclient_bridge import cli_against_app
 from tests.integration.conftest import make_real_app
 from tests.integration.test_mcp_smoke_t1 import (
@@ -267,3 +267,42 @@ def test_e2e_revoke_through_the_cli_then_the_old_token_is_401_on_rest_and_mcp(
         assert result.stdout == f"Key {key_id} revoked.\n"
         _assert_token_refused(client, token)
         _assert_token_live(client, admin_token)
+
+
+_DEFAULT_REFUSED_TEXT = "the current default key cannot be revoked; run 'key rotate' to replace it"
+
+
+def test_e2e_after_a_rotation_revoking_the_default_key_is_refused_on_rest_mcp_and_cli_and_the_key_still_works(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S19: the rotated default key's record is refused on REST, the MCP tool and the CLI with one text; nothing is written.
+
+    The variable is unset before the rotation (else it answers ``409``), so the refusal is the first text, not the env one.
+    The rotation retires the original token, so every leg carries the new default key.
+    """
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, original_key):
+        monkeypatch.delenv(ENV_VAR, raising=False)
+        rotated = _rest_rotate(client, original_key)
+        assert rotated.status_code == _HTTP_OK, rotated.text
+        token, record_id = rotated.json()["token"], rotated.json()["new_key_id"]
+        assert _rest_status(client, original_key) == _HTTP_UNAUTHORIZED
+        _assert_token_live(client, token)
+        keys_file = get_keys_file()
+        before = keys_file.read_bytes()
+
+        rest = client.delete(f"{_KEYS_PATH}/{record_id}", headers=_bearer(token))
+        mcp = _revoke_through_mcp_tool(client, token, record_id)
+        with cli_against_app(client, token, monkeypatch) as cli:
+            refused = cli.invoke(main, ["key", "revoke", record_id, "--yes", "--api-key", token], use_env_key=False)
+            still_works = cli.invoke(main, ["key", "list", "--api-key", token], use_env_key=False)
+
+        assert (rest.status_code, rest.json()) == (_HTTP_CONFLICT, {"detail": _DEFAULT_REFUSED_TEXT})
+        assert mcp == {"error": _DEFAULT_REFUSED_TEXT, "code": _CONFLICT_CODE}
+        assert refused.exit_code == 1, refused.output
+        assert refused.stdout == ""
+        assert refused.stderr == f"Error: {_DEFAULT_REFUSED_TEXT}\n"
+        # Nothing was written, and the key answers on all three interfaces.
+        assert keys_file.read_bytes() == before
+        _assert_token_live(client, token)
+        assert still_works.exit_code == 0, still_works.output
+        assert f"id: {record_id}" in still_works.stdout

@@ -464,7 +464,7 @@ flowchart LR
     - needs FE-1, FE-4, T-1 · completes C10, S24
     - Tests
         - #e2e_test — `test_e2e_revoke_through_the_cli_then_the_old_token_is_401_on_rest_and_mcp` (S24)
-- [ ] **T-5** — Prove the default-key refusal on all three interfaces after a rotation, and that the key keeps working (in `tests/integration/test_keys_revocation_e2e.py`; `delenv` before the rotate; the CLI leg through `use_env_key=False`) #tester-role
+- [x] **T-5** — Prove the default-key refusal on all three interfaces after a rotation, and that the key keeps working (in `tests/integration/test_keys_revocation_e2e.py`; `delenv` before the rotate; the CLI leg through `use_env_key=False`) #tester-role
     - — · 4.0h
     - needs BE-8, BE-15, FE-5 · completes S19
     - Tests
