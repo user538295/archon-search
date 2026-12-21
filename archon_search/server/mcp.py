@@ -114,6 +114,8 @@ from archon_search.server.schemas import (
     render_explain_outcome,
     render_job_outcome,
     render_jobs_list_outcome,
+    render_key_create_outcome,
+    render_key_list_outcome,
     render_key_revoke_outcome,
     render_route_outcome,
 )
@@ -121,9 +123,6 @@ from archon_search.services.authz import (
     FORBIDDEN_CODE,
     AuthIdentity,
     ForbiddenError,
-    authorize_key_create,
-    authorize_key_listing_namespace,
-    can_manage_key,
     require_admin,
 )
 from archon_search.services.container import (
@@ -141,8 +140,11 @@ from archon_search.services.jobs_command import (
     JobsListCommand,
     JobsResumeCommand,
 )
-from archon_search.services.keys_command import KeysRevokeCommand
-from archon_search.services.keys_service import CREATE_KEY_FAILED_DETAIL
+from archon_search.services.keys_command import (
+    KeysCreateCommand,
+    KeysListCommand,
+    KeysRevokeCommand,
+)
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
     SearchCommand,
@@ -254,6 +256,9 @@ _INVALID_RESUME_JOB_RESPONSE_DETAIL = "resume_job response failed schema validat
 _INVALID_CANCEL_JOB_RESPONSE_DETAIL = "cancel_job response failed schema validation"
 # revoke_key's response-schema failure, for the same reason.
 _INVALID_REVOKE_KEY_RESPONSE_DETAIL = "revoke_key response failed schema validation"
+# create_key's and list_keys' response-schema failures, for the same reason.
+_INVALID_CREATE_KEY_RESPONSE_DETAIL = "create_key response failed schema validation"
+_INVALID_LIST_KEYS_RESPONSE_DETAIL = "list_keys response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
 _INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
@@ -1620,7 +1625,6 @@ def create_app(
         import asyncio as _asyncio
         import os as _os
 
-        from archon_search.constants import _validate_namespace
         from archon_search.key_manager import ENV_VAR as _ENV_VAR
 
         def _build_keys_service() -> KeysService:
@@ -1650,56 +1654,27 @@ def create_app(
             control endpoints); only an admin key may set it. A non-admin key may only create non-admin keys
             for its own namespace.
             """
+            # Refused before the service is built and before any rule runs: a call without an authenticated identity is never served.
+            identity = _get_request_identity()
             try:
-                authorize_key_create(_get_request_identity(), namespace=namespace, admin=admin)
-            except ForbiddenError as exc:
-                return _forbidden(exc)
-
+                service = _build_keys_service()
+            except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+                return _internal_error("create_key: building the keys service failed")
             try:
-                _validate_namespace(namespace)
-            except ValueError as exc:
-                return McpErrorResponse(error=str(exc), code=_ERR_VALIDATION)
-
-            from datetime import datetime
-
-            parsed_expires_at = None
-            if expires_at is not None:
-                try:
-                    parsed_expires_at = datetime.fromisoformat(
-                        expires_at
-                    )
-                except ValueError as exc:
-                    return McpErrorResponse(
-                        error=f"invalid expires_at: {exc}", code=_ERR_VALIDATION
-                    )
-                if parsed_expires_at.tzinfo is None:
-                    return McpErrorResponse(
-                        error="expires_at must be timezone-aware (include UTC offset or Z suffix)",
-                        code=_ERR_VALIDATION,
-                    )
-
-            try:
-                created = await key_store.create(
-                    ns=namespace,
-                    label=label,
-                    expires_at=parsed_expires_at,
-                    admin=admin,
+                # ``expires_at`` goes in raw: the service parses it after authorization, so a non-admin caller with a bad value is refused first.
+                outcome = await service.create(
+                    KeysCreateCommand(namespace=namespace, label=label, expires_at=expires_at, admin=admin), identity
                 )
-            except KeyStoreUnreadableError:
-                return McpErrorResponse(error=KEY_STORE_UNREADABLE_DETAIL, code=INTERNAL_ERROR_CODE)
-            except Exception:
-                logger.exception("create_key failed")
-                return McpErrorResponse(error=CREATE_KEY_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
-            return {
-                "id": created.id,
-                "token": created.token,
-                "namespace": namespace,
-                "label": label,
-                "created_at": str(created.created_at),
-                "expires_at": str(parsed_expires_at) if parsed_expires_at is not None else None,
-                "status": "active",
-                "admin": admin,
-            }
+            except ServiceError as error:
+                # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+                return McpErrorResponse(error=error.detail, code=error.code)
+            try:
+                return render_key_create_outcome(outcome).model_dump(mode="json")
+            except ValidationError as exc:
+                # A pydantic ValidationError's text embeds the rejected input values, and this response holds the token:
+                # log the failure and its type, never the exception text or its traceback.
+                logger.error("create_key: response schema validation failed (%s)", type(exc).__name__)
+                return McpErrorResponse(error=_INVALID_CREATE_KEY_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
         @app.tool()
         async def list_keys(
@@ -1712,50 +1687,21 @@ def create_app(
             ``namespace`` — optional filter; when set, only keys for that namespace
             are returned and ``hidden_revoked_count`` reflects only that namespace.
             """
-            if status not in {"active", "revoked", "all"}:
-                return McpErrorResponse(
-                    error="status must be 'active', 'revoked', or 'all'",
-                    code=_ERR_VALIDATION,
-                )
-
+            # Refused before the service is built and before any rule runs: a call without an authenticated identity is never served.
             identity = _get_request_identity()
             try:
-                namespace = authorize_key_listing_namespace(identity, namespace)
-            except ForbiddenError as exc:
-                return _forbidden(exc)
-
-            all_records = [r for r in await key_store.list_keys() if can_manage_key(identity, r)]
-
-            if namespace is not None:
-                scope = [r for r in all_records if r.namespace == namespace]
-            else:
-                scope = all_records
-
-            if status == "active":
-                filtered = [r for r in scope if r.status == "active"]
-                hidden_revoked_count = sum(1 for r in scope if r.status == "revoked")
-            elif status == "revoked":
-                filtered = [r for r in scope if r.status == "revoked"]
-                hidden_revoked_count = 0
-            else:  # "all"
-                filtered = list(scope)
-                hidden_revoked_count = 0
-
-            return {
-                "keys": [
-                    {
-                        "id": r.id,
-                        "namespace": r.namespace,
-                        "label": r.label,
-                        "created_at": str(r.created_at),
-                        "expires_at": str(r.expires_at) if r.expires_at is not None else None,
-                        "status": r.status,
-                        "admin": r.admin,
-                    }
-                    for r in filtered
-                ],
-                "hidden_revoked_count": hidden_revoked_count,
-            }
+                service = _build_keys_service()
+            except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+                return _internal_error("list_keys: building the keys service failed")
+            try:
+                outcome = await service.list(KeysListCommand(status=status, namespace=namespace), identity)
+            except ServiceError as error:
+                return McpErrorResponse(error=error.detail, code=error.code)
+            try:
+                return render_key_list_outcome(outcome).model_dump(mode="json")
+            except ValidationError as exc:
+                logger.error("list_keys: response schema validation failed (%s)", type(exc).__name__)
+                return McpErrorResponse(error=_INVALID_LIST_KEYS_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
         @app.tool()
         async def revoke_key(key_id: str) -> dict[str, Any]:
@@ -1782,9 +1728,9 @@ def create_app(
                 return McpErrorResponse(error=error.detail, code=error.code)
             try:
                 return render_key_revoke_outcome(outcome).model_dump(mode="json")
-            except ValidationError:
-                # The ValidationError text embeds the rejected values: log it, never send it.
-                logger.exception("revoke_key: response schema validation failed")
+            except ValidationError as exc:
+                # The ValidationError text embeds the rejected values: log the type only, never the values.
+                logger.error("revoke_key: response schema validation failed (%s)", type(exc).__name__)
                 return McpErrorResponse(error=_INVALID_REVOKE_KEY_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
         @app.tool()

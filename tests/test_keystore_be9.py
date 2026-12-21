@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from archon_search.services.keys_command import INVALID_EXPIRES_AT_DETAIL
 from tests._fastmcp_stub import stub_mcp_tools
 
 _DEFAULT_COLLECTION = "default"
@@ -630,7 +631,7 @@ def test_mcp_create_key_invalid_expires_at_format(tmp_path, monkeypatch):
     """create_key with an unparseable expires_at returns validation_error."""
     tools, _, _ = _get_tools(tmp_path, monkeypatch)
     result = asyncio.run(tools["create_key"](namespace="default", expires_at="not-a-date"))
-    assert result.get("code") == "validation_error"
+    assert result == {"error": INVALID_EXPIRES_AT_DETAIL, "code": "validation_error"}
 
 
 # ---------------------------------------------------------------------------
@@ -642,8 +643,7 @@ def test_mcp_create_key_timezone_naive_expires_at(tmp_path, monkeypatch):
     """create_key with a timezone-naive expires_at returns validation_error."""
     tools, _, _ = _get_tools(tmp_path, monkeypatch)
     result = asyncio.run(tools["create_key"](namespace="default", expires_at="2030-01-01T00:00:00"))
-    assert result.get("code") == "validation_error"
-    assert "timezone" in result["error"]
+    assert result == {"error": INVALID_EXPIRES_AT_DETAIL, "code": "validation_error"}
 
 
 # ---------------------------------------------------------------------------

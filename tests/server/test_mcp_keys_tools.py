@@ -1,7 +1,9 @@
-"""The MCP ``revoke_key`` tool as an adapter on ``KeysService`` (BE-7)."""
+"""The MCP ``create_key``, ``list_keys`` and ``revoke_key`` tools as adapters on ``KeysService`` (BE-7, BE-11)."""
 from __future__ import annotations
 
 import logging
+import re
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -11,9 +13,26 @@ from starlette.datastructures import State
 
 from archon_search.key_manager import ENV_VAR, KeyStore, hash_token
 from archon_search.server import mcp as mcp_module
-from archon_search.server.schemas import KeyRevokeResponse
-from archon_search.services.authz import ADMIN_REQUIRED_DETAIL
+from archon_search.server.schemas import (
+    KeyCreateResponse,
+    KeyListResponse,
+    KeyRevokeResponse,
+)
+from archon_search.services.authz import (
+    ADMIN_KEY_GRANT_DETAIL,
+    ADMIN_REQUIRED_DETAIL,
+    FOREIGN_NAMESPACE_DETAIL,
+    AuthIdentity,
+)
+from archon_search.services.keys_command import (
+    INVALID_EXPIRES_AT_DETAIL,
+    INVALID_NAMESPACE_DETAIL,
+    INVALID_STATUS_DETAIL,
+    KeysCreateCommand,
+    KeysListCommand,
+)
 from archon_search.services.keys_service import (
+    CREATE_KEY_FAILED_DETAIL,
     DEFAULT_KEY_REVOKE_REFUSED_DETAIL,
     REVOKE_KEY_FAILED_DETAIL,
     key_not_found_detail,
@@ -24,11 +43,23 @@ from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 _WIDE_MODE = 0o644
 _MODE_BITS = 0o777
 _INVALID_RENDER_DETAIL = {"error": "revoke_key response failed schema validation", "code": "schema_validation_error"}
+_ISO_8601 = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$")
+_INVALID_CREATE_RENDER = {"error": "create_key response failed schema validation", "code": "schema_validation_error"}
+_INVALID_LIST_RENDER = {"error": "list_keys response failed schema validation", "code": "schema_validation_error"}
+_NON_ADMIN = AuthIdentity(namespace="team-b", admin=False)
 
 
 def _app(key_store: Any, **kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
         return mcp_module.create_app(MagicMock(), "configured-default", key_store=key_store, **kwargs)
+
+
+async def _create(app: StubFastMCP, **arguments: Any) -> Any:
+    return await app.tools["create_key"](**arguments)
+
+
+async def _list(app: StubFastMCP, **arguments: Any) -> Any:
+    return await app.tools["list_keys"](**arguments)
 
 
 async def _revoke(app: StubFastMCP, key_id: str) -> Any:
@@ -115,10 +146,12 @@ async def test_revoke_key_render_failure_log_line_holds_no_token_or_hash(
     with caplog.at_level(logging.DEBUG):
         await _revoke(_app(key_store), created.id)
 
-    logged = "\n".join(f"{r.getMessage()}\n{r.exc_text or ''}" for r in caplog.records)
-    assert "response schema validation failed" in logged, "precondition: the failure was logged"
-    assert created.token not in logged
-    assert hash_token(created.token) not in logged
+    # ``caplog.text`` formats each record, so a logged traceback (whose ValidationError text embeds the input values)
+    # would show up here: the point of the scan.
+    assert "revoke_key: response schema validation failed" in caplog.text, "precondition: the failure was logged"
+    assert created.token not in caplog.text
+    assert hash_token(created.token) not in caplog.text
+    assert not any(record.exc_info for record in caplog.records), "the exception text must never be logged"
 
 
 async def test_revoke_key_answers_the_shared_body_and_the_shared_not_found_text(key_store: KeyStore) -> None:
@@ -222,3 +255,198 @@ def test_keys_service_state_without_a_live_state_reads_none_and_refuses_a_publis
     assert keys_state.api_key is None
     with pytest.raises(AttributeError, match=mcp_module._NO_LIVE_API_KEY_STATE_MESSAGE):
         keys_state.api_key = "new"
+
+
+@pytest.mark.usefixtures("real_mcp_auth_context")
+@pytest.mark.parametrize(("tool", "arguments"), [("create_key", {"namespace": "default"}), ("list_keys", {})])
+async def test_create_and_list_without_identity_fail_closed_and_build_no_service(
+    monkeypatch: pytest.MonkeyPatch, tool: str, arguments: dict[str, Any]
+) -> None:
+    from fastmcp.exceptions import ToolError
+
+    builder = MagicMock()
+    monkeypatch.setattr(mcp_module, "build_keys_service_from_state", builder)
+    store = MagicMock()
+
+    with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
+        await _app(store).tools[tool](**arguments)
+
+    builder.assert_not_called()
+    assert store.mock_calls == []
+
+
+async def test_create_key_passes_expires_at_raw_and_a_non_admin_with_a_bad_value_gets_the_forbidden_first(
+    monkeypatch: pytest.MonkeyPatch, key_store: KeyStore
+) -> None:
+    # The raw string reaches the service untouched: the adapter neither parses nor rejects it.
+    service = MagicMock()
+    service.create = AsyncMock(side_effect=ServiceError(ServiceErrorKind.VALIDATION, INVALID_EXPIRES_AT_DETAIL))
+    monkeypatch.setattr(mcp_module, "build_keys_service_from_state", MagicMock(return_value=service))
+    identity = _NON_ADMIN
+    monkeypatch.setattr(mcp_module, "_get_request_identity", lambda: identity)
+    assert await _create(_app(MagicMock()), namespace="team-b", label="l", expires_at="not-a-date") == {
+        "error": INVALID_EXPIRES_AT_DETAIL,
+        "code": "validation_error",
+    }
+    service.create.assert_awaited_once_with(
+        KeysCreateCommand(namespace="team-b", label="l", expires_at="not-a-date", admin=False), identity
+    )
+
+
+async def test_create_key_with_the_real_service_forbids_a_non_admin_before_it_parses_expires_at(
+    monkeypatch: pytest.MonkeyPatch, key_store: KeyStore
+) -> None:
+    # S8: the raw string reaches the service untouched; authorization answers before the parse, and nothing is written.
+    identity = _NON_ADMIN
+    monkeypatch.setattr(mcp_module, "_get_request_identity", lambda: identity)
+    app = _app(key_store)
+
+    grant = await _create(app, namespace="team-b", expires_at="not-a-date", admin=True)
+    foreign = await _create(app, namespace="default", expires_at="2030-01-01T00:00:00")
+
+    assert grant == {"error": ADMIN_KEY_GRANT_DETAIL, "code": "forbidden"}
+    assert foreign == {"error": FOREIGN_NAMESPACE_DETAIL, "code": "forbidden"}
+    assert await key_store.list_keys() == []
+
+
+@pytest.mark.parametrize("tool", ["create_key", "list_keys"])
+@pytest.mark.parametrize(
+    ("kind", "detail", "code"),
+    [
+        (ServiceErrorKind.KEY_FORBIDDEN, ADMIN_KEY_GRANT_DETAIL, "forbidden"),
+        (ServiceErrorKind.VALIDATION, INVALID_NAMESPACE_DETAIL, "validation_error"),
+        (ServiceErrorKind.KEY_OPERATION_FAILED, CREATE_KEY_FAILED_DETAIL, "internal_error"),
+        (ServiceErrorKind.KEY_STORE_UNREADABLE, None, "internal_error"),
+    ],
+)
+async def test_create_and_list_map_forbidden_validation_error_and_internal_error_without_a_per_kind_branch(
+    monkeypatch: pytest.MonkeyPatch, tool: str, kind: ServiceErrorKind, detail: str | None, code: str
+) -> None:
+    error = ServiceError(kind, detail)
+    service = MagicMock()
+    service.create = AsyncMock(side_effect=error)
+    service.list = AsyncMock(side_effect=error)
+    monkeypatch.setattr(mcp_module, "build_keys_service_from_state", MagicMock(return_value=service))
+    arguments = {"namespace": "default"} if tool == "create_key" else {}
+
+    result = await _app(MagicMock()).tools[tool](**arguments)
+
+    assert result == {"error": error.detail, "code": code}
+
+
+@pytest.mark.parametrize("tool", ["create_key", "list_keys"])
+async def test_create_and_list_building_the_service_failing_answers_the_fixed_internal_error_and_logs(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tool: str
+) -> None:
+    monkeypatch.setattr(
+        mcp_module, "build_keys_service_from_state", MagicMock(side_effect=RuntimeError("secret internal detail /var/keys"))
+    )
+    arguments = {"namespace": "default"} if tool == "create_key" else {}
+
+    with caplog.at_level(logging.ERROR):
+        result = await _app(MagicMock()).tools[tool](**arguments)
+
+    assert result == {"error": mcp_module.INTERNAL_ERROR_DETAIL, "code": "internal_error"}
+    assert any(r.exc_info and "secret internal detail" in str(r.exc_info[1]) for r in caplog.records)
+
+
+async def test_failed_render_answers_the_fixed_text_per_tool_with_schema_validation_error_and_logs(
+    monkeypatch: pytest.MonkeyPatch, key_store: KeyStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    sentinel = "render-echo-canary-4417"
+    created = await key_store.create("default", None, None)
+
+    def _invalid_create(_outcome: Any) -> KeyCreateResponse:
+        return KeyCreateResponse.model_validate(
+            {"id": created.id, "token": created.token, "namespace": "default", "created_at": sentinel}
+        )
+
+    def _invalid_list(_outcome: Any) -> KeyListResponse:
+        return KeyListResponse.model_validate({"keys": [{"id": created.id, "namespace": "default", "status": sentinel}]})
+
+    monkeypatch.setattr(mcp_module, "render_key_create_outcome", _invalid_create)
+    monkeypatch.setattr(mcp_module, "render_key_list_outcome", _invalid_list)
+    app = _app(key_store)
+
+    with caplog.at_level(logging.ERROR, logger=mcp_module.logger.name):
+        create = await _create(app, namespace="default")
+        listing = await _list(app)
+
+    assert create == _INVALID_CREATE_RENDER
+    assert listing == _INVALID_LIST_RENDER
+    assert sentinel not in str(create) + str(listing)
+    messages = [r.getMessage() for r in caplog.records]
+    assert "create_key: response schema validation failed (ValidationError)" in messages
+    assert "list_keys: response schema validation failed (ValidationError)" in messages
+
+
+async def test_create_and_list_dates_are_iso_8601_and_the_str_datetime_form_is_gone(key_store: KeyStore) -> None:
+    app = _app(key_store)
+
+    created = await _create(app, namespace="default", expires_at="2030-01-01T00:00:00+00:00")
+    listing = await _list(app)
+
+    assert created["expires_at"] == "2030-01-01T00:00:00Z"
+    (listed,) = listing["keys"]
+    assert listed["expires_at"] == "2030-01-01T00:00:00Z"
+    for value in (created["created_at"], created["expires_at"], listed["created_at"], listed["expires_at"]):
+        assert _ISO_8601.match(value), value
+        assert datetime.fromisoformat(value).tzinfo is not None
+    assert "2030-01-01 00:00:00+00:00" not in str(created) + str(listing)
+
+
+async def test_create_and_list_render_failure_log_lines_hold_no_token_or_hash(
+    monkeypatch: pytest.MonkeyPatch, key_store: KeyStore, caplog: pytest.LogCaptureFixture
+) -> None:
+    seen: dict[str, str] = {}
+
+    def _invalid_create(outcome: Any) -> KeyCreateResponse:
+        seen["token"] = outcome.token
+        return KeyCreateResponse.model_validate(
+            {"id": outcome.key.id, "token": outcome.token, "namespace": "default", "created_at": "not-a-date"}
+        )
+
+    def _invalid_list(_outcome: Any) -> KeyListResponse:
+        return KeyListResponse.model_validate({"keys": [{"id": "x", "namespace": "default", "status": "bogus"}]})
+
+    monkeypatch.setattr(mcp_module, "render_key_create_outcome", _invalid_create)
+    monkeypatch.setattr(mcp_module, "render_key_list_outcome", _invalid_list)
+    app = _app(key_store)
+
+    with caplog.at_level(logging.DEBUG):
+        await _create(app, namespace="default")
+        await _list(app)
+
+    # ``caplog.text`` formats each record: a logged traceback would carry the ValidationError's input values (the token).
+    assert "create_key: response schema validation failed" in caplog.text, "precondition: the failure was logged"
+    assert "list_keys: response schema validation failed" in caplog.text, "precondition: the failure was logged"
+    assert seen["token"] not in caplog.text
+    assert hash_token(seen["token"]) not in caplog.text
+    assert not any(record.exc_info for record in caplog.records), "the exception text must never be logged"
+
+
+async def test_create_and_list_answer_the_shared_fixed_texts_for_a_bad_namespace_expiry_and_status(
+    key_store: KeyStore,
+) -> None:
+    app = _app(key_store)
+
+    assert await _create(app, namespace="bad ns!") == {"error": INVALID_NAMESPACE_DETAIL, "code": "validation_error"}
+    assert await _create(app, namespace="default", expires_at="2030-01-01T00:00:00") == {
+        "error": INVALID_EXPIRES_AT_DETAIL,
+        "code": "validation_error",
+    }
+    assert await _list(app, status="bogus") == {"error": INVALID_STATUS_DETAIL, "code": "validation_error"}
+    assert await key_store.list_keys() == []
+
+
+async def test_list_keys_hands_the_service_the_status_and_namespace_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = MagicMock()
+    service.list = AsyncMock(side_effect=ServiceError(ServiceErrorKind.KEY_FORBIDDEN, FOREIGN_NAMESPACE_DETAIL))
+    monkeypatch.setattr(mcp_module, "build_keys_service_from_state", MagicMock(return_value=service))
+    identity = _NON_ADMIN
+    monkeypatch.setattr(mcp_module, "_get_request_identity", lambda: identity)
+
+    result = await _list(_app(MagicMock()), status="all", namespace="team-c")
+
+    assert result == {"error": FOREIGN_NAMESPACE_DETAIL, "code": "forbidden"}
+    service.list.assert_awaited_once_with(KeysListCommand(status="all", namespace="team-c"), identity)
