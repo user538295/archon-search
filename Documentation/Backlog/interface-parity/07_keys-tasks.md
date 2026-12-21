@@ -405,7 +405,7 @@ flowchart LR
         - #unit_test — `test_client_commands_report_weak_key_in_one_line` (existing, `tests/test_cli_weak_api_key.py`) — patches nothing, stays green
         - #unit_test — the create and list tests of `tests/test_keystore_fe1.py`, `test_keystore_fe2.py`, `test_keystore_fe3.py` and `tests/test_cli_260_connection_refused_ux.py` (existing, rewritten) — moved to the module-level call style, never re-pinned
         - #integration_test — `test_cli_startup_latency` and `test_layer_import_boundary` (existing) — lazy imports kept, no forbidden import
-- [ ] **FE-3** — Prove `key create` and `key list` against the real app through the REST bridge (new `tests/integration/test_cli_keys_real_app.py`, `cli_against_app`, the pattern of `tests/integration/test_cli_jobs_real_app.py`) #frontend-role
+- [x] **FE-3** — Prove `key create` and `key list` against the real app through the REST bridge (new `tests/integration/test_cli_keys_real_app.py`, `cli_against_app`, the pattern of `tests/integration/test_cli_jobs_real_app.py`) #frontend-role
     - Presentation · 3.0h
     - needs FE-1, FE-2 · completes S2, S3, S5, S8, S10, S11, S12, S13, S39, S40, S41
     - Tests
