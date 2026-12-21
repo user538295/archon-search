@@ -475,7 +475,7 @@ flowchart LR
     - Tests
         - #e2e_test — `test_e2e_cli_key_revoke_then_a_rest_call_with_the_revoked_token_is_401` — throwaway key, unique label (S26)
         - #e2e_test — `test_e2e_rotate_with_the_env_key_set_answers_the_conflict_on_rest_mcp_and_the_cli` — real process and socket (S31)
-- [ ] **T-7** — Check by hand what no automated lane holds: a real MCP agent on an installed launchd or systemd service, plus the terminal wording of the server-wide note and the no-expiry warning; write the checklist as `tests/integration/test_keys_manual_checklist.md` #tester-role
+- [x] **T-7** — Check by hand what no automated lane holds: a real MCP agent on an installed launchd or systemd service, plus the terminal wording of the server-wide note and the no-expiry warning; write the checklist as `tests/integration/test_keys_manual_checklist.md` #tester-role
     - — · 2.5h
     - needs FE-4, T-6 · completes S49
     - Tests
