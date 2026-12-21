@@ -205,11 +205,18 @@ def test_the_kind_to_type_table_and_the_delete_import_left_the_module() -> None:
 
 
 def test_every_server_module_closed_with_assert_never_is_one_of_five() -> None:
-    """S22: a sixth exhaustive table must be added on purpose, so the set of modules that close with ``assert_never`` is pinned."""
+    """S22: a seventh exhaustive table must be added on purpose, so the set of modules that close with ``assert_never`` is pinned (six: ``routes_keys`` joined the original five deliberately)."""
     server_dir = Path(archon_search.__file__).parent / "server"
     closed = {path.stem for path in server_dir.glob("*.py") if re.search(r"\bassert_never\(", path.read_text())}
 
-    assert closed == {"routes_search", "routes_search_with_context", "routes_explain", "routes_route", "routes_jobs"}
+    assert closed == {
+        "routes_search",
+        "routes_search_with_context",
+        "routes_explain",
+        "routes_route",
+        "routes_jobs",
+        "routes_keys",
+    }
 
 
 # --- real app, real store -------------------------------------------------------------------------------------------

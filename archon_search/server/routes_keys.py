@@ -3,9 +3,10 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Literal
+from typing import Any, Literal, assert_never
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
 
 from archon_search.constants import _validate_namespace
 from archon_search.key_manager import (
@@ -37,15 +38,18 @@ from archon_search.server.schemas import (
     KeyRevokeResponse,
     KeyRotateRequest,
     KeyRotateResponse,
+    render_key_revoke_outcome,
 )
 from archon_search.services.authz import (
     FOREIGN_NAMESPACE_DETAIL,
     ForbiddenError,
     authorize_key_create,
     authorize_key_listing_namespace,
-    caller_may_revoke,
     can_manage_key,
 )
+from archon_search.services.container import build_keys_service_from_state
+from archon_search.services.keys_command import KeysRevokeCommand
+from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
 logger = logging.getLogger(__name__)
 
@@ -73,12 +77,55 @@ _ERROR_500_KEY_STORE_UNREADABLE: _Responses = {
     500: {"model": ErrorDetail, "description": "keys.json could not be read; no key changes were made"},
 }
 
-# Detail message returned when the literal string "null" is passed as a key ID.
-# TOML synthetic keys have id=None (Python None) and cannot be targeted via DELETE.
-_TOML_KEY_HINT = (
-    "This key is managed via archon-search.toml [namespaces] — "
-    "remove it from the config file and restart the server."
-)
+
+def _error_response(error: ServiceError) -> JSONResponse:
+    """The one error table of the key routes: a :class:`ServiceError` kind to its REST body and status.
+
+    The key kinds map to ``403`` (``KEY_FORBIDDEN``), ``404`` (``KEY_NOT_FOUND``), ``409`` (``KEY_CONFLICT``) and ``500``
+    (``KEY_STORE_UNREADABLE`` and ``KEY_OPERATION_FAILED``); every other kind is an unreachable ``500`` row that keeps the
+    table exhaustive.  The body is always ``{"detail": error.detail}``, a fixed or typed text, never an exception's.
+    """
+    kind = error.kind
+    match kind:
+        case ServiceErrorKind.KEY_FORBIDDEN:
+            return JSONResponse({"detail": error.detail}, status_code=403)
+        case ServiceErrorKind.KEY_NOT_FOUND:
+            return JSONResponse({"detail": error.detail}, status_code=404)
+        case ServiceErrorKind.KEY_CONFLICT:
+            return JSONResponse({"detail": error.detail}, status_code=409)
+        case ServiceErrorKind.KEY_STORE_UNREADABLE | ServiceErrorKind.KEY_OPERATION_FAILED:
+            return JSONResponse({"detail": error.detail}, status_code=500)
+        case (
+            ServiceErrorKind.VALIDATION
+            | ServiceErrorKind.INVALID_GRAPH_MODE
+            | ServiceErrorKind.GRAPH_DISABLED
+            | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE
+            | ServiceErrorKind.INVALID_SCOPE_FILTER
+            | ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT
+            | ServiceErrorKind.NOT_FOUND
+            | ServiceErrorKind.METADATA_STORE_ERROR
+            | ServiceErrorKind.EMBEDDER_NOT_READY
+            | ServiceErrorKind.TIMEOUT
+            | ServiceErrorKind.HYDE_FAILED
+            | ServiceErrorKind.INTERNAL
+            | ServiceErrorKind.EXPLAIN_FAILED
+            | ServiceErrorKind.EXPLAIN_STAGE_FAILED
+            | ServiceErrorKind.EMBEDDER_LOAD_FAILED
+            | ServiceErrorKind.ROUTING_UNAVAILABLE
+            | ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED
+            | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+            | ServiceErrorKind.ROUTING_TIMED_OUT
+            | ServiceErrorKind.ROUTE_FAILED
+            | ServiceErrorKind.JOB_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_RESUMABLE
+            | ServiceErrorKind.JOB_NOT_FAILED
+            | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_CANCELLABLE
+            | ServiceErrorKind.JOB_STORE_WRITE_FAILED
+        ):
+            # The key routes never raise these (only another endpoint does); the row keeps the table exhaustive.
+            return JSONResponse({"detail": error.detail}, status_code=500)
+    assert_never(kind)
 
 
 def _key_record_to_response(record: KeyRecord) -> KeyResponse:
@@ -205,7 +252,7 @@ async def list_keys(
     response_model=KeyRevokeResponse,
     responses={**_ERROR_401_404, **_ERROR_500_KEY_STORE_UNREADABLE},
 )
-async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse:
+async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse | JSONResponse:
     """Revoke a managed API key.
 
     Idempotent: calling this on an already-revoked key returns 200 (desired
@@ -215,27 +262,13 @@ async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse:
     targeted by this endpoint — the literal string ``"null"`` returns 404 with
     a hint to edit ``archon-search.toml`` instead.
     """
-    key_store: KeyStore = request.app.state.key_store
-    identity = caller_identity(request)
-
-    # Special-case the literal string "null" — operators may try this after
-    # seeing id=null in GET /keys for TOML synthetic records.
-    if key_id == "null":
-        raise HTTPException(status_code=404, detail=_TOML_KEY_HINT)
-
-    # A non-admin may revoke only the non-admin keys of its own namespace. Any other id is reported as
-    # unknown so a key's existence in another namespace is not revealed.
-    if not await caller_may_revoke(key_store, identity, key_id):
-        raise HTTPException(status_code=404, detail=f"Key not found: {key_id!r}")
-
+    caller = caller_identity(request)
+    service = build_keys_service_from_state(request.app.state)
     try:
-        await key_store.revoke(key_id)
-    except KeyError:
-        raise HTTPException(status_code=404, detail=f"Key not found: {key_id!r}")
-    except KeyStoreUnreadableError:
-        raise HTTPException(status_code=500, detail=KEY_STORE_UNREADABLE_DETAIL)
-
-    return KeyRevokeResponse(id=key_id, status="revoked")
+        outcome = await service.revoke(KeysRevokeCommand(key_id=key_id), caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_key_revoke_outcome(outcome)
 
 
 _ERROR_401_409_500: _Responses = {

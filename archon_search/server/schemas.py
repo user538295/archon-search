@@ -55,6 +55,7 @@ if TYPE_CHECKING:
         RoutingRecord,
     )
     from archon_search.services.jobs_service import JobsListOutcome
+    from archon_search.services.keys_command import KeysRevokeOutcome
     from archon_search.services.route_service import RouteOutcome
     from archon_search.services.search_service import SearchHit, SearchWithContextHit
     from archon_search.services.service_steps import AclGate
@@ -1491,6 +1492,11 @@ def render_job_outcome(job: IngestJob) -> JobResponse:
     Built from the 18 ``job_to_dict`` keys; ``result`` and ``progress`` keep their values and types.
     """
     return JobResponse(**job_to_dict(job))
+
+
+def render_key_revoke_outcome(outcome: KeysRevokeOutcome) -> KeyRevokeResponse:
+    """The one render from a revoke outcome to the revoke response (status ``revoked``), called by REST and MCP."""
+    return KeyRevokeResponse(id=outcome.id, status="revoked")
 
 
 def render_jobs_list_outcome(outcome: JobsListOutcome) -> JobListResponse:

@@ -1,30 +1,35 @@
-"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService` or a :class:`JobsService`.
+"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService` or a :class:`KeysService`.
 
 There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
 (:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain,
-route and jobs services have the same per-request builders (:func:`build_explain_service_from_state`,
-:func:`build_route_service_from_state`, :func:`build_jobs_service_from_state`).  The MCP factory (lazy build on its first
+route, jobs and keys services have the same per-request builders (:func:`build_explain_service_from_state`,
+:func:`build_route_service_from_state`, :func:`build_jobs_service_from_state`, :func:`build_keys_service_from_state`).  The MCP factory (lazy build on its first
 ``search`` call, BE-15) calls the same factory from its own arguments (:func:`build_search_service`);
-:func:`build_explain_service`, :func:`build_route_service` and :func:`build_jobs_service` are its explain, route and jobs
-counterparts.  Every caller builds the same class, so there is one code path.
+:func:`build_explain_service`, :func:`build_route_service`, :func:`build_jobs_service` and :func:`build_keys_service` are
+its explain, route, jobs and keys counterparts.  Every caller builds the same class, so there is one code path.
 """
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
+from archon_search.config import ConfigError
+from archon_search.key_manager import load_key, load_or_generate_key
 from archon_search.services.explain_service import ExplainService
 from archon_search.services.jobs_service import JobsService
+from archon_search.services.keys_service import KeysService
 from archon_search.services.route_service import RouteService
 from archon_search.services.search_service import SearchService
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Awaitable, Callable
 
     from archon_search.config import SearchConfig
     from archon_search.embedder_cache import EmbedderCache
     from archon_search.hyde import HyDEGenerator
     from archon_search.jobs.store import JobStore
+    from archon_search.key_manager import KeyStore
     from archon_search.pipeline import SearchPipeline
     from archon_search.rag_fusion import RAGFusionGenerator
     from archon_search.telemetry.writer import TelemetryWriter
@@ -131,3 +136,63 @@ def build_jobs_service_from_state(state: Any) -> JobsService:
     ``job_store`` is required: a state without one raises ``AttributeError`` rather than defaulting.
     """
     return build_jobs_service(state.job_store)
+
+
+def build_keys_service(
+    store: KeyStore,
+    default_grace_seconds: int,
+    read_current_token: Callable[[], Awaitable[str]],
+    peek_current_token: Callable[[], Awaitable[str | None]],
+    publish_new_token: Callable[[str], None],
+) -> KeysService:
+    """Build a :class:`KeysService` from the one key store, the default rotation grace and the three token callables (C4)."""
+    return KeysService(store, default_grace_seconds, read_current_token, peek_current_token, publish_new_token)
+
+
+def build_keys_service_from_state(state: Any) -> KeysService:
+    """Build a :class:`KeysService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``key_store`` is required: a state without one raises ``AttributeError``.  The default grace is
+    ``config.auth.rotate_grace_seconds``, ``0`` when the state holds no ``config``.
+
+    A state holding a live ``api_key`` (REST's ``app.state``, or the state a mounted MCP shares with it) is the one source
+    of the current default key: the reader, the read-only peek and the publisher all work on ``state.api_key``, so a
+    rotation through either interface is seen by the next call of both and no key file is touched.  A state without one
+    (a stand-alone MCP app) falls back to the files: the rotation reader re-reads ``.search.env`` through
+    ``load_or_generate_key`` (a rotation there may create it), the peek wraps ``load_key`` (it never generates or writes,
+    so a revoke can never create ``.search.env``; a bad ``ARCHON_SEARCH_API_KEY`` reads as ``None``, so nothing is
+    guarded) and a publish has nowhere to go.
+    """
+    store = state.key_store
+    config = getattr(state, "config", None)
+    default_grace_seconds = config.auth.rotate_grace_seconds if config is not None else 0
+    if getattr(state, "api_key", None) is None:
+        return build_keys_service(store, default_grace_seconds, _read_token_from_files, _peek_token_from_files, _discard_token)
+
+    async def read_state_token() -> str:
+        return state.api_key
+
+    def publish_new_token(new_token: str) -> None:
+        state.api_key = new_token
+
+    # On a live state the rotation reader and the read-only peek are the same read.
+    return build_keys_service(store, default_grace_seconds, read_state_token, read_state_token, publish_new_token)
+
+
+async def _read_token_from_files() -> str:
+    """The rotation reader of a state without a live key: the key from the environment or ``.search.env`` (generated when absent)."""
+    token, _ = await asyncio.to_thread(load_or_generate_key)
+    return token
+
+
+async def _peek_token_from_files() -> str | None:
+    """The read-only peek of a state without a live key: ``None`` when there is no key or the variable is unusable."""
+    try:
+        return await asyncio.to_thread(load_key)
+    except ConfigError:
+        return None
+
+
+def _discard_token(new_token: str) -> None:
+    """The publisher of a state without a live key: the files already hold the new token, nothing is shared in memory."""
+    del new_token

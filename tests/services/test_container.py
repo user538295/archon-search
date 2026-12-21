@@ -1,18 +1,23 @@
-"""The services container: one factory per service, one ``SearchService``, ``ExplainService``, ``RouteService`` and ``JobsService`` class, whichever adapter calls it."""
+"""The services container: one factory per service, one ``SearchService``, ``ExplainService``, ``RouteService``, ``JobsService`` and ``KeysService`` class, whichever adapter calls it."""
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
+from archon_search.key_manager import ENV_VAR, KeyStore, get_key_file
+from archon_search.services.authz import AuthIdentity
 from archon_search.services.container import (
     build_explain_service,
     build_explain_service_from_state,
     build_jobs_service,
     build_jobs_service_from_state,
+    build_keys_service,
+    build_keys_service_from_state,
     build_route_service,
     build_route_service_from_state,
     build_search_service,
@@ -20,8 +25,14 @@ from archon_search.services.container import (
 )
 from archon_search.services.explain_service import ExplainService
 from archon_search.services.jobs_service import JobsService
+from archon_search.services.keys_command import KeysRevokeCommand
+from archon_search.services.keys_service import (
+    DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL,
+    KeysService,
+)
 from archon_search.services.route_service import RouteService
 from archon_search.services.search_service import SearchService
+from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
 
 def _collaborators() -> dict[str, MagicMock]:
@@ -207,3 +218,162 @@ def test_container_builds_the_jobs_service_per_call_from_state() -> None:
 def test_container_jobs_state_without_a_job_store_fails_loudly() -> None:
     with pytest.raises(AttributeError, match="job_store"):
         build_jobs_service_from_state(SimpleNamespace())
+
+
+OLD_TOKEN = "ab" * 32
+NEW_TOKEN = "cd" * 32
+FILE_TOKEN = "ef" * 32
+ADMIN = AuthIdentity(namespace="default", admin=True)
+
+
+@pytest.fixture
+def keys_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A private data dir for the key file, with no key in the environment."""
+    monkeypatch.setenv("ARCHON_SEARCH_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv(ENV_VAR, raising=False)
+    return tmp_path
+
+
+async def _default_record_id(store: KeyStore, token: str) -> str:
+    """The id of a record whose hash is *token*'s, the record a rotation to *token* leaves behind."""
+    return (await store.record_rotation(OLD_TOKEN, 0, token)).new_key_id
+
+
+async def _revoke(service: KeysService, key_id: str) -> None:
+    await service.revoke(KeysRevokeCommand(key_id=key_id), ADMIN)
+
+
+async def test_build_keys_service_from_state_guards_the_live_api_key_of_the_state(tmp_path: Path) -> None:
+    """C4: the revoke guard of a state-built service reads ``state.api_key`` at call time, so a later change is seen."""
+    store = KeyStore(tmp_path / "keys.json")
+    default_id = await _default_record_id(store, NEW_TOKEN)
+    state = SimpleNamespace(key_store=store, api_key=NEW_TOKEN)
+    service = build_keys_service_from_state(state)
+
+    with pytest.raises(ServiceError) as refused:
+        await _revoke(service, default_id)
+    assert refused.value.kind is ServiceErrorKind.KEY_CONFLICT
+
+    state.api_key = "rotated-elsewhere"  # a rotation through the other interface publishes here
+    await _revoke(service, default_id)
+    assert [r.status for r in await store.load() if r.id == default_id] == ["revoked"]
+
+
+async def test_build_keys_service_from_state_never_touches_a_key_file_while_the_state_holds_a_key(
+    keys_data_dir: Path, tmp_path: Path
+) -> None:
+    store = KeyStore(tmp_path / "keys.json")
+    state = SimpleNamespace(key_store=store, api_key=NEW_TOKEN)
+    service = build_keys_service_from_state(state)
+
+    await _revoke(service, await _default_record_id(store, "token-held-by-no-state"))
+
+    assert not get_key_file().exists()
+
+
+async def test_build_keys_service_from_state_without_an_api_key_guards_the_key_in_the_key_file(
+    keys_data_dir: Path, tmp_path: Path
+) -> None:
+    """C4 fallback: a stand-alone MCP app has no ``api_key``; the peek reads the key file."""
+    get_key_file().write_text(f"{ENV_VAR}={FILE_TOKEN}\n")
+    store = KeyStore(tmp_path / "keys.json")
+    default_id = await _default_record_id(store, FILE_TOKEN)
+    service = build_keys_service_from_state(SimpleNamespace(key_store=store))
+
+    with pytest.raises(ServiceError) as refused:
+        await _revoke(service, default_id)
+
+    assert refused.value.kind is ServiceErrorKind.KEY_CONFLICT
+
+
+async def test_build_keys_service_from_state_without_an_api_key_guards_the_key_of_the_environment(
+    keys_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = KeyStore(tmp_path / "keys.json")
+    default_id = await _default_record_id(store, FILE_TOKEN)
+    monkeypatch.setenv(ENV_VAR, FILE_TOKEN)
+    service = build_keys_service_from_state(SimpleNamespace(key_store=store, api_key=None))
+
+    with pytest.raises(ServiceError) as refused:
+        await _revoke(service, default_id)
+
+    assert refused.value.kind is ServiceErrorKind.KEY_CONFLICT
+    assert refused.value.detail == DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL
+
+
+async def test_build_keys_service_from_state_without_an_api_key_and_no_key_file_revokes_and_creates_no_file(
+    keys_data_dir: Path, tmp_path: Path
+) -> None:
+    """The fallback peek never generates a key: nothing is guarded and a revoke never creates ``.search.env``."""
+    store = KeyStore(tmp_path / "keys.json")
+    key_id = await _default_record_id(store, NEW_TOKEN)
+    service = build_keys_service_from_state(SimpleNamespace(key_store=store))
+
+    await _revoke(service, key_id)
+
+    assert not get_key_file().exists()
+    assert [r.status for r in await store.load() if r.id == key_id] == ["revoked"]
+
+
+async def test_build_keys_service_from_state_without_an_api_key_and_a_bad_variable_guards_nothing(
+    keys_data_dir: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = KeyStore(tmp_path / "keys.json")
+    key_id = await _default_record_id(store, NEW_TOKEN)
+    monkeypatch.setenv(ENV_VAR, "not-a-hex-key")
+    service = build_keys_service_from_state(SimpleNamespace(key_store=store))
+
+    await _revoke(service, key_id)
+
+    assert [r.status for r in await store.load() if r.id == key_id] == ["revoked"]
+
+
+async def test_build_keys_service_from_state_without_an_api_key_reads_the_rotation_key_from_the_files(
+    keys_data_dir: Path,
+) -> None:
+    """The rotation reader of the fallback may generate the key file (no public use case reads it yet)."""
+    service = build_keys_service_from_state(SimpleNamespace(key_store=MagicMock(spec=KeyStore)))
+
+    token = await service._read_current_token()
+
+    assert get_key_file().read_text().strip() == f"{ENV_VAR}={token}"
+
+
+def test_build_keys_service_from_state_wires_the_grace_and_the_publisher() -> None:
+    """Wiring only: no public ``KeysService`` method rotates yet, so the grace and the publisher are read off the service."""
+    config = SearchConfig()
+    config.auth.rotate_grace_seconds = 123
+    state = SimpleNamespace(key_store=MagicMock(spec=KeyStore), config=config, api_key="current-token")
+
+    service = build_keys_service_from_state(state)
+    service._publish_new_token("rotated-token")
+
+    assert service._default_grace_seconds == 123
+    assert state.api_key == "rotated-token"
+    assert build_keys_service_from_state(state) is not service
+
+
+def test_build_keys_service_from_state_without_a_config_means_grace_zero() -> None:
+    service = build_keys_service_from_state(SimpleNamespace(key_store=MagicMock(spec=KeyStore), api_key="token"))
+
+    assert service._default_grace_seconds == 0
+
+
+def test_build_keys_service_from_state_without_a_key_store_fails_loudly() -> None:
+    with pytest.raises(AttributeError, match="key_store"):
+        build_keys_service_from_state(SimpleNamespace(api_key="token"))
+
+
+async def test_build_keys_service_passes_the_callables_through_to_the_guard(tmp_path: Path) -> None:
+    """The guard calls the peek it was given, not the rotation reader."""
+    store = KeyStore(tmp_path / "keys.json")
+    default_id = await _default_record_id(store, NEW_TOKEN)
+    read = AsyncMock(name="read", return_value="unused")
+    peek = AsyncMock(name="peek", return_value=NEW_TOKEN)
+
+    service = build_keys_service(store, 7, read, peek, MagicMock(name="publish"))
+
+    with pytest.raises(ServiceError):
+        await _revoke(service, default_id)
+    peek.assert_awaited_once()
+    read.assert_not_awaited()
