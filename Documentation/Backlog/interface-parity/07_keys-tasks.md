@@ -499,7 +499,7 @@ flowchart LR
     - needs BE-20, FE-4 · completes S46
     - Tests
         - #unit_test — `tests/test_docs.py`, `tests/test_readme_contract.py`, `tests/test_mcp_tool_count_docs.py`, `tests/test_sanitized_wire_text_docs.py` (existing) — still green after the rewrites
-- [ ] **BE-22** — Check the C5 contract pair against the shipped REST: compile the ten `07_keys-c*.tsp` files in [tsp_contract](../../../tsp_contract) with `tsp compile <file> --no-emit` and the REST file with the `@typespec/openapi3` emitter from [api-contracts](./api-contracts) (the contracts already sit in `tsp_contract/`, so nothing moves); compare the emitted component names and the declared statuses with both snapshots and the regenerate comment, and regenerate `07_keys-c5-rest-keys.openapi.yaml` only if the shipped routes differ — a check, no test code #backend-role
+- [x] **BE-22** — Check the C5 contract pair against the shipped REST: compile the ten `07_keys-c*.tsp` files in [tsp_contract](../../../tsp_contract) with `tsp compile <file> --no-emit` and the REST file with the `@typespec/openapi3` emitter from [api-contracts](./api-contracts) (the contracts already sit in `tsp_contract/`, so nothing moves); compare the emitted component names and the declared statuses with both snapshots and the regenerate comment, and regenerate `07_keys-c5-rest-keys.openapi.yaml` only if the shipped routes differ — a check, no test code #backend-role
     - Framework & Driver · 1.5h
     - needs BE-14 · completes C5
     - Tests
