@@ -182,7 +182,7 @@ flowchart LR
 
 ### Phase 0 · Kickoff *(prerequisite; the one cross-cutting step)*
 
-- [ ] **K1** — Agree the Contracts C1–C10 and the Scenarios with the team, read [learnings.md](../../../learnings.md) in full, and read the implementer-decides questions Q24–Q28 below (no owner decision needed; each carries its default) #team
+- [x] **K1** — Agree the Contracts C1–C10 and the Scenarios with the team, read [learnings.md](../../../learnings.md) in full, and read the implementer-decides questions Q24–Q28 below (no owner decision needed; each carries its default) #team
     - — · 1.0h
     - completes C1, C2, C3, C4, C5, C6, C7, C8, C9, C10
     - Tests
