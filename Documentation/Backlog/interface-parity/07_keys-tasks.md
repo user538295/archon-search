@@ -365,7 +365,7 @@ flowchart LR
         - #unit_test — `test_registry_s7_row_names_the_four_keys_methods_and_the_admin_toggle_waiver_stays_without_the_time_boxed_wording` — in `tests/parity/test_parity.py` (existing, extended) (S44)
         - #integration_test — `test_every_server_module_closed_with_assert_never_is_one_of_five` (existing, rewritten in BE-5: six modules), the `_ERROR_TABLE` pins of the six adapters and `test_parity_passes_on_live_surfaces` (existing) — all six tables exhaustive over the 31 kinds (S51)
         - #integration_test — `test_layer_import_boundary` (existing) — no new edge
-- [ ] **BE-17** — Prove rotate on a real app and store over REST and MCP: the same body, the old key rejected on the next request or after the grace period, the same refusals and fixed texts (new `tests/integration/test_keys_rotate_real_app.py`, `delenv` for every success path) #backend-role
+- [x] **BE-17** — Prove rotate on a real app and store over REST and MCP: the same body, the old key rejected on the next request or after the grace period, the same refusals and fixed texts (new `tests/integration/test_keys_rotate_real_app.py`, `delenv` for every success path) #backend-role
     - Framework & Driver · 5.0h
     - needs BE-12, BE-14, BE-15 · completes S28, S29, S30, S31, S32, S33, S34, S35, S45
     - Tests
