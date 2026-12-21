@@ -18,7 +18,7 @@ from __future__ import annotations
 import logging
 import re
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -375,17 +375,8 @@ def _assert_same_failure(client: TestClient, token: str, detail: str) -> None:
     assert _LEAKED_PATH not in rest.text
 
 
-@pytest.mark.parametrize("unwritable", ["blocking-file", "relative"])
-def test_rotate_with_an_unwritable_key_file_is_the_write_failed_text_and_changes_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, unwritable: str
-) -> None:
+def _unwritable_key_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, key_file_path: str) -> None:
     """S33: a key file whose directory is a file, or whose configured path is unusable, aborts the rotation."""
-    if unwritable == "blocking-file":
-        blocking_file = tmp_path / "not-a-directory"
-        blocking_file.write_text("a file where the key file's directory would have to be")
-        key_file_path = str(blocking_file / ".search.env")
-    else:
-        key_file_path = "relative/.search.env"
     with _rotating_app(tmp_path, monkeypatch) as (client, api_key):
         before = _keys_json_bytes()
         key_file_before = _key_file_bytes()
@@ -399,9 +390,21 @@ def test_rotate_with_an_unwritable_key_file_is_the_write_failed_text_and_changes
         _assert_accepted(client, api_key)
 
 
-def test_rotate_with_a_blank_current_default_key_is_the_blank_key_text_and_changes_nothing(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _blocking_file_key_path(tmp_path: Path) -> str:
+    blocking_file = tmp_path / "not-a-directory"
+    blocking_file.write_text("a file where the key file's directory would have to be")
+    return str(blocking_file / ".search.env")
+
+
+def _write_failure_blocking_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _unwritable_key_file(tmp_path, monkeypatch, key_file_path=_blocking_file_key_path(tmp_path))
+
+
+def _write_failure_relative_key_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _unwritable_key_file(tmp_path, monkeypatch, key_file_path="relative/.search.env")
+
+
+def _blank_current_default_key(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S33: a blank current default key is a server fault: the fixed text, nothing written."""
     with _rotating_app(tmp_path, monkeypatch) as (client, api_key):
         admin_key = _create_key(client, api_key, admin=True)["token"]
@@ -415,9 +418,31 @@ def test_rotate_with_a_blank_current_default_key_is_the_blank_key_text_and_chang
         assert _key_file_bytes() == key_file_before
 
 
-def test_rotate_with_an_unexpected_failure_is_the_fixed_text_and_the_cause_only_in_the_log(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
+class _Collected(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.ERROR)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+@contextmanager
+def _collect_errors(logger_name: str) -> Iterator[list[logging.LogRecord]]:
+    """The ERROR records *logger_name* emits inside the block (the real app's logging setup may swallow ``caplog``'s)."""
+    logger = logging.getLogger(logger_name)
+    handler = _Collected()
+    previous_level = logger.level
+    logger.setLevel(logging.ERROR)
+    logger.addHandler(handler)
+    try:
+        yield handler.records
+    finally:
+        logger.removeHandler(handler)
+        logger.setLevel(previous_level)
+
+
+def _unexpected_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S33: the fixed text on both interfaces; the cause with its traceback is logged once per interface."""
     with _rotating_app(tmp_path, monkeypatch) as (client, api_key):
         before = _keys_json_bytes()
@@ -425,24 +450,18 @@ def test_rotate_with_an_unexpected_failure_is_the_fixed_text_and_the_cause_only_
         failure = OSError(f"cannot read {_LEAKED_PATH}")
 
         with (
-            caplog.at_level(logging.ERROR, logger=_SERVICE_LOGGER),
+            _collect_errors(_SERVICE_LOGGER) as records,
             patch.object(KeyStore, "verify_readable", side_effect=failure),
         ):
             _assert_same_failure(client, api_key, _ROTATE_FAILED)
 
-        causes = [
-            record
-            for record in caplog.records
-            if record.name == _SERVICE_LOGGER and record.exc_info is not None and record.exc_info[1] is failure
-        ]
+        causes = [record for record in records if record.exc_info is not None and record.exc_info[1] is failure]
         assert len(causes) == 2
         assert _keys_json_bytes() == before
         assert _key_file_bytes() == key_file_before
 
 
-def test_rotate_with_an_unreadable_keys_json_is_the_sanitized_text_and_the_file_is_not_rewritten(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _unreadable_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S34: the sanitized text, never the parse error or the store path; keys.json and .search.env stay as they were."""
     with _rotating_app(tmp_path, monkeypatch) as (client, api_key):
         key_file_before = _key_file_bytes()
@@ -456,9 +475,7 @@ def test_rotate_with_an_unreadable_keys_json_is_the_sanitized_text_and_the_file_
         assert _key_file_bytes() == key_file_before
 
 
-def test_rotate_whose_keys_json_write_fails_after_the_key_file_is_the_incomplete_text(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _incomplete_rotation(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """S33: the incomplete-rotation text on both; .search.env holds the new key, keys.json and the live key stay."""
     with _rotating_app(tmp_path, monkeypatch) as (client, api_key):
         before = _keys_json_bytes()
@@ -472,7 +489,27 @@ def test_rotate_whose_keys_json_write_fails_after_the_key_file_is_the_incomplete
         _assert_accepted(client, api_key)  # nothing was published: the live key is unchanged
 
 
-def test_rotate_rest_body_has_the_pinned_fields_on_rest_and_mcp(tmp_path, monkeypatch) -> None:
+@pytest.mark.parametrize(
+    "scenario",
+    [
+        pytest.param(_write_failure_blocking_file, id="write-failure-blocking-file"),
+        pytest.param(_write_failure_relative_key_file, id="write-failure-relative-key-file"),
+        pytest.param(_blank_current_default_key, id="blank-current-default-key"),
+        pytest.param(_unexpected_failure, id="unexpected-failure"),
+        pytest.param(_unreadable_store, id="unreadable-store"),
+        pytest.param(_incomplete_rotation, id="incomplete-rotation"),
+    ],
+)
+def test_rotate_failures_answer_the_fixed_texts_on_rest_and_mcp_and_an_unreadable_store_is_the_fixed_text(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: Callable[[Path, pytest.MonkeyPatch], None],
+) -> None:
+    """S33, S34: each failure mode answers its one fixed text on REST and MCP, leaks no path, and writes only what its scenario allows."""
+    scenario(tmp_path, monkeypatch)
+
+
+def test_rotate_rest_body_equals_the_characterization_pin(tmp_path, monkeypatch) -> None:
     """S45: the REST body has the fields pinned here; MCP answers the same fields."""
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, api_key):
         conflict = _rest_rotate(client, api_key)
@@ -482,18 +519,20 @@ def test_rotate_rest_body_has_the_pinned_fields_on_rest_and_mcp(tmp_path, monkey
         first = _rest_rotate(client, api_key)
         assert first.status_code == _OK, first.text
         first_body = first.json()
-        assert set(first_body) == _ROTATE_KEYS
-        assert first_body["status"] == "active"
+        _assert_body_shape(first_body)
         assert first_body["token"] != api_key
         assert first_body["old_key_id"] is None  # the auto-generated first key was never in keys.json
+        assert first_body["old_key_status"] is None
+        assert first_body["old_key_expires_at"] is None
         assert client.app.state.api_key == first_body["token"]
 
         second = _rest_rotate(client, first_body["token"], grace_seconds=0)
         assert second.status_code == _OK, second.text
         second_body = second.json()
-        assert set(second_body) == _ROTATE_KEYS
-        assert second_body["old_key_id"] == first_body["new_key_id"]
-        assert second_body["old_key_status"] == "revoked"
+        _assert_body_shape(second_body)
+        _assert_retired_immediately(second_body, first_body["new_key_id"])
         assert client.get("/keys", headers=_bearer(first_body["token"])).status_code == _UNAUTHORIZED
 
-        assert set(_mcp_rotate(client, second_body["token"], grace_seconds=0)) == _ROTATE_KEYS
+        mcp_body = _mcp_rotate(client, second_body["token"], grace_seconds=0)
+        _assert_body_shape(mcp_body)
+        _assert_retired_immediately(mcp_body, second_body["new_key_id"])

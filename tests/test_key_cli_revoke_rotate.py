@@ -66,7 +66,7 @@ def test_revoke_prompts_and_prints_key_revoked_after_yes_and_aborts_on_no_with_e
 
 
 @pytest.mark.parametrize("piped", ["", "y\n"], ids=["empty-stdin", "piped-y"])
-def test_revoke_with_piped_stdin_and_without_yes_fails_exit_1_with_a_yes_hint_and_revokes_nothing(piped):
+def test_revoke_without_a_terminal_and_without_yes_fails_exit_1_and_revokes_nothing(piped):
     result, delete, get = _revoke([_KEY_ID], input=piped, terminal=False)
 
     assert result.exit_code == 1

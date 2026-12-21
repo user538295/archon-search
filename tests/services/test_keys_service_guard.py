@@ -131,7 +131,7 @@ async def test_guard_with_the_env_variable_set_answers_the_second_text(
         "current-token-held-by-no-record",
     ],
 )
-async def test_guard_lets_every_other_revoke_through(
+async def test_guard_leaves_old_in_grace_revoked_and_record_less_keys_alone(
     store: KeyStore,
     read_current: _ForbiddenRead,
     keys_file_watch: KeysFileWatch,

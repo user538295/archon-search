@@ -1,6 +1,7 @@
 """The services container: one factory per service, one ``SearchService``, ``ExplainService``, ``RouteService``, ``JobsService`` and ``KeysService`` class, whichever adapter calls it."""
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -25,7 +26,7 @@ from archon_search.services.container import (
 )
 from archon_search.services.explain_service import ExplainService
 from archon_search.services.jobs_service import JobsService
-from archon_search.services.keys_command import KeysRevokeCommand
+from archon_search.services.keys_command import KeysRevokeCommand, KeysRotateCommand
 from archon_search.services.keys_service import (
     DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL,
     KeysService,
@@ -350,7 +351,7 @@ async def test_build_keys_service_from_state_without_an_api_key_and_a_bad_variab
 async def test_build_keys_service_from_state_without_an_api_key_reads_the_rotation_key_from_the_files(
     keys_data_dir: Path,
 ) -> None:
-    """The rotation reader of the fallback may generate the key file (no public use case reads it yet)."""
+    """Without ``state.api_key`` the rotation reader is the key-file one, which may generate the file (the public rotate test only covers an ``api_key`` on the state)."""
     service = build_keys_service_from_state(SimpleNamespace(key_store=MagicMock(spec=KeyStore)))
 
     token = await service._read_current_token()
@@ -358,24 +359,46 @@ async def test_build_keys_service_from_state_without_an_api_key_reads_the_rotati
     assert get_key_file().read_text().strip() == f"{ENV_VAR}={token}"
 
 
-def test_build_keys_service_from_state_wires_the_grace_and_the_publisher() -> None:
-    """Wiring only: no public ``KeysService`` method rotates yet, so the grace and the publisher are read off the service."""
+async def test_build_keys_service_from_state_wires_the_store_the_grace_and_the_three_callables(
+    keys_data_dir: Path, tmp_path: Path
+) -> None:
+    """C4: a rotation through the state-built service reads, grants grace and publishes as the state says.
+
+    The store is the state's (the new record lands in it); the grace is ``config.auth.rotate_grace_seconds`` (the old key
+    stays active until now + grace), ``0`` without a config (the old key is revoked at once); the reader finds the old key
+    in ``state.api_key``, the publisher writes the new token back to it, and the peek then guards that new key.
+    """
     config = SearchConfig()
     config.auth.rotate_grace_seconds = 123
-    state = SimpleNamespace(key_store=MagicMock(spec=KeyStore), config=config, api_key="current-token")
+    store = KeyStore(tmp_path / "keys.json")
+    old_id = await _default_record_id(store, OLD_TOKEN)
+    state = SimpleNamespace(key_store=store, config=config, api_key=OLD_TOKEN)
 
-    service = build_keys_service_from_state(state)
-    service._publish_new_token("rotated-token")
+    before = datetime.now(UTC)
+    outcome = await build_keys_service_from_state(state).rotate(KeysRotateCommand(), ADMIN)
+    after = datetime.now(UTC)
 
-    assert service._default_grace_seconds == 123
-    assert state.api_key == "rotated-token"
-    assert build_keys_service_from_state(state) is not service
+    assert outcome.old_key_id == old_id  # the reader took the old key from state.api_key
+    assert outcome.old_key_status == "active"
+    assert outcome.old_key_expires_at is not None
+    assert before + timedelta(seconds=123) <= outcome.old_key_expires_at <= after + timedelta(seconds=123)
+    records = {record.id: record for record in await store.load()}  # the state's store holds the rotation
+    assert records[outcome.new_key_id].status == "active"
+    assert records[old_id].status == "active"
+    assert state.api_key == outcome.token  # the publisher
+    with pytest.raises(ServiceError) as refused:  # the peek follows the published key
+        await _revoke(build_keys_service_from_state(state), outcome.new_key_id)
+    assert refused.value.kind is ServiceErrorKind.KEY_CONFLICT
 
+    without_config_store = KeyStore(tmp_path / "keys-without-config.json")
+    without_config_old_id = await _default_record_id(without_config_store, OLD_TOKEN)
+    without_config = SimpleNamespace(key_store=without_config_store, api_key=OLD_TOKEN)
 
-def test_build_keys_service_from_state_without_a_config_means_grace_zero() -> None:
-    service = build_keys_service_from_state(SimpleNamespace(key_store=MagicMock(spec=KeyStore), api_key="token"))
+    immediate = await build_keys_service_from_state(without_config).rotate(KeysRotateCommand(), ADMIN)
 
-    assert service._default_grace_seconds == 0
+    assert immediate.old_key_id == without_config_old_id
+    assert immediate.old_key_status == "revoked"
+    assert immediate.old_key_expires_at is None
 
 
 def test_build_keys_service_from_state_without_a_key_store_fails_loudly() -> None:
