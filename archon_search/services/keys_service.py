@@ -17,10 +17,18 @@ from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Final
 
 from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
     ENV_VAR,
+    ROTATE_KEYS_JSON_FAILED_DETAIL,
+    ROTATE_WRITE_FAILED_DETAIL,
+    BlankCurrentKeyError,
+    KeyFileWriteError,
     KeyRecord,
     KeyStoreUnreadableError,
+    RotationIncompleteError,
     hash_token,
+    resolve_rotation_key_file,
+    rotate_and_persist_default_key,
 )
 from archon_search.services.authz import (
     AuthIdentity,
@@ -29,6 +37,7 @@ from archon_search.services.authz import (
     authorize_key_listing_namespace,
     caller_may_revoke,
     can_manage_key,
+    require_admin,
 )
 from archon_search.services.keys_command import (
     KeysCreateCommand,
@@ -37,10 +46,13 @@ from archon_search.services.keys_command import (
     KeysListOutcome,
     KeysRevokeCommand,
     KeysRevokeOutcome,
+    KeysRotateCommand,
+    KeysRotateOutcome,
     KeyView,
     normalize_keys_create_command,
     normalize_keys_list_command,
     normalize_keys_revoke_command,
+    normalize_keys_rotate_command,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
@@ -65,6 +77,17 @@ CREATE_KEY_FAILED_DETAIL: Final[str] = "key creation failed; see the server log 
 #: Wire-safe text for an unexpected revoke failure: a store error can name the ``keys.json`` path or stored data, so the
 #: cause is logged with its traceback and never sent.
 REVOKE_KEY_FAILED_DETAIL: Final[str] = "key revocation failed; see the server log for details"
+
+#: Wire-safe text for an unexpected rotation failure: a store or file error can name the key-file path or stored data,
+#: so the cause is logged with its traceback and never sent.
+ROTATE_KEY_FAILED_DETAIL: Final[str] = "key rotation failed; see the server log for details"
+
+#: ``409`` text for a rotation while ``ARCHON_SEARCH_API_KEY`` is set: the variable overrides ``.search.env`` in the
+#: running process, so a rotation would change nothing the operator can see.
+ENV_KEY_ROTATE_CONFLICT_DETAIL: Final[str] = (
+    "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; "
+    "unset it first and restart the server to use managed key rotation."
+)
 
 #: ``409`` text for a revoke of the current default key's record: revoking it would lock every interface out (C3).
 DEFAULT_KEY_REVOKE_REFUSED_DETAIL: Final[str] = (
@@ -98,7 +121,7 @@ def _key_view(record: KeyRecord) -> KeyView:
 
 
 class KeysService:
-    """Creates, lists and revokes keys for a resolved caller.  One class and one code path; each adapter builds its own instance."""
+    """Creates, lists, revokes and rotates keys for a resolved caller.  One class and one code path; each adapter builds its own instance."""
 
     def __init__(
         self,
@@ -218,6 +241,62 @@ class KeysService:
             logger.exception("Failed to revoke key %r", key_id)
             raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, REVOKE_KEY_FAILED_DETAIL) from exc
         return KeysRevokeOutcome(id=key_id)
+
+    async def rotate(self, command: KeysRotateCommand, caller: AuthIdentity) -> KeysRotateOutcome:
+        """Rotate the default key and return the new key with its raw token and the old key's record.
+
+        The first failing rule wins: a non-admin caller is ``KEY_FORBIDDEN`` (``ADMIN_REQUIRED_DETAIL``); while
+        ``ARCHON_SEARCH_API_KEY`` is set the answer is ``KEY_CONFLICT`` (``ENV_KEY_ROTATE_CONFLICT_DETAIL``), nothing is
+        rotated; a ``grace_seconds`` argument outside ``[0, MAX_ROTATE_GRACE_SECONDS]`` is ``VALIDATION``
+        (``INVALID_GRACE_DETAIL``, the value is not echoed).  The grace is the argument, else the configured default.
+        The rotation use case then takes ``rotation_lock`` once and runs under it: each of its failures is raised as a
+        ``ServiceError`` with the fixed text of its exception (an unreadable ``keys.json`` is ``KEY_STORE_UNREADABLE``;
+        the key-file write, the incomplete rotation, the blank current key and any other exception are
+        ``KEY_OPERATION_FAILED`` with ``ROTATE_WRITE_FAILED_DETAIL``, ``ROTATE_KEYS_JSON_FAILED_DETAIL``,
+        ``BLANK_CURRENT_KEY_DETAIL`` and ``ROTATE_KEY_FAILED_DETAIL``); the use case has logged the first three, an
+        unexpected exception is logged here with its traceback.  One audit line carries the ids and the grace, never a token.
+        """
+        try:
+            require_admin(caller)
+        except ForbiddenError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_FORBIDDEN, exc.detail) from exc
+        if os.environ.get(ENV_VAR):
+            raise ServiceError(ServiceErrorKind.KEY_CONFLICT, ENV_KEY_ROTATE_CONFLICT_DETAIL)
+        requested_grace = normalize_keys_rotate_command(command).grace_seconds
+        grace_seconds = self._default_grace_seconds if requested_grace is None else requested_grace
+        try:
+            result = await rotate_and_persist_default_key(
+                self._store,
+                key_file=resolve_rotation_key_file(),
+                read_current_token=self._read_current_token,
+                grace_seconds=grace_seconds,
+                publish_new_token=self._publish_new_token,
+            )
+        except KeyStoreUnreadableError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_STORE_UNREADABLE) from exc
+        except KeyFileWriteError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, ROTATE_WRITE_FAILED_DETAIL) from exc
+        except RotationIncompleteError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, ROTATE_KEYS_JSON_FAILED_DETAIL) from exc
+        except BlankCurrentKeyError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, BLANK_CURRENT_KEY_DETAIL) from exc
+        except Exception as exc:
+            logger.exception("Failed to rotate the default key")
+            raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, ROTATE_KEY_FAILED_DETAIL) from exc
+        old = result.old_record
+        logger.info(
+            "rotate: new_key_id=%s old_key_id=%s grace_seconds=%d",
+            result.new_key_id,
+            old.id if old is not None else None,
+            grace_seconds,
+        )
+        return KeysRotateOutcome(
+            new_key_id=result.new_key_id,
+            token=result.new_token,
+            old_key_id=old.id if old is not None else None,
+            old_key_expires_at=old.expires_at if old is not None else None,
+            old_key_status=old.status if old is not None else None,
+        )
 
     async def _refuse_current_default_key(self, key_id: str) -> None:
         """Raise ``KEY_CONFLICT`` when *key_id* is the active record of the current default key (call under the rotation lock).

@@ -325,7 +325,7 @@ flowchart LR
 
 ### Phase 3 · An admin rotates the default key and all four operations run on one service *(the last two adapters go thin, the guards and the registry pin it)*
 
-- [ ] **BE-13** — Add the new `BLANK_CURRENT_KEY_DETAIL` beside `BlankCurrentKeyError` in [key_manager.py](../../../archon_search/key_manager.py), `KeysRotateCommand` with the grace validator (`INVALID_GRACE_DETAIL`, built from `MAX_ROTATE_GRACE_SECONDS`) and `KeysService.rotate`: admin check, the `ARCHON_SEARCH_API_KEY` conflict (`ENV_KEY_ROTATE_CONFLICT_DETAIL`), grace resolution (argument, else the configured default, else `0` when the app has no config), `rotate_and_persist_default_key` with `key_file` from `resolve_rotation_key_file()` inside its `try`, one fixed text per failing exception, the new `ROTATE_KEY_FAILED_DETAIL`, one audit log line of ids and grace #backend-role
+- [x] **BE-13** — Add the new `BLANK_CURRENT_KEY_DETAIL` beside `BlankCurrentKeyError` in [key_manager.py](../../../archon_search/key_manager.py), `KeysRotateCommand` with the grace validator (`INVALID_GRACE_DETAIL`, built from `MAX_ROTATE_GRACE_SECONDS`) and `KeysService.rotate`: admin check, the `ARCHON_SEARCH_API_KEY` conflict (`ENV_KEY_ROTATE_CONFLICT_DETAIL`), grace resolution (argument, else the configured default, else `0` when the app has no config), `rotate_and_persist_default_key` with `key_file` from `resolve_rotation_key_file()` inside its `try`, one fixed text per failing exception, the new `ROTATE_KEY_FAILED_DETAIL`, one audit log line of ids and grace #backend-role
     - Use Case · 6.0h
     - needs BE-4, BE-9 · completes C1, C2, S21, S28, S29, S30, S31, S32, S33, S34, S47
     - Tests

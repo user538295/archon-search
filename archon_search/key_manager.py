@@ -113,12 +113,18 @@ class KeyRotationInputError(ValueError):
     """
 
 
+# Sanitized wire text for a rotation refused because the current default key is blank (a server fault); the exception's
+# own message goes to the server log only.
+BLANK_CURRENT_KEY_DETAIL = "the server's current default key is blank; see the server log for details"
+
+
 class BlankCurrentKeyError(ValueError):
-    """The current default key handed to a rotation is blank; its message is codebase-built.
+    """The current default key handed to a rotation is blank; its message is codebase-built and logged, not sent.
 
     A transport reads that key from server state, so this is a server fault rather than
     the caller's input error (MCP answers ``internal_error``, not ``validation_error``).
     A sibling of ``KeyRotationInputError``, not a subclass, so neither handler catches the other.
+    Wire text: ``BLANK_CURRENT_KEY_DETAIL``.
     """
 
 
@@ -837,12 +843,25 @@ def load_or_generate_key() -> tuple[str, str]:
 def load_key() -> str | None:
     """Return the API key from env or key file, or None if not found.
 
-    Never generates or writes a new key — safe to call in read-only environments.
+    Never generates or writes a new key — safe to call in read-only environments.  Like :func:`load_or_generate_key`, it
+    tightens a too-wide key file to ``0600``; :func:`peek_key` does not.
     """
     key = _load_from_env()
     if key is not None:
         return key
     return _load_from_file(get_key_file())
+
+
+def peek_key() -> str | None:
+    """Return the API key from env or key file, or None if not found, changing nothing on disk.
+
+    The read-only twin of :func:`load_key` for a caller that only inspects the key (the revoke guard): it never
+    generates or writes a key and, unlike :func:`load_key`, never changes the key file's permissions.
+    """
+    key = _load_from_env()
+    if key is not None:
+        return key
+    return _load_from_file(get_key_file(), tighten_permissions=False)
 
 
 def persist_key(key: str) -> None:
@@ -884,7 +903,7 @@ def _load_from_env() -> str | None:
     return val
 
 
-def _parse_key_file(key_file: Path) -> tuple[str | None, str | None]:
+def _parse_key_file(key_file: Path, *, tighten_permissions: bool = True) -> tuple[str | None, str | None]:
     """Read the API key of *key_file*: ``(key, None)``, ``(None, None)`` when it holds none, or ``(None, problem)``.
 
     *problem* (:func:`api_key_problem`, never the value) is set when the file has an ``ARCHON_SEARCH_API_KEY`` line
@@ -895,6 +914,8 @@ def _parse_key_file(key_file: Path) -> tuple[str | None, str | None]:
     resolved path in so the reported source string (``f"file: {key_file}"``)
     cannot drift if ``ARCHON_SEARCH_KEY_FILE``/``ARCHON_SEARCH_DATA_DIR``
     change between resolve and report (TOCTOU).
+
+    A too-wide file is tightened to ``0600`` unless *tighten_permissions* is false (a read-only inspection).
     """
     if not key_file.exists():
         return None, None
@@ -902,7 +923,7 @@ def _parse_key_file(key_file: Path) -> tuple[str | None, str | None]:
     # Attempt to tighten permissions if too wide (a regular file only: chmod 600 on a directory would lock it)
     try:
         mode = os.stat(key_file).st_mode & PERMISSION_BITS
-        if mode != PRIVATE_FILE_MODE and key_file.is_file():
+        if tighten_permissions and mode != PRIVATE_FILE_MODE and key_file.is_file():
             _chmod_600(key_file)
     except OSError as exc:
         logger.warning("Could not check the permissions of %s: %s", key_file, exc)
@@ -931,13 +952,13 @@ def _parse_key_file(key_file: Path) -> tuple[str | None, str | None]:
     return None, None
 
 
-def _load_from_file(key_file: Path) -> str | None:
+def _load_from_file(key_file: Path, *, tighten_permissions: bool = True) -> str | None:
     """Read and validate the API key from *key_file*; ``None`` (and an ERROR log for an invalid value) when unusable.
 
     For callers that must not fail on a bad file (the CLI's :func:`load_key`, the concurrent-write retry of
     :func:`_generate_and_write`); :func:`load_or_generate_key` refuses to start instead.
     """
-    key, problem = _parse_key_file(key_file)
+    key, problem = _parse_key_file(key_file, tighten_permissions=tighten_permissions)
     if problem is not None:
         logger.error("Key file contains an invalid value for %s: %s", ENV_VAR, problem)
     return key

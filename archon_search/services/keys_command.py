@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Final, Literal
 
-from archon_search.constants import _validate_namespace
+from archon_search.constants import MAX_ROTATE_GRACE_SECONDS, _validate_namespace
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
 #: The ``status`` values a key listing accepts; the first is the default.
@@ -24,6 +24,8 @@ KEY_LIST_STATUSES: Final[tuple[str, ...]] = ("active", "revoked", "all")
 
 INVALID_STATUS_DETAIL: Final[str] = "status must be 'active', 'revoked', or 'all'"
 INVALID_EXPIRES_AT_DETAIL: Final[str] = "expires_at must be a timezone-aware ISO 8601 datetime"
+#: The fixed text for a rotation ``grace_seconds`` argument outside ``[0, MAX_ROTATE_GRACE_SECONDS]``; it never quotes the value.
+INVALID_GRACE_DETAIL: Final[str] = f"grace_seconds must be between 0 and {MAX_ROTATE_GRACE_SECONDS}"
 INVALID_NAMESPACE_DETAIL: Final[str] = (
     "namespace must start with a letter or digit, use only letters, digits, '_' and '-', "
     "be at most 64 characters, not end with '_', not contain '__' and not be 'deny-all'"
@@ -70,6 +72,13 @@ class KeysRevokeCommand:
 
 
 @dataclass(frozen=True, slots=True)
+class KeysRotateCommand:
+    """What an adapter asks of ``KeysService.rotate``: the grace argument, or ``None`` for the configured default."""
+
+    grace_seconds: int | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class KeyView:
     """One key as every interface shows it; never the token hash.  ``id`` is ``None`` only for a TOML namespace token."""
 
@@ -103,6 +112,20 @@ class KeysRevokeOutcome:
     """What a revoke leaves the adapter with: the id of the key that is now revoked (a repeat revoke answers the same)."""
 
     id: str
+
+
+@dataclass(frozen=True, slots=True)
+class KeysRotateOutcome:
+    """What a rotation leaves the adapter with: the new default key, its raw token (shown once, never stored) and the old record.
+
+    The ``old_key_*`` fields are ``None`` when no active record matched the old key and the grace period was ``0``.
+    """
+
+    new_key_id: str
+    token: str
+    old_key_id: str | None
+    old_key_expires_at: datetime | None
+    old_key_status: Literal["active", "revoked"] | None
 
 
 def check_key_namespace(namespace: str) -> None:
@@ -139,6 +162,19 @@ def check_keys_status(status: str) -> None:
         raise ServiceError(ServiceErrorKind.VALIDATION, INVALID_STATUS_DETAIL)
 
 
+def check_rotate_grace(grace_seconds: object) -> None:
+    """Raise ``ServiceError(VALIDATION)`` with the fixed text unless *grace_seconds* is an integer in ``[0, MAX_ROTATE_GRACE_SECONDS]``.
+
+    A ``bool`` is not an integer here, and the rejected value is never echoed.
+    """
+    if (
+        not isinstance(grace_seconds, int)
+        or isinstance(grace_seconds, bool)
+        or not 0 <= grace_seconds <= MAX_ROTATE_GRACE_SECONDS
+    ):
+        raise ServiceError(ServiceErrorKind.VALIDATION, INVALID_GRACE_DETAIL)
+
+
 def normalize_keys_create_command(command: KeysCreateCommand) -> ValidKeysCreateCommand:
     """Apply the create rules in order, namespace then ``expires_at``, and return the command with a parsed ``expires_at``."""
     check_key_namespace(command.namespace)
@@ -153,6 +189,13 @@ def normalize_keys_create_command(command: KeysCreateCommand) -> ValidKeysCreate
 def normalize_keys_list_command(command: KeysListCommand) -> KeysListCommand:
     """Return *command* after the status rule, or raise ``ServiceError(VALIDATION)``."""
     check_keys_status(command.status)
+    return command
+
+
+def normalize_keys_rotate_command(command: KeysRotateCommand) -> KeysRotateCommand:
+    """Return *command* after the grace rule (an absent grace is the service's configured default), or raise ``ServiceError(VALIDATION)``."""
+    if command.grace_seconds is not None:
+        check_rotate_grace(command.grace_seconds)
     return command
 
 
