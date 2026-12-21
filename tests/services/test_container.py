@@ -224,6 +224,8 @@ OLD_TOKEN = "ab" * 32
 NEW_TOKEN = "cd" * 32
 FILE_TOKEN = "ef" * 32
 ADMIN = AuthIdentity(namespace="default", admin=True)
+WIDE_FILE_MODE = 0o644
+MODE_BITS = 0o777
 
 
 @pytest.fixture
@@ -284,6 +286,23 @@ async def test_build_keys_service_from_state_without_an_api_key_guards_the_key_i
         await _revoke(service, default_id)
 
     assert refused.value.kind is ServiceErrorKind.KEY_CONFLICT
+
+
+async def test_build_keys_service_from_state_peek_leaves_the_key_file_mode_alone(
+    keys_data_dir: Path, tmp_path: Path
+) -> None:
+    """A refused revoke only reads the key file: it must not tighten the permissions of ``.search.env``."""
+    key_file = get_key_file()
+    key_file.write_text(f"{ENV_VAR}={FILE_TOKEN}\n")
+    key_file.chmod(WIDE_FILE_MODE)
+    store = KeyStore(tmp_path / "keys.json")
+    default_id = await _default_record_id(store, FILE_TOKEN)
+    service = build_keys_service_from_state(SimpleNamespace(key_store=store))
+
+    with pytest.raises(ServiceError):
+        await _revoke(service, default_id)
+
+    assert key_file.stat().st_mode & MODE_BITS == WIDE_FILE_MODE
 
 
 async def test_build_keys_service_from_state_without_an_api_key_guards_the_key_of_the_environment(

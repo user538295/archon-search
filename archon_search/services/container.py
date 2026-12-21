@@ -15,7 +15,7 @@ import asyncio
 from typing import TYPE_CHECKING, Any
 
 from archon_search.config import ConfigError
-from archon_search.key_manager import load_key, load_or_generate_key
+from archon_search.key_manager import load_or_generate_key, peek_key
 from archon_search.services.explain_service import ExplainService
 from archon_search.services.jobs_service import JobsService
 from archon_search.services.keys_service import KeysService
@@ -159,9 +159,12 @@ def build_keys_service_from_state(state: Any) -> KeysService:
     of the current default key: the reader, the read-only peek and the publisher all work on ``state.api_key``, so a
     rotation through either interface is seen by the next call of both and no key file is touched.  A state without one
     (a stand-alone MCP app) falls back to the files: the rotation reader re-reads ``.search.env`` through
-    ``load_or_generate_key`` (a rotation there may create it), the peek wraps ``load_key`` (it never generates or writes,
-    so a revoke can never create ``.search.env``; a bad ``ARCHON_SEARCH_API_KEY`` reads as ``None``, so nothing is
-    guarded) and a publish has nowhere to go.
+    ``load_or_generate_key`` (a rotation there may create it), the peek wraps ``peek_key`` (it never generates, writes or
+    changes the permissions of a file, so a revoke can never create or alter ``.search.env``; a bad
+    ``ARCHON_SEARCH_API_KEY`` reads as ``None``, so nothing is guarded) and a publish has nowhere to go.
+
+    Which of the two applies is decided here, from the state as it is now: a caller that keeps a service across calls
+    keeps that choice, so a transport builds one per call.
     """
     store = state.key_store
     config = getattr(state, "config", None)
@@ -188,7 +191,7 @@ async def _read_token_from_files() -> str:
 async def _peek_token_from_files() -> str | None:
     """The read-only peek of a state without a live key: ``None`` when there is no key or the variable is unusable."""
     try:
-        return await asyncio.to_thread(load_key)
+        return await asyncio.to_thread(peek_key)
     except ConfigError:
         return None
 

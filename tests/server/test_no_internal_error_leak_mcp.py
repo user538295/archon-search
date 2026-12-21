@@ -69,7 +69,10 @@ from archon_search.server.mcp_schemas import (
     IngestResultSchema,
     McpSearchResultSchema,
 )
-from archon_search.services.keys_service import CREATE_KEY_FAILED_DETAIL
+from archon_search.services.keys_service import (
+    CREATE_KEY_FAILED_DETAIL,
+    REVOKE_KEY_FAILED_DETAIL,
+)
 from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
     INVALID_SEARCH_FILTERS_DETAIL,
@@ -742,7 +745,7 @@ async def test_revoke_key_write_failure_does_not_echo_key_file_path(
         result, wire = await _wire(_tools(mock_pipeline(), key_store=key_store), "revoke_key", key_id=created.id)
 
     write.assert_called_once()
-    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, INTERNAL_ERROR_DETAIL)
+    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, REVOKE_KEY_FAILED_DETAIL)
     assert_logged_with_traceback(caplog, LEAK_NEEDLE)
 
 

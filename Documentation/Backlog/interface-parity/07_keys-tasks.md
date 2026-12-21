@@ -244,7 +244,7 @@ flowchart LR
     - Tests
         - #integration_test — `test_openapi_snapshots_regenerated_match` and `test_both_openapi_snapshots_match` (existing, rewritten) — both documents differ from today only by the declared key error statuses and the new `409` on `DELETE`
         - #integration_test — `test_key_routes_declare_their_error_statuses_in_openapi` — `DELETE /keys/{key_id}` declares `409`, all four routes declare `403` or `404` as the table maps them
-- [ ] **BE-7** — Rewrite the MCP `revoke_key` tool in [mcp.py](../../../archon_search/server/mcp.py) as an adapter: identity first from `_get_request_identity()`, one lazy service, `ServiceError` → `{error, code}` with no per-kind branch, the render inside `except ValidationError` with the fixed text `revoke_key response failed schema validation` (one constant, code `schema_validation_error`, logged); the tool keeps its name, its argument and its registration only with a key store #backend-role
+- [x] **BE-7** — Rewrite the MCP `revoke_key` tool in [mcp.py](../../../archon_search/server/mcp.py) as an adapter: identity first from `_get_request_identity()`, one lazy service, `ServiceError` → `{error, code}` with no per-kind branch, the render inside `except ValidationError` with the fixed text `revoke_key response failed schema validation` (one constant, code `schema_validation_error`, logged); the tool keeps its name, its argument and its registration only with a key store #backend-role
     - Interface Adapter · 4.0h
     - needs BE-5 · completes C6, S36, S38, S47
     - Tests

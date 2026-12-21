@@ -114,6 +114,7 @@ from archon_search.server.schemas import (
     render_explain_outcome,
     render_job_outcome,
     render_jobs_list_outcome,
+    render_key_revoke_outcome,
     render_route_outcome,
 )
 from archon_search.services.authz import (
@@ -122,13 +123,13 @@ from archon_search.services.authz import (
     ForbiddenError,
     authorize_key_create,
     authorize_key_listing_namespace,
-    caller_may_revoke,
     can_manage_key,
     require_admin,
 )
 from archon_search.services.container import (
     build_explain_service,
     build_jobs_service,
+    build_keys_service_from_state,
     build_route_service,
     build_search_service,
 )
@@ -140,6 +141,7 @@ from archon_search.services.jobs_command import (
     JobsListCommand,
     JobsResumeCommand,
 )
+from archon_search.services.keys_command import KeysRevokeCommand
 from archon_search.services.keys_service import CREATE_KEY_FAILED_DETAIL
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
@@ -172,6 +174,7 @@ if TYPE_CHECKING:
     from archon_search.rag_fusion import RAGFusionGenerator
     from archon_search.services.explain_service import ExplainService
     from archon_search.services.jobs_service import JobsService
+    from archon_search.services.keys_service import KeysService
     from archon_search.services.route_service import RouteService
     from archon_search.services.search_service import (
         SearchOutcome,
@@ -249,6 +252,8 @@ _INVALID_LIST_JOBS_RESPONSE_DETAIL = "list_jobs response failed schema validatio
 _INVALID_GET_JOB_RESPONSE_DETAIL = "get_job response failed schema validation"
 _INVALID_RESUME_JOB_RESPONSE_DETAIL = "resume_job response failed schema validation"
 _INVALID_CANCEL_JOB_RESPONSE_DETAIL = "cancel_job response failed schema validation"
+# revoke_key's response-schema failure, for the same reason.
+_INVALID_REVOKE_KEY_RESPONSE_DETAIL = "revoke_key response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
 _INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
@@ -428,6 +433,35 @@ def _get_request_identity() -> AuthIdentity:
 def _get_request_namespace() -> str:
     """Return the authenticated namespace of the current MCP request (see :func:`_get_request_identity`)."""
     return _get_request_identity().namespace
+
+
+# Raised by ``_KeysServiceState`` when something assigns an ``api_key`` to an app that has no live key state (a bug).
+_NO_LIVE_API_KEY_STATE_MESSAGE = "this MCP app has no live API key state to publish to"
+
+
+class _KeysServiceState:
+    """The state ``build_keys_service_from_state`` reads for one MCP app.
+
+    ``key_store`` and ``config`` are the app's own.  ``api_key`` is the live default key of ``api_key_state`` (REST's
+    ``app.state`` when mounted, so a rotation through either interface is seen by both), read at call time; an app
+    built without ``api_key_state`` has none, which makes the service fall back to the key files.
+    """
+
+    def __init__(self, key_store: KeyStore, config: SearchConfig | None, api_key_state: State | None) -> None:
+        self.key_store = key_store
+        self.config = config
+        self._api_key_state = api_key_state
+
+    @property
+    def api_key(self) -> str | None:
+        return getattr(self._api_key_state, "api_key", None)
+
+    @api_key.setter
+    def api_key(self, new_token: str) -> None:
+        if self._api_key_state is None:
+            # ``build_keys_service_from_state`` publishes only when ``api_key`` read as live, i.e. never without a state.
+            raise AttributeError(_NO_LIVE_API_KEY_STATE_MESSAGE)
+        self._api_key_state.api_key = new_token
 
 
 def _forbidden(exc: ForbiddenError) -> McpErrorResponse:
@@ -1589,6 +1623,14 @@ def create_app(
         from archon_search.constants import _validate_namespace
         from archon_search.key_manager import ENV_VAR as _ENV_VAR
 
+        def _build_keys_service() -> KeysService:
+            """A keys service over this app's key store and its live default key, built for one call.
+
+            Built per call, never kept: whether the default key is the live state's or the key file's is decided by the
+            builder from the state as it is at that call.
+            """
+            return build_keys_service_from_state(_KeysServiceState(key_store, config, api_key_state))
+
         @app.tool()
         async def create_key(
             namespace: str,
@@ -1720,37 +1762,30 @@ def create_app(
             """Revoke a managed API key by its ID.
 
             Idempotent: revoking an already-revoked key returns success.
-            Returns an error for unknown IDs (key never existed).
+            Returns an error for unknown IDs (key never existed) and for the id of
+            another namespace's key or an admin key a non-admin caller may not revoke.
             TOML synthetic keys (``id=null``) cannot be targeted — pass the
             literal string ``"null"`` to get a helpful error message.
+            The server's current default key cannot be revoked (``conflict``):
+            rotate it first.
             """
+            # Refused before the service is built and before any lookup: a call without an authenticated identity is never served.
             identity = _get_request_identity()
-            if key_id == "null":
-                return McpErrorResponse(
-                    error=(
-                        "This key is managed via archon-search.toml [namespaces] — "
-                        "remove it from the config file and restart the server."
-                    ),
-                    code="not_found",
-                )
-
-            # A non-admin may revoke only the non-admin keys of its own namespace; any other id is
-            # reported as unknown so a key's existence in another namespace is not revealed.
-            if not await caller_may_revoke(key_store, identity, key_id):
-                return McpErrorResponse(error=f"Key not found: {key_id!r}", code="not_found")
-
             try:
-                await key_store.revoke(key_id)
-            except KeyError:
-                return McpErrorResponse(
-                    error=f"Key not found: {key_id!r}", code="not_found"
-                )
-            except KeyStoreUnreadableError:
-                return McpErrorResponse(error=KEY_STORE_UNREADABLE_DETAIL, code=INTERNAL_ERROR_CODE)
+                service = _build_keys_service()
             except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
-                return _internal_error("revoke_key failed")
-
-            return {"id": key_id, "status": "revoked"}
+                return _internal_error("revoke_key: building the keys service failed")
+            try:
+                outcome = await service.revoke(KeysRevokeCommand(key_id=key_id), identity)
+            except ServiceError as error:
+                # The one error table: every kind answers with the service's fixed, sanitized detail and its wire code.
+                return McpErrorResponse(error=error.detail, code=error.code)
+            try:
+                return render_key_revoke_outcome(outcome).model_dump(mode="json")
+            except ValidationError:
+                # The ValidationError text embeds the rejected values: log it, never send it.
+                logger.exception("revoke_key: response schema validation failed")
+                return McpErrorResponse(error=_INVALID_REVOKE_KEY_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
         @app.tool()
         async def rotate_key(grace_seconds: int | None = None) -> dict[str, Any]:
