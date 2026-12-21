@@ -6,10 +6,12 @@ import os
 from typing import Any, Literal, assert_never
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.openapi.constants import REF_PREFIX
 from fastapi.responses import JSONResponse
 
 from archon_search.constants import _validate_namespace
 from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
     ENV_VAR,
     KEY_STORE_UNREADABLE_DETAIL,
     ROTATE_KEYS_JSON_FAILED_DETAIL,
@@ -41,6 +43,7 @@ from archon_search.server.schemas import (
     render_key_revoke_outcome,
 )
 from archon_search.services.authz import (
+    ADMIN_KEY_GRANT_DETAIL,
     FOREIGN_NAMESPACE_DETAIL,
     ForbiddenError,
     authorize_key_create,
@@ -48,7 +51,19 @@ from archon_search.services.authz import (
     can_manage_key,
 )
 from archon_search.services.container import build_keys_service_from_state
-from archon_search.services.keys_command import KeysRevokeCommand
+from archon_search.services.keys_command import (
+    INVALID_NAMESPACE_DETAIL,
+    KeysRevokeCommand,
+)
+from archon_search.services.keys_service import (
+    CREATE_KEY_FAILED_DETAIL,
+    DEFAULT_KEY_REVOKE_REFUSED_DETAIL,
+    DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL,
+    ENV_KEY_ROTATE_CONFLICT_DETAIL,
+    REVOKE_KEY_FAILED_DETAIL,
+    ROTATE_KEY_FAILED_DETAIL,
+    TOML_KEY_HINT_DETAIL,
+)
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
 logger = logging.getLogger(__name__)
@@ -58,23 +73,113 @@ router = APIRouter(tags=["keys"])
 # The ``responses=`` mapping FastAPI takes: status code (or ``"default"``) to a response description.
 _Responses = dict[int | str, dict[str, Any]]
 
-_ERROR_401_422: _Responses = {
+# The ``401`` is answered by the API-key middleware before a handler runs; the C5 contract omits it, the routes declare it.
+_ERROR_401: _Responses = {
     401: {"model": ErrorDetail},
-    422: {"model": ErrorDetail},
 }
+
+
+def _error_422_response(description: str) -> _Responses:
+    """The ``422`` of a key route: a framework body (``HTTPValidationError``) or a fixed ``{"detail": text}`` (C5).
+
+    Declaring ``422`` replaces FastAPI's default request-validation entry, so both refs are written by hand
+    (a single ``model`` would become a ``$ref`` sibling of the ``anyOf``).  Built fresh per route so no route can
+    mutate a shared ``anyOf`` list.
+    """
+    return {
+        422: {
+            "description": description,
+            "content": {
+                "application/json": {
+                    "schema": {
+                        "anyOf": [
+                            {"$ref": f"{REF_PREFIX}{ErrorDetail.__name__}"},
+                            {"$ref": f"{REF_PREFIX}HTTPValidationError"},
+                        ]
+                    }
+                }
+            },
+        },
+    }
+
+
+_FRAMEWORK_422 = (
+    "Request validation failure (`HTTPValidationError`): input FastAPI rejects before the handler runs "
+    "(%s); framework body, not a fixed text"
+)
 
 # A non-admin key manages only non-admin keys of its own namespace (see ``archon_search.services.authz``).
 _ERROR_403_KEY_SCOPE: _Responses = {
     403: {"model": ErrorDetail, "description": FOREIGN_NAMESPACE_DETAIL},
 }
 
-_ERROR_401_404: _Responses = {
-    401: {"model": ErrorDetail},
-    404: {"model": ErrorDetail},
+_ERROR_403_KEY_CREATE: _Responses = {
+    403: {
+        "model": ErrorDetail,
+        "description": (
+            f'A non-admin caller asked for another namespace (body {{"detail": "{FOREIGN_NAMESPACE_DETAIL}"}}) '
+            f'or for an admin key (body {{"detail": "{ADMIN_KEY_GRANT_DETAIL}"}})'
+        ),
+    },
 }
 
-_ERROR_500_KEY_STORE_UNREADABLE: _Responses = {
-    500: {"model": ErrorDetail, "description": "keys.json could not be read; no key changes were made"},
+_ERROR_500_CREATE: _Responses = {
+    500: {
+        "model": ErrorDetail,
+        "description": (
+            f'keys.json could not be read (body {{"detail": "{KEY_STORE_UNREADABLE_DETAIL}"}}) or the create failed '
+            f'unexpectedly (body {{"detail": "{CREATE_KEY_FAILED_DETAIL}"}}); no key was issued'
+        ),
+    },
+}
+
+_ERROR_500_ROTATE: _Responses = {
+    500: {
+        "model": ErrorDetail,
+        "description": (
+            "The rotation failed or is incomplete; one fixed text per cause, the cause is only logged: "
+            f'keys.json unreadable ("{KEY_STORE_UNREADABLE_DETAIL}"), the key file not written '
+            f'("{ROTATE_WRITE_FAILED_DETAIL}"), keys.json not updated after the key file was written '
+            f'("{ROTATE_KEYS_JSON_FAILED_DETAIL}"), a blank current default key ("{BLANK_CURRENT_KEY_DETAIL}") '
+            f'or any other failure ("{ROTATE_KEY_FAILED_DETAIL}"); body {{"detail": text}}'
+        ),
+    },
+}
+
+_ERROR_409_ROTATE: _Responses = {
+    409: {
+        "model": ErrorDetail,
+        "description": (
+            f'ARCHON_SEARCH_API_KEY is set, so a rotation would change nothing (body {{"detail": "{ENV_KEY_ROTATE_CONFLICT_DETAIL}"}}); '
+            "nothing is rotated"
+        ),
+    },
+}
+
+_ERROR_REVOKE: _Responses = {
+    401: {"model": ErrorDetail},
+    404: {
+        "model": ErrorDetail,
+        "description": (
+            "An unknown id, a key the caller may not revoke (another namespace's key, or an admin key for a non-admin "
+            f'caller; one answer, so existence is not revealed) or the literal id "null" (body {{"detail": "{TOML_KEY_HINT_DETAIL}"}})'
+        ),
+    },
+    409: {
+        "model": ErrorDetail,
+        "description": (
+            "The key is the server's current default key, which cannot be revoked "
+            f'(body {{"detail": "{DEFAULT_KEY_REVOKE_REFUSED_DETAIL}"}}; '
+            f'when ARCHON_SEARCH_API_KEY is set, body {{"detail": "{DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL}"}})'
+        ),
+    },
+    500: {
+        "model": ErrorDetail,
+        "description": (
+            f'keys.json could not be read (body {{"detail": "{KEY_STORE_UNREADABLE_DETAIL}"}}) or the revoke failed '
+            f'unexpectedly (body {{"detail": "{REVOKE_KEY_FAILED_DETAIL}"}}); no key changes were made'
+        ),
+    },
 }
 
 
@@ -145,13 +250,24 @@ def _key_record_to_response(record: KeyRecord) -> KeyResponse:
     "/keys",
     status_code=201,
     response_model=KeyCreateResponse,
-    responses={**_ERROR_401_422, **_ERROR_403_KEY_SCOPE, **_ERROR_500_KEY_STORE_UNREADABLE},
+    responses={
+        **_ERROR_401,
+        **_ERROR_403_KEY_CREATE,
+        **_error_422_response(
+            f'An invalid namespace (body {{"detail": "{INVALID_NAMESPACE_DETAIL}"}}, without the name); or '
+            + _FRAMEWORK_422 % "a naive or invalid expires_at, a malformed body"
+        ),
+        **_ERROR_500_CREATE,
+    },
 )
 async def create_key(body: KeyCreateRequest, request: Request) -> KeyCreateResponse:
     """Issue a new managed API key.
 
     The raw bearer token is returned exactly once in the response ``token``
     field. It is never stored on disk — only its SHA-256 hash is persisted.
+
+    Returns 403 for a non-admin caller that asks for another namespace or an admin key, 422 for an invalid
+    namespace, and 500 with a fixed text when ``keys.json`` cannot be read or the create fails unexpectedly.
     """
     try:
         authorize_key_create(caller_identity(request), namespace=body.namespace, admin=body.admin)
@@ -192,7 +308,11 @@ async def create_key(body: KeyCreateRequest, request: Request) -> KeyCreateRespo
 @router.get(
     "/keys",
     response_model=KeyListResponse,
-    responses={**_ERROR_401_422, **_ERROR_403_KEY_SCOPE},
+    responses={
+        **_ERROR_401,
+        **_ERROR_403_KEY_SCOPE,
+        **_error_422_response(_FRAMEWORK_422 % "a status other than active, revoked or all"),
+    },
 )
 async def list_keys(
     request: Request,
@@ -213,6 +333,9 @@ async def list_keys(
     - ``status`` — ``active`` (default), ``revoked``, or ``all``.
     - ``namespace`` — optional namespace scope applied before status filtering;
       ``hidden_revoked_count`` reflects only revoked keys within this namespace.
+
+    Returns 403 when a non-admin caller asks for another namespace.  An unreadable ``keys.json`` lists as
+    no keys rather than failing, so this route declares no 500.
     """
     identity = caller_identity(request)
     try:
@@ -250,7 +373,7 @@ async def list_keys(
 @router.delete(
     "/keys/{key_id}",
     response_model=KeyRevokeResponse,
-    responses={**_ERROR_401_404, **_ERROR_500_KEY_STORE_UNREADABLE},
+    responses=_ERROR_REVOKE,
 )
 async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse | JSONResponse:
     """Revoke a managed API key.
@@ -261,6 +384,14 @@ async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse | JSONR
     Returns 404 for unknown IDs.  TOML synthetic keys (``id=null``) cannot be
     targeted by this endpoint — the literal string ``"null"`` returns 404 with
     a hint to edit ``archon-search.toml`` instead.
+
+    Returns 409 for the record of the server's current default key: revoking it
+    would lock every client out, so run ``key rotate`` to replace it first (when
+    ``ARCHON_SEARCH_API_KEY`` is set the text says to unset it and restart the
+    server before rotating).
+
+    Returns 500 with a fixed text when ``keys.json`` cannot be read or the
+    revoke fails unexpectedly; the cause is only logged.
     """
     caller = caller_identity(request)
     service = build_keys_service_from_state(request.app.state)
@@ -271,17 +402,16 @@ async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse | JSONR
     return render_key_revoke_outcome(outcome)
 
 
-_ERROR_401_409_500: _Responses = {
-    401: {"model": ErrorDetail},
-    409: {"model": ErrorDetail},
-    500: {"model": ErrorDetail, "description": "Rotation failed or incomplete; see the server log for details"},
-}
-
-
 @router.post(
     "/keys/rotate",
     response_model=KeyRotateResponse,
-    responses={**_ERROR_401_409_500, **ADMIN_ONLY_RESPONSES},
+    responses={
+        **_ERROR_401,
+        **ADMIN_ONLY_RESPONSES,
+        **_ERROR_409_ROTATE,
+        **_error_422_response(_FRAMEWORK_422 % "a malformed body or a grace_seconds outside its bounds"),
+        **_ERROR_500_ROTATE,
+    },
     dependencies=[Depends(require_admin_dependency)],
 )
 async def rotate_key(body: KeyRotateRequest, request: Request) -> KeyRotateResponse:
@@ -297,6 +427,9 @@ async def rotate_key(body: KeyRotateRequest, request: Request) -> KeyRotateRespo
     The ``grace_seconds`` request body field overrides the TOML
     ``[auth].rotate_grace_seconds`` config default.  When absent, the config
     default is used.  When both are 0, the old key is immediately revoked.
+
+    Returns 403 for a non-admin caller (before the body is validated) and 500 with a fixed text per cause when the
+    rotation fails; the cause is only logged.
     """
     if os.environ.get(ENV_VAR):
         raise HTTPException(

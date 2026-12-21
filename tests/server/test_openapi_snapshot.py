@@ -13,7 +13,22 @@ import pytest
 
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
+from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
+    KEY_STORE_UNREADABLE_DETAIL,
+    ROTATE_KEYS_JSON_FAILED_DETAIL,
+    ROTATE_WRITE_FAILED_DETAIL,
+)
 from archon_search.server.app import create_app
+from archon_search.services.authz import ADMIN_REQUIRED_DETAIL
+from archon_search.services.keys_service import (
+    CREATE_KEY_FAILED_DETAIL,
+    DEFAULT_KEY_REVOKE_REFUSED_DETAIL,
+    DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL,
+    ENV_KEY_ROTATE_CONFLICT_DETAIL,
+    REVOKE_KEY_FAILED_DETAIL,
+    ROTATE_KEY_FAILED_DETAIL,
+)
 
 SNAPSHOT_PATH = Path(__file__).parent / "openapi_snapshot.json"
 # The contract suite keeps its own copy of the same document. Both are written from
@@ -126,3 +141,63 @@ def test_openapi_search_request_top_k_is_an_integer_minimum_1_or_null_without_a_
         top_k = schema["components"]["schemas"]["SearchRequest"]["properties"]["top_k"]
         assert "default" not in top_k
         assert top_k["anyOf"] == [{"type": "integer", "minimum": 1}, {"type": "null"}]
+
+
+def test_key_routes_declare_their_error_statuses_in_openapi(tmp_path: Path) -> None:
+    """C5, S45: each key route declares exactly the error statuses of the C5 contract (plus the middleware's ``401``,
+    which the C5 rendering omits and the routes declare): create ``403``/``422``/``500``, list ``403``/``422`` and no
+    ``500`` (an unreadable ``keys.json`` lists as no keys, S13), revoke ``404``/``409``/``500``, rotate
+    ``403``/``409``/``422``/``500``; the ``409`` of revoke carries both fixed default-key refusal texts."""
+    cfg = SearchConfig()
+    cfg.db_path = str(tmp_path / "search")
+    paths = create_app(cfg, JobStore(path=tmp_path / "jobs.json")).openapi()["paths"]
+
+    error_detail = {"$ref": "#/components/schemas/ErrorDetail"}
+    validation_error = {"$ref": "#/components/schemas/HTTPValidationError"}
+    expected = {
+        ("/keys", "post"): {"201", "401", "403", "422", "500"},
+        ("/keys", "get"): {"200", "401", "403", "422"},
+        ("/keys/{key_id}", "delete"): {"200", "401", "404", "409", "500"},
+        ("/keys/rotate", "post"): {"200", "401", "403", "409", "422", "500"},
+    }
+    for (path, verb), statuses in expected.items():
+        responses = paths[path][verb]["responses"]
+        # ``DELETE`` declares no ``422`` (C5): the one in the document is FastAPI's own entry for a route with a path
+        # parameter, never declared by the route, and it must stay the framework body.
+        assert set(responses) - ({"422"} if verb == "delete" else set()) == statuses, (path, verb)
+        if verb == "delete" and "422" in responses:
+            assert responses["422"]["content"]["application/json"]["schema"] == validation_error
+        for status in statuses - {"201", "200", "401", "422"}:
+            assert responses[status]["content"]["application/json"]["schema"] == error_detail, (path, verb, status)
+        if "422" in statuses:
+            schema = responses["422"]["content"]["application/json"]["schema"]
+            assert schema == {"anyOf": [error_detail, validation_error]}, (path, verb)
+
+    revoke = paths["/keys/{key_id}"]["delete"]
+    assert "403" not in revoke["responses"], "a revoke the caller may not make is one 404, so existence is not revealed"
+    conflict = revoke["responses"]["409"]["description"]
+    assert DEFAULT_KEY_REVOKE_REFUSED_DETAIL in conflict
+    assert DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL in conflict
+    assert "409" in revoke["description"]
+
+    for path, verb, status, texts in (
+        ("/keys", "post", "500", (KEY_STORE_UNREADABLE_DETAIL, CREATE_KEY_FAILED_DETAIL)),
+        ("/keys/{key_id}", "delete", "500", (KEY_STORE_UNREADABLE_DETAIL, REVOKE_KEY_FAILED_DETAIL)),
+        (
+            "/keys/rotate",
+            "post",
+            "500",
+            (
+                KEY_STORE_UNREADABLE_DETAIL,
+                ROTATE_WRITE_FAILED_DETAIL,
+                ROTATE_KEYS_JSON_FAILED_DETAIL,
+                BLANK_CURRENT_KEY_DETAIL,
+                ROTATE_KEY_FAILED_DETAIL,
+            ),
+        ),
+        ("/keys/rotate", "post", "409", (ENV_KEY_ROTATE_CONFLICT_DETAIL,)),
+        ("/keys/rotate", "post", "403", (ADMIN_REQUIRED_DETAIL,)),
+    ):
+        description = paths[path][verb]["responses"][status]["description"]
+        for text in texts:
+            assert text in description, (path, verb, status, text)

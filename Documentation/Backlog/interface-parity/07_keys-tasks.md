@@ -238,7 +238,7 @@ flowchart LR
         - #integration_test — `test_delete_of_the_current_default_keys_record_answers_409_with_the_fixed_text` (S19 REST leg)
         - #integration_test — `test_openapi_snapshots_regenerated_match` and `test_both_openapi_snapshots_match` (existing) — still green: this task declares no response in OpenAPI
         - #integration_test — the BE-1 characterization tests (existing) — still green: the revoke answer for an ordinary key is unchanged and the new `409` is not in them
-- [ ] **BE-6** — Declare the error statuses of the unified table (`403`, `404`, `409`, `422`, `500`) on all four routes in [routes_keys.py](../../../archon_search/server/routes_keys.py) and regenerate both OpenAPI snapshots **once** (`tests/server/openapi_snapshot.json`, `tests/contract/openapi_snapshot.json`), checking the diff against the C5 deltas; later REST cutovers must leave the snapshots unchanged #backend-role
+- [x] **BE-6** — Declare the error statuses of the unified table (`403`, `404`, `409`, `422`, `500`) on all four routes in [routes_keys.py](../../../archon_search/server/routes_keys.py) and regenerate both OpenAPI snapshots **once** (`tests/server/openapi_snapshot.json`, `tests/contract/openapi_snapshot.json`), checking the diff against the C5 deltas; later REST cutovers must leave the snapshots unchanged #backend-role
     - Interface Adapter · 3.0h
     - needs BE-5 · completes C5, S45
     - Tests

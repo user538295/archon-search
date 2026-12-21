@@ -7171,7 +7171,7 @@
     },
     "/keys": {
       "get": {
-        "description": "List API keys.\n\nBy default (``status=active``) only active keys are returned; revoked keys\nare counted in ``hidden_revoked_count`` as a hint to the operator.\n\nTOML synthetic keys (``id=null``) are always included in the active view\nbecause they are always active \u2014 they can only be removed by editing\n``archon-search.toml`` and restarting the server.\n\nQuery parameters:\n\n- ``status`` \u2014 ``active`` (default), ``revoked``, or ``all``.\n- ``namespace`` \u2014 optional namespace scope applied before status filtering;\n  ``hidden_revoked_count`` reflects only revoked keys within this namespace.",
+        "description": "List API keys.\n\nBy default (``status=active``) only active keys are returned; revoked keys\nare counted in ``hidden_revoked_count`` as a hint to the operator.\n\nTOML synthetic keys (``id=null``) are always included in the active view\nbecause they are always active \u2014 they can only be removed by editing\n``archon-search.toml`` and restarting the server.\n\nQuery parameters:\n\n- ``status`` \u2014 ``active`` (default), ``revoked``, or ``all``.\n- ``namespace`` \u2014 optional namespace scope applied before status filtering;\n  ``hidden_revoked_count`` reflects only revoked keys within this namespace.\n\nReturns 403 when a non-admin caller asks for another namespace.  An unreadable ``keys.json`` lists as\nno keys rather than failing, so this route declares no 500.",
         "operationId": "list_keys_keys_get",
         "parameters": [
           {
@@ -7241,11 +7241,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Request validation failure (`HTTPValidationError`): input FastAPI rejects before the handler runs (a status other than active, revoked or all); framework body, not a fixed text"
           }
         },
         "security": [
@@ -7259,7 +7266,7 @@
         ]
       },
       "post": {
-        "description": "Issue a new managed API key.\n\nThe raw bearer token is returned exactly once in the response ``token``\nfield. It is never stored on disk \u2014 only its SHA-256 hash is persisted.",
+        "description": "Issue a new managed API key.\n\nThe raw bearer token is returned exactly once in the response ``token``\nfield. It is never stored on disk \u2014 only its SHA-256 hash is persisted.\n\nReturns 403 for a non-admin caller that asks for another namespace or an admin key, 422 for an invalid\nnamespace, and 500 with a fixed text when ``keys.json`` cannot be read or the create fails unexpectedly.",
         "operationId": "create_key_keys_post",
         "requestBody": {
           "content": {
@@ -7300,17 +7307,24 @@
                 }
               }
             },
-            "description": "a non-admin API key can only manage keys in its own namespace"
+            "description": "A non-admin caller asked for another namespace (body {\"detail\": \"a non-admin API key can only manage keys in its own namespace\"}) or for an admin key (body {\"detail\": \"only an admin API key can create an admin key\"})"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "An invalid namespace (body {\"detail\": \"namespace must start with a letter or digit, use only letters, digits, '_' and '-', be at most 64 characters, not end with '_', not contain '__' and not be 'deny-all'\"}, without the name); or Request validation failure (`HTTPValidationError`): input FastAPI rejects before the handler runs (a naive or invalid expires_at, a malformed body); framework body, not a fixed text"
           },
           "500": {
             "content": {
@@ -7320,7 +7334,7 @@
                 }
               }
             },
-            "description": "keys.json could not be read; no key changes were made"
+            "description": "keys.json could not be read (body {\"detail\": \"keys.json could not be read; no key changes were made; see the server log for details\"}) or the create failed unexpectedly (body {\"detail\": \"key creation failed; see the server log for details\"}); no key was issued"
           }
         },
         "security": [
@@ -7336,7 +7350,7 @@
     },
     "/keys/rotate": {
       "post": {
-        "description": "Rotate the default API key (admin key required: it replaces the server-wide default key).\n\nGenerates a new managed API key, writes the new raw token to ``.search.env``,\nand revokes (or grace-expires) the old default key in ``keys.json``.\n\nReturns 409 when ``ARCHON_SEARCH_API_KEY`` env var is set \u2014 the env var\nalways overrides ``.search.env`` in the running process, so rotation would\nbe a silent no-op from the operator's perspective (S23).\n\nThe ``grace_seconds`` request body field overrides the TOML\n``[auth].rotate_grace_seconds`` config default.  When absent, the config\ndefault is used.  When both are 0, the old key is immediately revoked.",
+        "description": "Rotate the default API key (admin key required: it replaces the server-wide default key).\n\nGenerates a new managed API key, writes the new raw token to ``.search.env``,\nand revokes (or grace-expires) the old default key in ``keys.json``.\n\nReturns 409 when ``ARCHON_SEARCH_API_KEY`` env var is set \u2014 the env var\nalways overrides ``.search.env`` in the running process, so rotation would\nbe a silent no-op from the operator's perspective (S23).\n\nThe ``grace_seconds`` request body field overrides the TOML\n``[auth].rotate_grace_seconds`` config default.  When absent, the config\ndefault is used.  When both are 0, the old key is immediately revoked.\n\nReturns 403 for a non-admin caller (before the body is validated) and 500 with a fixed text per cause when the\nrotation fails; the cause is only logged.",
         "operationId": "rotate_key_keys_rotate_post",
         "requestBody": {
           "content": {
@@ -7387,17 +7401,24 @@
                 }
               }
             },
-            "description": "Conflict"
+            "description": "ARCHON_SEARCH_API_KEY is set, so a rotation would change nothing (body {\"detail\": \"Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; unset it first and restart the server to use managed key rotation.\"}); nothing is rotated"
           },
           "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Request validation failure (`HTTPValidationError`): input FastAPI rejects before the handler runs (a malformed body or a grace_seconds outside its bounds); framework body, not a fixed text"
           },
           "500": {
             "content": {
@@ -7407,7 +7428,7 @@
                 }
               }
             },
-            "description": "Rotation failed or incomplete; see the server log for details"
+            "description": "The rotation failed or is incomplete; one fixed text per cause, the cause is only logged: keys.json unreadable (\"keys.json could not be read; no key changes were made; see the server log for details\"), the key file not written (\"Failed to write .search.env \u2014 rotation aborted; keys.json unchanged.\"), keys.json not updated after the key file was written (\"Rotation incomplete: .search.env holds the new key but keys.json was not updated; see the server log for details\"), a blank current default key (\"the server's current default key is blank; see the server log for details\") or any other failure (\"key rotation failed; see the server log for details\"); body {\"detail\": text}"
           }
         },
         "security": [
@@ -7423,7 +7444,7 @@
     },
     "/keys/{key_id}": {
       "delete": {
-        "description": "Revoke a managed API key.\n\nIdempotent: calling this on an already-revoked key returns 200 (desired\nstate already achieved).\n\nReturns 404 for unknown IDs.  TOML synthetic keys (``id=null``) cannot be\ntargeted by this endpoint \u2014 the literal string ``\"null\"`` returns 404 with\na hint to edit ``archon-search.toml`` instead.",
+        "description": "Revoke a managed API key.\n\nIdempotent: calling this on an already-revoked key returns 200 (desired\nstate already achieved).\n\nReturns 404 for unknown IDs.  TOML synthetic keys (``id=null``) cannot be\ntargeted by this endpoint \u2014 the literal string ``\"null\"`` returns 404 with\na hint to edit ``archon-search.toml`` instead.\n\nReturns 409 for the record of the server's current default key: revoking it\nwould lock every client out, so run ``key rotate`` to replace it first (when\n``ARCHON_SEARCH_API_KEY`` is set the text says to unset it and restart the\nserver before rotating).\n\nReturns 500 with a fixed text when ``keys.json`` cannot be read or the\nrevoke fails unexpectedly; the cause is only logged.",
         "operationId": "revoke_key_keys__key_id__delete",
         "parameters": [
           {
@@ -7465,7 +7486,17 @@
                 }
               }
             },
-            "description": "Not Found"
+            "description": "An unknown id, a key the caller may not revoke (another namespace's key, or an admin key for a non-admin caller; one answer, so existence is not revealed) or the literal id \"null\" (body {\"detail\": \"This key is managed via archon-search.toml [namespaces] \u2014 remove it from the config file and restart the server.\"})"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The key is the server's current default key, which cannot be revoked (body {\"detail\": \"the current default key cannot be revoked; run 'key rotate' to replace it\"}; when ARCHON_SEARCH_API_KEY is set, body {\"detail\": \"the current default key cannot be revoked; it comes from ARCHON_SEARCH_API_KEY: unset that variable and restart the server, then run 'key rotate' to replace it\"})"
           },
           "422": {
             "content": {
@@ -7485,7 +7516,7 @@
                 }
               }
             },
-            "description": "keys.json could not be read; no key changes were made"
+            "description": "keys.json could not be read (body {\"detail\": \"keys.json could not be read; no key changes were made; see the server log for details\"}) or the revoke failed unexpectedly (body {\"detail\": \"key revocation failed; see the server log for details\"}); no key changes were made"
           }
         },
         "security": [
