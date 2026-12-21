@@ -254,7 +254,7 @@ flowchart LR
         - #unit_test — `test_revoke_key_render_failure_log_line_holds_no_token_or_hash` (S47)
         - #integration_test — `test_revoke_key_write_failure_does_not_echo_key_file_path` in `tests/server/test_no_internal_error_leak_mcp.py` (existing, rewritten) — the answer is `REVOKE_KEY_FAILED_DETAIL`, no longer `INTERNAL_ERROR_DETAIL`; the path stays out of the response and in the log
         - #integration_test — `test_mcp_tools_list_returns_27_with_a_key_store_and_23_without` in `tests/integration/test_lcd_be32_mcp_description_tools.py` (existing) — tool names and count unchanged
-- [ ] **BE-8** — Prove revoke on a real app and store over REST and MCP, one key per interface: the same body, the same refusal and not-found texts, nothing written on refusals, the revoke through a second `KeyStore` instance on the same `keys.json` rejected on the very next request (new `tests/integration/test_keys_revoke_real_app.py`, `make_real_app`) #backend-role
+- [x] **BE-8** — Prove revoke on a real app and store over REST and MCP, one key per interface: the same body, the same refusal and not-found texts, nothing written on refusals, the revoke through a second `KeyStore` instance on the same `keys.json` rejected on the very next request (new `tests/integration/test_keys_revoke_real_app.py`, `make_real_app`) #backend-role
     - Framework & Driver · 5.0h
     - needs BE-1, BE-5, BE-7 · completes C10, S14, S15, S16, S17, S27, S34, S52, S53
     - Tests
