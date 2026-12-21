@@ -264,7 +264,7 @@ flowchart LR
         - #integration_test — `test_revoking_the_default_record_after_a_rotation_is_refused_on_rest_and_mcp_with_the_env_variant_when_set` — `delenv` for the setup rotation, the variable set again for the second text (S52)
         - #integration_test — `test_unreadable_keys_json_revoke_answers_the_fixed_text_on_rest_and_mcp` (S34)
         - #integration_test — `test_unexpected_revoke_failure_answers_the_fixed_500_text_on_rest_and_mcp_and_leaks_no_path` (S53)
-- [ ] **T-1** — Prove the revocation rule in-process through REST and the MCP tool on the real app: revoke, then call REST and `/mcp` with the old token, an MCP session opened before the revoke, and a key revoking itself (new `tests/integration/test_keys_revocation_e2e.py`; the in-process `_mcp_initialize` and `_mcp_call_tool` helpers of `tests/integration/test_mcp_smoke_t1.py`) #tester-role
+- [x] **T-1** — Prove the revocation rule in-process through REST and the MCP tool on the real app: revoke, then call REST and `/mcp` with the old token, an MCP session opened before the revoke, and a key revoking itself (new `tests/integration/test_keys_revocation_e2e.py`; the in-process `_mcp_initialize` and `_mcp_call_tool` helpers of `tests/integration/test_mcp_smoke_t1.py`) #tester-role
     - — · 4.0h
     - needs BE-5, BE-7 · completes C10, S18, S22, S23, S25
     - Tests
