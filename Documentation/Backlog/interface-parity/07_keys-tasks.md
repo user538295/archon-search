@@ -217,7 +217,7 @@ flowchart LR
         - #unit_test — `test_revoke_unreadable_store_answers_the_fixed_text_never_the_exception_text` (S34 revoke leg)
         - #unit_test — `test_revoke_unexpected_failure_answers_revoke_key_failed_detail_with_the_cause_only_in_the_log` — the injected exception text holds a path; the response does not (S53)
         - #integration_test — `test_layer_import_boundary` (existing) — `services/keys_service.py` imports no `fastapi`, `starlette`, `fastmcp`, `click`, `httpx`, `uvicorn`, `server` or `cli`
-- [ ] **BE-4** — Add the default-key guard to `KeysService.revoke` inside `key_store.rotation_lock` (lock order: rotation lock, then the store's lock): the record has an id, is active and its `token_hash` equals `hash_token` of the token from `peek_current_token` (constant-time compare; `None` skips the guard; a revoked record is never guarded); refuse with `key_conflict` and `DEFAULT_KEY_REVOKE_REFUSED_DETAIL` or, when `ARCHON_SEARCH_API_KEY` is set at call time, `DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL` (both live in `services/keys_service.py`, C2 and C3) #backend-role
+- [x] **BE-4** — Add the default-key guard to `KeysService.revoke` inside `key_store.rotation_lock` (lock order: rotation lock, then the store's lock): the record has an id, is active and its `token_hash` equals `hash_token` of the token from `peek_current_token` (constant-time compare; `None` skips the guard; a revoked record is never guarded); refuse with `key_conflict` and `DEFAULT_KEY_REVOKE_REFUSED_DETAIL` or, when `ARCHON_SEARCH_API_KEY` is set at call time, `DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL` (both live in `services/keys_service.py`, C2 and C3) #backend-role
     - Use Case · 4.0h
     - needs BE-3 · completes C3, S20, S52
     - Tests

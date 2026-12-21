@@ -10,11 +10,13 @@ Nothing here imports a transport (``fastapi``, ``fastmcp``, ``click``, ``httpx``
 """
 from __future__ import annotations
 
+import hmac
 import logging
+import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Final
 
-from archon_search.key_manager import KeyStoreUnreadableError
+from archon_search.key_manager import ENV_VAR, KeyStoreUnreadableError, hash_token
 from archon_search.services.authz import AuthIdentity, caller_may_revoke
 from archon_search.services.keys_command import (
     KeysRevokeCommand,
@@ -40,6 +42,18 @@ TOML_KEY_HINT_DETAIL: Final[str] = (
 #: Wire-safe text for an unexpected revoke failure: a store error can name the ``keys.json`` path or stored data, so the
 #: cause is logged with its traceback and never sent.
 REVOKE_KEY_FAILED_DETAIL: Final[str] = "key revocation failed; see the server log for details"
+
+#: ``409`` text for a revoke of the current default key's record: revoking it would lock every interface out (C3).
+DEFAULT_KEY_REVOKE_REFUSED_DETAIL: Final[str] = (
+    "the current default key cannot be revoked; run 'key rotate' to replace it"
+)
+
+#: The same refusal when ``ARCHON_SEARCH_API_KEY`` is set: ``key rotate`` answers ``409`` while it is, so the first text
+#: would be a dead end (C3, Q19).
+DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL: Final[str] = (
+    "the current default key cannot be revoked; it comes from ARCHON_SEARCH_API_KEY: "
+    "unset that variable and restart the server, then run 'key rotate' to replace it"
+)
 
 
 def key_not_found_detail(key_id: object) -> str:
@@ -69,11 +83,14 @@ class KeysService:
 
         The first failing rule wins: the literal id ``null`` (a TOML token) is ``KEY_NOT_FOUND`` with the TOML hint; an
         empty or non-string id is ``KEY_NOT_FOUND`` with the text of an unknown id before the store is read; an
-        unreadable ``keys.json`` is ``KEY_STORE_UNREADABLE`` (a non-admin caller's authorization lookup reads the store
-        strictly, so it never mistakes an unreadable store for an empty one); an id the caller may not revoke (a
-        non-admin caller and a foreign namespace's key or an admin key) is ``KEY_NOT_FOUND`` with the text of an unknown
-        id, so a key's existence is not revealed; an id the store does not know is ``KEY_NOT_FOUND`` likewise; any other
-        failure is logged with its traceback and raised as ``KEY_OPERATION_FAILED`` (fixed text).
+        unreadable ``keys.json`` is ``KEY_STORE_UNREADABLE`` (read strictly for every caller: a non-admin caller's
+        authorization lookup and the default-key guard each verify it first, so an unreadable store is never taken for
+        an empty one); an id the caller may not revoke (a non-admin caller and a foreign namespace's key or an admin
+        key) is ``KEY_NOT_FOUND`` with the text of an unknown id, so a key's existence is not revealed; the active
+        record of the current default key is ``KEY_CONFLICT`` (``DEFAULT_KEY_REVOKE_REFUSED_DETAIL``, or
+        ``DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL`` while ``ARCHON_SEARCH_API_KEY`` is set), decided after authorization
+        and before the store's own answer for an unknown id; an id the store does not know is ``KEY_NOT_FOUND``
+        likewise; any other failure is logged with its traceback and raised as ``KEY_OPERATION_FAILED`` (fixed text).
         """
         key_id = normalize_keys_revoke_command(command).key_id
         if key_id == TOML_KEY_ID:
@@ -86,10 +103,14 @@ class KeysService:
                 await self._store.verify_readable()
             if not await caller_may_revoke(self._store, caller, key_id):
                 raise ServiceError(ServiceErrorKind.KEY_NOT_FOUND, key_not_found_detail(key_id))
-            try:
-                await self._store.revoke(key_id)
-            except KeyError as exc:
-                raise ServiceError(ServiceErrorKind.KEY_NOT_FOUND, key_not_found_detail(key_id)) from exc
+            # Lock order: the rotation lock, then the store's own lock inside ``revoke`` (as the rotation takes them), so
+            # a rotation cannot change the current default key between the guard and the write.
+            async with self._store.rotation_lock:
+                await self._refuse_current_default_key(key_id)
+                try:
+                    await self._store.revoke(key_id)
+                except KeyError as exc:
+                    raise ServiceError(ServiceErrorKind.KEY_NOT_FOUND, key_not_found_detail(key_id)) from exc
         except ServiceError:
             raise
         except KeyStoreUnreadableError as exc:
@@ -98,3 +119,22 @@ class KeysService:
             logger.exception("Failed to revoke key %r", key_id)
             raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, REVOKE_KEY_FAILED_DETAIL) from exc
         return KeysRevokeOutcome(id=key_id)
+
+    async def _refuse_current_default_key(self, key_id: str) -> None:
+        """Raise ``KEY_CONFLICT`` when *key_id* is the active record of the current default key (call under the rotation lock).
+
+        The current token comes from ``peek_current_token`` only (never the rotation reader); ``None`` guards nothing.
+        An unknown or already revoked record is left to ``KeyStore.revoke`` (not found, idempotent no-op).  The store is
+        verified readable first, for every caller: ``load`` alone reads a transient read error as an empty store, which
+        would let the revoke past the guard when ``KeyStore.revoke``'s own strict read then succeeded.
+        """
+        await self._store.verify_readable()
+        record = next((r for r in await self._store.load() if r.id == key_id), None)
+        if record is None or record.status != "active":
+            return
+        current_token = await self._peek_current_token()
+        if current_token is None:
+            return
+        if hmac.compare_digest(record.token_hash.encode(), hash_token(current_token).encode()):
+            detail = DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL if os.environ.get(ENV_VAR) else DEFAULT_KEY_REVOKE_REFUSED_DETAIL
+            raise ServiceError(ServiceErrorKind.KEY_CONFLICT, detail)

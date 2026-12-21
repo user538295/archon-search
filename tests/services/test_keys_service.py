@@ -17,6 +17,7 @@ from archon_search.services.keys_service import (
     key_not_found_detail,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from tests._keys_file_watch import KeysFileWatch
 
 SENTINEL_PATH = "/SENTINEL-secret-dir-9f3a/keys.json"
 ADMIN = AuthIdentity(namespace="default", admin=True)
@@ -46,20 +47,6 @@ def service(store: KeyStore) -> KeysService:
     return KeysService(store, 0, _read_current, _peek_current, _publish)
 
 
-@pytest.fixture
-def write_count(store: KeyStore, monkeypatch: pytest.MonkeyPatch) -> list[int]:
-    """One entry per ``keys.json`` write the store performs after this fixture is set up."""
-    writes: list[int] = []
-    real_write = store._write
-
-    def _spy(records: list) -> None:
-        writes.append(len(records))
-        real_write(records)
-
-    monkeypatch.setattr(store, "_write", _spy)
-    return writes
-
-
 async def _revoke(service: KeysService, key_id: object, caller: AuthIdentity = ADMIN) -> KeysRevokeOutcome:
     return await service.revoke(KeysRevokeCommand(key_id=key_id), caller)  # type: ignore[arg-type]
 
@@ -71,53 +58,54 @@ async def _refusal(service: KeysService, key_id: object, caller: AuthIdentity = 
 
 
 async def test_revoke_active_key_returns_the_outcome_and_a_second_revoke_writes_nothing(
-    service: KeysService, store: KeyStore, write_count: list[int]
+    service: KeysService, store: KeyStore, keys_file_watch: KeysFileWatch
 ) -> None:
     created = await store.create("alice", None, None)
-    write_count.clear()
+    keys_file_watch.reset()
 
     assert await _revoke(service, created.id) == KeysRevokeOutcome(id=created.id)
-    assert write_count == [1]
+    assert keys_file_watch.rewritten
     assert [r.status for r in await store.list_keys()] == ["revoked"]
 
+    keys_file_watch.reset()
     assert await _revoke(service, created.id) == KeysRevokeOutcome(id=created.id)
-    assert write_count == [1]
+    assert not keys_file_watch.rewritten
 
 
 @pytest.mark.parametrize("key_id", ["no-such-id", "", 123, None], ids=["unknown", "empty", "int", "none"])
 async def test_revoke_unknown_and_non_string_ids_are_not_found_with_the_id_text(
-    service: KeysService, store: KeyStore, write_count: list[int], key_id: object
+    service: KeysService, store: KeyStore, keys_file_watch: KeysFileWatch, key_id: object
 ) -> None:
     await store.create("alice", None, None)
-    write_count.clear()
+    keys_file_watch.reset()
 
     error = await _refusal(service, key_id)
 
     assert error.kind is ServiceErrorKind.KEY_NOT_FOUND
     assert error.code == "not_found"
     assert error.detail == key_not_found_detail(key_id) == f"Key not found: {key_id!r}"
-    assert write_count == []
+    assert not keys_file_watch.rewritten
 
 
 @pytest.mark.parametrize("caller", [ADMIN, ALICE], ids=["admin", "non-admin"])
 async def test_revoke_literal_null_answers_the_toml_hint(
-    service: KeysService, write_count: list[int], caller: AuthIdentity
+    service: KeysService, keys_file_watch: KeysFileWatch, caller: AuthIdentity
 ) -> None:
     error = await _refusal(service, "null", caller)
 
     assert error.kind is ServiceErrorKind.KEY_NOT_FOUND
     assert error.detail == TOML_KEY_HINT_DETAIL
     assert "archon-search.toml" in error.detail
-    assert write_count == []
+    assert not keys_file_watch.rewritten
 
 
 async def test_non_admin_revoking_a_foreign_namespace_or_an_admin_key_is_not_found_and_writes_nothing(
-    service: KeysService, store: KeyStore, write_count: list[int]
+    service: KeysService, store: KeyStore, keys_file_watch: KeysFileWatch
 ) -> None:
     foreign = await store.create("bob", None, None)
     admin_in_own_namespace = await store.create("alice", None, None, admin=True)
     own = await store.create("alice", None, None)
-    write_count.clear()
+    keys_file_watch.reset()
 
     for key_id in (foreign.id, admin_in_own_namespace.id):
         error = await _refusal(service, key_id, ALICE)
@@ -125,21 +113,22 @@ async def test_non_admin_revoking_a_foreign_namespace_or_an_admin_key_is_not_fou
         assert error.detail == key_not_found_detail(key_id)
     unknown = await _refusal(service, "no-such-id", ALICE)
     assert unknown.detail == key_not_found_detail("no-such-id")
-    assert write_count == []
+    assert not keys_file_watch.rewritten
     assert {r.id: r.status for r in await store.list_keys()}[foreign.id] == "active"
 
     # Presence anchor: the same caller does revoke a non-admin key of its own namespace.
     assert await _revoke(service, own.id, ALICE) == KeysRevokeOutcome(id=own.id)
-    assert write_count == [3]
+    assert keys_file_watch.rewritten
 
 
 @pytest.mark.parametrize("caller", [ADMIN, ALICE], ids=["admin", "non-admin"])
 async def test_revoke_unreadable_store_answers_the_fixed_text_never_the_exception_text(
-    service: KeysService, tmp_path: Path, write_count: list[int], caller: AuthIdentity
+    service: KeysService, tmp_path: Path, keys_file_watch: KeysFileWatch, caller: AuthIdentity
 ) -> None:
     keys_file = tmp_path / "keys.json"
     corrupt = b'{"token_hash": "SENTINEL-stored-value-9f3a" not json'
     keys_file.write_bytes(corrupt)
+    keys_file_watch.reset()
 
     error = await _refusal(service, "any-id", caller)
 
@@ -147,7 +136,7 @@ async def test_revoke_unreadable_store_answers_the_fixed_text_never_the_exceptio
     assert error.code == "internal_error"
     assert error.detail == KEY_STORE_UNREADABLE_DETAIL
     assert "SENTINEL" not in error.detail
-    assert write_count == []
+    assert not keys_file_watch.rewritten
     assert keys_file.read_bytes() == corrupt
 
 
