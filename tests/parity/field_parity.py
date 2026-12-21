@@ -41,6 +41,8 @@ be wrong or ambiguous). Values are not compared: a name is either carried or not
 from __future__ import annotations
 
 import functools
+import os
+import secrets
 import tempfile
 import types
 import typing
@@ -49,7 +51,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import click
 from pydantic import BaseModel
@@ -512,7 +514,11 @@ def _live_openapi_document() -> dict[str, Any]:
     with tempfile.TemporaryDirectory() as directory:
         cfg = SearchConfig()
         cfg.db_path = str(Path(directory) / "search")
-        return create_app(cfg, JobStore(path=Path(directory) / "jobs.json")).openapi()
+        # ``create_app`` resolves the API key and the key store under the data directory: without these two
+        # variables an unset key generated ``~/.archon-search/.search.env`` on the developer's machine.
+        isolated = {"ARCHON_SEARCH_DATA_DIR": directory, "ARCHON_SEARCH_API_KEY": secrets.token_hex(32)}
+        with patch.dict(os.environ, isolated):
+            return create_app(cfg, JobStore(path=Path(directory) / "jobs.json")).openapi()
 
 
 def _rest_parameters(path: str, method: str) -> frozenset[str]:

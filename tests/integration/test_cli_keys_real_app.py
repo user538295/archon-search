@@ -439,6 +439,23 @@ def test_cli_key_revoke_of_a_traversal_id_is_a_not_found_and_the_collection_is_u
     assert keys_after == keys_before
 
 
+@pytest.mark.parametrize("dots_id", ["..", "."])
+def test_cli_key_revoke_of_a_dots_only_id_reaches_the_key_route_and_is_a_not_found(
+    dots_id: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S50: a dots-only id is encoded as ``%2E``s, so it stays one segment of ``/keys/{key_id}`` on the real transport."""
+    with make_real_app(tmp_path, monkeypatch) as (client, _config, api_key):
+        keys_before = get_keys_file().read_bytes() if get_keys_file().exists() else b""
+        with cli_against_app(client, api_key, monkeypatch) as cli:
+            run = cli.invoke(main, ["key", "revoke", dots_id, "--yes"])
+        keys_after = get_keys_file().read_bytes() if get_keys_file().exists() else b""
+
+    assert run.exit_code == 1, run.output
+    assert run.stdout == ""
+    assert run.stderr == f"Error: Key not found: '{dots_id}'\n"
+    assert keys_after == keys_before
+
+
 def test_cli_key_revoke_of_the_default_record_prints_the_refusal_exit_1_and_the_key_still_works(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

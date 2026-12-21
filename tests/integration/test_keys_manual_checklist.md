@@ -19,6 +19,8 @@ What no automated lane holds: a real MCP agent client against a server managed b
 
 Executed by the implementing agent against this repository at the S7 head, as a real launchd job (`com.archon.search.s7manual`, port 18741, throwaway data directory under `/tmp`). The pre-existing `com.archon.search` registration on this machine was left alone: its `run-server.sh` is missing and the job exits with `taskpolicy: posix_spawn: No such file or directory`, which predates this slice.
 
+Scope limit: the service was registered by a hand-written launchd plist running the same entry point (`archon-search serve`), not by the product's own `archon-search wizard` and `archon-search install`. Those would rewrite the operator's own registration under `~/.archon-search` (the label `com.archon.search` is fixed) and install packages, so they were not run here. Repeat steps 1 to 10 after `archon-search wizard` and `archon-search install` on a machine where that is acceptable, and record the HTTP status the client saw in step 7 (the server log shows `401`).
+
 ### Run A: library client (fastmcp over streamable HTTP)
 
 | Step | Result |
