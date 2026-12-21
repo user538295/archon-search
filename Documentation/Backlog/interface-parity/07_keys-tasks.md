@@ -1,7 +1,7 @@
 ---
 feature: Keys (create, list, revoke, rotate) on one shared service across REST, MCP and CLI
 plan: 07_keys-team-plan.md
-status: draft          # draft → in-progress → done
+status: done           # draft → in-progress → done
 ---
 
 # 07-KEYS · Keys (create, list, revoke, rotate) on one shared service across REST, MCP and CLI — Task Breakdown
@@ -515,7 +515,7 @@ flowchart LR
         - #manual_test — [BREAKING.md](../../../BREAKING.md) and its index rows read against the change list: the MCP, REST and CLI entries, one row each (S46) (non-automatable: completeness against a prose list is judgement; the heading-to-row pin is automated in BE-19)
         - #manual_test — Stale-claim greps — case-insensitive over the live docs (exempt: existing `BREAKING.md` entries, [CHANGELOG.md](../../../CHANGELOG.md), `Documentation/Completed/*`, `Documentation/Backlog/**`, earlier ADR 20 Amendments) for the old MCP date form, "18 schema-validated", "the 26 `ServiceErrorKind`s", "plain-text `500`" next to a failed key write, "return plain dicts" for the key tools, "time-boxed admin key"; plus the places greps miss, read by hand (S46) (non-automatable: stale-claim judgement over history-bearing docs; the counts themselves are pinned by tests)
 
-- [ ] **T-10** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-10** — Project close-out & acceptance fact-check #tester-role
     - — · 4.0h
     - needs all prior tasks · completes (acceptance gate)
     - Tests
@@ -572,6 +572,7 @@ Manual results of T-7 and T-9, written at close-out (D6). The full T-7 record, w
 - Run on 2026-12-21 as a real launchd job (`uv run archon-search serve`, throwaway data directory, port 18741). The machine's own `com.archon.search` registration is broken (its `run-server.sh` is missing), predates this slice and was left alone.
 - The operator created an admin key with `key create --admin`: stdout was the 64-character token alone, stderr held the store warning, the metadata with `admin: true`, the server-wide note and the no-expiry warning.
 - A library MCP client (fastmcp) and a real agent (Claude Code 2.1.345) each made a first `list_keys` call that worked. The operator then revoked the key through the CLI while the session was open. The next call of both was refused: the server log shows `DELETE /keys/<id> 200` followed by `POST /mcp 401 Unauthorized`; Claude Code reported "MCP server archon rejected the Authorization header". A new session with the revoked token was refused too. The default key kept working over MCP and the CLI. No token reached the log.
+- Scope limit: the service was registered by a hand-written launchd plist running `archon-search serve`, not by `archon-search wizard` and `archon-search install`; those would rewrite the operator's own `com.archon.search` registration and install packages. The checklist says how to repeat the run through the product installer.
 - The terminal wording was read: the order is token on stdout, then the warning, the metadata, the note and the no-expiry warning on stderr; both long lines wrap on an 80-column terminal and stay readable. No change was made.
 
 ### T-9 · change inventory and stale-claim sweep (S46)
@@ -579,3 +580,14 @@ Manual results of T-7 and T-9, written at close-out (D6). The full T-7 record, w
 - BREAKING.md and its index rows were read against the change list: three entries (MCP, REST, CLI), rows NR-113 to NR-115, one each. The counts agree with the code: 31 service error kinds, 22 schema-validated MCP tools, 27 tools with a key store and 23 without. The documented deltas are: MCP ISO 8601 dates including `old_key_expires_at`, validated responses, fixed failure texts, the `conflict` refusal of the default key; REST `409` on `DELETE`, the fixed invalid-namespace `422`, the fixed `500` texts, the non-admin unreadable-store revoke; CLI `--admin`, `--json`, the fail-closed revoke, the one-segment key id, `Error: <detail>`.
 - Stale-claim greps (case-insensitive, over `*.md` and `*.py`, excluding BREAKING.md entries, CHANGELOG.md, `Documentation/Completed/` and `Documentation/Backlog/`): the old MCP date form, "18 schema-validated", "26 ServiceErrorKinds", "plain-text 500" beside a failed key write, "return plain dicts" for the key tools, "time-boxed admin key", and the removed blank-key text `current_token must not be empty`. Every remaining hit is a different subject or a "was" clause: the plain-text `500` of `/search` and `/explain` (`Internal Server Error`), the export/import and graph tools that do return plain dicts, ADR 20's earlier append-only Amendments, the NR-113 to NR-115 "it was" clauses, and tests asserting the absence of "time-boxed". The blank-key text survives only in `key_manager.py` (the exception message, logged, never sent) and tests that read the log.
 - Read by hand where greps miss: the BREAKING entries against the code (the namespace texts, the unreadable-store revoke change, the grace texts), the operator and security guides, and the Architecture pages edited by BE-20 and BE-21.
+
+### T-10 · acceptance fact-check
+
+Each of the plan's 17 acceptance bullets was checked against the code and a named test by a separate read-only reviewer, then the open points were closed:
+
+- All 17 bullets are met. The evidence is the code at `services/keys_service.py`, `server/routes_keys.py`, `server/mcp.py` and `cli/key_cmd.py`, and the planned tests, all of which exist under their planned names (a grep of every `test_*` name in this file found none missing).
+- A past `expires_at` is accepted and the key never authenticates (S9); the create and list bodies still show `status: "active"` for it, as before this slice, and a test pins that.
+- The smoke lane ran: the child suite passed 121 tests in about 340 s (floor 113, timeout 580 s kept) and the outer gate `tests/smoke/test_rest.py::test_full_smoke_suite_passes` passed in 337 s with the four keys smoke tests asserted as PASSED.
+- Review follow-ups closed at close-out: a real-transport test for the dots-only ids `..` and `.` (S50); `tests/parity/field_parity.py::_live_openapi_document` no longer generates `~/.archon-search/.search.env` on the developer's machine when `ARCHON_SEARCH_API_KEY` is unset (found while running the suite: it built a real app under the real data directory; it now builds it under a temporary data directory with a generated key).
+- The default suite, `uvx ruff@0.17.3 check .` and the 85% coverage gate pass (18590 tests, coverage above 96%).
+- Not exercised: the product's own `archon-search wizard` and `archon-search install` (see the T-7 scope limit).
