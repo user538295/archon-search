@@ -311,7 +311,7 @@ flowchart LR
         - #unit_test — `test_create_and_list_render_failure_log_lines_hold_no_token_or_hash` (S47)
         - #integration_test — `test_mcp_tools_list_returns_27_with_a_key_store_and_23_without` in `tests/integration/test_lcd_be32_mcp_description_tools.py` and the key-tool registration pins (existing) — the four tools only with a key store (S37)
         - #integration_test — `tests/test_keystore_be9.py` and the MCP leak tests (existing, rewritten) — the changed dates and texts are asserted, not re-pinned
-- [ ] **BE-12** — Prove create and list on a real app and store over REST and MCP: the same fields, the same ISO dates, the same fixed texts, nothing written on refusals (new `tests/integration/test_keys_create_list_real_app.py`) #backend-role
+- [x] **BE-12** — Prove create and list on a real app and store over REST and MCP: the same fields, the same ISO dates, the same fixed texts, nothing written on refusals (new `tests/integration/test_keys_create_list_real_app.py`) #backend-role
     - Framework & Driver · 5.0h
     - needs BE-8, BE-10, BE-11 · completes S1, S5, S6, S7, S8, S9, S10, S11, S12, S13, S34, S35, S53
     - Tests
