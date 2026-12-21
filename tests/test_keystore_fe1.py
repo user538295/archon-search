@@ -8,9 +8,10 @@ Covers:
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import click
+import httpx
 import pytest
 from click.testing import CliRunner
 
@@ -107,9 +108,7 @@ def test_key_create_stdout_token_stderr_banner():
     runner = CliRunner()
     fake_token = "ab" * 32  # 64 hex chars
 
-    mock_response = MagicMock()
-    mock_response.status_code = 201
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(201, json={
         "id": "test-uuid",
         "token": fake_token,
         "namespace": "my-ns",
@@ -117,13 +116,9 @@ def test_key_create_stdout_token_stderr_banner():
         "created_at": "2026-01-01T00:00:00Z",
         "expires_at": None,
         "status": "active",
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.post", return_value=mock_response):
         result = runner.invoke(
             key_cmd,
             ["create", "--namespace", "my-ns"],
@@ -155,9 +150,7 @@ def test_cli_key_create_calls_post_keys():
     api_key = "a" * 64
     fake_token = "cd" * 32
 
-    mock_response = MagicMock()
-    mock_response.status_code = 201
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(201, json={
         "id": "some-id",
         "token": fake_token,
         "namespace": "target-ns",
@@ -165,13 +158,9 @@ def test_cli_key_create_calls_post_keys():
         "created_at": "2026-01-01T00:00:00Z",
         "expires_at": None,
         "status": "active",
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.post", return_value=mock_response) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["create", "--namespace", "target-ns", "--label", "my-lbl"],
@@ -182,8 +171,8 @@ def test_cli_key_create_calls_post_keys():
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}\nerr={result.stderr}"
 
     # Verify the HTTP call
-    assert mock_client.post.call_count == 1
-    call_kwargs = mock_client.post.call_args
+    assert mock_post.call_count == 1
+    call_kwargs = mock_post.call_args
 
     # URL should contain /keys
     call_url = call_kwargs[0][0] if call_kwargs[0] else call_kwargs.kwargs.get("url", "")
@@ -213,9 +202,7 @@ def test_cli_key_create_with_expires_sends_iso_string():
     api_key = "a" * 64
     fake_token = "ef" * 32
 
-    mock_response = MagicMock()
-    mock_response.status_code = 201
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(201, json={
         "id": "expire-id",
         "token": fake_token,
         "namespace": "default",
@@ -223,13 +210,9 @@ def test_cli_key_create_with_expires_sends_iso_string():
         "created_at": "2026-01-01T00:00:00Z",
         "expires_at": "2026-07-22T00:00:00Z",
         "status": "active",
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.post", return_value=mock_response) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["create", "--namespace", "default", "--expires", "30d"],
@@ -238,9 +221,9 @@ def test_cli_key_create_with_expires_sends_iso_string():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}\nerr={result.stderr}"
-    assert mock_client.post.call_count == 1
+    assert mock_post.call_count == 1
 
-    call_kwargs = mock_client.post.call_args
+    call_kwargs = mock_post.call_args
     body_json = call_kwargs.kwargs.get("json") or (call_kwargs[1] or {}).get("json")
     assert body_json is not None
     assert body_json.get("expires_at") is not None, "expires_at must be in the POST body"

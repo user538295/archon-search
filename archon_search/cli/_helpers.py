@@ -1,6 +1,7 @@
 """Shared CLI helpers for archon-search."""
 from __future__ import annotations
 
+import json
 import logging
 import sys
 import threading
@@ -190,9 +191,13 @@ def _server_message(detail: object, fallback: str, *, empty_text: str) -> str:
     return text if text.strip() else empty_text
 
 
-def _response_message(resp: httpx.Response, *, empty_text: str) -> str:
-    """The cleaned words of an error response: its JSON ``detail`` (see ``_server_message``), else the body text."""
-    return _server_message(_json_body(resp).get("detail"), resp.text, empty_text=empty_text)
+def _response_message(resp: httpx.Response, *, empty_text: str, echo_body: bool = True) -> str:
+    """The cleaned words of an error response: its JSON ``detail`` (see ``_server_message``), else the body text.
+
+    ``echo_body=False`` never falls back to the body text (a response whose body may carry a secret).
+    """
+    fallback = resp.text if echo_body else ""
+    return _server_message(_json_body(resp).get("detail"), fallback, empty_text=empty_text)
 
 
 def _send_or_exit(base_url: str, send: Callable[[], httpx.Response]) -> httpx.Response:
@@ -413,15 +418,36 @@ def _retry_after_note(resp: httpx.Response) -> str:
     return f" (retry after {seconds}s)" if seconds.isascii() and seconds.isdigit() else ""
 
 
-def _error_message(resp: httpx.Response) -> str:
-    """The ``Error: ...`` line for a non-200 answer: the server's detail (any REST shape), cleaned of controls."""
+def _error_message(resp: httpx.Response, *, echo_body: bool = True) -> str:
+    """The ``Error: ...`` line for a non-200 answer: the server's detail (any REST shape), cleaned of controls.
+
+    ``echo_body=False``: an answer without a ``detail`` prints the status-only text, never the body.
+    """
     empty_text = (
         _BARE_401_MESSAGE
         if resp.status_code == 401
         else _UNEXPLAINED_ERROR_MESSAGE.format(status=resp.status_code)
     )
-    message = _response_message(resp, empty_text=empty_text)
+    message = _response_message(resp, empty_text=empty_text, echo_body=echo_body)
     return f"Error: {message.strip()}{_retry_after_note(resp)}"
+
+
+def _object_body_or_exit(resp: httpx.Response) -> dict:
+    """The JSON object of a successful answer; any other body prints one stderr message and exits 1."""
+    try:
+        data = _json_payload(resp)
+    except ValueError as exc:
+        click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
+        raise SystemExit(1) from None
+    if not isinstance(data, dict):
+        click.echo("Error: server returned unexpected response: expected a JSON object", err=True)
+        raise SystemExit(1)
+    return data
+
+
+def _echo_json(data: dict) -> None:
+    """Print *data* as the REST body: indent 2, sorted keys, nothing else on stdout."""
+    click.echo(json.dumps(data, indent=2, sort_keys=True))
 
 
 def _is_list_of_objects(value: object) -> bool:

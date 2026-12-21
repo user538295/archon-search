@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 from click.testing import CliRunner
 
@@ -27,9 +28,7 @@ def test_cli_key_list_active_default():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(200, json={
         "keys": [
             {
                 "id": "abc-123",
@@ -41,13 +40,9 @@ def test_cli_key_list_active_default():
             }
         ],
         "hidden_revoked_count": 2,
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.get.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.get", return_value=mock_response) as mock_get:
         result = runner.invoke(
             key_cmd,
             ["list"],
@@ -57,7 +52,7 @@ def test_cli_key_list_active_default():
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
     # Default call should have no explicit status param (server default is active)
-    call_kwargs = mock_client.get.call_args
+    call_kwargs = mock_get.call_args
     params = call_kwargs.kwargs.get("params") or (call_kwargs[1] or {}).get("params")
     # params is either None (no params passed) or a dict without "status"
     assert params is None or params.get("status") is None, (
@@ -74,18 +69,12 @@ def test_cli_key_list_status_all():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(200, json={
         "keys": [],
         "hidden_revoked_count": 0,
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.get.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.get", return_value=mock_response) as mock_get:
         result = runner.invoke(
             key_cmd,
             ["list", "--status", "all"],
@@ -94,7 +83,7 @@ def test_cli_key_list_status_all():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.get.call_args
+    call_kwargs = mock_get.call_args
     params = call_kwargs.kwargs.get("params", {}) or (call_kwargs[1] or {}).get("params", {})
     assert params.get("status") == "all", f"Expected status=all in params, got: {params}"
 
@@ -104,9 +93,7 @@ def test_cli_key_list_status_revoked():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(200, json={
         "keys": [
             {
                 "id": "rev-456",
@@ -118,13 +105,9 @@ def test_cli_key_list_status_revoked():
             }
         ],
         "hidden_revoked_count": 0,
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.get.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.get", return_value=mock_response) as mock_get:
         result = runner.invoke(
             key_cmd,
             ["list", "--status", "revoked"],
@@ -133,7 +116,7 @@ def test_cli_key_list_status_revoked():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.get.call_args
+    call_kwargs = mock_get.call_args
     params = call_kwargs.kwargs.get("params", {}) or (call_kwargs[1] or {}).get("params", {})
     assert params.get("status") == "revoked", f"Expected status=revoked in params, got: {params}"
     assert "rev-456" in result.output
@@ -145,18 +128,12 @@ def test_cli_key_list_namespace_filter():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
+    mock_response = httpx.Response(200, json={
         "keys": [],
         "hidden_revoked_count": 0,
-    }
+    })
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.get.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.get", return_value=mock_response) as mock_get:
         result = runner.invoke(
             key_cmd,
             ["list", "--namespace", "ns-a"],
@@ -165,7 +142,7 @@ def test_cli_key_list_namespace_filter():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.get.call_args
+    call_kwargs = mock_get.call_args
     params = call_kwargs.kwargs.get("params", {}) or (call_kwargs[1] or {}).get("params", {})
     assert params.get("namespace") == "ns-a", f"Expected namespace=ns-a in params, got: {params}"
 
@@ -259,23 +236,12 @@ def test_cli_key_list_integration(tmp_path, monkeypatch):
         created_id = resp.json()["id"]
 
         # Use the runner to invoke the CLI list command, calling the real server.
-        with patch("httpx.Client") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client_cls.return_value.__enter__.return_value = mock_client
-            # Forward the list call to the real TestClient
-            def fake_get(url, **kwargs):
-                path = url.replace("http://localhost:8765", "")
-                params = kwargs.get("params", {})
-                headers = kwargs.get("headers", {})
-                real_resp = client.get(path, params=params, headers=headers)
-                mock_r = MagicMock()
-                mock_r.status_code = real_resp.status_code
-                mock_r.json.return_value = real_resp.json()
-                mock_r.text = real_resp.text
-                return mock_r
+        # Forward the list call to the real TestClient
+        def fake_get(url, **kwargs):
+            path = url.replace("http://localhost:8765", "")
+            return client.get(path, params=kwargs.get("params"), headers=kwargs.get("headers", {}))
 
-            mock_client.get.side_effect = fake_get
-
+        with patch("archon_search.cli.key_cmd.httpx.get", side_effect=fake_get):
             result = runner.invoke(
                 key_cmd,
                 ["list"],

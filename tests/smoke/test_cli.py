@@ -408,7 +408,7 @@ def test_smoke_key_list_resolves_key_from_environment(smoke_server, tmp_path) ->
         smoke_server.base_url, {**base_env, "ARCHON_SEARCH_API_KEY": "0" * 64}
     )
     assert wrong.returncode == 1
-    assert "server returned 401" in wrong.stderr
+    assert "the server rejected the API key" in wrong.stderr
 
 
 # ---------------------------------------------------------------------------

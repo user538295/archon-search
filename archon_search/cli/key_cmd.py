@@ -36,11 +36,58 @@ import httpx
 from archon_search.cli._helpers import (
     _CONNECT_FAIL,
     _DEFAULT_API_URL,
+    _clean,
+    _echo_json,
+    _error_message,
+    _given,
+    _is_list_of_objects,
+    _object_body_or_exit,
     _resolve_api_key,
+    _send_or_exit,
     _server_connect_fail_msg,
 )
 
 _DURATION_RE = re.compile(r"^(\d+)([dhDH]|[sS])$")
+
+_OK_STATUS = 200
+_CREATED_STATUS = 201
+_STORE_TOKEN_WARNING = "WARNING: Store this token safely — it will not be shown again."
+_ADMIN_KEY_NOTE = (
+    "NOTE: an admin key manages keys in every namespace and runs the server-wide admin operations, "
+    "whatever its --namespace; its searches and ingests stay in its own namespace."
+)
+_ADMIN_NO_EXPIRY_WARNING = (
+    "WARNING: this admin key never expires; revoke it with `archon-search key revoke <id>` "
+    "when the job is done."
+)
+
+
+def _resolve_key_or_exit(api_key: str | None) -> str:
+    """The API key to send; a key that cannot be resolved prints one line on stderr and exits 1."""
+    try:
+        return _resolve_api_key(api_key)
+    except Exception as exc:
+        click.echo(f"Error resolving API key: {exc}", err=True)
+        raise SystemExit(1) from exc
+
+
+def _exit_unexpected_body(problem: str) -> None:
+    click.echo(f"Error: server returned unexpected response: {problem}", err=True)
+    raise SystemExit(1)
+
+
+def _list_body_problem(data: dict) -> str | None:
+    """Why *data* is not a key-list body (``None`` when it is one)."""
+    if not _is_list_of_objects(data.get("keys")):
+        return "'keys' is missing or not a list of objects"
+    hidden = data.get("hidden_revoked_count", 0)
+    if isinstance(hidden, bool) or not isinstance(hidden, int):
+        return "'hidden_revoked_count' is not a number"
+    return None
+
+
+def _flag_text(value: object) -> str:
+    return "true" if value else "false"
 
 
 def _parse_expires(value: str) -> datetime:
@@ -120,6 +167,23 @@ def key_cmd() -> None:
     ),
 )
 @click.option(
+    "--admin",
+    "admin",
+    is_flag=True,
+    default=False,
+    help=(
+        "Issue an admin key (admin caller only): it manages keys in every namespace and "
+        "runs the server-wide admin operations."
+    ),
+)
+@click.option(
+    "--json",
+    "json_flag",
+    is_flag=True,
+    default=False,
+    help="Print the full response (the token inside it) as JSON on stdout.",
+)
+@click.option(
     "--api-url",
     default=_DEFAULT_API_URL,
     show_default=True,
@@ -134,6 +198,8 @@ def create_subcommand(
     namespace: str,
     label: str | None,
     expires_str: str | None,
+    admin: bool,
+    json_flag: bool,
     api_url: str,
     api_key: str | None,
 ) -> None:
@@ -142,11 +208,7 @@ def create_subcommand(
     The raw bearer token is printed to stdout exactly once.
     Store it securely — the server does not retain the plaintext.
     """
-    try:
-        key = _resolve_api_key(api_key)
-    except Exception as exc:
-        click.echo(f"Error resolving API key: {exc}", err=True)
-        raise SystemExit(1) from exc
+    key = _resolve_key_or_exit(api_key)
 
     expires_at_str: str | None = None
     if expires_str is not None:
@@ -158,57 +220,49 @@ def create_subcommand(
         expires_at_str = expires_dt.isoformat()
 
     body: dict[str, object] = {"namespace": namespace}
-    if label is not None:
-        body["label"] = label
-    if expires_at_str is not None:
-        body["expires_at"] = expires_at_str
+    body.update(_given(label=label, expires_at=expires_at_str))
+    if admin:
+        body["admin"] = True
 
     headers = {"Authorization": f"Bearer {key}"}
-    url = f"{api_url.rstrip('/')}/keys"
+    base_url = api_url.rstrip("/")
 
-    try:
-        with httpx.Client() as client:
-            resp = client.post(url, headers=headers, json=body)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(api_url.rstrip('/')), err=True)
+    resp = _send_or_exit(base_url, lambda: httpx.post(f"{base_url}/keys", headers=headers, json=body))
+    if resp.status_code != _CREATED_STATUS:
+        # echo_body=False: the body of a failed create may carry a token; never print it.
+        click.echo(_error_message(resp, echo_body=False), err=True)
         raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1) from exc
-
-    if resp.status_code != 201:
-        click.echo(
-            f"Error: server returned {resp.status_code}: {resp.text}", err=True
-        )
-        raise SystemExit(1)
-
-    try:
-        data = resp.json()
-    except ValueError:
-        click.echo("Error: server returned invalid JSON", err=True)
-        raise SystemExit(1)
-
-    token: str = data.get("token", "")
-    key_id: str = data.get("id", "")
-    created_at: str = data.get("created_at", "")
+    data = _object_body_or_exit(resp)
+    token = data.get("token")
+    if not isinstance(token, str) or not token:
+        _exit_unexpected_body("'token' is missing or not text")
 
     # S22: warning banner on stderr first, then metadata on stderr, token on stdout only.
     # A script capturing output via $() or pipe gets the clean token; metadata goes to stderr.
-    click.echo(
-        "WARNING: Store this token safely — it will not be shown again.",
-        err=True,
-    )
-    click.echo("Key created:", err=True)
-    click.echo(f"  id:         {key_id}", err=True)
-    click.echo(f"  namespace:  {namespace}", err=True)
-    if label:
-        click.echo(f"  label:      {label}", err=True)
-    click.echo(f"  created_at: {created_at}", err=True)
-    if expires_at_str:
-        click.echo(f"  expires_at: {expires_at_str}", err=True)
+    click.echo(_STORE_TOKEN_WARNING, err=True)
+    if not json_flag:
+        click.echo("Key created:", err=True)
+        click.echo(f"  id:         {_clean(str(data.get('id', '')))}", err=True)
+        click.echo(f"  namespace:  {_clean(str(data.get('namespace', namespace)))}", err=True)
+        if data.get("label"):
+            click.echo(f"  label:      {_clean(str(data['label']))}", err=True)
+        if "admin" in data:  # the server's value only; an answer without it prints no line
+            click.echo(f"  admin:      {_flag_text(data['admin'])}", err=True)
+        click.echo(f"  created_at: {_clean(str(data.get('created_at', '')))}", err=True)
+        if data.get("expires_at"):
+            click.echo(f"  expires_at: {_clean(str(data['expires_at']))}", err=True)
 
-    # Raw token to stdout only (S22).
-    click.echo(token)
+    if json_flag:
+        _echo_json(data)
+    else:
+        # Raw token to stdout only (S22).
+        click.echo(token)
+
+    # C7: the admin note and the no-expiry warning come after the token.
+    if admin:
+        click.echo(_ADMIN_KEY_NOTE, err=True)
+        if expires_at_str is None:
+            click.echo(_ADMIN_NO_EXPIRY_WARNING, err=True)
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +284,13 @@ def create_subcommand(
     help="Show active (default), revoked, or all keys.",
 )
 @click.option(
+    "--json",
+    "json_flag",
+    is_flag=True,
+    default=False,
+    help="Print the full response as JSON.",
+)
+@click.option(
     "--api-url",
     default=_DEFAULT_API_URL,
     show_default=True,
@@ -243,6 +304,7 @@ def create_subcommand(
 def list_subcommand(
     namespace: str | None,
     status_filter: str | None,
+    json_flag: bool,
     api_url: str,
     api_key: str | None,
 ) -> None:
@@ -251,61 +313,46 @@ def list_subcommand(
     Active keys are shown by default.  When revoked keys exist but are hidden,
     a hint count is displayed.  Use ``--status all`` to show all keys.
     """
-    try:
-        key = _resolve_api_key(api_key)
-    except Exception as exc:
-        click.echo(f"Error resolving API key: {exc}", err=True)
-        raise SystemExit(1) from exc
+    key = _resolve_key_or_exit(api_key)
 
     headers = {"Authorization": f"Bearer {key}"}
-    url = f"{api_url.rstrip('/')}/keys"
+    base_url = api_url.rstrip("/")
+    params = _given(status=status_filter, namespace=namespace)
 
-    params: dict[str, str] = {}
-    if status_filter is not None:
-        params["status"] = status_filter
-    if namespace is not None:
-        params["namespace"] = namespace
-
-    try:
-        with httpx.Client() as client:
-            resp = client.get(url, headers=headers, params=params if params else None)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(api_url.rstrip('/')), err=True)
+    resp = _send_or_exit(
+        base_url,
+        lambda: httpx.get(f"{base_url}/keys", headers=headers, params=params or None),
+    )
+    if resp.status_code != _OK_STATUS:
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1) from exc
+    data = _object_body_or_exit(resp)
+    problem = _list_body_problem(data)
+    if problem is not None:
+        _exit_unexpected_body(problem)
 
-    if resp.status_code != 200:
-        click.echo(
-            f"Error: server returned {resp.status_code}: {resp.text}", err=True
-        )
-        raise SystemExit(1)
+    if json_flag:
+        _echo_json(data)
+        return
 
-    try:
-        data = resp.json()
-    except ValueError:
-        click.echo("Error: server returned invalid JSON", err=True)
-        raise SystemExit(1)
-
-    keys = data.get("keys", [])
-    hidden_revoked_count: int = data.get("hidden_revoked_count", 0)
+    keys = data["keys"]
+    hidden_revoked_count = data.get("hidden_revoked_count", 0)
 
     if not keys:
         click.echo("No keys found.")
     else:
         for record in keys:
-            key_id = record.get("id") or "null"
-            ns = record.get("namespace", "")
-            status = record.get("status", "")
-            label = record.get("label") or ""
-            created_at = record.get("created_at", "")
-            expires_at = record.get("expires_at") or ""
+            key_id = _clean(str(record.get("id") or "null"))
+            ns = _clean(str(record.get("namespace", "")))
+            status = _clean(str(record.get("status", "")))
+            label = _clean(str(record.get("label") or ""))
+            created_at = _clean(str(record.get("created_at", "")))
+            expires_at = _clean(str(record.get("expires_at") or ""))
             label_part = f"  label: {label}" if label else ""
             expires_part = f"  expires_at: {expires_at}" if expires_at else ""
             click.echo(
-                f"id: {key_id}  namespace: {ns}  status: {status}"
-                f"  created_at: {created_at}{label_part}{expires_part}"
+                f"id: {key_id}  namespace: {ns}  admin: {_flag_text(record.get('admin', False))}"
+                f"  status: {status}  created_at: {created_at}{label_part}{expires_part}"
             )
 
     if hidden_revoked_count > 0:

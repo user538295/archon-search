@@ -21,7 +21,6 @@ Provides:
 from __future__ import annotations
 
 import functools
-import json
 from collections.abc import Callable
 from datetime import UTC
 
@@ -31,9 +30,11 @@ import httpx
 from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
     _clean,
+    _echo_json,
     _error_message,
     _given,
     _json_payload,
+    _object_body_or_exit,
     _poll_job,
     _poll_job_to_end,
     _resolve_api_key,
@@ -118,21 +119,9 @@ def _print_job_detail(job: dict) -> None:
         click.echo(f"{k:<{width}}  {_clean(str(v))}")
 
 
-def _echo_json(job: dict) -> None:
-    """Print *job* as the REST body: indent 2, sorted keys, nothing else on stdout."""
-    click.echo(json.dumps(job, indent=2, sort_keys=True))
-
-
 def _job_body_or_exit(resp: httpx.Response) -> dict:
     """The job object of a successful job-control answer; any other body prints one stderr message and exits 1."""
-    try:
-        job = _json_payload(resp)
-    except ValueError as exc:
-        click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
-        raise SystemExit(1)
-    if not isinstance(job, dict):
-        click.echo("Error: server returned unexpected response: expected a JSON object", err=True)
-        raise SystemExit(1)
+    job = _object_body_or_exit(resp)
     if not isinstance(job.get("status"), str):
         click.echo("Error: server returned unexpected response: 'status' is missing or not text", err=True)
         raise SystemExit(1)
@@ -345,17 +334,7 @@ def show_cmd(
         click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    try:
-        job = _json_payload(resp)
-    except ValueError as exc:
-        click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
-        raise SystemExit(1)
-    if not isinstance(job, dict):
-        click.echo("Error: server returned unexpected response: expected a JSON object", err=True)
-        raise SystemExit(1)
-    if not isinstance(job.get("status"), str):
-        click.echo("Error: server returned unexpected response: 'status' is missing or not text", err=True)
-        raise SystemExit(1)
+    job = _job_body_or_exit(resp)
 
     if json_flag:
         _echo_json(job)

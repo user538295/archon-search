@@ -61,11 +61,7 @@ def test_key_create_server_not_running_friendly_message() -> None:
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_client = MagicMock()
-    mock_client.__enter__ = MagicMock(return_value=mock_client)
-    mock_client.__exit__ = MagicMock(return_value=False)
-    mock_client.post.side_effect = httpx.ConnectError("Connection refused")
-    with patch("archon_search.cli.key_cmd.httpx.Client", return_value=mock_client):
+    with patch("archon_search.cli.key_cmd.httpx.post", side_effect=httpx.ConnectError("Connection refused")):
         result = runner.invoke(
             key_cmd,
             ["create", "--namespace", "default", "--api-key", "test-key"],
@@ -81,11 +77,7 @@ def test_key_create_server_not_running_no_raw_errno() -> None:
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_client = MagicMock()
-    mock_client.__enter__ = MagicMock(return_value=mock_client)
-    mock_client.__exit__ = MagicMock(return_value=False)
-    mock_client.post.side_effect = httpx.ConnectError("[Errno 61] Connection refused")
-    with patch("archon_search.cli.key_cmd.httpx.Client", return_value=mock_client):
+    with patch("archon_search.cli.key_cmd.httpx.post", side_effect=httpx.ConnectError("[Errno 61] Connection refused")):
         result = runner.invoke(
             key_cmd,
             ["create", "--namespace", "default", "--api-key", "test-key"],
@@ -105,11 +97,7 @@ def test_key_list_server_not_running_friendly_message() -> None:
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_client = MagicMock()
-    mock_client.__enter__ = MagicMock(return_value=mock_client)
-    mock_client.__exit__ = MagicMock(return_value=False)
-    mock_client.get.side_effect = httpx.ConnectError("Connection refused")
-    with patch("archon_search.cli.key_cmd.httpx.Client", return_value=mock_client):
+    with patch("archon_search.cli.key_cmd.httpx.get", side_effect=httpx.ConnectError("Connection refused")):
         result = runner.invoke(key_cmd, ["list", "--api-key", "test-key"])
 
     assert result.exit_code == 1
