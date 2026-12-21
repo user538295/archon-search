@@ -11,7 +11,7 @@ _NO_CLI_COMMAND_YET = "No CLI command yet"
 _NO_MCP_TOOL_YET = "No MCP tool yet"
 _REASON_2 = (
                 "Not built: the key `admin` flag is immutable after creation; to elevate, issue a new "
-                "time-boxed admin key (roadmap waiver, D3)"
+                "admin key (roadmap waiver, D3)"
             )
 _REASON_3 = "Probe, not a feature (roadmap waiver)"
 _DOCS_SURFACE = "HTTP documentation surface, present only when [server].docs_enabled is true (roadmap waiver)"
@@ -183,7 +183,7 @@ REGISTRY = [
     },
     {
         "name": "S7 Keys",
-        "service_method": None,
+        "service_method": "KeysService.create, KeysService.list, KeysService.revoke, KeysService.rotate",
         "claims": [
             {
                 "surface": "rest",

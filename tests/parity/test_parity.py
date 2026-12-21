@@ -77,6 +77,7 @@ from archon_search.constants import MIN_API_KEY_LENGTH
 from archon_search.jobs.store import JobStore
 from archon_search.key_manager import KeyStore
 from archon_search.server.app import create_app
+from archon_search.services.keys_service import KeysService
 from tests._mcp_tools import registered_tools
 from tests.parity.registry import REGISTRY
 
@@ -637,6 +638,44 @@ def test_registry_s6_row_names_the_jobs_resume_and_cancel_methods_and_has_no_mcp
     rest_claims = [claim for claim in row["claims"] if claim["surface"] == "rest"]
     assert {claim["identifier"] for claim in rest_claims} == {"POST /jobs/{job_id}/resume", "DELETE /jobs/{job_id}"}
     assert all(claim["waiver"] is None for claim in rest_claims)
+
+
+def test_registry_s7_row_names_the_four_keys_methods_and_the_admin_toggle_waiver_stays_without_the_time_boxed_wording() -> None:
+    """S44: the S7 row names the four service methods and keeps its twelve claims unwaived; the standing admin-toggle waiver stays
+    permanent on all three surfaces and no longer promises a time-boxed admin key (an admin key may have no expiry)."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S7 "))
+
+    # Each registry name must be a real method of the service: the string is split and checked against the class, so a
+    # renamed or removed method fails here instead of leaving a registry literal compared with itself.
+    named = [name.strip() for name in row["service_method"].split(",")]
+    assert [name.partition(".")[0] for name in named] == ["KeysService"] * 4
+    assert {name.partition(".")[2] for name in named} == {"create", "list", "revoke", "rotate"}
+    assert all(callable(getattr(KeysService, name.partition(".")[2], None)) for name in named)
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "GET /keys"),
+        ("rest", "POST /keys"),
+        ("rest", "DELETE /keys/{key_id}"),
+        ("rest", "POST /keys/rotate"),
+        ("mcp", "list_keys"),
+        ("mcp", "create_key"),
+        ("mcp", "revoke_key"),
+        ("mcp", "rotate_key"),
+        ("cli", "key list"),
+        ("cli", "key create"),
+        ("cli", "key revoke"),
+        ("cli", "key rotate"),
+    }
+    assert all(claim["waiver"] is None for claim in row["claims"])
+
+    toggle = next(row for row in REGISTRY if row["name"].startswith("Key admin toggle"))
+    assert {claim["surface"] for claim in toggle["claims"]} == {"rest", "mcp", "cli"}
+    for claim in toggle["claims"]:
+        waiver = claim["waiver"]
+        assert claim["identifier"] is None
+        assert waiver["kind"] == "permanent"
+        assert "D3" in waiver["reason"]
+        assert "issue a new admin key" in waiver["reason"]
+        assert "time-boxed" not in waiver["reason"]
 
 
 def test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands() -> None:

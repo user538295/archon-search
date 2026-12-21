@@ -14,6 +14,16 @@ inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is
 ``routes_jobs.py`` (the jobs REST adapter) joins the whole-module set and the ``list_jobs``, ``get_job``, ``resume_job`` and
 ``cancel_job`` tool bodies the scanned MCP set.
 
+A third check (:func:`keys_name_violations`, S43; it joins the two above) scans the four handlers of ``routes_keys.py`` and the four key tool bodies of
+``mcp.py`` (``create_key``, ``list_keys``, ``revoke_key``, ``rotate_key``) for a key-store name or a policy-function name: the
+service owns every ``KeyStore`` call and every authorization rule. It is a whole-name check in the style of the store-call scan,
+with no helper-taint walk and no import ban on ``services/authz``: ``_get_request_identity`` (whose ``AuthIdentity`` annotation
+comes from there), ``FOREIGN_NAMESPACE_DETAIL`` (the text of the kept ``403`` OpenAPI response) and the kept
+``require_admin_dependency`` of ``POST /keys/rotate`` (a different whole name from ``require_admin``) stay allowed. Like the
+store-call scan it matches names, not types, so a store or policy reached inside a helper is a blind spot. It does see a
+module-level alias of a banned name (an aliased import, an assignment, a string constant) and a string constant naming one
+(``getattr(state, "key_store")``). The inline ``caller.admin`` check is outside the scan: it is a field read, not a banned name.
+
 A second check (:func:`store_call_violations`) scans only the ``resume_job`` and ``delete_job`` handler bodies of
 ``routes_jobs.py`` and the ``resume_job`` and ``cancel_job`` tool bodies of ``mcp.py`` for a job-store use: the service owns
 every ``JobStore`` call of resume and cancel. It cannot be module-wide, since both modules keep other store writes (the ingest
@@ -62,6 +72,15 @@ _STORE_CALL_MCP_TOOLS = ("resume_job", "cancel_job")
 _STORE_CALL_ROUTE_HANDLERS = ("resume_job", "delete_job")
 _STORE_NAMES = frozenset({"job_store", "_job_store", "JobStore"})
 _STORE_HELPERS = frozenset({"_persist_job_status", "_finish_requested_cancel", "_is_cancelling"})
+# Keys scope (S43): the four handlers and the four tool bodies named alike, none of which holds a key-store or a policy name.
+_ROUTES_KEYS = f"{_SERVER}/routes_keys.py"
+_KEYS_FUNCTIONS = ("create_key", "list_keys", "revoke_key", "rotate_key")
+_KEYS_STORE_NAMES = frozenset(
+    {"key_store", "_key_store", "KeyStore", "rotate_and_persist_default_key", "resolve_rotation_key_file"}
+)
+_KEYS_POLICY_NAMES = frozenset(
+    {"authorize_key_create", "authorize_key_listing_namespace", "can_manage_key", "caller_may_revoke", "require_admin"}
+)
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
 
 
@@ -231,10 +250,57 @@ def store_call_violations(source: str, file: str, function: str) -> set[Thinness
     reads ``store <name>``. Names are matched whole, so ``JOB_STORE_NOT_CONFIGURED_DETAIL`` is not a store use."""
     target = _find_function(ast.parse(source, filename=file), function, file)
     scope = f"function {function}"
-    used = {node.id for node in ast.walk(target) if isinstance(node, ast.Name)} | {
+    return {ThinnessViolation(file, f"store {name}", scope) for name in sorted(_used_names(target) & (_STORE_NAMES | _STORE_HELPERS))}
+
+
+def _used_names(target: ast.AST) -> set[str]:
+    """Every name and attribute spelled under `target`."""
+    return {node.id for node in ast.walk(target) if isinstance(node, ast.Name)} | {
         node.attr for node in ast.walk(target) if isinstance(node, ast.Attribute)
     }
-    return {ThinnessViolation(file, f"store {name}", scope) for name in sorted(used & (_STORE_NAMES | _STORE_HELPERS))}
+
+
+_KEYS_BANNED_NAMES = _KEYS_STORE_NAMES | _KEYS_POLICY_NAMES
+
+
+def _keys_module_aliases(tree: ast.Module, file: str) -> dict[str, str]:
+    """Module-level local name -> the banned key name it stands for: an import bound under another name
+    (``from ...authz import can_manage_key as _c``), a plain assignment of a banned name or attribute chain
+    (``_c = authz.can_manage_key``) and a string constant naming one (``_NAME = "key_store"``)."""
+    aliases: dict[str, str] = {}
+    for node in _module_level_nodes(tree):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            for local, path in _import_targets(node, file).items():
+                if (last := path.rsplit(".", 1)[-1]) in _KEYS_BANNED_NAMES:
+                    aliases[local] = last
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            value = node.value
+            named = value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else (_dotted(value) or "").rsplit(".", 1)[-1]
+            if named in _KEYS_BANNED_NAMES:
+                targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                aliases.update({t.id: named for t in targets if isinstance(t, ast.Name)})
+    return aliases
+
+
+def keys_name_violations(source: str, file: str, function: str) -> set[ThinnessViolation]:
+    """Key-store and policy-function names inside the one function named `function` (S43): any name or attribute spelled like
+    one of :data:`_KEYS_STORE_NAMES` or :data:`_KEYS_POLICY_NAMES`, imported under it by the body, written as a string constant
+    (``getattr(state, "key_store")``; a whole string or one dot-separated part of it), or reached through a module-level alias of
+    one (:func:`_keys_module_aliases`). The violation's module reads ``keys <name>`` with the banned name, not the alias. Names
+    are matched whole, so ``require_admin_dependency`` and ``KeyStoreError`` are not violations."""
+    tree = ast.parse(source, filename=file)
+    target = _find_function(tree, function, file)
+    scope = f"function {function}"
+    aliases = _keys_module_aliases(tree, file)
+    used = _used_names(target) | {alias.name for node in ast.walk(target) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    named = {aliases[name] for name in used & aliases.keys()}
+    named |= {
+        part
+        for node in ast.walk(target)
+        if isinstance(node, ast.Constant) and isinstance(node.value, str)
+        for part in node.value.strip().split(".")
+    }
+    return {ThinnessViolation(file, f"keys {name}", scope) for name in sorted((used | named) & _KEYS_BANNED_NAMES)}
 
 
 def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
@@ -250,6 +316,11 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
     routes_source = (root / _ROUTES_JOBS).read_text(encoding="utf-8")
     for handler in _STORE_CALL_ROUTE_HANDLERS:
         found |= store_call_violations(routes_source, _ROUTES_JOBS, handler)
+    for tool in _KEYS_FUNCTIONS:
+        found |= keys_name_violations(mcp_source, _MCP, tool)
+    keys_route_source = (root / _ROUTES_KEYS).read_text(encoding="utf-8")
+    for handler in _KEYS_FUNCTIONS:
+        found |= keys_name_violations(keys_route_source, _ROUTES_KEYS, handler)
     return found
 
 
@@ -274,15 +345,113 @@ async def _reindex_task(job_store, job_id):
 """
 
 
+_ROUTES_KEYS_HEADER = """\
+from archon_search.services.authz import FOREIGN_NAMESPACE_DETAIL
+
+_ERROR_403_KEY_SCOPE = {403: {"description": FOREIGN_NAMESPACE_DETAIL}}
+
+
+def _helper(request):
+    # Outside the four handlers: the same names are allowed here.
+    return request.app.state.key_store, can_manage_key, require_admin
+"""
+_ROUTES_KEYS_HANDLER_SOURCES = {
+    "create_key": (
+        '@router.post("/keys", responses=_ERROR_403_KEY_SCOPE)\n'
+        "async def create_key(body, request):\n"
+        "    caller = caller_identity(request)\n"
+        "    return render_key_create_outcome(await service.create(body, caller))\n"
+    ),
+    "list_keys": (
+        '@router.get("/keys")\n'
+        "async def list_keys(request):\n"
+        "    caller = caller_identity(request)\n"
+        "    return render_key_list_outcome(await service.list(None, caller))\n"
+    ),
+    "revoke_key": (
+        '@router.delete("/keys/{key_id}")\n'
+        "async def revoke_key(key_id, request):\n"
+        "    caller = caller_identity(request)\n"
+        "    return render_key_revoke_outcome(await service.revoke(key_id, caller))\n"
+    ),
+    "rotate_key": (
+        '@router.post("/keys/rotate", dependencies=[Depends(require_admin_dependency)])\n'
+        "async def rotate_key(body, request):\n"
+        "    caller = caller_identity(request)\n"
+        "    return render_key_rotate_outcome(await service.rotate(body, caller))\n"
+    ),
+}
+_MCP_KEY_TOOLS_HEADER = """\
+def _build_keys_service():
+    # Outside the four tool bodies: the same names are allowed here.
+    return build_keys_service(key_store, can_manage_key)
+
+
+def _register_key_tools(app):
+"""
+_MCP_KEY_TOOL_SOURCES = {
+    "create_key": (
+        "    @app.tool()\n"
+        "    async def create_key(namespace):\n"
+        "        identity = _get_request_identity()\n"
+        "        return render_key_create_outcome(await _build_keys_service().create(namespace, identity))\n"
+    ),
+    "list_keys": (
+        "    @app.tool()\n"
+        "    async def list_keys(status):\n"
+        "        identity = _get_request_identity()\n"
+        "        return render_key_list_outcome(await _build_keys_service().list(status, identity))\n"
+    ),
+    "revoke_key": (
+        "    @app.tool()\n"
+        "    async def revoke_key(key_id):\n"
+        "        identity = _get_request_identity()\n"
+        "        return render_key_revoke_outcome(await _build_keys_service().revoke(key_id, identity))\n"
+    ),
+    "rotate_key": (
+        "    @app.tool()\n"
+        "    async def rotate_key(grace_seconds):\n"
+        "        identity = _get_request_identity()\n"
+        "        return render_key_rotate_outcome(await _build_keys_service().rotate(grace_seconds, identity))\n"
+    ),
+}
+
+
+def _keys_routes_source(omit: str | None = None) -> str:
+    """The clean ``routes_keys.py``: the four handlers beside a helper that holds the names the scan bans inside them."""
+    handlers = (source for name, source in _ROUTES_KEYS_HANDLER_SOURCES.items() if name != omit)
+    return _ROUTES_KEYS_HEADER + "".join(f"\n\n{source}" for source in handlers)
+
+
+def _keys_tools_source(omit: str | None = None) -> str:
+    """The clean key tools of ``mcp.py``: the four tool bodies beside a helper that holds the names the scan bans inside them."""
+    tools = (source for name, source in _MCP_KEY_TOOL_SOURCES.items() if name != omit)
+    return _MCP_KEY_TOOLS_HEADER + "\n".join(tools)
+
+
+def _inject(source: str, function: str, statement: str) -> str:
+    """`source` with `statement` as the first line of the body of the one single-line-signature function `function`."""
+    lines = source.splitlines(keepends=True)
+    index = next(i for i, line in enumerate(lines) if line.lstrip().startswith(f"async def {function}("))
+    indent = lines[index][: len(lines[index]) - len(lines[index].lstrip())] + "    "
+    lines.insert(index + 1, f"{indent}{statement}\n")
+    return "".join(lines)
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
-    """A tree of the scanned adapters; the jobs route gets the clean handlers unless the given source defines its own."""
+    """A tree of the scanned adapters; the jobs route and the key route and tools get their clean handlers unless the given
+    source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
-    for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP):
+    for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         source = files.get(relative, "")
         if relative == _ROUTES_JOBS and not any(f"def {handler}" in source for handler in _STORE_CALL_ROUTE_HANDLERS):
             source += _ROUTES_JOBS_HANDLERS
+        if relative == _MCP and not any(f"def {tool}" in source for tool in _KEYS_FUNCTIONS):
+            source += f"\n\n{_keys_tools_source()}"
+        if relative == _ROUTES_KEYS and not source:
+            source = _keys_routes_source()
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -637,3 +806,163 @@ def test_store_call_scan_ignores_the_store_in_the_other_functions_of_the_module(
 def test_store_call_scan_refuses_a_source_without_exactly_one_such_function() -> None:
     with pytest.raises(LookupError, match="exactly one function named 'resume_job'"):
         store_call_violations("def other(): ...\n", _ROUTES_JOBS, "resume_job")
+
+
+_KEYS_SITES = {"route": (_ROUTES_KEYS, _keys_routes_source), "tool": (_MCP, _keys_tools_source)}
+
+
+def _keys_tree_with_use(tmp_path: Path, site: str, function: str, statement: str, preamble: str = "") -> tuple[Path, str]:
+    """A clean tree whose `site` (the key route module or the MCP key tools) has `statement` in the body of `function` and
+    `preamble` (module-level lines) ahead of the site's source."""
+    file, clean_source = _KEYS_SITES[site]
+    source = preamble + _inject(clean_source(), function, statement)
+    if site == "route":
+        files = {_ROUTES_KEYS: source, _MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}
+    else:
+        files = {_MCP: f"{_MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}\n\n{source}"}
+    return _make_tree(tmp_path, files), file
+
+
+def test_the_clean_keys_fixtures_hold_the_allowed_names_and_the_banned_names_outside_the_bodies() -> None:
+    routes, tools = _keys_routes_source(), _keys_tools_source()
+    assert "require_admin_dependency" in routes
+    assert "FOREIGN_NAMESPACE_DETAIL" in routes
+    assert "_get_request_identity" in tools
+    for name in ("key_store", "can_manage_key"):
+        assert name in routes + tools
+
+
+def test_scan_ignores_the_identity_helper_and_the_kept_require_admin_dependency_of_the_rotate_route(tmp_path: Path) -> None:
+    # The kept hook sits in the rotate route's decorator, `FOREIGN_NAMESPACE_DETAIL` is imported from `services/authz`, the tools call
+    # `_get_request_identity` (typed by `AuthIdentity` from `services/authz`), and the helpers outside the bodies hold the banned names.
+    tree = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
+    assert "dependencies=[Depends(require_admin_dependency)]" in (tree / _ROUTES_KEYS).read_text(encoding="utf-8")
+    assert "_get_request_identity()" in (tree / _MCP).read_text(encoding="utf-8")
+    assert scan_adapters(tree) == set()
+    assert keys_name_violations(_keys_routes_source(), _ROUTES_KEYS, "rotate_key") == set()
+
+
+@pytest.mark.parametrize("function", _KEYS_FUNCTIONS)
+@pytest.mark.parametrize("site", sorted(_KEYS_SITES))
+@pytest.mark.parametrize("name", sorted(_KEYS_STORE_NAMES))
+def test_scan_flags_a_key_store_name_in_a_keys_handler_or_tool_body(tmp_path: Path, site: str, function: str, name: str) -> None:
+    tree, file = _keys_tree_with_use(tmp_path, site, function, f"{name}(request)")
+    assert scan_adapters(tree) == {ThinnessViolation(file, f"keys {name}", f"function {function}")}
+
+
+@pytest.mark.parametrize("function", _KEYS_FUNCTIONS)
+@pytest.mark.parametrize("site", sorted(_KEYS_SITES))
+@pytest.mark.parametrize("name", sorted(_KEYS_POLICY_NAMES))
+def test_scan_flags_a_policy_function_name_in_a_keys_handler_or_tool_body(tmp_path: Path, site: str, function: str, name: str) -> None:
+    tree, file = _keys_tree_with_use(tmp_path, site, function, f"{name}(identity)")
+    assert scan_adapters(tree) == {ThinnessViolation(file, f"keys {name}", f"function {function}")}
+
+
+@pytest.mark.parametrize(
+    ("statement", "name"),
+    [
+        ("request.app.state.key_store.get(1)", "key_store"),
+        ("self._key_store.list()", "_key_store"),
+        ("services.authz.can_manage_key(identity)", "can_manage_key"),
+        ("from archon_search.key_manager import KeyStore as Store", "KeyStore"),
+        ("from archon_search.services.authz import caller_may_revoke as allowed", "caller_may_revoke"),
+    ],
+)
+def test_scan_flags_a_keys_name_reached_as_an_attribute_or_imported_in_the_body(tmp_path: Path, statement: str, name: str) -> None:
+    tree, file = _keys_tree_with_use(tmp_path, "tool", "revoke_key", statement)
+    assert scan_adapters(tree) == {ThinnessViolation(file, f"keys {name}", "function revoke_key")}
+
+
+@pytest.mark.parametrize("site", sorted(_KEYS_SITES))
+@pytest.mark.parametrize(
+    ("preamble", "statement", "name"),
+    [
+        ("from archon_search.services.authz import can_manage_key as _c\n", "_c(identity)", "can_manage_key"),
+        ("from archon_search.services.authz import caller_may_revoke as allowed\n", "allowed(identity, key)", "caller_may_revoke"),
+        ("from archon_search.key_manager import KeyStore as _Store\n", "_Store(path)", "KeyStore"),
+        ("from archon_search.services import authz\n_c = authz.can_manage_key\n", "_c(identity)", "can_manage_key"),
+        ('_ATTR = "key_store"\n', "getattr(request.app.state, _ATTR)", "key_store"),
+        ('_ATTR: str = "require_admin"\n', "globals()[_ATTR]", "require_admin"),
+    ],
+)
+def test_scan_flags_a_module_level_alias_of_a_banned_key_name_used_in_a_body(
+    tmp_path: Path, site: str, preamble: str, statement: str, name: str
+) -> None:
+    tree, file = _keys_tree_with_use(tmp_path, site, "revoke_key", statement, preamble)
+    assert scan_adapters(tree) == {ThinnessViolation(file, f"keys {name}", "function revoke_key")}
+
+
+@pytest.mark.parametrize("site", sorted(_KEYS_SITES))
+@pytest.mark.parametrize(
+    ("statement", "name"),
+    [
+        ('getattr(request.app.state, "key_store")', "key_store"),
+        ('request.app.state.__dict__["_key_store"]', "_key_store"),
+        ('getattr(authz, "can_manage_key")(identity)', "can_manage_key"),
+        ('getattr(request.app, "state.key_store")', "key_store"),
+    ],
+)
+def test_scan_flags_a_string_constant_naming_a_banned_key_name_in_a_body(tmp_path: Path, site: str, statement: str, name: str) -> None:
+    tree, file = _keys_tree_with_use(tmp_path, site, "create_key", statement)
+    assert scan_adapters(tree) == {ThinnessViolation(file, f"keys {name}", "function create_key")}
+
+
+def test_keys_scan_ignores_a_module_level_alias_the_scanned_function_does_not_use_and_strings_that_only_contain_a_name() -> None:
+    source = (
+        "from archon_search.services.authz import can_manage_key as _c\n"
+        '_ATTR = "key_store"\n\n\n'
+        "def _helper():\n    return _c, _ATTR\n\n\n"
+        "async def create_key(request):\n"
+        '    """Create a key; never call require_admin here."""\n'
+        '    return "require_admin_dependency", "key_store_path", "KeyStoreError", "can_manage_keys"\n'
+    )
+    assert keys_name_violations(source, _ROUTES_KEYS, "create_key") == set()
+
+
+def test_keys_scan_matches_whole_names_only() -> None:
+    source = (
+        "async def rotate_key(request):\n"
+        "    return require_admin_dependency, KeyStoreError, key_store_path, my_key_store, can_manage_keys, FOREIGN_NAMESPACE_DETAIL\n"
+    )
+    assert keys_name_violations(source, _ROUTES_KEYS, "rotate_key") == set()
+
+
+def test_keys_scan_follows_no_helper_and_flags_only_the_given_function() -> None:
+    source = (
+        "def _check(key_store):\n    return key_store.get(1)\n\n\n"
+        "async def create_key(request):\n    return _check(request)\n\n\n"
+        "async def other(request):\n    return can_manage_key(request)\n"
+    )
+    assert keys_name_violations(source, _ROUTES_KEYS, "create_key") == set()
+    assert keys_name_violations(source, _ROUTES_KEYS, "other") == {ThinnessViolation(_ROUTES_KEYS, "keys can_manage_key", "function other")}
+
+
+def test_keys_scan_ignores_a_use_in_the_other_functions_of_the_module(tmp_path: Path) -> None:
+    source = _keys_routes_source() + "\n\nasync def unrelated(request):\n    return request.app.state.key_store, require_admin\n"
+    assert scan_adapters(_make_tree(tmp_path, {_ROUTES_KEYS: source, _MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})) == set()
+
+
+@pytest.mark.parametrize("function", _KEYS_FUNCTIONS)
+def test_thinness_scan_refuses_a_keys_route_without_one_of_the_four_handlers(tmp_path: Path, function: str) -> None:
+    with pytest.raises(LookupError, match=f"exactly one function named '{function}'"):
+        scan_adapters(_make_tree(tmp_path, {_ROUTES_KEYS: _keys_routes_source(omit=function), _MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}))
+
+
+@pytest.mark.parametrize("function", _KEYS_FUNCTIONS)
+def test_thinness_scan_refuses_an_mcp_module_without_one_of_the_four_key_tools(tmp_path: Path, function: str) -> None:
+    source = f"{_MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}\n\n{_keys_tools_source(omit=function)}"
+    with pytest.raises(LookupError, match=f"exactly one function named '{function}'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+def test_thinness_scan_refuses_a_key_tool_defined_twice(tmp_path: Path) -> None:
+    source = f"{_MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}\n\n{_keys_tools_source()}\n{_MCP_KEY_TOOL_SOURCES['create_key']}"
+    with pytest.raises(LookupError, match="exactly one function named 'create_key'"):
+        scan_adapters(_make_tree(tmp_path, {_MCP: source}))
+
+
+def test_thinness_scan_raises_filenotfound_for_a_missing_routes_keys(tmp_path: Path) -> None:
+    root = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
+    (root / _ROUTES_KEYS).unlink()
+    with pytest.raises(FileNotFoundError, match="routes_keys.py"):
+        scan_adapters(root)
