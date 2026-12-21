@@ -489,7 +489,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_breaking_md_headings_have_index_rows` and `test_s52_allowlist_is_pinned_and_self_tightening` in `tests/test_removed_engine_repo_guard.py` (existing) — three new headings, three new rows
         - #unit_test — `tests/test_sanitized_wire_text_docs.py` and `tests/test_mcp_tool_count_docs.py` (existing) — still green
-- [ ] **BE-20** — Update the architecture and decision docs of the plan's *Documentation update* list: an append-only S7 Amendment to ADR 20 (31 kinds, 22 validated tools) and the Architecture pages `110`, `120`, `140`, `150`, `530` and `600`, with the review dates [990_documentation_index_and_contribution_guide.md](../../Architecture/990_documentation_index_and_contribution_guide.md) requires #backend-role
+- [x] **BE-20** — Update the architecture and decision docs of the plan's *Documentation update* list: an append-only S7 Amendment to ADR 20 (31 kinds, 22 validated tools) and the Architecture pages `110`, `120`, `140`, `150`, `530` and `600`, with the review dates [990_documentation_index_and_contribution_guide.md](../../Architecture/990_documentation_index_and_contribution_guide.md) requires #backend-role
     - — · 4.0h
     - needs BE-18, BE-19 · completes S46
     - Tests
