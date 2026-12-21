@@ -459,7 +459,7 @@ flowchart LR
         - #integration_test — `test_keys_field_parity_on_the_real_tree` — `admin` ↔ `--admin`, `expires_at` ↔ `--expires`, `grace_seconds` ↔ `--grace`, `key_id`, the response leaves, no field waiver (S44)
         - #unit_test — `test_field_parity_flags_a_missing_cli_option_for_keys` — a synthetic twin that must fail
         - #unit_test — `test_cli_option_exemptions_for_keys_each_state_a_reason` — only `--json`, `--api-url`, `--api-key`, `--yes` are exempt
-- [ ] **T-4** — Add the CLI revoke leg of the revocation matrix to `tests/integration/test_keys_revocation_e2e.py` (`cli_against_app`): revoke through the CLI, then call REST and `/mcp` with the old token #tester-role
+- [x] **T-4** — Add the CLI revoke leg of the revocation matrix to `tests/integration/test_keys_revocation_e2e.py` (`cli_against_app`): revoke through the CLI, then call REST and `/mcp` with the old token #tester-role
     - — · 3.0h
     - needs FE-1, FE-4, T-1 · completes C10, S24
     - Tests

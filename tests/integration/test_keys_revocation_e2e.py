@@ -8,7 +8,7 @@ not ``403``) until it is revoked, and is ``401`` from the next request on, with 
 
 The helpers are module-level and reusable: later tasks append more tests to this file.
 
-Scenarios: S4, S18, S22, S23, S25 (contract C10).
+Scenarios: S4, S18, S22, S23, S24, S25 (contract C10).
 """
 
 from __future__ import annotations
@@ -19,7 +19,9 @@ from typing import Any
 
 import pytest
 
+from archon_search.cli.main import main
 from archon_search.key_manager import get_keys_file
+from tests._cli_testclient_bridge import cli_against_app
 from tests.integration.conftest import make_real_app
 from tests.integration.test_mcp_smoke_t1 import (
     _assert_tool_response_valid,
@@ -248,3 +250,20 @@ def test_e2e_an_admin_key_gets_the_env_conflict_on_rest_and_mcp_before_the_revok
         # The other keys are untouched.
         _assert_token_live(client, default_token)
         _assert_token_live(client, plain_key)
+
+
+def test_e2e_revoke_through_the_cli_then_the_old_token_is_401_on_rest_and_mcp(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S24: a key revoked with ``key revoke <id> --yes`` is refused on the very next REST and ``/mcp`` request."""
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, admin_token):
+        key_id, token = _create_managed_key(client, admin_token, "revoked-over-cli")
+        _assert_token_live(client, token)
+
+        with cli_against_app(client, admin_token, monkeypatch) as cli:
+            result = cli.invoke(main, ["key", "revoke", key_id, "--yes"])
+
+        assert result.exit_code == 0, result.output
+        assert result.stdout == f"Key {key_id} revoked.\n"
+        _assert_token_refused(client, token)
+        _assert_token_live(client, admin_token)
