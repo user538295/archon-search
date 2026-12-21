@@ -1,8 +1,8 @@
 **Purpose**: Operational runbook for issuing, listing, revoking, and rotating API keys against a running server — no restart required.
 **Audience**: Operators running `archon-search` in production.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-07-29
+**Last reviewed**: 2026-12-21
+**Next review**: 2027-09-21
 
 # Key Management and Rotation
 
@@ -14,11 +14,11 @@ For the full auth model — key resolution order, the legacy env-var / TOML `[na
 
 - **Raw tokens are never stored.** `keys.json` persists only the SHA-256 digest (`token_hash`) of each key. The raw bearer token is printed **once** at creation/rotation and is unrecoverable afterwards — capture it immediately. (`KeyRecord` in `key_manager.py`.)
 - **Every write is live.** `KeyStore` checks the `(mtime, size, inode)` of `keys.json` on every auth check and re-parses it only when that changed, so `create` / `revoke` / `rotate` (even one written by another process) take effect on the next request. No `archon-search stop` / `start` cycle is needed.
-- **Rotation and server-wide operations need an admin key; key formats are enforced.** `key rotate` / `POST /keys/rotate` / MCP `rotate_key` need the default key or a managed key created with `admin` (a namespace key gets `403`). A non-admin key can create, list and revoke only non-admin keys of its own namespace. The default key (`ARCHON_SEARCH_API_KEY` or `.search.env`) must be lowercase hex of at least 32 characters and a TOML `[namespaces]` token at least 32 printable ASCII characters, or the server refuses to start. See [`../SecurityGuide/02_authentication_and_keys.md`](../SecurityGuide/02_authentication_and_keys.md#admin-scope).
+- **Rotation and server-wide operations need an admin key; key formats are enforced.** `key rotate` / `POST /keys/rotate` / MCP `rotate_key` need the default key or a managed key created with `admin` (a namespace key gets `403`). A non-admin key can create, list and revoke only non-admin keys of its own namespace. An admin key is server-wide whatever namespace it was created for: it manages keys in every namespace and runs the admin-only operations, while its searches and ingests stay in its own namespace. The default key (`ARCHON_SEARCH_API_KEY` or `.search.env`) must be lowercase hex of at least 32 characters and a TOML `[namespaces]` token at least 32 printable ASCII characters, or the server refuses to start. See [`../SecurityGuide/02_authentication_and_keys.md`](../SecurityGuide/02_authentication_and_keys.md#admin-scope).
 
 ## Surfaces
 
-You can drive key management three ways; all reach the same `KeyStore`.
+You can drive key management three ways; all reach the same `KeysService` (`services/keys_service.py`), which holds the key rules once: who may do what, the refusal to revoke the current default key, and the fixed validation and failure texts. REST and the MCP tools call it directly, and the CLI calls REST, so a rule changes in one place and holds on every surface.
 
 | CLI (`archon-search key …`) | REST | MCP tool |
 |---|---|---|
@@ -27,7 +27,7 @@ You can drive key management three ways; all reach the same `KeyStore`.
 | `key revoke <ID>` | `DELETE /keys/{key_id}` | `revoke_key` |
 | `key rotate` | `POST /keys/rotate` | `rotate_key` |
 
-The CLI commands are thin HTTP proxies to a running server. Each accepts `--api-url` (default `http://localhost:8765`) and `--api-key` (falls back to `ARCHON_SEARCH_API_KEY` or the key file). The MCP tools are registered **only when a key store is configured** — with no key store, `/mcp` exposes none of the four key tools (`server/mcp.py`).
+The CLI commands are thin HTTP proxies to a running server. Each accepts `--api-url` (default `http://localhost:8765`), `--api-key` (falls back to `ARCHON_SEARCH_API_KEY` or the key file) and `--json`, which prints the REST response body alone on stdout (for `create` and `rotate` the raw token is inside it) so a script can parse it. The MCP tools are registered **only when a key store is configured** — with no key store, `/mcp` exposes none of the four key tools (`server/mcp.py`).
 
 ## Issuing a key
 
@@ -42,7 +42,7 @@ archon-search key create --namespace team-a --expires 30d
 archon-search key create --namespace team-a --expires 2026-12-31T23:59:59Z
 ```
 
-Naive datetimes (no timezone offset) are rejected. The **raw token is printed to stdout exactly once**; the warning banner and metadata (`id`, `namespace`, `created_at`, `expires_at`) go to stderr — so `TOKEN=$(archon-search key create --namespace team-a)` captures a clean token.
+Naive datetimes (no timezone offset) are rejected. The **raw token is printed to stdout exactly once**; the warning banner and metadata (`id`, `namespace`, `admin`, `created_at`, `expires_at`, and `label` when set) go to stderr — so `TOKEN=$(archon-search key create --namespace team-a)` captures a clean token. With `--json` the metadata lines are not printed and stdout holds the whole response body, token included.
 
 REST equivalent:
 
@@ -55,6 +55,16 @@ curl -sS -X POST http://localhost:8765/keys \
 
 An invalid namespace (containing `__`, or leading/trailing `_`) returns `422`. See [`../UserManual/150_multi_instance_setup.md`](../UserManual/150_multi_instance_setup.md) for how namespaces isolate collections.
 
+### Issuing an admin key
+
+`--admin` (REST and MCP: `"admin": true`) issues a key that is an admin key on the whole server, whichever `--namespace` you give it. Only an admin caller may set it; any other caller gets `403` (`only an admin API key can create an admin key`).
+
+```bash
+archon-search key create --namespace team-a --admin --expires 7d
+```
+
+An admin key manages keys in every namespace and runs the admin-only operations (`key rotate`, backups, maintenance, sync, telemetry reads, adding a collection path); its searches and ingests stay in `team-a`. The CLI prints that as a note on stderr after the token. Without `--expires` the key never expires, and the CLI adds a second stderr warning to revoke it with `archon-search key revoke <id>` when the job is done. The server accepts an admin key with no expiry, so the lifetime is your call; a short one is the safer default.
+
 ## Listing keys
 
 ```bash
@@ -62,9 +72,10 @@ archon-search key list                      # active keys only (default)
 archon-search key list --namespace team-a   # scope to one namespace
 archon-search key list --status all         # include revoked
 archon-search key list --status revoked
+archon-search key list --json               # the REST body, for scripts
 ```
 
-Active is the default view; when revoked keys are hidden the CLI prints a hint count. TOML synthetic keys (from `[namespaces]`) appear with `id: null` — they are always active and can only be removed by editing `archon-search.toml` and restarting.
+Each line shows `id`, `namespace`, `admin` (`true` or `false`), `status` and the dates. Active is the default view; when revoked keys are hidden the CLI prints a hint count. TOML synthetic keys (from `[namespaces]`) appear with `id: null` — they are always active and can only be removed by editing `archon-search.toml` and restarting.
 
 ## Revoking a key
 
@@ -73,7 +84,17 @@ archon-search key revoke <KEY_ID>        # prompts: "Revoke key …? This cannot
 archon-search key revoke <KEY_ID> --yes  # skip the prompt in scripts (-y)
 ```
 
-Revocation is immediate and idempotent (revoking an already-revoked key still returns success). Unknown IDs return `404`. You **cannot** revoke a TOML synthetic key via the API — passing the literal `null` returns `404` with a hint to edit the config file instead. In non-interactive contexts (a pipe or CI) the confirmation prompt aborts with a non-zero exit rather than silently revoking, so always pass `--yes` in automation.
+Revocation is immediate and idempotent (revoking an already-revoked key still returns success). The revoked key is refused with `401` on its next request on REST and on `/mcp`, including inside an MCP session it opened before the revoke; no restart or reconnect is needed. Unknown IDs return `404`, and so does a key a non-admin caller may not revoke (another namespace's key, or an admin key), so a key's existence is not revealed. You **cannot** revoke a TOML synthetic key via the API — passing the literal `null` returns `404` with a hint to edit the config file instead.
+
+**The current default key cannot be revoked.** Revoking it would lock every client out, so `DELETE /keys/{key_id}`, MCP `revoke_key` and `key revoke` refuse the active record of the key the server currently runs as its default key with `409` (MCP code `conflict`), and nothing is written:
+
+```
+the current default key cannot be revoked; run 'key rotate' to replace it
+```
+
+Replace it with [`key rotate`](#rotating-the-default-key). While `ARCHON_SEARCH_API_KEY` is set, `key rotate` answers `409` too, so the refusal then reads `the current default key cannot be revoked; it comes from ARCHON_SEARCH_API_KEY: unset that variable and restart the server, then run 'key rotate' to replace it`. The refusal covers only the current key's record: the record of an earlier default key, left behind by a rotation, is revocable.
+
+Without a terminal on stdin (a pipe or CI) `key revoke` fails with exit 1 and `Error: stdin is not a terminal; pass --yes to revoke without a prompt.`, before it sends any request, so a piped `y` never revokes a key; always pass `--yes` in automation. At a terminal, answering no prints `Aborted.` and exits 0. `--json` prints the REST body on stdout and sends the prompt and `Aborted.` to stderr.
 
 ## Rotating the default key
 
@@ -86,10 +107,10 @@ archon-search key rotate --grace 1h # old key stays valid for 1 hour, then expir
 
 - **`--grace` is the drain window.** With a grace period the old key gets `expires_at = now + grace` and stays `active` until then, so in-flight requests authenticated with the old key keep working. Without it (or `--grace 0s`), the old key is revoked the instant rotation completes.
 - **Default grace comes from config.** `[auth].rotate_grace_seconds` (default `0`, in `config.py`) is the fallback when you don't pass `--grace`. A per-call `grace_seconds` in the request body / `--grace` flag overrides it. Both are capped at 3153600000 seconds (100 years) so the expiry stays a representable date; a larger request body value is a `422`.
-- **Env-var lock-out.** If `ARCHON_SEARCH_API_KEY` is set in the server's environment it always overrides the key file, so rotation would be a silent no-op — the server returns `409`. Unset the env var and restart before using managed rotation.
+- **Env-var lock-out.** If `ARCHON_SEARCH_API_KEY` is set in the server's environment it always overrides the key file, so rotation would be a silent no-op — the server returns `409` (`Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; unset it first and restart the server to use managed key rotation.`) and rotates nothing. Unset the env var and restart before using managed rotation.
 - **MCP sessions follow the token.** A `/mcp` session answers only the token that created it, so a client that switches from the old key to the new one (during the grace window or after it) gets `404` "Session not found" on its next request and must `initialize` a new session with the new key; a session kept on the old key works until that key's grace ends. See [`../SecurityGuide/02_authentication_and_keys.md`](../SecurityGuide/02_authentication_and_keys.md#mcp-sessions-are-bound-to-the-key-that-created-them).
 
-The new raw token is printed once (stdout); rotation metadata (`new_key_id`, `old_key_id`, `old_key_status`, `old_key_expires_at`) goes to stderr.
+The new raw token is printed once (stdout); rotation metadata (`new_key_id`, `old_key_id`, `old_key_status`, `old_key_expires_at`) goes to stderr. With `--json` stdout holds the whole response body instead.
 
 ### Worked rotation runbook
 
@@ -135,7 +156,7 @@ To recover, fix the cause first (free disk space, make the `keys.json` directory
    archon-search key rotate --api-key <OLD_KEY> --grace 1h
    ```
    The server's own copy of `<OLD_KEY>` is gone from `.search.env`, and no endpoint returns the in-memory one, so take it from wherever it was handed out: a client or CI configuration, an MCP connector's settings, or your secret store. Alternatively, call MCP `rotate_key` from a client still configured with the old key; on the mounted `/mcp` endpoint it retires the same current key as `POST /keys/rotate`. Either way the old key is retired as in a normal rotation and `.search.env` is overwritten with a fresh token; the orphaned token is never recorded.
-2. **Server restarted since the failure:** the orphaned token is now the current default key, so `archon-search key rotate` (or MCP `rotate_key`) works, but it retires the orphaned token, not the old key, whose record (if it had one) stays `active`. Find the old key with `archon-search key list` and run `archon-search key revoke <OLD_ID>` once clients have moved to the new key.
+2. **Server restarted since the failure:** the orphaned token is now the current default key, so `archon-search key rotate` (or MCP `rotate_key`) works, but it retires the orphaned token, not the old key, whose record (if it had one) stays `active`. Find the old key with `archon-search key list` and run `archon-search key revoke <OLD_ID>` once clients have moved to the new key. The old key's record is revocable, because it is no longer the current default key.
 
 ### A rotation cancelled mid-way
 
@@ -160,7 +181,7 @@ Restore `keys.json` from a backup or repair it by hand, then retry; no restart i
 Both key files are written through a temp file next to them (`.search.env.tmp`, `keys.json.tmp`), created exclusively and removed on any error. Only a crash or kill in the middle of a write leaves one behind, and the next write to that file then fails instead of overwriting it:
 
 - **`.search.env.tmp`**: every rotation fails with `Failed to write .search.env — rotation aborted; keys.json unchanged.` and changes nothing. Rotation never removes the temp file, and a restart removes it only when `.search.env` holds no valid key.
-- **`keys.json.tmp`**: every key change fails — a rotation as an [incomplete rotation](#recovering-from-an-incomplete-rotation), `POST /keys` and a revoking `DELETE /keys/{key_id}` as a plain-text `500`, MCP `create_key` / `revoke_key` as `internal_error` — and the server cannot start, because its startup write of the TOML key records fails too.
+- **`keys.json.tmp`**: every key change fails — a rotation as an [incomplete rotation](#recovering-from-an-incomplete-rotation), `POST /keys` and a revoking `DELETE /keys/{key_id}` as a JSON `500` with the fixed text `key creation failed; see the server log for details` or `key revocation failed; see the server log for details`, MCP `create_key` / `revoke_key` as `internal_error` with the same texts — and the server cannot start, because its startup write of the TOML key records fails too.
 
 Delete the temp file (it can hold a token that was never recorded, so do not keep a copy), then retry. Default locations: `~/.archon-search/.search.env.tmp` (`<key file>.tmp` when `ARCHON_SEARCH_KEY_FILE` is set) and `~/.archon-search/keys.json.tmp` (under `ARCHON_SEARCH_DATA_DIR` when set).
 

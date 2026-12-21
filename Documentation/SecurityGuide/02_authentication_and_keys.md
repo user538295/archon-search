@@ -1,8 +1,8 @@
 **Purpose**: Document how `archon-search` authenticates clients, where keys live, and what the current model does not yet do.
 **Audience**: Security engineers, IT admins operating the service.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-05-20
+**Last reviewed**: 2026-12-21
+**Next review**: 2027-07-21
 
 # Authentication and Keys
 
@@ -41,9 +41,17 @@ A browser navigation cannot send an `Authorization` header, and a real API key i
 
 ### Admin scope
 
-`archon_search/services/authz.py` is the one place the policy lives; REST and MCP both call it. These need an **admin** key and answer `403 {"detail": "this operation requires an admin API key"}` to any other: `POST /keys/rotate`, `POST /backup/trigger`, `POST /maintenance/trigger`, `POST /sync`, `GET /telemetry/*`, `POST /collections/` (it appends a path to the shared config that `/sync` and the startup sync process for every namespace) and the MCP `rotate_key` tool. Who is admin: the default key (env var or key file); a managed key created with `admin: true` (`POST /keys`, MCP `create_key`; the `archon-search key create` CLI has no `--admin` flag); a `keys.json` record that predates the field only if it is a managed key in the `default` namespace. TOML `[namespaces]` tokens are never admin.
+`archon_search/services/authz.py` is the one place the policy lives; REST and MCP both call it. These need an **admin** key and answer `403 {"detail": "this operation requires an admin API key"}` to any other: `POST /keys/rotate`, `POST /backup/trigger`, `POST /maintenance/trigger`, `POST /sync`, `GET /telemetry/*`, `POST /collections/` (it appends a path to the shared config that `/sync` and the startup sync process for every namespace) and the MCP `rotate_key` tool. Who is admin: the default key (env var or key file); a managed key created with `admin: true` (`POST /keys`, MCP `create_key`, or `archon-search key create --admin`); a `keys.json` record that predates the field only if it is a managed key in the `default` namespace. TOML `[namespaces]` tokens are never admin.
 
-Key management rule: an admin may manage any key. A non-admin may create, list and revoke only non-admin keys of its own namespace and can never mint an admin key; naming another namespace gets `403`, and a foreign or admin key id on revoke looks like "not found" (`404`).
+Key management rule: an admin may manage any key. A non-admin may create, list and revoke only non-admin keys of its own namespace and can never mint an admin key; naming another namespace gets `403`, and a foreign or admin key id on revoke looks like "not found" (`404`). `KeysService` (`archon_search/services/keys_service.py`) applies this rule once, for REST, MCP and the CLI (which calls REST).
+
+**An admin key is server-wide whatever its namespace.** The admin flag comes from the record of the key that authenticated, not from the namespace on it: a key created with `--admin --namespace team-a` manages keys in every namespace and runs every admin-only operation above, while its own searches and ingests stay in `team-a`. Only an admin caller can create one (`403` otherwise), and the server accepts one without an expiry; the CLI prints a note after the token and, without `--expires`, a warning. Give an admin key an expiry (`--expires 7d`) or revoke it when the job is done. TOML `[namespaces]` tokens are never admin.
+
+### Revocation
+
+A revoked key is refused with `401` on its next request, on REST and on `/mcp`, including inside an MCP session it opened before the revoke (the middleware checks the token before the session is looked up). No restart is needed.
+
+The **current default key cannot be revoked**: revoking it would lock every client out of every interface. `DELETE /keys/{id}`, MCP `revoke_key` and `archon-search key revoke` answer `409` (MCP code `conflict`) for the active record whose hash equals the hash of the key the server currently runs as its default, and write nothing. Replace it with `archon-search key rotate`. While `ARCHON_SEARCH_API_KEY` is set the refusal says to unset it first, because rotation is blocked then. The record of an earlier default key, kept after a rotation, can be revoked; a record that is already revoked stays revocable (the call is idempotent).
 
 ## Key bootstrap
 
@@ -95,6 +103,7 @@ Several features remain out of scope:
 - **TOML `[namespaces]` changes require restart.** Managed keys hot-load from disk; TOML namespace tokens are read once at startup.
 - **Rotation serialization is per process.** `KeyStore.rotation_lock` serializes rotations through REST and the mounted `/mcp` app, which share one current default key (`app.state.api_key`), so a rotation through either transport retires the old default key on both at once. The lock does not span processes.
 - **`POST /keys/rotate` blocked when `ARCHON_SEARCH_API_KEY` env var is set** — returns `409` (the env var always wins).
+- **The current default key cannot be revoked** — `409`; replace it with `key rotate` (see [Revocation](#revocation)).
 
 Previously tracked as `SEC-1` ("no rotation, expiry, or revocation primitive") in [`../Architecture/530_technical_debt_refactoring_roadmap.md`](../Architecture/530_technical_debt_refactoring_roadmap.md): **resolved by D7**.
 
@@ -104,13 +113,17 @@ Previously tracked as `SEC-1` ("no rotation, expiry, or revocation primitive") i
 # Issue a key for a specific namespace
 archon-search key create --namespace my-team
 
-# List active keys
+# Issue an admin key (admin caller only) that expires in 7 days
+archon-search key create --namespace my-team --admin --expires 7d
+
+# List active keys (each line shows the admin flag); --json prints the REST body
 archon-search key list
+archon-search key list --json
 
 # Revoke a key (prompts for confirmation, showing the key's label if known)
 archon-search key revoke <id>
 
-# Revoke without the prompt (scripts / CI)
+# Revoke without the prompt (scripts / CI); without --yes a non-terminal stdin fails with exit 1
 archon-search key revoke <id> --yes
 
 # Rotate the default key (old key immediately revoked)
@@ -120,7 +133,7 @@ archon-search key rotate
 archon-search key rotate --grace 60s
 ```
 
-The raw token is printed to **stdout only** once at creation time — store it immediately. The same operations are available via `POST /keys`, `GET /keys`, `DELETE /keys/{id}`, and `POST /keys/rotate` REST endpoints (the last is admin-only), and via the `create_key`, `list_keys`, `revoke_key`, `rotate_key` MCP tools. `POST /keys` and `create_key` take an optional `admin` flag; only an admin key may set it.
+The raw token is printed to **stdout only** once at creation time — store it immediately. The same operations are available via `POST /keys`, `GET /keys`, `DELETE /keys/{id}`, and `POST /keys/rotate` REST endpoints (the last is admin-only), and via the `create_key`, `list_keys`, `revoke_key`, `rotate_key` MCP tools. `POST /keys` and `create_key` take an optional `admin` flag, as `key create --admin` does; only an admin key may set it. Every `key` subcommand accepts `--json` (the REST body alone on stdout, the token inside it for `create` and `rotate`).
 
 ## Legacy rotation procedure (requires restart)
 

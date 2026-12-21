@@ -1,8 +1,8 @@
 **Purpose**: Ordered, trackable roadmap for making every application feature available through REST, MCP and CLI on one shared implementation  
 **Audience**: Maintainers and contributors working on the interface-parity slices  
 **Status**: Draft  
-**Last reviewed**: 2026-11-09  
-**Next review**: 2026-12-02
+**Last reviewed**: 2026-12-21  
+**Next review**: 2027-01-21
 
 # Interface parity roadmap
 
@@ -32,7 +32,7 @@ The contract every slice follows is [Brief 00](./00_service_layer_foundation_bri
 
 - **D1** (2026-10-30): MCP ingest stays inline; REST ingest stays an async job. The service has one core and adapters pick the entry point.
 - **D2** (2026-10-30): `delete_document` and `search_with_context` (MCP only today) get REST and CLI versions.
-- **D3** (2026-10-30): Admin operations are exposed on MCP. MCP uses its own dedicated API key, non-admin by default. The `admin` flag is immutable after creation. To elevate, issue a new, time-boxed admin key (`key create --admin --expires`). To de-elevate, revoke that key. There is no in-place toggle (OWASP Session Management Cheat Sheet, "Renew the Session ID After Any Privilege Level Change"; MCP Security Best Practices, "Scope Minimization").
+- **D3** (2026-10-30): Admin operations are exposed on MCP. MCP uses its own dedicated API key, non-admin by default. The `admin` flag is immutable after creation. To elevate, issue a new admin key (`key create --admin`) and give it an expiry (`--expires`); the server also accepts an admin key without one, and the CLI warns when one is issued without it, so revoking it when the job is done is the operator's call. An admin key is server-wide whatever its namespace: it manages keys in every namespace and runs the admin-only operations, while its searches and ingests stay in its own namespace. To de-elevate, revoke that key. There is no in-place toggle (OWASP Session Management Cheat Sheet, "Renew the Session ID After Any Privilege Level Change"; MCP Security Best Practices, "Scope Minimization").
 - **D4** (2026-10-30): Graph view and view-token: MCP waived, CLI `graph view` added.
 - **D5** (2026-10-30): Where defaults or limits conflict between interfaces, the REST bounded values win (for example list limit 1-200, default 50).
 - **D6** (2026-10-30): `ingest`'s `ingested_by` is supplied by the adapter (MCP becomes `"mcp"`, not `"http"`). Before S16, check that nothing keys on the old value.

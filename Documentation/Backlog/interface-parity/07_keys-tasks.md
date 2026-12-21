@@ -494,7 +494,7 @@ flowchart LR
     - needs BE-18, BE-19 · completes S46
     - Tests
         - #unit_test — `tests/test_docs.py`, `tests/test_sanitized_wire_text_docs.py`, `tests/test_mcp_tool_count_docs.py` (existing) — still green; every edited page's `Last reviewed` and `Next review` moved as `990` requires
-- [ ] **BE-21** — Update the guides, the test docs and the repo docs of the plan's *Documentation update* list: [70_key_management_and_rotation.md](../../OperatorGuide/70_key_management_and_rotation.md), the SecurityGuide pages `02` and `06`, the DeveloperGuide pages `01`, `05`, `06` and `07` ("18 schema-validated" → 22), [tests/CLAUDE.md](../../../tests/CLAUDE.md), [200_testing_strategy.md](../../Architecture/200_testing_strategy.md), the root [CLAUDE.md](../../../CLAUDE.md) (names `KeysService` and `build_keys_service`, corrects the admin rule) and the D3 wording of [roadmap.md](./roadmap.md) #backend-role
+- [x] **BE-21** — Update the guides, the test docs and the repo docs of the plan's *Documentation update* list: [70_key_management_and_rotation.md](../../OperatorGuide/70_key_management_and_rotation.md), the SecurityGuide pages `02` and `06`, the DeveloperGuide pages `01`, `05`, `06` and `07` ("18 schema-validated" → 22), [tests/CLAUDE.md](../../../tests/CLAUDE.md), [200_testing_strategy.md](../../Architecture/200_testing_strategy.md), the root [CLAUDE.md](../../../CLAUDE.md) (names `KeysService` and `build_keys_service`, corrects the admin rule) and the D3 wording of [roadmap.md](./roadmap.md) #backend-role
     - — · 5.0h
     - needs BE-20, FE-4 · completes S46
     - Tests

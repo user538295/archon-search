@@ -1,8 +1,8 @@
 **Purpose**: A concrete pre-production checklist for hardening an `archon-search` deployment.
 **Audience**: IT admins and security engineers performing a deployment review.
 **Status**: Draft
-**Last reviewed**: 2026-10-25
-**Next review**: 2027-05-20
+**Last reviewed**: 2026-12-21
+**Next review**: 2027-07-21
 
 # Hardening Checklist
 
@@ -157,7 +157,7 @@ Backup access to `~/.archon-search/` should be limited to the same user; otherwi
 
 **D7** adds live key rotation and revocation — no server restart required. Bake rotation into your operational runbook:
 
-- Anyone who once had a managed key token retains it until you revoke it: `archon-search key revoke <id>`.
+- Anyone who once had a managed key token retains it until you revoke it: `archon-search key revoke <id>`. The current default key's record is refused with `409`: replace that key with `archon-search key rotate` instead.
 - To rotate the default key without downtime: `archon-search key rotate` (or `POST /keys/rotate`, admin only). Use `--grace <duration>` to allow in-flight requests to drain before the old key expires.
 - Anyone who had access to `.search.env` or the TOML `[namespaces]` block can still use those tokens until you rotate via the legacy procedure (edit file + restart). Legacy TOML tokens cannot be revoked via `key revoke` — remove them from `archon-search.toml` and restart.
 - See [`02_authentication_and_keys.md`](./02_authentication_and_keys.md) for both the managed-key and legacy rotation procedures.
