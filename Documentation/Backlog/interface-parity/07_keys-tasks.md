@@ -376,7 +376,7 @@ flowchart LR
         - #integration_test — `test_grace_out_of_range_is_the_fixed_text_on_mcp_and_the_framework_422_on_rest` (S32)
         - #integration_test — `test_rotate_failures_answer_the_fixed_texts_on_rest_and_mcp_and_an_unreadable_store_is_the_fixed_text` — write failure, incomplete rotation, blank key (S33, S34)
         - #integration_test — `test_rotate_rest_body_equals_the_characterization_pin` (S45)
-- [ ] **T-2** — Prove the admin-key lifecycle on the real app through REST and MCP (in `tests/integration/test_keys_revocation_e2e.py`): an admin key made for a short job reaches the admin routes and tools (`POST /keys/rotate` and `rotate_key` answer the env conflict, not `403`, with `ARCHON_SEARCH_API_KEY` left set), is revoked, and answers `401` after it #tester-role
+- [x] **T-2** — Prove the admin-key lifecycle on the real app through REST and MCP (in `tests/integration/test_keys_revocation_e2e.py`): an admin key made for a short job reaches the admin routes and tools (`POST /keys/rotate` and `rotate_key` answer the env conflict, not `403`, with `ARCHON_SEARCH_API_KEY` left set), is revoked, and answers `401` after it #tester-role
     - — · 3.0h
     - needs BE-10, BE-11, BE-14, BE-15, T-1 · completes S4
     - Tests

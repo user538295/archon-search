@@ -3,20 +3,23 @@
 A key revoked through REST or through the MCP tool is refused with ``401`` on REST and on ``/mcp`` with no restart; an MCP
 session opened before the revoke answers ``401`` on its next request (the middleware rejects it before the MCP library,
 and the session-to-credential binding is unchanged); a managed key that is not the default key may revoke itself and its
-next request is ``401``.
+next request is ``401``. An admin key is recognised as admin on REST and ``/mcp`` (the env-conflict answer to a rotate,
+not ``403``) until it is revoked, and is ``401`` from the next request on, with nothing rotated.
 
 The helpers are module-level and reusable: later tasks append more tests to this file.
 
-Scenarios: S18, S22, S23, S25 (contract C10).
+Scenarios: S4, S18, S22, S23, S25 (contract C10).
 """
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from archon_search.key_manager import get_keys_file
 from tests.integration.conftest import make_real_app
 from tests.integration.test_mcp_smoke_t1 import (
     _assert_tool_response_valid,
@@ -165,3 +168,83 @@ def test_e2e_a_key_revokes_itself_and_its_next_request_is_401(
         assert revoked.json() == {"id": key_id, "status": _REVOKED_STATUS}
         _assert_token_refused(client, token)
         _assert_token_live(client, admin_token)
+
+
+_ROTATE_PATH = "/keys/rotate"
+_HTTP_FORBIDDEN = 403
+_HTTP_CONFLICT = 409
+_CONFLICT_CODE = "conflict"
+_ENV_ROTATE_CONFLICT_TEXT = (
+    "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; "
+    "unset it first and restart the server to use managed key rotation."
+)
+_ADMIN_REQUIRED_TEXT = "this operation requires an admin API key"
+
+
+def _create_admin_key(client, admin_token: str, label: str) -> tuple[str, str]:
+    """Issue an admin key (for a short job) through REST and return ``(key_id, raw_token)``."""
+    created = client.post(
+        _KEYS_PATH,
+        json={"namespace": _KEY_NAMESPACE, "label": label, "admin": True},
+        headers=_bearer(admin_token),
+    )
+    assert created.status_code == _HTTP_CREATED, created.text
+    body = created.json()
+    assert body["admin"] is True
+    return body["id"], body["token"]
+
+
+def _rest_rotate(client, token: str):
+    return client.post(_ROTATE_PATH, json={"grace_seconds": 0}, headers=_bearer(token))
+
+
+def _mcp_rotate(client, token: str) -> dict[str, Any]:
+    """Call the ``rotate_key`` tool in a fresh session of ``token`` and return its parsed body."""
+    session_id = _mcp_initialize(client, token)
+    result = _mcp_call_tool(client, token, session_id, "rotate_key", {"grace_seconds": 0})
+    parsed = _assert_tool_response_valid(result, "rotate_key")
+    assert isinstance(parsed, dict), parsed
+    return parsed
+
+
+def test_e2e_an_admin_key_gets_the_env_conflict_on_rest_and_mcp_before_the_revoke_and_401_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S4: an admin key is recognised as admin (the env conflict, not ``403``) until it is revoked, then ``401``; nothing rotates."""
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, default_token):
+        # The variable is left set, as the suite has it: it is what turns an admin's rotate into the conflict.
+        assert os.environ.get("ARCHON_SEARCH_API_KEY") == default_token
+        admin_id, admin_key = _create_admin_key(client, default_token, "short-job-admin")
+        _plain_id, plain_key = _create_managed_key(client, default_token, "short-job-plain")
+        assert admin_key not in (default_token, plain_key)
+        _assert_token_live(client, admin_key)
+        keys_file = get_keys_file()
+        before = keys_file.read_bytes()
+
+        # Presence anchor: a non-admin key is refused with 403 on both interfaces, so the 409 below is the admin answer.
+        assert _rest_rotate(client, plain_key).status_code == _HTTP_FORBIDDEN
+        assert _mcp_rotate(client, plain_key) == {"error": _ADMIN_REQUIRED_TEXT, "code": "forbidden"}
+
+        rest = _rest_rotate(client, admin_key)
+        assert (rest.status_code, rest.json()) == (_HTTP_CONFLICT, {"detail": _ENV_ROTATE_CONFLICT_TEXT})
+        assert _mcp_rotate(client, admin_key) == {"error": _ENV_ROTATE_CONFLICT_TEXT, "code": _CONFLICT_CODE}
+        # Nothing rotated: the store is byte-identical and the default key still works.
+        assert keys_file.read_bytes() == before
+        assert _rest_status(client, default_token) == _HTTP_OK
+
+        revoked = client.delete(f"{_KEYS_PATH}/{admin_id}", headers=_bearer(default_token))
+        assert revoked.status_code == _HTTP_OK, revoked.text
+        assert revoked.json() == {"id": admin_id, "status": _REVOKED_STATUS}
+
+        assert _rest_rotate(client, admin_key).status_code == _HTTP_UNAUTHORIZED
+        _assert_token_refused(client, admin_key)
+        mcp_rotate = {
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {"name": "rotate_key", "arguments": {"grace_seconds": 0}},
+        }
+        assert client.post(_MCP_PATH, json=mcp_rotate, headers=_mcp_headers(admin_key)).status_code == _HTTP_UNAUTHORIZED
+        # The other keys are untouched.
+        _assert_token_live(client, default_token)
+        _assert_token_live(client, plain_key)
