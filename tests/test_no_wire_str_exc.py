@@ -201,9 +201,6 @@ _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     (f"{_SERVER}/routes_collections.py", "patch_collection", "ModelValidationError", 1),
     # `unsupported model '<name>'; supported: ...` — the registry's own text (model_specs.UnsupportedModelError).
     ("archon_search/model_validation.py", "validate_embedding_model", "UnsupportedModelError", 1),
-    # Curated rotation errors: the server-held current key is blank, grace_seconds out of range.
-    (f"{_SERVER}/mcp.py", "rotate_key", "BlankCurrentKeyError", 1),
-    (f"{_SERVER}/mcp.py", "rotate_key", "KeyRotationInputError", 1),
     # Curated job errors: no pending REWRITE migration, no graph nodes, ingest path not found.
     (f"{_SERVER}/routes_collections.py", "_migration_task", "NoPendingRewriteMigrationError", 1),
     (f"{_SERVER}/routes_graph.py", "_community_rebuild_task", "NoGraphNodesError", 1),

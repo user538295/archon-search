@@ -19,7 +19,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from archon_search.services.keys_command import INVALID_EXPIRES_AT_DETAIL
+from archon_search.services.keys_command import (
+    INVALID_EXPIRES_AT_DETAIL,
+    INVALID_GRACE_DETAIL,
+)
 from tests._fastmcp_stub import stub_mcp_tools
 
 _DEFAULT_COLLECTION = "default"
@@ -393,6 +396,7 @@ def test_mcp_rotate_key_grace_sets_expires_at(tmp_path, monkeypatch):
         assert old_record is not None
         assert old_record.expires_at is not None, "grace window key must have expires_at set"
         assert old_record.status == "active", "grace window key must remain active until expiry"
+        assert result2["old_key_expires_at"] == old_record.expires_at.isoformat().replace("+00:00", "Z")
 
 
 # ---------------------------------------------------------------------------
@@ -411,9 +415,7 @@ def test_mcp_rotate_key_write_failure_aborts(tmp_path, monkeypatch):
     initial_records = asyncio.run(key_store.list_keys())
     initial_count = len(initial_records)
 
-    # Patch asyncio.to_thread to raise OSError for the .search.env write only.
-    # The rotate_key tool calls _asyncio.to_thread where _asyncio is the asyncio module
-    # bound at block-execution time — patching asyncio.to_thread globally affects it.
+    # Fail only the .search.env write, leaving reads and keys.json operations intact.
     from archon_search._durable_io import atomic_write_bytes
 
     real_to_thread = asyncio.to_thread
@@ -489,7 +491,7 @@ def test_mcp_rotate_key_negative_grace_returns_error(tmp_path, monkeypatch):
     """rotate_key with grace_seconds < 0 returns a validation_error."""
     tools, _, _ = _get_tools(tmp_path, monkeypatch)
     result = asyncio.run(tools["rotate_key"](grace_seconds=-1))
-    assert result == {"error": "grace_seconds must be >= 0, got -1", "code": "validation_error"}
+    assert result == {"error": INVALID_GRACE_DETAIL, "code": "validation_error"}
 
 
 def test_mcp_rotate_key_grace_above_max_returns_error_without_writing(tmp_path, monkeypatch):
@@ -506,7 +508,7 @@ def test_mcp_rotate_key_grace_above_max_returns_error_without_writing(tmp_path, 
     result = asyncio.run(tools["rotate_key"](grace_seconds=over))
 
     assert result == {
-        "error": f"grace_seconds must be <= {MAX_ROTATE_GRACE_SECONDS}, got {over}",
+        "error": INVALID_GRACE_DETAIL,
         "code": "validation_error",
     }
     assert key_file.read_text() == before

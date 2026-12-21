@@ -65,20 +65,7 @@ from archon_search.jobs.export_archive import (
     quote_archive_value,
 )
 from archon_search.jobs.model import job_to_dict
-from archon_search.key_manager import (
-    KEY_STORE_UNREADABLE_DETAIL,
-    ROTATE_KEYS_JSON_FAILED_DETAIL,
-    ROTATE_WRITE_FAILED_DETAIL,
-    BlankCurrentKeyError,
-    KeyFileWriteError,
-    KeyRotationInputError,
-    KeyStore,
-    KeyStoreUnreadableError,
-    RotationIncompleteError,
-    load_or_generate_key,
-    resolve_rotation_key_file,
-    rotate_and_persist_default_key,
-)
+from archon_search.key_manager import KeyStore, load_or_generate_key
 from archon_search.model_validation import (
     ModelValidationError,
     validate_embedding_model,
@@ -117,14 +104,10 @@ from archon_search.server.schemas import (
     render_key_create_outcome,
     render_key_list_outcome,
     render_key_revoke_outcome,
+    render_key_rotate_outcome,
     render_route_outcome,
 )
-from archon_search.services.authz import (
-    FORBIDDEN_CODE,
-    AuthIdentity,
-    ForbiddenError,
-    require_admin,
-)
+from archon_search.services.authz import AuthIdentity
 from archon_search.services.container import (
     build_explain_service,
     build_jobs_service,
@@ -144,6 +127,7 @@ from archon_search.services.keys_command import (
     KeysCreateCommand,
     KeysListCommand,
     KeysRevokeCommand,
+    KeysRotateCommand,
 )
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
@@ -254,11 +238,11 @@ _INVALID_LIST_JOBS_RESPONSE_DETAIL = "list_jobs response failed schema validatio
 _INVALID_GET_JOB_RESPONSE_DETAIL = "get_job response failed schema validation"
 _INVALID_RESUME_JOB_RESPONSE_DETAIL = "resume_job response failed schema validation"
 _INVALID_CANCEL_JOB_RESPONSE_DETAIL = "cancel_job response failed schema validation"
-# revoke_key's response-schema failure, for the same reason.
-_INVALID_REVOKE_KEY_RESPONSE_DETAIL = "revoke_key response failed schema validation"
-# create_key's and list_keys' response-schema failures, for the same reason.
+# The four key tools' response-schema failures, for the same reason.
 _INVALID_CREATE_KEY_RESPONSE_DETAIL = "create_key response failed schema validation"
 _INVALID_LIST_KEYS_RESPONSE_DETAIL = "list_keys response failed schema validation"
+_INVALID_REVOKE_KEY_RESPONSE_DETAIL = "revoke_key response failed schema validation"
+_INVALID_ROTATE_KEY_RESPONSE_DETAIL = "rotate_key response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
 _INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
@@ -467,11 +451,6 @@ class _KeysServiceState:
             # ``build_keys_service_from_state`` publishes only when ``api_key`` read as live, i.e. never without a state.
             raise AttributeError(_NO_LIVE_API_KEY_STATE_MESSAGE)
         self._api_key_state.api_key = new_token
-
-
-def _forbidden(exc: ForbiddenError) -> McpErrorResponse:
-    """Answer a refused key/control tool call with the fixed authorization detail."""
-    return McpErrorResponse(error=str(exc), code=FORBIDDEN_CODE)
 
 
 async def _resolve_embedder(
@@ -1617,16 +1596,10 @@ def create_app(
     # -----------------------------------------------------------------------
     # Key-management tools (D7 BE-9) — registered only when key_store is set.
     # These tools mirror the REST /keys endpoints but are exposed over MCP.
-    # rotate_key runs the same key_manager.rotate_and_persist_default_key use case as
-    # POST /keys/rotate — it does NOT call the REST endpoint internally.
+    # Both transports delegate to the same KeysService.
     # -----------------------------------------------------------------------
 
     if key_store is not None:
-        import asyncio as _asyncio
-        import os as _os
-
-        from archon_search.key_manager import ENV_VAR as _ENV_VAR
-
         def _build_keys_service() -> KeysService:
             """A keys service over this app's key store and its live default key, built for one call.
 
@@ -1753,90 +1726,21 @@ def create_app(
             this MCP endpoint. When MCP is mounted on the REST server (``/mcp``), that is
             the key ``POST /keys/rotate`` would retire, and the new key is current for REST too.
             """
+            identity = _get_request_identity()
             try:
-                require_admin(_get_request_identity())
-            except ForbiddenError as exc:
-                return _forbidden(exc)
-
-            # Determine grace_seconds: argument wins over config default.
-            _grace: int
-            if grace_seconds is not None:
-                _grace = grace_seconds
-            else:
-                _grace = getattr(getattr(config, "auth", None), "rotate_grace_seconds", 0)
-
-            # Guard: if ARCHON_SEARCH_API_KEY is set, the env var overrides
-            # .search.env so rotation is silently ineffective (S23 parity).
-            if _os.environ.get(_ENV_VAR):
-                return McpErrorResponse(
-                    error=(
-                        "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; "
-                        "unset it first and restart the server to use managed key rotation."
-                    ),
-                    code="conflict",
-                )
-
-            async def read_current_token() -> str:
-                if api_key_state is not None:
-                    # The same current default key POST /keys/rotate reads and publishes.
-                    return api_key_state.api_key
-                # No server-held key: re-read .search.env. The use case validates
-                # grace_seconds before calling this, because load_or_generate_key may
-                # create .search.env.
-                current_token, _ = await _asyncio.to_thread(load_or_generate_key)
-                return current_token
-
-            def publish_new_token(new_token: str) -> None:
-                # Runs inside the rotation lock, only after both writes succeeded.
-                if api_key_state is not None:
-                    api_key_state.api_key = new_token
-
-            # The use case serialises the whole rotation under key_store.rotation_lock,
-            # shared with POST /keys/rotate. An out-of-range grace_seconds argument is the
-            # caller's error; a blank current key comes from server state (a server fault).
-            try:
-                result = await rotate_and_persist_default_key(
-                    key_store,
-                    key_file=resolve_rotation_key_file(),
-                    read_current_token=read_current_token,
-                    grace_seconds=_grace,
-                    publish_new_token=publish_new_token,
-                )
-            except BlankCurrentKeyError as exc:
-                return McpErrorResponse(error=str(exc), code=INTERNAL_ERROR_CODE)
-            except KeyRotationInputError as exc:
-                return McpErrorResponse(error=str(exc), code=_ERR_VALIDATION)
-            except KeyStoreUnreadableError:
-                return McpErrorResponse(error=KEY_STORE_UNREADABLE_DETAIL, code=INTERNAL_ERROR_CODE)
-            except KeyFileWriteError:
-                return McpErrorResponse(error=ROTATE_WRITE_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
-            except RotationIncompleteError:
-                return McpErrorResponse(error=ROTATE_KEYS_JSON_FAILED_DETAIL, code=INTERNAL_ERROR_CODE)
+                service = _build_keys_service()
             except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
-                return _internal_error("rotate_key failed")
-
-            new_key_id = result.new_key_id
-            old_record = result.old_record
-
-            old_key_id_str = old_record.id if old_record is not None else None
-            old_key_expires_at = old_record.expires_at if old_record is not None else None
-            old_key_status = old_record.status if old_record is not None else None
-
-            logger.info(
-                "mcp rotate_key: new_key_id=%s old_key_id=%s grace_seconds=%d",
-                new_key_id,
-                old_key_id_str,
-                _grace,
-            )
-
-            return {
-                "new_key_id": new_key_id,
-                "token": result.new_token,
-                "status": "active",
-                "old_key_id": old_key_id_str,
-                "old_key_expires_at": str(old_key_expires_at) if old_key_expires_at is not None else None,
-                "old_key_status": old_key_status,
-            }
+                return _internal_error("rotate_key: building the keys service failed")
+            try:
+                outcome = await service.rotate(KeysRotateCommand(grace_seconds=grace_seconds), identity)
+            except ServiceError as error:
+                return McpErrorResponse(error=error.detail, code=error.code)
+            try:
+                return render_key_rotate_outcome(outcome).model_dump(mode="json")
+            except ValidationError as exc:
+                # The rejected response can contain the new token. Never log the exception text or traceback.
+                logger.error("rotate_key: response schema validation failed (%s)", type(exc).__name__)
+                return McpErrorResponse(error=_INVALID_ROTATE_KEY_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
     # -----------------------------------------------------------------------
     # Graph inspection tools (E2b) — always registered; guard at runtime.

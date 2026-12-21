@@ -36,6 +36,7 @@ from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.jobs.export_archive import EXPORT_SCHEMA_VERSION
 from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
     ENV_VAR,
     ROTATE_KEYS_JSON_FAILED_DETAIL,
     ROTATE_WRITE_FAILED_DETAIL,
@@ -69,9 +70,12 @@ from archon_search.server.mcp_schemas import (
     IngestResultSchema,
     McpSearchResultSchema,
 )
+from archon_search.services import container as service_container
+from archon_search.services.keys_command import INVALID_GRACE_DETAIL
 from archon_search.services.keys_service import (
     CREATE_KEY_FAILED_DETAIL,
     REVOKE_KEY_FAILED_DETAIL,
+    ROTATE_KEY_FAILED_DETAIL,
 )
 from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
@@ -556,7 +560,7 @@ async def test_rotate_key_write_failure_does_not_echo_key_file_path(
     # The real loader would auto-generate the current key through the patched writer too.
     read = MagicMock(return_value=("aa" * 32, "file"))
 
-    with patch.object(_mcp_module(), "load_or_generate_key", read), caplog.at_level(logging.ERROR):
+    with patch.object(service_container, "load_or_generate_key", read), caplog.at_level(logging.ERROR):
         result, wire = await _wire(tools, "rotate_key", grace_seconds=None)
 
     write.assert_called_once()
@@ -571,13 +575,13 @@ async def test_rotate_key_current_key_read_failure_does_not_echo_key_file_path(
     read = MagicMock(side_effect=permission_error(".search.env"))
     tools = _tools(mock_pipeline(), key_store=key_store)
 
-    with patch.object(_mcp_module(), "load_or_generate_key", read), caplog.at_level(logging.ERROR):
+    with patch.object(service_container, "load_or_generate_key", read), caplog.at_level(logging.ERROR):
         result, wire = await _wire(tools, "rotate_key", grace_seconds=None)
 
     read.assert_called_once()
-    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, INTERNAL_ERROR_DETAIL)
+    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, ROTATE_KEY_FAILED_DETAIL)
     assert_logged_with_traceback(caplog, LEAK_NEEDLE)
-    assert "rotate_key failed" in caplog.text
+    assert "Failed to rotate the default key" in caplog.text
 
 
 async def test_rotate_key_unexpected_failure_after_the_key_read_logs_a_neutral_message(
@@ -590,14 +594,14 @@ async def test_rotate_key_unexpected_failure_after_the_key_read_logs_a_neutral_m
     read = MagicMock(return_value=("aa" * 32, "file"))
     tools = _tools(mock_pipeline(), key_store=key_store)
 
-    with patch.object(_mcp_module(), "load_or_generate_key", read), caplog.at_level(logging.ERROR):
+    with patch.object(service_container, "load_or_generate_key", read), caplog.at_level(logging.ERROR):
         result, wire = await _wire(tools, "rotate_key", grace_seconds=None)
 
     read.assert_called_once()
     verify.assert_awaited_once()
-    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, INTERNAL_ERROR_DETAIL)
+    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, ROTATE_KEY_FAILED_DETAIL)
     assert_logged_with_traceback(caplog, LEAK_NEEDLE)
-    assert "rotate_key failed" in caplog.text
+    assert "Failed to rotate the default key" in caplog.text
     assert "could not read the current default key" not in caplog.text
 
 
@@ -644,11 +648,11 @@ async def test_rotate_key_invalid_input_is_rejected_before_writing_the_key_file(
     read = MagicMock(return_value=("   ", "file"))  # a blank current default key
     tools = _tools(mock_pipeline(), key_store=key_store)
 
-    with patch.object(_mcp_module(), "load_or_generate_key", read), caplog.at_level(logging.ERROR):
+    with patch.object(service_container, "load_or_generate_key", read), caplog.at_level(logging.ERROR):
         result, _ = await _wire(tools, "rotate_key", grace_seconds=None)
 
     read.assert_called_once()
-    assert result == {"error": "current_token must not be empty", "code": _INTERNAL_ERROR_CODE}
+    assert result == {"error": BLANK_CURRENT_KEY_DETAIL, "code": _INTERNAL_ERROR_CODE}
     write.assert_not_called()
     rotate.assert_not_awaited()
     assert "rotate: rejected before writing .search.env: current_token must not be empty" in caplog.text
@@ -664,10 +668,10 @@ async def test_rotate_key_out_of_range_grace_is_rejected_before_the_current_key_
     read = MagicMock(return_value=("aa" * 32, "file"))
     tools = _tools(mock_pipeline(), key_store=key_store)
 
-    with patch.object(_mcp_module(), "load_or_generate_key", read):
+    with patch.object(service_container, "load_or_generate_key", read):
         result, _ = await _wire(tools, "rotate_key", grace_seconds=-1)
 
-    assert result == {"error": "grace_seconds must be >= 0, got -1", "code": "validation_error"}
+    assert result == {"error": INVALID_GRACE_DETAIL, "code": "validation_error"}
     read.assert_not_called()
     write.assert_not_called()
 
@@ -722,7 +726,7 @@ async def test_rotate_key_file_dir_creation_failure_does_not_echo_path(
     # The real loader would read the patched key file too; the current key is not under test.
     read = MagicMock(return_value=("aa" * 32, "file"))
 
-    with patch.object(_mcp_module(), "load_or_generate_key", read), caplog.at_level(logging.ERROR):
+    with patch.object(service_container, "load_or_generate_key", read), caplog.at_level(logging.ERROR):
         result, wire = await _wire(tools, "rotate_key", grace_seconds=None)
 
     read.assert_called_once()

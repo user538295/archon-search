@@ -1,4 +1,4 @@
-"""The MCP ``create_key``, ``list_keys`` and ``revoke_key`` tools as adapters on ``KeysService`` (BE-7, BE-11)."""
+"""The four MCP key-management tools as adapters on ``KeysService``."""
 from __future__ import annotations
 
 import logging
@@ -11,7 +11,12 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from starlette.datastructures import State
 
-from archon_search.key_manager import ENV_VAR, KeyStore, hash_token
+from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
+    ENV_VAR,
+    KeyStore,
+    hash_token,
+)
 from archon_search.server import mcp as mcp_module
 from archon_search.server.schemas import (
     KeyCreateResponse,
@@ -30,10 +35,12 @@ from archon_search.services.keys_command import (
     INVALID_STATUS_DETAIL,
     KeysCreateCommand,
     KeysListCommand,
+    KeysRotateOutcome,
 )
 from archon_search.services.keys_service import (
     CREATE_KEY_FAILED_DETAIL,
     DEFAULT_KEY_REVOKE_REFUSED_DETAIL,
+    ENV_KEY_ROTATE_CONFLICT_DETAIL,
     REVOKE_KEY_FAILED_DETAIL,
     key_not_found_detail,
 )
@@ -60,6 +67,10 @@ async def _create(app: StubFastMCP, **arguments: Any) -> Any:
 
 async def _list(app: StubFastMCP, **arguments: Any) -> Any:
     return await app.tools["list_keys"](**arguments)
+
+
+async def _rotate(app: StubFastMCP, **arguments: Any) -> Any:
+    return await app.tools["rotate_key"](**arguments)
 
 
 async def _revoke(app: StubFastMCP, key_id: str) -> Any:
@@ -334,8 +345,8 @@ async def test_create_and_list_map_forbidden_validation_error_and_internal_error
     assert result == {"error": error.detail, "code": code}
 
 
-@pytest.mark.parametrize("tool", ["create_key", "list_keys"])
-async def test_create_and_list_building_the_service_failing_answers_the_fixed_internal_error_and_logs(
+@pytest.mark.parametrize("tool", ["create_key", "list_keys", "rotate_key"])
+async def test_building_the_service_failing_answers_the_fixed_internal_error_and_logs(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tool: str
 ) -> None:
     monkeypatch.setattr(
@@ -450,3 +461,74 @@ async def test_list_keys_hands_the_service_the_status_and_namespace_unchanged(mo
 
     assert result == {"error": FOREIGN_NAMESPACE_DETAIL, "code": "forbidden"}
     service.list.assert_awaited_once_with(KeysListCommand(status="all", namespace="team-c"), identity)
+
+
+@pytest.mark.usefixtures("real_mcp_auth_context")
+async def test_rotate_key_without_identity_fails_closed_and_makes_no_service_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastmcp.exceptions import ToolError
+
+    builder = MagicMock()
+    monkeypatch.setattr(mcp_module, "build_keys_service_from_state", builder)
+    store = MagicMock()
+
+    with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
+        await _app(store).tools["rotate_key"]()
+
+    builder.assert_not_called()
+    assert store.mock_calls == []
+
+
+async def test_rotate_key_blank_current_key_answers_blank_current_key_detail_with_internal_error_never_the_exception_text(
+    key_store: KeyStore,
+) -> None:
+    app = _app(key_store, api_key_state=State({"api_key": "   "}))
+    assert await _rotate(app) == {"error": BLANK_CURRENT_KEY_DETAIL, "code": "internal_error"}
+
+
+async def test_rotate_key_env_conflict_and_non_admin_answer_conflict_and_forbidden(
+    key_store: KeyStore, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv(ENV_VAR, "configured-key")
+    app = _app(key_store)
+    assert await _rotate(app) == {"error": ENV_KEY_ROTATE_CONFLICT_DETAIL, "code": "conflict"}
+
+    monkeypatch.setattr(mcp_module, "_get_request_identity", lambda: _NON_ADMIN)
+    assert await _rotate(app) == {"error": ADMIN_REQUIRED_DETAIL, "code": "forbidden"}
+    assert await key_store.list_keys() == []
+
+
+_RENDER_TOKEN = "private-rotation-token"
+
+
+@pytest.fixture
+def invalid_rotate_app(monkeypatch: pytest.MonkeyPatch) -> StubFastMCP:
+    # Both rejected values contain sensitive data. Pydantic embeds them in its ValidationError.
+    service = MagicMock()
+    service.rotate = AsyncMock(return_value=KeysRotateOutcome(
+        new_key_id="new", token=_RENDER_TOKEN, old_key_id="old",
+        old_key_expires_at=hash_token(_RENDER_TOKEN), old_key_status=_RENDER_TOKEN,
+    ))
+    monkeypatch.setattr(mcp_module, "build_keys_service_from_state", MagicMock(return_value=service))
+    return _app(MagicMock())
+
+
+async def test_rotate_key_failed_render_answers_the_fixed_text_with_schema_validation_error(
+    invalid_rotate_app: StubFastMCP,
+) -> None:
+    assert await _rotate(invalid_rotate_app) == {
+        "error": "rotate_key response failed schema validation", "code": "schema_validation_error",
+    }
+
+
+async def test_rotate_key_render_failure_log_line_holds_no_token_or_hash(
+    invalid_rotate_app: StubFastMCP, caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level(logging.ERROR, logger=mcp_module.logger.name):
+        await _rotate(invalid_rotate_app)
+
+    assert "rotate_key: response schema validation failed (ValidationError)" in caplog.text
+    assert not any(record.exc_info for record in caplog.records), "the exception text must never be logged"
+    assert _RENDER_TOKEN not in caplog.text
+    assert hash_token(_RENDER_TOKEN) not in caplog.text
