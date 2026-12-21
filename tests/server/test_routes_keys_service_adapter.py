@@ -1,6 +1,6 @@
-"""REST ``DELETE /keys/{key_id}``: a thin adapter over ``KeysService.revoke``.
+"""The REST key routes as thin adapters over ``KeysService``: ``POST /keys``, ``GET /keys`` and ``DELETE /keys/{key_id}``.
 
-The route resolves the caller, builds a command, awaits the service and renders the outcome or the ``ServiceError``
+Each route resolves the caller, builds a command, awaits the service and renders the outcome or the ``ServiceError``
 through one error table closed with ``assert_never`` over every ``ServiceErrorKind``.  The stub-service tests drive only
 the adapter; the real-app test drives the whole stack over a real key store.  Every wire text below is a literal, so a
 changed constant cannot change its own expectation.
@@ -8,6 +8,7 @@ changed constant cannot change its own expectation.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,13 +22,36 @@ from archon_search.jobs.store import JobStore
 from archon_search.key_manager import ENV_VAR
 from archon_search.server import routes_keys
 from archon_search.server.app import create_app
-from archon_search.services.keys_command import KeysRevokeCommand, KeysRevokeOutcome
+from archon_search.services.keys_command import (
+    KeysCreateCommand,
+    KeysCreateOutcome,
+    KeysListCommand,
+    KeysListOutcome,
+    KeysRevokeCommand,
+    KeysRevokeOutcome,
+    KeyView,
+)
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
 _NAMESPACE = "tenant-a"
 _FACTORY = "archon_search.server.routes_keys.build_keys_service_from_state"
 _KEY_ID = "key-1"
 _DEFAULT_KEY_REFUSED = "the current default key cannot be revoked; run 'key rotate' to replace it"
+_CREATE_FAILED = "key creation failed; see the server log for details"
+_CREATED_AT = datetime(2030, 6, 7, 8, 9, 10, 123456, tzinfo=UTC)
+
+
+def _key_view() -> KeyView:
+    """One active managed key, the shape every render consumes."""
+    return KeyView(
+        id=_KEY_ID,
+        namespace=_NAMESPACE,
+        label="l",
+        created_at=_CREATED_AT,
+        expires_at=datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC),
+        status="active",
+        admin=False,
+    )
 
 # Kinds without a fixed detail take the caller's text; the others refuse one.
 _DETAIL_FOR_KIND = {
@@ -46,8 +70,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.KEY_OPERATION_FAILED: "key revocation failed; see the server log for details",
 }
 
-# kind -> (status, JSON body).  The five key kinds are the rows the key routes answer; every other kind is an unreachable
-# row (a JSON 500 with the kind's detail) that keeps the table exhaustive.
+# kind -> (status, JSON body).  The five key kinds are the rows the routes answer; ``VALIDATION`` is the ``422`` the
+# create and list adapters answer; every other kind is an unreachable row (a JSON 500) that keeps the table exhaustive.
 _ERROR_TABLE = [
     (ServiceErrorKind.KEY_FORBIDDEN, 403, {"detail": "admin key required"}),
     (ServiceErrorKind.KEY_NOT_FOUND, 404, {"detail": "Key not found: 'key-1'"}),
@@ -58,7 +82,7 @@ _ERROR_TABLE = [
         {"detail": "keys.json could not be read; no key changes were made; see the server log for details"},
     ),
     (ServiceErrorKind.KEY_OPERATION_FAILED, 500, {"detail": "key revocation failed; see the server log for details"}),
-    (ServiceErrorKind.VALIDATION, 500, {"detail": "validation text"}),
+    (ServiceErrorKind.VALIDATION, 422, {"detail": "validation text"}),
     (ServiceErrorKind.INVALID_GRAPH_MODE, 500, {"detail": "graph mode text"}),
     (ServiceErrorKind.GRAPH_DISABLED, 500, {"detail": "graph disabled text"}),
     (ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE, 500, {"detail": "scope filter text"}),
@@ -130,7 +154,7 @@ def test_keys_rest_error_table_covers_every_kind() -> None:
 def test_revoke_error_rows_per_kind_and_the_exhaustive_table(
     stub_service: MagicMock, kind: ServiceErrorKind, status: int, body: dict
 ) -> None:
-    """S51: the five key kinds answer ``403``, ``404``, ``409``, ``500``, ``500``; every other kind is a JSON ``500``."""
+    """S51: the five key kinds answer ``403``, ``404``, ``409``, ``500``, ``500``; ``VALIDATION`` is the ``422``."""
     stub_service.revoke = AsyncMock(side_effect=ServiceError(kind, _DETAIL_FOR_KIND.get(kind)))
 
     response = _client(_app()).delete(f"/keys/{_KEY_ID}")
@@ -196,3 +220,74 @@ def test_delete_of_the_current_default_keys_record_answers_409_with_the_fixed_te
         ordinary = client.post("/keys", json={"namespace": "default"}, headers=bearer).json()
         revoked = client.delete(f"/keys/{ordinary['id']}", headers=bearer)
         assert (revoked.status_code, revoked.json()) == (200, {"id": ordinary["id"], "status": "revoked"})
+
+
+# --- create and list adapters ---------------------------------------------------------------------------------------
+
+
+def test_create_key_hands_the_command_and_caller_over_and_renders_the_outcome(stub_service: MagicMock) -> None:
+    """S45: the adapter builds the command, passes the caller and renders the created key (token included)."""
+    key = _key_view()
+    stub_service.create = AsyncMock(return_value=KeysCreateOutcome(key=key, token="raw-token"))
+
+    response = _client(_app()).post(
+        "/keys", json={"namespace": _NAMESPACE, "label": "l", "expires_at": "2031-02-03T04:05:06Z"}
+    )
+
+    assert response.status_code == 201, response.text
+    assert response.json() == {
+        "id": key.id,
+        "token": "raw-token",
+        "namespace": _NAMESPACE,
+        "label": "l",
+        "created_at": "2030-06-07T08:09:10.123456Z",
+        "expires_at": "2031-02-03T04:05:06Z",
+        "status": "active",
+        "admin": False,
+    }
+    command, caller = stub_service.create.await_args.args
+    # The REST request model already parsed the aware datetime: the command carries it, not the string.
+    assert command == KeysCreateCommand(
+        namespace=_NAMESPACE, label="l", expires_at=datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC), admin=False
+    )
+    assert (caller.namespace, caller.admin) == (_NAMESPACE, False)
+
+
+def test_list_keys_hands_the_command_and_caller_over_and_renders_the_hidden_count(stub_service: MagicMock) -> None:
+    """S45: the list adapter passes its query parameters and renders the list without a token."""
+    stub_service.list = AsyncMock(return_value=KeysListOutcome(keys=(_key_view(),), hidden_revoked_count=2))
+
+    response = _client(_app()).get("/keys?status=all&namespace=tenant-a")
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["hidden_revoked_count"] == 2
+    assert [row["id"] for row in body["keys"]] == ["key-1"]
+    assert "token" not in body["keys"][0]
+    command, caller = stub_service.list.await_args.args
+    assert command == KeysListCommand(status="all", namespace=_NAMESPACE)
+    assert caller.namespace == _NAMESPACE
+
+
+def test_create_key_unexpected_failure_answers_the_fixed_500_text(stub_service: MagicMock) -> None:
+    """S53 REST create leg: the fixed text, never the store's message."""
+    stub_service.create = AsyncMock(
+        side_effect=ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, _CREATE_FAILED)
+    )
+
+    response = _client(_app()).post("/keys", json={"namespace": _NAMESPACE})
+
+    assert (response.status_code, response.json()) == (500, {"detail": _CREATE_FAILED})
+
+
+def test_naive_expires_at_and_an_unknown_status_are_the_framework_422() -> None:
+    """C5: the request models reject a naive ``expires_at`` and a status outside the closed set before the adapter."""
+    client = _client(_app())
+
+    naive = client.post("/keys", json={"namespace": _NAMESPACE, "expires_at": "2030-01-01T00:00:00"})
+    status = client.get("/keys?status=bogus")
+
+    assert naive.status_code == 422
+    assert "expires_at" in naive.text
+    assert status.status_code == 422
+    assert "status" in status.text

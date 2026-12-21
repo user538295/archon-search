@@ -183,8 +183,6 @@ _SERVER = "archon_search/server"
 _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     # ForbiddenError carries one of the fixed authz details in ``archon_search.services.authz``; it never embeds caller data.
     (f"{_SERVER}/authz.py", "require_admin_dependency", "policy.ForbiddenError", 1),
-    (f"{_SERVER}/routes_keys.py", "create_key", "ForbiddenError", 1),
-    (f"{_SERVER}/routes_keys.py", "list_keys", "ForbiddenError", 1),
     # Retryable store-lock timeout; the message carries only the timeout.
     (f"{_SERVER}/mcp.py", "ingest_file", "StoreBusyError", 1),
     (f"{_SERVER}/mcp.py", "ingest_directory", "StoreBusyError", 1),
@@ -203,10 +201,6 @@ _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     (f"{_SERVER}/routes_collections.py", "patch_collection", "ModelValidationError", 1),
     # `unsupported model '<name>'; supported: ...` — the registry's own text (model_specs.UnsupportedModelError).
     ("archon_search/model_validation.py", "validate_embedding_model", "UnsupportedModelError", 1),
-    # _validate_namespace's rule text (1); datetime.fromisoformat echoes only the caller's expires_at (2).
-    (f"{_SERVER}/mcp.py", "create_key", "ValueError", 1),
-    (f"{_SERVER}/mcp.py", "create_key", "ValueError", 2),
-    (f"{_SERVER}/routes_keys.py", "create_key", "ValueError", 1),
     # Curated rotation errors: the server-held current key is blank, grace_seconds out of range.
     (f"{_SERVER}/mcp.py", "rotate_key", "BlankCurrentKeyError", 1),
     (f"{_SERVER}/mcp.py", "rotate_key", "KeyRotationInputError", 1),

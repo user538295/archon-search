@@ -55,7 +55,12 @@ if TYPE_CHECKING:
         RoutingRecord,
     )
     from archon_search.services.jobs_service import JobsListOutcome
-    from archon_search.services.keys_command import KeysRevokeOutcome
+    from archon_search.services.keys_command import (
+        KeysCreateOutcome,
+        KeysListOutcome,
+        KeysRevokeOutcome,
+        KeyView,
+    )
     from archon_search.services.route_service import RouteOutcome
     from archon_search.services.search_service import SearchHit, SearchWithContextHit
     from archon_search.services.service_steps import AclGate
@@ -1492,6 +1497,42 @@ def render_job_outcome(job: IngestJob) -> JobResponse:
     Built from the 18 ``job_to_dict`` keys; ``result`` and ``progress`` keep their values and types.
     """
     return JobResponse(**job_to_dict(job))
+
+
+def _render_key_view(view: KeyView) -> KeyResponse:
+    """One key as the list row: every field maps one to one (``id`` is ``None`` for a TOML namespace token); never the token hash."""
+    return KeyResponse(
+        id=view.id,
+        namespace=view.namespace,
+        label=view.label,
+        created_at=view.created_at,
+        expires_at=view.expires_at,
+        status=view.status,
+        admin=view.admin,
+    )
+
+
+def render_key_create_outcome(outcome: KeysCreateOutcome) -> KeyCreateResponse:
+    """The one render from a create outcome to the create response (the raw token appears only here), called by REST and MCP."""
+    key = outcome.key
+    return KeyCreateResponse(
+        id=key.id,
+        token=outcome.token,
+        namespace=key.namespace,
+        label=key.label,
+        created_at=key.created_at,
+        expires_at=key.expires_at,
+        status=key.status,
+        admin=key.admin,
+    )
+
+
+def render_key_list_outcome(outcome: KeysListOutcome) -> KeyListResponse:
+    """The one render from a list outcome to the list response, called by REST and MCP."""
+    return KeyListResponse(
+        keys=[_render_key_view(view) for view in outcome.keys],
+        hidden_revoked_count=outcome.hidden_revoked_count,
+    )
 
 
 def render_key_revoke_outcome(outcome: KeysRevokeOutcome) -> KeyRevokeResponse:

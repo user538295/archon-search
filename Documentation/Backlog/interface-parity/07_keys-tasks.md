@@ -290,7 +290,7 @@ flowchart LR
         - #unit_test — `test_list_of_an_unreadable_keys_json_is_the_empty_list_while_create_fails_closed` — `KEY_STORE_UNREADABLE_DETAIL` on create (S13, S34 create leg)
         - #unit_test — `test_create_unexpected_failure_answers_create_key_failed_detail_with_the_cause_only_in_the_log` (S53 create leg)
         - #unit_test — `test_commands_are_frozen_and_the_validators_never_echo_input` (C2)
-- [ ] **BE-10** — Add `render_key_create_outcome` and `render_key_list_outcome` to [schemas.py](../../../archon_search/server/schemas.py) and turn `create_key` and `list_keys` in [routes_keys.py](../../../archon_search/server/routes_keys.py) into adapters over the one `_error_response` table; delete `_key_record_to_response` and the duplicated texts; remove the `create_key` and `list_keys` entries from the allowlist in [test_no_wire_str_exc.py](../../../tests/test_no_wire_str_exc.py) (they must still match, so it is the same change); update the tests that pin the quoted-namespace message — **atomic** #backend-role
+- [x] **BE-10** — Add `render_key_create_outcome` and `render_key_list_outcome` to [schemas.py](../../../archon_search/server/schemas.py) and turn `create_key` and `list_keys` in [routes_keys.py](../../../archon_search/server/routes_keys.py) into adapters over the one `_error_response` table; delete `_key_record_to_response` and the duplicated texts; remove the `create_key` and `list_keys` entries from the allowlist in [test_no_wire_str_exc.py](../../../tests/test_no_wire_str_exc.py) (they must still match, so it is the same change); update the tests that pin the quoted-namespace message — **atomic** #backend-role
     - Interface Adapter · 5.0h
     - needs BE-5, BE-6, BE-9 · completes C5, C8, S1, S7, S13, S45
     - Tests

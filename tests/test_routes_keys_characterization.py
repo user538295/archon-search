@@ -26,6 +26,9 @@ from archon_search.services.authz import (
     ADMIN_REQUIRED_DETAIL,
     FOREIGN_NAMESPACE_DETAIL,
 )
+from archon_search.services.keys_command import (
+    INVALID_NAMESPACE_DETAIL as _INVALID_NAMESPACE_DETAIL,
+)
 
 _FOREIGN_NAMESPACE = "other"
 _TOML_NAMESPACE = "toml-ns"
@@ -41,9 +44,6 @@ _TOML_KEY_HINT = (
     "remove it from the config file and restart the server."
 )
 _INVALID_NAMESPACE = "bad ns"
-_INVALID_NAMESPACE_DETAIL = (
-    "Invalid namespace 'bad ns': must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$"
-)
 _LEGACY_STAMP_AFTER_STARTUP = "2030-01-01T00:00:00Z"
 _BLANK_CURRENT_KEY_DETAIL = "current_token must not be empty"
 _FROZEN_NOW = datetime(2030, 6, 7, 8, 9, 10, 123456, tzinfo=UTC)
@@ -236,8 +236,8 @@ def test_rotate_200_body_the_403_for_a_non_admin_and_409_with_the_env_key_set(
 
 
 @pytest.mark.integration
-def test_post_keys_422_for_an_invalid_namespace_quotes_the_name_and_creates_nothing(client: TestClient) -> None:
-    # Delta pin: the keys service cutover (BE-10) replaces this text with a curated one.
+def test_post_keys_422_for_an_invalid_namespace_is_the_fixed_text_and_creates_nothing(client: TestClient) -> None:
+    # The delta the keys service cutover (BE-10) landed: the text no longer quotes the caller's namespace.
     before = {r["id"] for r in client.get("/keys?status=all").json()["keys"]}
 
     response = client.post("/keys", json={"namespace": _INVALID_NAMESPACE})

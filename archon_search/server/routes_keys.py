@@ -9,7 +9,6 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.openapi.constants import REF_PREFIX
 from fastapi.responses import JSONResponse
 
-from archon_search.constants import _validate_namespace
 from archon_search.key_manager import (
     BLANK_CURRENT_KEY_DETAIL,
     ENV_VAR,
@@ -18,7 +17,6 @@ from archon_search.key_manager import (
     ROTATE_WRITE_FAILED_DETAIL,
     BlankCurrentKeyError,
     KeyFileWriteError,
-    KeyRecord,
     KeyRotationInputError,
     KeyStore,
     KeyStoreUnreadableError,
@@ -36,23 +34,22 @@ from archon_search.server.schemas import (
     KeyCreateRequest,
     KeyCreateResponse,
     KeyListResponse,
-    KeyResponse,
     KeyRevokeResponse,
     KeyRotateRequest,
     KeyRotateResponse,
+    render_key_create_outcome,
+    render_key_list_outcome,
     render_key_revoke_outcome,
 )
 from archon_search.services.authz import (
     ADMIN_KEY_GRANT_DETAIL,
     FOREIGN_NAMESPACE_DETAIL,
-    ForbiddenError,
-    authorize_key_create,
-    authorize_key_listing_namespace,
-    can_manage_key,
 )
 from archon_search.services.container import build_keys_service_from_state
 from archon_search.services.keys_command import (
     INVALID_NAMESPACE_DETAIL,
+    KeysCreateCommand,
+    KeysListCommand,
     KeysRevokeCommand,
 )
 from archon_search.services.keys_service import (
@@ -187,8 +184,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
     """The one error table of the key routes: a :class:`ServiceError` kind to its REST body and status.
 
     The key kinds map to ``403`` (``KEY_FORBIDDEN``), ``404`` (``KEY_NOT_FOUND``), ``409`` (``KEY_CONFLICT``) and ``500``
-    (``KEY_STORE_UNREADABLE`` and ``KEY_OPERATION_FAILED``); every other kind is an unreachable ``500`` row that keeps the
-    table exhaustive.  The body is always ``{"detail": error.detail}``, a fixed or typed text, never an exception's.
+    (``KEY_STORE_UNREADABLE`` and ``KEY_OPERATION_FAILED``); ``VALIDATION`` is the fixed-text ``422`` (an invalid
+    namespace on create); every other kind is an unreachable ``500`` row that keeps the table exhaustive.  The body is always ``{"detail": error.detail}``, a fixed or typed text, never an exception's.
     """
     kind = error.kind
     match kind:
@@ -198,11 +195,12 @@ def _error_response(error: ServiceError) -> JSONResponse:
             return JSONResponse({"detail": error.detail}, status_code=404)
         case ServiceErrorKind.KEY_CONFLICT:
             return JSONResponse({"detail": error.detail}, status_code=409)
+        case ServiceErrorKind.VALIDATION:
+            return JSONResponse({"detail": error.detail}, status_code=422)
         case ServiceErrorKind.KEY_STORE_UNREADABLE | ServiceErrorKind.KEY_OPERATION_FAILED:
             return JSONResponse({"detail": error.detail}, status_code=500)
         case (
-            ServiceErrorKind.VALIDATION
-            | ServiceErrorKind.INVALID_GRAPH_MODE
+            ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED
             | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE
             | ServiceErrorKind.INVALID_SCOPE_FILTER
@@ -233,19 +231,6 @@ def _error_response(error: ServiceError) -> JSONResponse:
     assert_never(kind)
 
 
-def _key_record_to_response(record: KeyRecord) -> KeyResponse:
-    """Convert a ``KeyRecord`` to its REST response representation."""
-    return KeyResponse(
-        id=record.id,
-        namespace=record.namespace,
-        label=record.label,
-        created_at=record.created_at,
-        expires_at=record.expires_at,
-        status=record.status,
-        admin=record.admin,
-    )
-
-
 @router.post(
     "/keys",
     status_code=201,
@@ -260,7 +245,7 @@ def _key_record_to_response(record: KeyRecord) -> KeyResponse:
         **_ERROR_500_CREATE,
     },
 )
-async def create_key(body: KeyCreateRequest, request: Request) -> KeyCreateResponse:
+async def create_key(body: KeyCreateRequest, request: Request) -> KeyCreateResponse | JSONResponse:
     """Issue a new managed API key.
 
     The raw bearer token is returned exactly once in the response ``token``
@@ -269,40 +254,16 @@ async def create_key(body: KeyCreateRequest, request: Request) -> KeyCreateRespo
     Returns 403 for a non-admin caller that asks for another namespace or an admin key, 422 for an invalid
     namespace, and 500 with a fixed text when ``keys.json`` cannot be read or the create fails unexpectedly.
     """
-    try:
-        authorize_key_create(caller_identity(request), namespace=body.namespace, admin=body.admin)
-    except ForbiddenError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    # Validate namespace before any side-effects.
-    try:
-        _validate_namespace(body.namespace)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
-
-    key_store: KeyStore = request.app.state.key_store
-    try:
-        created = await key_store.create(
-            ns=body.namespace,
-            label=body.label,
-            expires_at=body.expires_at,
-            admin=body.admin,
-        )
-    except KeyStoreUnreadableError:
-        raise HTTPException(status_code=500, detail=KEY_STORE_UNREADABLE_DETAIL)
-
-    return KeyCreateResponse(
-        id=created.id,
-        token=created.token,
-        namespace=body.namespace,
-        label=body.label,
-        # Use the exact created_at from the store record to prevent divergence
-        # between the POST response and future GET /keys (which reads from disk).
-        created_at=created.created_at,
-        expires_at=body.expires_at,
-        status="active",
-        admin=body.admin,
+    caller = caller_identity(request)
+    service = build_keys_service_from_state(request.app.state)
+    command = KeysCreateCommand(
+        namespace=body.namespace, label=body.label, expires_at=body.expires_at, admin=body.admin
     )
+    try:
+        outcome = await service.create(command, caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_key_create_outcome(outcome)
 
 
 @router.get(
@@ -318,7 +279,7 @@ async def list_keys(
     request: Request,
     status: Literal["active", "revoked", "all"] = Query(default="active"),
     namespace: str | None = Query(default=None),
-) -> KeyListResponse:
+) -> KeyListResponse | JSONResponse:
     """List API keys.
 
     By default (``status=active``) only active keys are returned; revoked keys
@@ -337,37 +298,13 @@ async def list_keys(
     Returns 403 when a non-admin caller asks for another namespace.  An unreadable ``keys.json`` lists as
     no keys rather than failing, so this route declares no 500.
     """
-    identity = caller_identity(request)
+    caller = caller_identity(request)
+    service = build_keys_service_from_state(request.app.state)
     try:
-        namespace = authorize_key_listing_namespace(identity, namespace)
-    except ForbiddenError as exc:
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
-
-    key_store: KeyStore = request.app.state.key_store
-    all_records = [r for r in await key_store.list_keys() if can_manage_key(identity, r)]
-
-    # Apply optional namespace filter first so that hidden_revoked_count
-    # reflects only keys hidden from THIS scoped view (not global counts).
-    if namespace is not None:
-        scope = [r for r in all_records if r.namespace == namespace]
-    else:
-        scope = all_records
-
-    # Apply status filter within the scoped set.
-    if status == "active":
-        filtered = [r for r in scope if r.status == "active"]
-        hidden_revoked_count = sum(1 for r in scope if r.status == "revoked")
-    elif status == "revoked":
-        filtered = [r for r in scope if r.status == "revoked"]
-        hidden_revoked_count = 0
-    else:  # "all"
-        filtered = list(scope)
-        hidden_revoked_count = 0
-
-    return KeyListResponse(
-        keys=[_key_record_to_response(r) for r in filtered],
-        hidden_revoked_count=hidden_revoked_count,
-    )
+        outcome = await service.list(KeysListCommand(status=status, namespace=namespace), caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_key_list_outcome(outcome)
 
 
 @router.delete(
