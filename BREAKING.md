@@ -8,6 +8,63 @@
 
 ## Changelog
 
+### [next release] — MCP `create_key`, `list_keys`, `revoke_key` and `rotate_key`: dates are ISO 8601, responses are schema-validated, failures answer fixed texts, and the current default key cannot be revoked (2026-12-21)
+
+**Surface**: the four MCP key tools on `/mcp` (registered only with a key store), now served by the same `KeysService` as REST `/keys` and the CLI `key` commands. Tool names, count (27, or 23 without a key store) and arguments do not change.
+
+**What changed:**
+
+- **Dates**: `created_at` and `expires_at` (and `old_key_expires_at` of `rotate_key`) were `str(datetime)` (`2030-01-01 00:00:00+00:00`, with a space). They are now ISO 8601 (`2030-01-01T00:00:00Z`, with a `T`), the same value REST returns. A key that never expires, or a rotation with no old key, still answers `null`.
+- **Validated responses**: the key tools return the same models as REST, field for field, checked against their schemas like the search, explain, route and jobs tools (22 MCP tools are schema-validated, up from 18). A response that fails its schema answers `{"error": "<tool> response failed schema validation", "code": "schema_validation_error"}` (`create_key`, `list_keys`, `revoke_key` and `rotate_key` each have their own text); the cause is only logged, never the rejected values or the token.
+- **Fixed failure texts**: no key tool puts an exception's text on the wire any more. An invalid `expires_at` (unparsable or without a UTC offset) answers `expires_at must be a timezone-aware ISO 8601 datetime` (it was `invalid expires_at: <parser text>` or `expires_at must be timezone-aware (include UTC offset or Z suffix)`). An invalid namespace answers one text that does not quote the name (it was one of four texts: `Namespace name 'deny-all' is reserved and cannot be used.`, `Invalid namespace '<name>': must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`, `Invalid namespace '<name>': must not end with '_'` or `Invalid namespace '<name>': must not contain consecutive underscores '__'`; a client that matched any of them now gets the one fixed text). An out-of-range `grace_seconds` answers `grace_seconds must be between 0 and 3153600000` (it was `grace_seconds must be >= 0, got <value>` or `grace_seconds must be <= 3153600000, got <value>`, quoting the value). A blank current default key answers `the server's current default key is blank; see the server log for details` (it was the exception's text). A failed `revoke_key` answers `key revocation failed; see the server log for details` and a failed `rotate_key` answers `key rotation failed; see the server log for details` (both were the generic `internal error; see the server log for details`). A failed `create_key` keeps `key creation failed; see the server log for details`. All keep their codes (`validation_error`, `internal_error`).
+- **Default key**: `revoke_key` of the server's current default key (the managed record whose token the server is using) is refused with code `conflict` and the text `the current default key cannot be revoked; run 'key rotate' to replace it` (when `ARCHON_SEARCH_API_KEY` is set: `the current default key cannot be revoked; it comes from ARCHON_SEARCH_API_KEY: unset that variable and restart the server, then run 'key rotate' to replace it`). Nothing is written. It used to revoke the key, so the server's own token stopped working.
+- **Unreadable key store on revoke**: a non-admin caller of `revoke_key` while `keys.json` is unreadable got `Key not found: '<id>'` with code `not_found` (the authorization lookup read the store leniently, so an unreadable file looked empty). It now gets the fixed text `keys.json could not be read; no key changes were made; see the server log for details` with code `internal_error`, and nothing is written. An admin caller already got that answer.
+- **Counts**: the closed set of service error kinds grows from 26 to 31 (the five key kinds).
+
+**Migration**: an agent that parsed `created_at`, `expires_at` or `old_key_expires_at` as `YYYY-MM-DD HH:MM:SS+00:00` parses ISO 8601 (`datetime.fromisoformat` reads both). An agent that matched an error text by prefix or quoted value (`invalid expires_at:`, `Invalid namespace`, `Namespace name 'deny-all'`, `grace_seconds must be >=`) switches on `code` instead (`validation_error`, `conflict`, `internal_error`, `schema_validation_error`), and a non-admin agent that took `not_found` from `revoke_key` for "no such key" also handles `internal_error` for an unreadable key store. An agent that retired the default key with `revoke_key` calls `rotate_key`.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — REST `/keys` routes: `DELETE /keys/{key_id}` answers `409` for the current default key, the invalid-namespace `422` no longer quotes the name, and a blank current key or a failed key write answers a fixed `500` text (2026-12-21)
+
+**Surface**: REST `POST /keys`, `GET /keys`, `DELETE /keys/{key_id}` and `POST /keys/rotate` (and the CLI `key` commands that call them); both OpenAPI snapshots, which now declare the error statuses of every key route. Success bodies, `operationId`s and the status of every success do not change.
+
+**What changed:**
+
+- **New `409` on `DELETE /keys/{key_id}`**: revoking the server's current default key (the managed record whose token the server is using) answers `409` `{"detail": "the current default key cannot be revoked; run 'key rotate' to replace it"}`, or, when `ARCHON_SEARCH_API_KEY` is set, `{"detail": "the current default key cannot be revoked; it comes from ARCHON_SEARCH_API_KEY: unset that variable and restart the server, then run 'key rotate' to replace it"}`. Nothing is written. It used to answer `200` and revoke the key, so the server's own token stopped working. Revoking an already revoked key stays an idempotent `200`.
+- **Invalid namespace**: `POST /keys` with an invalid namespace answers `422` with one fixed text that does not quote the name (`namespace must start with a letter or digit, use only letters, digits, '_' and '-', be at most 64 characters, not end with '_', not contain '__' and not be 'deny-all'`). It was one of four texts that echoed the input or named the rule it broke (`Namespace name 'deny-all' is reserved and cannot be used.`, `Invalid namespace '<name>': must match ^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$`, `Invalid namespace '<name>': must not end with '_'` or `Invalid namespace '<name>': must not contain consecutive underscores '__'`); a client that matched any of them now gets the one fixed text. A non-admin caller still gets `403` before any namespace text.
+- **Unreadable key store on revoke**: `DELETE /keys/{key_id}` by a non-admin caller while `keys.json` is unreadable answered `404` `Key not found: '<id>'` (the authorization lookup read the store leniently, so an unreadable file looked empty). It now answers `500` `{"detail": "keys.json could not be read; no key changes were made; see the server log for details"}` and writes nothing. An admin caller already got that `500`.
+- **Blank current key**: `POST /keys/rotate` when the server's current default key is blank answers `500` `{"detail": "the server's current default key is blank; see the server log for details"}`. It was the exception's text.
+- **Failed key writes**: a failed `POST /keys`, `DELETE /keys/{key_id}` or `POST /keys/rotate` that the store did not explain answers `500` with a fixed JSON text (`key creation failed; see the server log for details`, `key revocation failed; see the server log for details` or `key rotation failed; see the server log for details`). It was the framework's bare `500` body. The existing `500` texts (`keys.json` unreadable, the key file not written, `keys.json` not updated) are unchanged.
+- **Declared statuses**: the OpenAPI snapshots now declare the error statuses these routes always answered (`401`, `403`, `404`, `409`, `422`, `500`) with their `{"detail": text}` body, and the new `409` on `DELETE`. The framework's own `422` (a malformed body, a naive `expires_at`, a `grace_seconds` or `status` outside its type) keeps its shape.
+
+**Migration**: a client that revoked the default key through `DELETE /keys/{key_id}` calls `POST /keys/rotate` instead and handles `409`. A client that matched any of the old namespace texts, the framework's bare `500` body or the exception text of a blank current key reads `detail` and switches on the HTTP status, and a non-admin client that took `404` from `DELETE /keys/{key_id}` for "no such key" also handles `500` for an unreadable key store.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — CLI `key create --admin` and `--json`; `key list`, `key revoke` and `key rotate` gain `--json`; `key revoke` fails closed without a terminal and without `--yes`; server errors print as `Error: <detail>` (2026-12-21)
+
+**Surface**: the `archon-search key` command group (`create`, `list`, `revoke`, `rotate`), which calls REST `/keys`.
+
+**What changed:**
+
+- **`key create --admin`**: issues an admin key (admin caller only; REST returns `403` to anyone else). After the token it prints a stderr note that an admin key manages keys in every namespace and runs the server-wide admin operations, whatever its `--namespace`, and, without `--expires`, a stderr warning that the key never expires. The token alone stays on stdout. The `admin:` line is added to the metadata `key create` prints.
+- **`--json`**: `key create`, `key list`, `key revoke` and `key rotate` print the REST body as the only stdout (`key create` and `key rotate` include the one-time token in it). Under `--json` the revoke prompt and `Aborted.` go to stderr.
+- **`key list`**: each row gains `admin: true` or `admin: false`.
+- **`key revoke` fails closed**: without `--yes` and without a terminal on stdin it prints `Error: stdin is not a terminal; pass --yes to revoke without a prompt.` on stderr, exits 1 and sends nothing. A piped `y` used to answer the prompt and revoke the key.
+- **Key id as one path segment**: the id of `key revoke` is percent-encoded as one path segment, so an id such as `../collections/x` can no longer reach another route (`httpx` removes dot segments, so it used to send `DELETE /collections/x`); an empty id prints `Error: the key id cannot be empty.` and exits 1.
+- **Error lines**: a refusal or failure from the server prints `Error: <detail>` (the server's text, cleaned of control characters) and exits 1. It printed `Error: server returned <status>: <body>`. Revoking the current default key prints the REST `409` text.
+
+**Migration**: a script that revoked with a piped `y` (`echo y | archon-search key revoke <id>`) passes `--yes`. A script that parsed `Error: server returned <status>: <body>` reads `Error: <detail>` or, better, the exit code. A script that parsed `key list` rows by position reads the new `admin:` field by name, or uses `key list --json`.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — New MCP `resume_job` and `cancel_job` tools: the tool count is 27 (23 without a key store) (2026-12-17)
 
 **Surface**: the MCP server on `/mcp`: two new tools, `resume_job` and `cancel_job`, registered before the key-store gate. REST `POST /jobs/{job_id}/resume` and `DELETE /jobs/{job_id}` answer the same outcomes from the same service.

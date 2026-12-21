@@ -483,7 +483,7 @@ flowchart LR
 
 ### Phase 6 · Close-out *(the release record, the documentation, the contract check and the stale-claim sweep; nothing here adds behaviour)*
 
-- [ ] **BE-19** — Write three [BREAKING.md](../../../BREAKING.md) entries (MCP, REST, CLI: the changes listed in the plan's *Documentation update* section) and one NR row each in [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) (NR-112 is the last), entry and row in one commit; counts agree with the code (22 schema-validated tools, 31 kinds, 27 and 23 tools) #backend-role
+- [x] **BE-19** — Write three [BREAKING.md](../../../BREAKING.md) entries (MCP, REST, CLI: the changes listed in the plan's *Documentation update* section) and one NR row each in [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) (NR-112 is the last), entry and row in one commit; counts agree with the code (22 schema-validated tools, 31 kinds, 27 and 23 tools) #backend-role
     - — · 2.5h
     - needs BE-14, BE-15, BE-16, FE-4 · completes S46
     - Tests
