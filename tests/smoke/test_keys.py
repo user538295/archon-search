@@ -1,14 +1,19 @@
-"""Smoke tests for ``archon-search key create --admin`` as a real subprocess against the real smoke server (07-KEYS T-3, S2, S3).
+"""Smoke tests for the ``archon-search key`` CLI as a real subprocess against the real smoke server (07-KEYS T-3, T-6).
+
+T-3 (S2, S3): ``key create --admin`` streams the token alone on stdout. T-6 (S26, S31): a key issued over REST is revoked
+through the CLI and its token then answers ``401``, and a rotate answers the env-key conflict on REST, MCP and the CLI.
 
 An admin key is server-wide and the smoke server is shared by the whole session, so every key a test here creates is
 revoked in a ``finally`` teardown, and the teardown checks that the revoked token then answers ``401``. The smoke
-default key issues every key under test (``_create_command`` passes it as ``--api-key``) and performs the teardown
-revoke through REST; a key under test never revokes anything. Labels are unique per run so a teardown revokes only
-what its own test issued; no test here revokes or rotates the default key itself.
+default key issues every key under test (the CLI ``create`` passes it as ``--api-key``, the REST issue sends it as the
+bearer) and performs the teardown revoke through REST; a key under test never revokes anything. Labels are unique per
+run so a teardown revokes only what its own test issued; no test here revokes or rotates the default key itself
+(the smoke server runs with ``ARCHON_SEARCH_API_KEY`` set, so a rotate is refused and changes nothing).
 """
 
 from __future__ import annotations
 
+import gc
 import os
 import signal
 import subprocess
@@ -19,7 +24,10 @@ from http import HTTPStatus
 
 import httpx
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 
+from archon_search.constants import CLI_ROUTE_REQUEST_TIMEOUT_SECONDS
 from tests.smoke.conftest import SmokeServer
 
 pytestmark = pytest.mark.xdist_group("smoke_e2e")
@@ -102,7 +110,7 @@ def _keys_revoked_afterwards(server: SmokeServer, label_prefix: str) -> Iterator
         for token in tokens:
             refused = _get_keys(server, token)
             if refused.status_code != HTTPStatus.UNAUTHORIZED:
-                failures.append(f"a revoked admin key is still accepted: {refused.status_code}")
+                failures.append(f"a revoked key is still accepted: {refused.status_code}")
         assert not failures, "; ".join(failures)
 
 
@@ -163,3 +171,94 @@ def test_e2e_cli_key_create_admin_with_and_without_expires_prints_the_warning_on
         assert "expires_at:" not in without_expires.stderr
         assert "never expires" not in with_expires.stderr
         assert "expires_at: " in with_expires.stderr
+
+
+# ---------------------------------------------------------------------------
+# T-6 (S26, S31): the CLI revoke then ``401``, and the rotate conflict on all three interfaces, on the real server
+# ---------------------------------------------------------------------------
+
+_MCP_CALL_TIMEOUT_S = CLI_ROUTE_REQUEST_TIMEOUT_SECONDS
+_CONFLICT_CODE = "conflict"
+_ROTATE_PATH = "/keys/rotate"
+_ENV_ROTATE_CONFLICT_TEXT = (
+    "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; "
+    "unset it first and restart the server to use managed key rotation."
+)
+
+
+def _key_command(server: SmokeServer, *args: str) -> list[str]:
+    """``archon-search key <args>`` aimed at *server* with its default key."""
+    return [
+        "uv", "run", "archon-search", "key", *args, "--api-url", server.base_url, "--api-key", server.api_key,
+    ]  # fmt: skip
+
+
+def _issue_throwaway_key(server: SmokeServer, label: str) -> tuple[str, str]:
+    """Issue a plain (non-admin) key through REST with the smoke default key and return ``(key_id, raw_token)``."""
+    created = httpx.post(
+        f"{server.base_url}{_KEYS_PATH}",
+        json={"namespace": _NAMESPACE, "label": label},
+        headers=_bearer(server.api_key),
+        timeout=_HTTP_TIMEOUT_S,
+    )
+    assert created.status_code == HTTPStatus.CREATED, created.text
+    body = created.json()
+    return body["id"], body["token"]
+
+
+def test_e2e_cli_key_revoke_then_a_rest_call_with_the_revoked_token_is_401(smoke_server: SmokeServer) -> None:
+    """S26: the CLI revokes a throwaway key on a real server; the very next REST call with its token is ``401``."""
+    label = _unique_label("cli-revoke")
+    with _keys_revoked_afterwards(smoke_server, label) as tokens:
+        key_id, token = _issue_throwaway_key(smoke_server, label)
+        tokens.append(token)
+        # Presence anchor: the key works before the revoke, so the 401 below is the revoke's doing.
+        before = _get_keys(smoke_server, token, namespace=_NAMESPACE)
+        assert before.status_code == HTTPStatus.OK, before.text
+        assert label in {record.get("label") for record in before.json()["keys"]}
+
+        revoked = _run_cli(_key_command(smoke_server, "revoke", key_id, "--yes"), timeout=_CLI_RUN_TIMEOUT_S)
+        assert revoked.returncode == 0, revoked.stderr
+        assert revoked.stdout == f"Key {key_id} revoked.\n"
+
+        after = _get_keys(smoke_server, token, namespace=_NAMESPACE)
+        assert after.status_code == HTTPStatus.UNAUTHORIZED, after.text
+        # The default key is untouched and the record is revoked, not removed.
+        listed = _get_keys(smoke_server, smoke_server.api_key, namespace=_NAMESPACE, status="revoked")
+        assert listed.status_code == HTTPStatus.OK, listed.text
+        assert key_id in {record["id"] for record in listed.json()["keys"]}
+
+
+async def _mcp_rotate(server: SmokeServer) -> dict[str, object]:
+    transport = StreamableHttpTransport(f"{server.base_url}/mcp/", headers=_bearer(server.api_key))
+    async with Client(transport, timeout=_MCP_CALL_TIMEOUT_S, init_timeout=_MCP_CALL_TIMEOUT_S) as mcp:
+        result = await mcp.call_tool("rotate_key", {"grace_seconds": 0}, raise_on_error=False)
+    gc.collect()
+    payload = result.structured_content
+    assert payload is not None, result
+    return payload
+
+
+async def test_e2e_rotate_with_the_env_key_set_answers_the_conflict_on_rest_mcp_and_the_cli(
+    smoke_server: SmokeServer,
+) -> None:
+    """S31: the smoke server runs with ``ARCHON_SEARCH_API_KEY`` set, so a rotate is the one conflict on all three; nothing rotates."""
+    keys_before = _get_keys(smoke_server, smoke_server.api_key, namespace=_FOREIGN_NAMESPACE, status="all")
+    assert keys_before.status_code == HTTPStatus.OK, keys_before.text
+
+    async with httpx.AsyncClient(base_url=smoke_server.base_url, timeout=_HTTP_TIMEOUT_S) as http:
+        rest = await http.post(_ROTATE_PATH, json={"grace_seconds": 0}, headers=_bearer(smoke_server.api_key))
+    assert (rest.status_code, rest.json()) == (HTTPStatus.CONFLICT, {"detail": _ENV_ROTATE_CONFLICT_TEXT})
+
+    mcp = await _mcp_rotate(smoke_server)
+    assert mcp == {"error": _ENV_ROTATE_CONFLICT_TEXT, "code": _CONFLICT_CODE}
+
+    cli = _run_cli(_key_command(smoke_server, "rotate"), timeout=_CLI_RUN_TIMEOUT_S)
+    assert cli.returncode == 1, cli.stderr
+    assert cli.stdout == ""
+    assert cli.stderr == f"Error: {_ENV_ROTATE_CONFLICT_TEXT}\n"
+
+    # Nothing was rotated or revoked: the default key still answers and the key records are unchanged.
+    keys_after = _get_keys(smoke_server, smoke_server.api_key, namespace=_FOREIGN_NAMESPACE, status="all")
+    assert keys_after.status_code == HTTPStatus.OK, keys_after.text
+    assert keys_after.json() == keys_before.json()

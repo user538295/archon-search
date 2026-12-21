@@ -469,7 +469,7 @@ flowchart LR
     - needs BE-8, BE-15, FE-5 · completes S19
     - Tests
         - #e2e_test — `test_e2e_after_a_rotation_revoking_the_default_key_is_refused_on_rest_mcp_and_cli_and_the_key_still_works` — one refusal text, nothing written, the key still answers on REST, `/mcp` and the CLI (S19)
-- [ ] **T-6** — Add the real-process legs to the smoke module: the CLI revokes a throwaway key and a REST call with its token answers `401`; a rotate on REST, MCP and the CLI answers the env conflict (the smoke server starts with `ARCHON_SEARCH_API_KEY` set, so nothing is ever rotated or revoked on the default key) #tester-role
+- [x] **T-6** — Add the real-process legs to the smoke module: the CLI revokes a throwaway key and a REST call with its token answers `401`; a rotate on REST, MCP and the CLI answers the env conflict (the smoke server starts with `ARCHON_SEARCH_API_KEY` set, so nothing is ever rotated or revoked on the default key) #tester-role
     - — · 4.0h
     - needs T-3, FE-4, BE-15 · completes C10, S26, S31
     - Tests
