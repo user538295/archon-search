@@ -58,7 +58,6 @@ from archon_search.pipeline import (
 from archon_search.server.mcp import (
     _INVALID_EXPLAIN_RESPONSE_DETAIL,
     _INVALID_SEARCH_RESPONSE_DETAIL,
-    CREATE_KEY_FAILED_DETAIL,
     INTERNAL_ERROR_DETAIL,
     SCHEMA_VALIDATION_DETAIL,
 )
@@ -70,6 +69,7 @@ from archon_search.server.mcp_schemas import (
     IngestResultSchema,
     McpSearchResultSchema,
 )
+from archon_search.services.keys_service import CREATE_KEY_FAILED_DETAIL
 from archon_search.services.service_error import (
     EXPLAIN_FAILED_DETAIL,
     INVALID_SEARCH_FILTERS_DETAIL,

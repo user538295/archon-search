@@ -200,8 +200,8 @@ async def test_a_transient_read_failure_before_the_revoke_never_lets_the_default
     keys_file_watch: KeysFileWatch,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    # The first read of ``keys.json`` fails and every later one succeeds: a guard that read leniently would see an empty
-    # store, let the admin's revoke through, and the revoke's own strict read would then revoke the default key.
+    # The guard's single read of ``keys.json`` fails and every later one succeeds: a guard that read leniently would see
+    # an empty store, let the admin's revoke through, and the revoke's own strict read would then revoke the default key.
     new_id, _ = await _rotated_default(store)
     keys_file = tmp_path / "keys.json"
     keys_file_watch.reset()
@@ -223,3 +223,27 @@ async def test_a_transient_read_failure_before_the_revoke_never_lets_the_default
     assert error.detail == KEY_STORE_UNREADABLE_DETAIL
     assert not keys_file_watch.rewritten
     assert [r.status for r in await store.load() if r.id == new_id] == ["active"]
+
+
+async def test_the_guard_looks_the_record_up_in_one_read_of_keys_json(
+    store: KeyStore,
+    read_current: _ForbiddenRead,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Two reads (verify, then load) leave a window where only the first can fail; one strict read leaves none.
+    new_id, _ = await _rotated_default(store)
+    keys_file = tmp_path / "keys.json"
+    real_read_bytes = Path.read_bytes
+    reads: list[Path] = []
+
+    def _counting_read_bytes(self: Path) -> bytes:
+        if self == keys_file:
+            reads.append(self)
+        return real_read_bytes(self)
+
+    monkeypatch.setattr(Path, "read_bytes", _counting_read_bytes)
+
+    await _refusal(_service(store, _Peek(store, NEW_TOKEN), read_current), new_id)
+
+    assert len(reads) == 1

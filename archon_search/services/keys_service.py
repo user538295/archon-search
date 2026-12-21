@@ -16,11 +16,30 @@ import os
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Final
 
-from archon_search.key_manager import ENV_VAR, KeyStoreUnreadableError, hash_token
-from archon_search.services.authz import AuthIdentity, caller_may_revoke
+from archon_search.key_manager import (
+    ENV_VAR,
+    KeyRecord,
+    KeyStoreUnreadableError,
+    hash_token,
+)
+from archon_search.services.authz import (
+    AuthIdentity,
+    ForbiddenError,
+    authorize_key_create,
+    authorize_key_listing_namespace,
+    caller_may_revoke,
+    can_manage_key,
+)
 from archon_search.services.keys_command import (
+    KeysCreateCommand,
+    KeysCreateOutcome,
+    KeysListCommand,
+    KeysListOutcome,
     KeysRevokeCommand,
     KeysRevokeOutcome,
+    KeyView,
+    normalize_keys_create_command,
+    normalize_keys_list_command,
     normalize_keys_revoke_command,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
@@ -38,6 +57,10 @@ TOML_KEY_HINT_DETAIL: Final[str] = (
     "This key is managed via archon-search.toml [namespaces] — "
     "remove it from the config file and restart the server."
 )
+
+#: Wire-safe text for an unexpected create failure: a store error can name the ``keys.json`` path or stored data, so the
+#: cause is logged with its traceback and never sent.
+CREATE_KEY_FAILED_DETAIL: Final[str] = "key creation failed; see the server log for details"
 
 #: Wire-safe text for an unexpected revoke failure: a store error can name the ``keys.json`` path or stored data, so the
 #: cause is logged with its traceback and never sent.
@@ -61,8 +84,21 @@ def key_not_found_detail(key_id: object) -> str:
     return f"Key not found: {key_id!r}"
 
 
+def _key_view(record: KeyRecord) -> KeyView:
+    """The wire-safe view of *record* (no token hash)."""
+    return KeyView(
+        id=record.id,
+        namespace=record.namespace,
+        label=record.label,
+        created_at=record.created_at,
+        expires_at=record.expires_at,
+        status=record.status,
+        admin=record.admin,
+    )
+
+
 class KeysService:
-    """Revokes keys for a resolved caller.  One class and one code path; each adapter builds its own instance."""
+    """Creates, lists and revokes keys for a resolved caller.  One class and one code path; each adapter builds its own instance."""
 
     def __init__(
         self,
@@ -78,16 +114,79 @@ class KeysService:
         self._peek_current_token = peek_current_token
         self._publish_new_token = publish_new_token
 
+    async def create(self, command: KeysCreateCommand, caller: AuthIdentity) -> KeysCreateOutcome:
+        """Issue a key for *command* and return it with its raw token (shown once, never stored).
+
+        The first failing rule wins: authorization (a non-admin caller asking for an admin key, or for another
+        namespace's key) is ``KEY_FORBIDDEN`` with the authz text, before the namespace is validated, so an
+        unauthorised caller never learns whether a name is valid; an invalid namespace is ``VALIDATION``
+        (``INVALID_NAMESPACE_DETAIL``); an unparsable or naive ``expires_at`` is ``VALIDATION``
+        (``INVALID_EXPIRES_AT_DETAIL``; a past value is accepted); an unreadable ``keys.json`` is
+        ``KEY_STORE_UNREADABLE`` (create fails closed); any other store failure is logged with its traceback and raised
+        as ``KEY_OPERATION_FAILED`` (``CREATE_KEY_FAILED_DETAIL``).
+        """
+        try:
+            authorize_key_create(caller, namespace=command.namespace, admin=command.admin)
+        except ForbiddenError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_FORBIDDEN, exc.detail) from exc
+        valid = normalize_keys_create_command(command)
+        try:
+            created = await self._store.create(
+                ns=valid.namespace,
+                label=valid.label,
+                expires_at=valid.expires_at,
+                admin=valid.admin,
+            )
+        except KeyStoreUnreadableError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_STORE_UNREADABLE) from exc
+        except Exception as exc:
+            logger.exception("Failed to create a key in namespace %r", valid.namespace)
+            raise ServiceError(ServiceErrorKind.KEY_OPERATION_FAILED, CREATE_KEY_FAILED_DETAIL) from exc
+        # ``created_at`` is the store record's own value, so this answer and a later listing agree.
+        stored = KeyRecord(
+            id=created.id,
+            token_hash=hash_token(created.token),
+            namespace=valid.namespace,
+            label=valid.label,
+            created_at=created.created_at,
+            expires_at=valid.expires_at,
+            admin=valid.admin,
+        )
+        return KeysCreateOutcome(key=_key_view(stored), token=created.token)
+
+    async def list(self, command: KeysListCommand, caller: AuthIdentity) -> KeysListOutcome:
+        """List the keys *caller* may manage, narrowed by ``command.namespace`` and ``command.status``.
+
+        The first failing rule wins: an unknown status is ``VALIDATION`` (``INVALID_STATUS_DETAIL``); a non-admin caller
+        naming another namespace is ``KEY_FORBIDDEN`` (a non-admin caller is otherwise pinned to its own namespace, an
+        admin may ask for any or none).  The listing reads leniently (an unreadable ``keys.json`` is an empty list),
+        keeps what the caller may manage, applies the namespace scope, then the status filter.  ``hidden_revoked_count``
+        is the revoked keys of that scope the ``active`` view hid, and 0 for any other status.
+        """
+        status = normalize_keys_list_command(command).status
+        try:
+            namespace = authorize_key_listing_namespace(caller, command.namespace)
+        except ForbiddenError as exc:
+            raise ServiceError(ServiceErrorKind.KEY_FORBIDDEN, exc.detail) from exc
+        scope = [
+            record
+            for record in await self._store.list_keys()
+            if can_manage_key(caller, record) and (namespace is None or record.namespace == namespace)
+        ]
+        shown = scope if status == "all" else [record for record in scope if record.status == status]
+        hidden_revoked_count = sum(1 for record in scope if record.status == "revoked") if status == "active" else 0
+        return KeysListOutcome(keys=tuple(_key_view(record) for record in shown), hidden_revoked_count=hidden_revoked_count)
+
     async def revoke(self, command: KeysRevokeCommand, caller: AuthIdentity) -> KeysRevokeOutcome:
         """Revoke the key *command* names and return its id; a repeat revoke succeeds without a write.
 
         The first failing rule wins: the literal id ``null`` (a TOML token) is ``KEY_NOT_FOUND`` with the TOML hint; an
         empty or non-string id is ``KEY_NOT_FOUND`` with the text of an unknown id before the store is read; an
         unreadable ``keys.json`` is ``KEY_STORE_UNREADABLE`` (read strictly for every caller: a non-admin caller's
-        authorization lookup and the default-key guard each verify it first, so an unreadable store is never taken for
-        an empty one); an id the caller may not revoke (a non-admin caller and a foreign namespace's key or an admin
-        key) is ``KEY_NOT_FOUND`` with the text of an unknown id, so a key's existence is not revealed; the active
-        record of the current default key is ``KEY_CONFLICT`` (``DEFAULT_KEY_REVOKE_REFUSED_DETAIL``, or
+        authorization lookup is verified first and the default-key guard looks the record up in one strict read, so an
+        unreadable store is never taken for an empty one); an id the caller may not revoke (a non-admin caller and a
+        foreign namespace's key or an admin key) is ``KEY_NOT_FOUND`` with the text of an unknown id, so a key's
+        existence is not revealed; the active record of the current default key is ``KEY_CONFLICT`` (``DEFAULT_KEY_REVOKE_REFUSED_DETAIL``, or
         ``DEFAULT_KEY_REVOKE_REFUSED_ENV_DETAIL`` while ``ARCHON_SEARCH_API_KEY`` is set), decided after authorization
         and before the store's own answer for an unknown id; an id the store does not know is ``KEY_NOT_FOUND``
         likewise; any other failure is logged with its traceback and raised as ``KEY_OPERATION_FAILED`` (fixed text).
@@ -124,12 +223,12 @@ class KeysService:
         """Raise ``KEY_CONFLICT`` when *key_id* is the active record of the current default key (call under the rotation lock).
 
         The current token comes from ``peek_current_token`` only (never the rotation reader); ``None`` guards nothing.
-        An unknown or already revoked record is left to ``KeyStore.revoke`` (not found, idempotent no-op).  The store is
-        verified readable first, for every caller: ``load`` alone reads a transient read error as an empty store, which
-        would let the revoke past the guard when ``KeyStore.revoke``'s own strict read then succeeded.
+        An unknown or already revoked record is left to ``KeyStore.revoke`` (not found, idempotent no-op).  The record is
+        looked up in ONE strict read, for every caller: the lenient ``load`` reads a transient read error as an empty
+        store, which would let the revoke past the guard when ``KeyStore.revoke``'s own strict read then succeeded, and a
+        verify-then-load pair would leave that same gap between its two reads.
         """
-        await self._store.verify_readable()
-        record = next((r for r in await self._store.load() if r.id == key_id), None)
+        record = next((r for r in await self._store.load_strict() if r.id == key_id), None)
         if record is None or record.status != "active":
             return
         current_token = await self._peek_current_token()

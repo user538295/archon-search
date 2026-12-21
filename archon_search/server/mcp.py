@@ -140,6 +140,7 @@ from archon_search.services.jobs_command import (
     JobsListCommand,
     JobsResumeCommand,
 )
+from archon_search.services.keys_service import CREATE_KEY_FAILED_DETAIL
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
     SearchCommand,
@@ -263,7 +264,6 @@ COLLECTION_UNAVAILABLE_CODE = "collection_unavailable"
 # The full exception goes to the server log only — CLAUDE.md hard invariant.
 INTERNAL_ERROR_DETAIL = "internal error; see the server log for details"
 SCHEMA_VALIDATION_DETAIL = "response schema validation failed; see the server log for details"
-CREATE_KEY_FAILED_DETAIL = "key creation failed; see the server log for details"
 JOB_STORE_NOT_CONFIGURED_DETAIL = "job store not configured"
 DESCRIPTION_WRITER_NOT_CONFIGURED_DETAIL = "description writer not configured"
 

@@ -317,9 +317,17 @@ class KeyStore:
         except Exception as exc:
             raise _unreadable("keys.json contains invalid records — treating as corrupted key store: %s", exc) from exc
 
+    async def load_strict(self) -> list[KeyRecord]:
+        """Return all records read fresh from ``keys.json``; raise ``KeyStoreUnreadableError`` if it exists but is unusable.
+
+        The strict counterpart of :meth:`load`: an unreadable file is never taken for an empty store, and the read
+        bypasses the cache, so one call both verifies and returns what a mutation would see.
+        """
+        return self._load_for_update()
+
     async def verify_readable(self) -> None:
         """Raise ``KeyStoreUnreadableError`` if ``keys.json`` exists but cannot be read or parsed."""
-        self._load_for_update()
+        await self.load_strict()
 
     async def active_keys(self) -> list[KeyRecord]:
         """Return all non-expired active records.

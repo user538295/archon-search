@@ -37,7 +37,11 @@ class AuthIdentity:
 
 
 class ForbiddenError(Exception):
-    """The authenticated caller may not do this; ``str(exc)`` is a fixed, wire-safe detail."""
+    """The authenticated caller may not do this; ``detail`` (and ``str(exc)``) is a fixed, wire-safe text."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
 
 
 def require_admin(identity: AuthIdentity | None) -> None:
