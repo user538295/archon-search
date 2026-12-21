@@ -19,7 +19,12 @@ from archon_search.config import SearchConfig
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.jobs.scheduler import JobScheduler
 from archon_search.jobs.store import JobStore
-from archon_search.key_manager import ENV_VAR, get_keys_file, hash_token
+from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
+    ENV_VAR,
+    get_keys_file,
+    hash_token,
+)
 from archon_search.server.app import create_app
 from archon_search.services.authz import (
     ADMIN_KEY_GRANT_DETAIL,
@@ -45,7 +50,6 @@ _TOML_KEY_HINT = (
 )
 _INVALID_NAMESPACE = "bad ns"
 _LEGACY_STAMP_AFTER_STARTUP = "2030-01-01T00:00:00Z"
-_BLANK_CURRENT_KEY_DETAIL = "current_token must not be empty"
 _FROZEN_NOW = datetime(2030, 6, 7, 8, 9, 10, 123456, tzinfo=UTC)
 _FROZEN_CREATED_AT = "2030-06-07T08:09:10.123456Z"
 _EXPIRES_AT_REQUEST = "2031-02-03T04:05:06+00:00"
@@ -247,10 +251,9 @@ def test_post_keys_422_for_an_invalid_namespace_is_the_fixed_text_and_creates_no
 
 
 @pytest.mark.integration
-def test_rotate_500_for_a_blank_current_key_carries_the_exception_text_and_writes_nothing(
+def test_rotate_500_for_a_blank_current_key_carries_the_fixed_text_and_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    # Delta pin: today ``detail`` is ``str(exc)`` of BlankCurrentKeyError; BE-14 answers a sanitized constant.
     app = _build_app(tmp_path, monkeypatch, env_key=None)
     with TestClient(app) as client:
         admin = client.post(
@@ -262,7 +265,7 @@ def test_rotate_500_for_a_blank_current_key_carries_the_exception_text_and_write
 
         response = client.post("/keys/rotate", json={}, headers=_bearer(admin.json()["token"]))
 
-        assert (response.status_code, response.json()) == (500, {"detail": _BLANK_CURRENT_KEY_DETAIL})
+        assert (response.status_code, response.json()) == (500, {"detail": BLANK_CURRENT_KEY_DETAIL})
         assert get_keys_file().read_bytes() == keys_before
 
 

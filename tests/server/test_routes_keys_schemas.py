@@ -1,20 +1,40 @@
-"""Shared key wire renders (C8): create, list and revoke outcomes to their response models."""
+"""Shared key wire renders (C8): create, list, revoke and rotate outcomes to their response models."""
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
 from archon_search.server.schemas import (
     KeyRevokeResponse,
+    KeyRotateResponse,
     render_key_create_outcome,
     render_key_list_outcome,
     render_key_revoke_outcome,
+    render_key_rotate_outcome,
 )
 from archon_search.services.keys_command import (
     KeysCreateOutcome,
     KeysListOutcome,
     KeysRevokeOutcome,
+    KeysRotateOutcome,
     KeyView,
 )
+
+
+def test_render_key_rotate_outcome_builds_the_rotate_model_with_the_old_key_fields() -> None:
+    expires = datetime(2031, 2, 3, 4, 5, 6, tzinfo=UTC)
+    outcome = KeysRotateOutcome("new-id", "new-token", "old-id", expires, "active")
+
+    rendered = render_key_rotate_outcome(outcome)
+
+    assert isinstance(rendered, KeyRotateResponse)
+    assert rendered.model_dump(mode="json") == {
+        "new_key_id": "new-id",
+        "token": "new-token",
+        "status": "active",
+        "old_key_id": "old-id",
+        "old_key_expires_at": "2031-02-03T04:05:06Z",
+        "old_key_status": "active",
+    }
 
 
 def test_render_key_revoke_outcome_builds_the_revoke_model() -> None:

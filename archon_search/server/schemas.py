@@ -59,6 +59,7 @@ if TYPE_CHECKING:
         KeysCreateOutcome,
         KeysListOutcome,
         KeysRevokeOutcome,
+        KeysRotateOutcome,
         KeyView,
     )
     from archon_search.services.route_service import RouteOutcome
@@ -1538,6 +1539,18 @@ def render_key_list_outcome(outcome: KeysListOutcome) -> KeyListResponse:
 def render_key_revoke_outcome(outcome: KeysRevokeOutcome) -> KeyRevokeResponse:
     """The one render from a revoke outcome to the revoke response (status ``revoked``), called by REST and MCP."""
     return KeyRevokeResponse(id=outcome.id, status="revoked")
+
+
+def render_key_rotate_outcome(outcome: KeysRotateOutcome) -> KeyRotateResponse:
+    """Render the new default key and the previous key's status and expiry for REST and MCP."""
+    return KeyRotateResponse(
+        new_key_id=outcome.new_key_id,
+        token=outcome.token,
+        status="active",
+        old_key_id=outcome.old_key_id,
+        old_key_expires_at=outcome.old_key_expires_at,
+        old_key_status=outcome.old_key_status,
+    )
 
 
 def render_jobs_list_outcome(outcome: JobsListOutcome) -> JobListResponse:

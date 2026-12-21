@@ -36,6 +36,7 @@ from archon_search.graph_inspector import (
 )
 from archon_search.jobs.store import JobStore
 from archon_search.key_manager import (
+    BLANK_CURRENT_KEY_DETAIL,
     ROTATE_KEYS_JSON_FAILED_DETAIL,
     ROTATE_WRITE_FAILED_DETAIL,
 )
@@ -484,7 +485,7 @@ def test_rotate_invalid_input_is_rejected_before_writing_the_key_file(
         response = client.post("/keys/rotate", json={})
 
     assert response.status_code == _HTTP_INTERNAL_ERROR, response.text
-    assert response.json() == {"detail": "current_token must not be empty"}
+    assert response.json() == {"detail": BLANK_CURRENT_KEY_DETAIL}
     write.assert_not_called()
     rotate.assert_not_awaited()
     assert app.state.api_key == "   "

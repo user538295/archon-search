@@ -1,4 +1,4 @@
-"""The REST key routes as thin adapters over ``KeysService``: ``POST /keys``, ``GET /keys`` and ``DELETE /keys/{key_id}``.
+"""The REST key routes as thin adapters over ``KeysService``: create, list, revoke and rotate.
 
 Each route resolves the caller, builds a command, awaits the service and renders the outcome or the ``ServiceError``
 through one error table closed with ``assert_never`` over every ``ServiceErrorKind``.  The stub-service tests drive only
@@ -29,6 +29,8 @@ from archon_search.services.keys_command import (
     KeysListOutcome,
     KeysRevokeCommand,
     KeysRevokeOutcome,
+    KeysRotateCommand,
+    KeysRotateOutcome,
     KeyView,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
@@ -119,7 +121,7 @@ _ERROR_TABLE = [
 ]
 
 
-def _app(*, authenticated: bool = True) -> FastAPI:
+def _app(*, authenticated: bool = True, admin: bool = False) -> FastAPI:
     app = FastAPI()
     app.include_router(routes_keys.router)
     app.state.key_store = MagicMock()
@@ -128,6 +130,7 @@ def _app(*, authenticated: bool = True) -> FastAPI:
         @app.middleware("http")
         async def _stamp_identity(request: Request, call_next):  # type: ignore[no-untyped-def]
             request.state.namespace = _NAMESPACE
+            request.state.admin = admin
             return await call_next(request)
 
     return app
@@ -291,3 +294,83 @@ def test_naive_expires_at_and_an_unknown_status_are_the_framework_422() -> None:
     assert "expires_at" in naive.text
     assert status.status_code == 422
     assert "status" in status.text
+
+
+def test_rotate_rejects_non_admin_before_field_validation_but_after_json_parsing() -> None:
+    with patch(_FACTORY) as factory, _client(_app()) as client:
+        invalid_field = client.post("/keys/rotate", json={"grace_seconds": -1})
+        malformed_json = client.post("/keys/rotate", content="{", headers={"Content-Type": "application/json"})
+
+    assert (invalid_field.status_code, invalid_field.json()) == (403, {"detail": "this operation requires an admin API key"})
+    assert malformed_json.status_code == 422
+    assert malformed_json.json()["detail"][0]["type"] == "json_invalid"
+    factory.assert_not_called()
+
+
+@pytest.mark.parametrize("grace_seconds", [None, 42])
+def test_rotate_passes_grace_and_admin_identity_and_returns_the_rotated_key(
+    stub_service: MagicMock, grace_seconds: int | None
+) -> None:
+    stub_service.rotate = AsyncMock(return_value=KeysRotateOutcome("new-id", "new-token", None, None, None))
+    body = {} if grace_seconds is None else {"grace_seconds": grace_seconds}
+    with _client(_app(admin=True)) as client:
+        response = client.post("/keys/rotate", json=body)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {
+        "new_key_id": "new-id",
+        "token": "new-token",
+        "status": "active",
+        "old_key_id": None,
+        "old_key_expires_at": None,
+        "old_key_status": None,
+    }
+    command, caller = stub_service.rotate.await_args.args
+    assert command == KeysRotateCommand(grace_seconds=grace_seconds)
+    assert (caller.namespace, caller.admin) == (_NAMESPACE, True)
+
+
+@pytest.mark.parametrize(
+    ("kind", "status", "detail"),
+    [
+        (
+            ServiceErrorKind.KEY_CONFLICT, 409,
+            (
+                "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; "
+                "unset it first and restart the server to use managed key rotation."
+            ),
+        ),
+        (
+            ServiceErrorKind.KEY_OPERATION_FAILED, 500,
+            "the server's current default key is blank; see the server log for details",
+        ),
+        (
+            ServiceErrorKind.KEY_OPERATION_FAILED, 500,
+            "Failed to write .search.env — rotation aborted; keys.json unchanged.",
+        ),
+        (
+            ServiceErrorKind.KEY_OPERATION_FAILED, 500,
+            (
+                "Rotation incomplete: .search.env holds the new key but keys.json was not updated; "
+                "see the server log for details"
+            ),
+        ),
+        (ServiceErrorKind.KEY_OPERATION_FAILED, 500, "key rotation failed; see the server log for details"),
+        (
+            ServiceErrorKind.KEY_STORE_UNREADABLE, 500,
+            "keys.json could not be read; no key changes were made; see the server log for details",
+        ),
+    ],
+    ids=["env-conflict", "blank-current-key", "key-file-write", "incomplete", "unexpected", "unreadable-store"],
+)
+def test_rotate_reports_the_service_error_with_its_fixed_detail(
+    stub_service: MagicMock, kind: ServiceErrorKind, status: int, detail: str
+) -> None:
+    error = ServiceError(kind, None if kind == ServiceErrorKind.KEY_STORE_UNREADABLE else detail)
+    stub_service.rotate = AsyncMock(side_effect=error)
+    with _client(_app(admin=True)) as client:
+        response = client.post("/keys/rotate", json={})
+
+    stub_service.rotate.assert_awaited_once()
+    assert response.status_code == status, response.text
+    assert response.json() == {"detail": detail}

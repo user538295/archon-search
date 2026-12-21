@@ -1,28 +1,17 @@
 """Key management REST endpoints — POST /keys, GET /keys, DELETE /keys/{id}, POST /keys/rotate (D7 BE-4, BE-6, BE-8)."""
 from __future__ import annotations
 
-import logging
-import os
 from typing import Any, Literal, assert_never
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.openapi.constants import REF_PREFIX
 from fastapi.responses import JSONResponse
 
 from archon_search.key_manager import (
     BLANK_CURRENT_KEY_DETAIL,
-    ENV_VAR,
     KEY_STORE_UNREADABLE_DETAIL,
     ROTATE_KEYS_JSON_FAILED_DETAIL,
     ROTATE_WRITE_FAILED_DETAIL,
-    BlankCurrentKeyError,
-    KeyFileWriteError,
-    KeyRotationInputError,
-    KeyStore,
-    KeyStoreUnreadableError,
-    RotationIncompleteError,
-    resolve_rotation_key_file,
-    rotate_and_persist_default_key,
 )
 from archon_search.server.authz import (
     ADMIN_ONLY_RESPONSES,
@@ -40,6 +29,7 @@ from archon_search.server.schemas import (
     render_key_create_outcome,
     render_key_list_outcome,
     render_key_revoke_outcome,
+    render_key_rotate_outcome,
 )
 from archon_search.services.authz import (
     ADMIN_KEY_GRANT_DETAIL,
@@ -51,6 +41,7 @@ from archon_search.services.keys_command import (
     KeysCreateCommand,
     KeysListCommand,
     KeysRevokeCommand,
+    KeysRotateCommand,
 )
 from archon_search.services.keys_service import (
     CREATE_KEY_FAILED_DETAIL,
@@ -62,8 +53,6 @@ from archon_search.services.keys_service import (
     TOML_KEY_HINT_DETAIL,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["keys"])
 
@@ -351,7 +340,7 @@ async def revoke_key(key_id: str, request: Request) -> KeyRevokeResponse | JSONR
     },
     dependencies=[Depends(require_admin_dependency)],
 )
-async def rotate_key(body: KeyRotateRequest, request: Request) -> KeyRotateResponse:
+async def rotate_key(body: KeyRotateRequest, request: Request) -> KeyRotateResponse | JSONResponse:
     """Rotate the default API key (admin key required: it replaces the server-wide default key).
 
     Generates a new managed API key, writes the new raw token to ``.search.env``,
@@ -368,82 +357,10 @@ async def rotate_key(body: KeyRotateRequest, request: Request) -> KeyRotateRespo
     Returns 403 for a non-admin caller (before the body is validated) and 500 with a fixed text per cause when the
     rotation fails; the cause is only logged.
     """
-    if os.environ.get(ENV_VAR):
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set; "
-                "unset it first and restart the server to use managed key rotation."
-            ),
-        )
-
-    key_store: KeyStore = request.app.state.key_store
-    config = request.app.state.config
-
-    # Determine grace_seconds: body wins over config default.
-    grace_seconds: int
-    if body.grace_seconds is not None:
-        grace_seconds = body.grace_seconds
-    else:
-        grace_seconds = config.auth.rotate_grace_seconds
-
-    async def read_current_token() -> str:
-        # app.state.api_key is the token the dynamic middleware path accepts as the default key.
-        return request.app.state.api_key
-
-    def publish_new_token(new_token: str) -> None:
-        # Runs inside the rotation lock, so the next rotation reads this token.
-        request.app.state.api_key = new_token
-
-    # The body's grace_seconds is already bounded by KeyRotateRequest (standard 422), so a
-    # rejected input here comes from server state (a blank app.state.api_key, or an
-    # unvalidated config grace): a server fault, answered 500 with its curated text.
-    # If keys.json fails after .search.env was written, app.state.api_key is NOT updated, so
-    # the old key stays current: recover by rotating again (REST or MCP) authenticated with
-    # the old key, BEFORE any restart — a restart would make the orphaned .search.env token
-    # the default key.
+    caller = caller_identity(request)
+    service = build_keys_service_from_state(request.app.state)
     try:
-        result = await rotate_and_persist_default_key(
-            key_store,
-            key_file=resolve_rotation_key_file(),
-            read_current_token=read_current_token,
-            grace_seconds=grace_seconds,
-            publish_new_token=publish_new_token,
-        )
-    except (BlankCurrentKeyError, KeyRotationInputError) as exc:
-        raise HTTPException(status_code=500, detail=str(exc))
-    except KeyStoreUnreadableError:
-        raise HTTPException(status_code=500, detail=KEY_STORE_UNREADABLE_DETAIL)
-    except KeyFileWriteError:
-        raise HTTPException(status_code=500, detail=ROTATE_WRITE_FAILED_DETAIL)
-    except RotationIncompleteError:
-        raise HTTPException(status_code=500, detail=ROTATE_KEYS_JSON_FAILED_DETAIL)
-
-    new_raw_token = result.new_token
-    new_key_id = result.new_key_id
-    old_record = result.old_record
-
-    # Log rotation event for audit trail.
-    old_key_id_str = old_record.id if old_record is not None else None
-    logger.info(
-        "rotate: new_key_id=%s old_key_id=%s grace_seconds=%d",
-        new_key_id,
-        old_key_id_str,
-        grace_seconds,
-    )
-
-    # Build response.
-    old_key_expires_at = None
-    old_key_status = None
-    if old_record is not None:
-        old_key_expires_at = old_record.expires_at
-        old_key_status = old_record.status
-
-    return KeyRotateResponse(
-        new_key_id=new_key_id,
-        token=new_raw_token,
-        status="active",
-        old_key_id=old_key_id_str,
-        old_key_expires_at=old_key_expires_at,
-        old_key_status=old_key_status,
-    )
+        outcome = await service.rotate(KeysRotateCommand(grace_seconds=body.grace_seconds), caller)
+    except ServiceError as error:
+        return _error_response(error)
+    return render_key_rotate_outcome(outcome)
