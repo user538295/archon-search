@@ -1,6 +1,6 @@
 """The one error type of the application services, and the wire text that goes with it.
 
-A :class:`ServiceError` is raised by the search, explain, route and jobs services for every failure and carries no
+A :class:`ServiceError` is raised by the search, explain, route, jobs and keys services for every failure and carries no
 exception: each kind has a stable wire code, a fixed sanitized detail (never ``str(exc)``; the full exception is logged
 where it is caught) and a telemetry mapping.  REST, MCP and the OpenAI shim each render it through their own error table.
 
@@ -17,10 +17,12 @@ from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_CODE,
     EMBEDDER_NOT_READY_DETAIL,
 )
+from archon_search.key_manager import KEY_STORE_UNREADABLE_DETAIL
 from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_CODE,
     METADATA_STORE_UNAVAILABLE_DETAIL,
 )
+from archon_search.services.authz import FORBIDDEN_CODE
 
 # ``CodedErrorDetail`` codes POST /search, POST /search-with-context and POST /explain (and
 # their MCP tools) answer with.
@@ -88,6 +90,9 @@ METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = (
 # so the MCP ``resume_job`` and ``cancel_job`` answer it too; the other MCP tools keep their own text (``server/mcp.py``).
 REST_INTERNAL_ERROR_DETAIL: Final[str] = "internal error"
 
+# Wire code of a key operation that conflicts with the state of the keys (the env-var rotate conflict, a default-key revoke).
+CONFLICT_CODE: Final[str] = "conflict"
+
 # Wire-safe text for a rejected filter value: a Pydantic ``ValidationError`` embeds the rejected input, so it is never echoed.
 INVALID_SEARCH_FILTERS_DETAIL: Final[str] = "invalid search filters"
 
@@ -147,6 +152,11 @@ class ServiceErrorKind(StrEnum):
     JOB_SOURCE_NOT_FOUND = "job_source_not_found"
     JOB_NOT_CANCELLABLE = "job_not_cancellable"
     JOB_STORE_WRITE_FAILED = "job_store_write_failed"
+    KEY_FORBIDDEN = "key_forbidden"
+    KEY_NOT_FOUND = "key_not_found"
+    KEY_CONFLICT = "key_conflict"
+    KEY_STORE_UNREADABLE = "key_store_unreadable"
+    KEY_OPERATION_FAILED = "key_operation_failed"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -187,6 +197,11 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.JOB_SOURCE_NOT_FOUND: SOURCE_NOT_FOUND_CODE,
     ServiceErrorKind.JOB_NOT_CANCELLABLE: JOB_NOT_CANCELLABLE_CODE,
     ServiceErrorKind.JOB_STORE_WRITE_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.KEY_FORBIDDEN: FORBIDDEN_CODE,
+    ServiceErrorKind.KEY_NOT_FOUND: NOT_FOUND_CODE,
+    ServiceErrorKind.KEY_CONFLICT: CONFLICT_CODE,
+    ServiceErrorKind.KEY_STORE_UNREADABLE: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.KEY_OPERATION_FAILED: INTERNAL_ERROR_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -208,6 +223,7 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.JOB_NOT_RESUMABLE: JOB_NOT_RESUMABLE_DETAIL,
     ServiceErrorKind.JOB_SOURCE_NOT_FOUND: JOB_SOURCE_NOT_FOUND_DETAIL,
     ServiceErrorKind.JOB_STORE_WRITE_FAILED: REST_INTERNAL_ERROR_DETAIL,
+    ServiceErrorKind.KEY_STORE_UNREADABLE: KEY_STORE_UNREADABLE_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

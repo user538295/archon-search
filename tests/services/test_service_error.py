@@ -11,6 +11,7 @@ from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_CODE,
     EMBEDDER_NOT_READY_DETAIL,
 )
+from archon_search.key_manager import KEY_STORE_UNREADABLE_DETAIL
 from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_CODE,
     METADATA_STORE_UNAVAILABLE_DETAIL,
@@ -56,6 +57,10 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.EXPLAIN_STAGE_FAILED,
         ServiceErrorKind.JOB_NOT_FAILED,
         ServiceErrorKind.JOB_NOT_CANCELLABLE,
+        ServiceErrorKind.KEY_FORBIDDEN,
+        ServiceErrorKind.KEY_NOT_FOUND,
+        ServiceErrorKind.KEY_CONFLICT,
+        ServiceErrorKind.KEY_OPERATION_FAILED,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -90,8 +95,13 @@ def test_kind_set_is_the_closed_plan_set() -> None:
         "job_source_not_found",
         "job_not_cancellable",
         "job_store_write_failed",
+        "key_forbidden",
+        "key_not_found",
+        "key_conflict",
+        "key_store_unreadable",
+        "key_operation_failed",
     }
-    assert len(ServiceErrorKind) == 26
+    assert len(ServiceErrorKind) == 31
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -170,6 +180,14 @@ def test_every_kind_has_a_code_and_a_telemetry_decision() -> None:
         ServiceErrorKind.JOB_NOT_CANCELLABLE,
         ServiceErrorKind.JOB_STORE_WRITE_FAILED,
     }
+    # Nor does any of the five keys kinds (keys record none).
+    assert not recorded & {
+        ServiceErrorKind.KEY_FORBIDDEN,
+        ServiceErrorKind.KEY_NOT_FOUND,
+        ServiceErrorKind.KEY_CONFLICT,
+        ServiceErrorKind.KEY_STORE_UNREADABLE,
+        ServiceErrorKind.KEY_OPERATION_FAILED,
+    }
 
 
 def _build(kind: ServiceErrorKind) -> ServiceError:
@@ -208,6 +226,7 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         ),
         (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, "source_not_found", "source archive not found; cannot resume"),
         (ServiceErrorKind.JOB_STORE_WRITE_FAILED, INTERNAL_ERROR_CODE, "internal error"),
+        (ServiceErrorKind.KEY_STORE_UNREADABLE, INTERNAL_ERROR_CODE, KEY_STORE_UNREADABLE_DETAIL),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -229,6 +248,10 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.EXPLAIN_STAGE_FAILED, INTERNAL_ERROR_CODE),
         (ServiceErrorKind.JOB_NOT_FAILED, "job_not_failed"),
         (ServiceErrorKind.JOB_NOT_CANCELLABLE, "job_not_cancellable"),
+        (ServiceErrorKind.KEY_FORBIDDEN, "forbidden"),
+        (ServiceErrorKind.KEY_NOT_FOUND, "not_found"),
+        (ServiceErrorKind.KEY_CONFLICT, "conflict"),
+        (ServiceErrorKind.KEY_OPERATION_FAILED, INTERNAL_ERROR_CODE),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(

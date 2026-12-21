@@ -152,8 +152,13 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
             | ServiceErrorKind.JOB_NOT_CANCELLABLE
             | ServiceErrorKind.JOB_STORE_WRITE_FAILED
+            | ServiceErrorKind.KEY_FORBIDDEN
+            | ServiceErrorKind.KEY_NOT_FOUND
+            | ServiceErrorKind.KEY_CONFLICT
+            | ServiceErrorKind.KEY_STORE_UNREADABLE
+            | ServiceErrorKind.KEY_OPERATION_FAILED
         ):
-            # Only ``/explain``, ``/route`` and the jobs routes raise these; the row exists so the table stays exhaustive (``assert_never``).
+            # Only ``/explain``, ``/route``, the jobs service and the keys service raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

@@ -89,6 +89,10 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.EXPLAIN_STAGE_FAILED: "stage error: RuntimeError",
     ServiceErrorKind.JOB_NOT_FAILED: "job is QUEUED; only a FAILED job can be resumed",
     ServiceErrorKind.JOB_NOT_CANCELLABLE: "a sync cannot be cancelled",
+    ServiceErrorKind.KEY_FORBIDDEN: "admin key required",
+    ServiceErrorKind.KEY_NOT_FOUND: "Key not found: 'abc'",
+    ServiceErrorKind.KEY_CONFLICT: "rotation conflicts with the environment key",
+    ServiceErrorKind.KEY_OPERATION_FAILED: "key creation failed; see the server log for details",
 }
 
 # kind -> (status, JSON body; ``None`` for the plain-text 500).  Q28: ``hyde_failed``, ``internal``, ``routing_timed_out``,
@@ -144,6 +148,15 @@ _ERROR_TABLE = [
     (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, 500, {"detail": "source archive not found; cannot resume"}),
     (ServiceErrorKind.JOB_NOT_CANCELLABLE, 500, {"detail": "a sync cannot be cancelled"}),
     (ServiceErrorKind.JOB_STORE_WRITE_FAILED, 500, {"detail": "internal error"}),
+    (ServiceErrorKind.KEY_FORBIDDEN, 500, {"detail": "admin key required"}),
+    (ServiceErrorKind.KEY_NOT_FOUND, 500, {"detail": "Key not found: 'abc'"}),
+    (ServiceErrorKind.KEY_CONFLICT, 500, {"detail": "rotation conflicts with the environment key"}),
+    (
+        ServiceErrorKind.KEY_STORE_UNREADABLE,
+        500,
+        {"detail": "keys.json could not be read; no key changes were made; see the server log for details"},
+    ),
+    (ServiceErrorKind.KEY_OPERATION_FAILED, 500, {"detail": "key creation failed; see the server log for details"}),
 ]
 
 
