@@ -38,7 +38,7 @@ def _isolate_liveness_probes():
 
     ``_server_connect_fail_msg()`` probes ``{base_url}/ready`` with a bare
     ``httpx.get`` and, when that fails, falls back to the managed service. Neither
-    is stubbed by the per-command ``httpx.Client`` mocks below, so without this
+    is stubbed by the per-command ``httpx`` mocks below, so without this
     fixture the outcome flips with whether a local server or launchd job happens
     to be up. Both are forced into the "unreachable" branch here, which is the
     precondition these tests are written for.
@@ -114,11 +114,7 @@ def test_key_revoke_server_not_running_friendly_message() -> None:
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_client = MagicMock()
-    mock_client.__enter__ = MagicMock(return_value=mock_client)
-    mock_client.__exit__ = MagicMock(return_value=False)
-    mock_client.delete.side_effect = httpx.ConnectError("Connection refused")
-    with patch("archon_search.cli.key_cmd.httpx.Client", return_value=mock_client):
+    with patch("archon_search.cli.key_cmd.httpx.delete", side_effect=httpx.ConnectError("Connection refused")):
         result = runner.invoke(
             key_cmd,
             ["revoke", "key-abc123", "--yes", "--api-key", "test-key"],
@@ -138,11 +134,7 @@ def test_key_rotate_server_not_running_friendly_message() -> None:
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_client = MagicMock()
-    mock_client.__enter__ = MagicMock(return_value=mock_client)
-    mock_client.__exit__ = MagicMock(return_value=False)
-    mock_client.post.side_effect = httpx.ConnectError("Connection refused")
-    with patch("archon_search.cli.key_cmd.httpx.Client", return_value=mock_client):
+    with patch("archon_search.cli.key_cmd.httpx.post", side_effect=httpx.ConnectError("Connection refused")):
         result = runner.invoke(key_cmd, ["rotate", "--api-key", "test-key"])
 
     assert result.exit_code == 1
@@ -154,11 +146,7 @@ def test_key_rotate_server_not_running_no_raw_errno() -> None:
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    mock_client = MagicMock()
-    mock_client.__enter__ = MagicMock(return_value=mock_client)
-    mock_client.__exit__ = MagicMock(return_value=False)
-    mock_client.post.side_effect = httpx.ConnectError("[Errno 61] Connection refused")
-    with patch("archon_search.cli.key_cmd.httpx.Client", return_value=mock_client):
+    with patch("archon_search.cli.key_cmd.httpx.post", side_effect=httpx.ConnectError("[Errno 61] Connection refused")):
         result = runner.invoke(key_cmd, ["rotate", "--api-key", "test-key"])
 
     assert result.exit_code == 1
@@ -305,12 +293,12 @@ def test_message_consistent_across_modules() -> None:
     import archon_search.cli.export_cmd as em
     import archon_search.cli.graph_cmd as gm
     import archon_search.cli.ingest as im
-    import archon_search.cli.key_cmd as km
     import archon_search.cli.maintenance_cmd as mm
     import archon_search.cli.sync as sm
     from archon_search.cli._helpers import _server_connect_fail_msg
 
-    for mod in (km, bm, mm, sm, im, gm, cm, em):
+    # key_cmd is not listed: it reaches the function through ``_helpers._send_or_exit`` and does not import it.
+    for mod in (bm, mm, sm, im, gm, cm, em):
         assert hasattr(mod, "_server_connect_fail_msg"), (
             f"{mod.__name__} must import _server_connect_fail_msg from _helpers"
         )

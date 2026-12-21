@@ -5,14 +5,27 @@ Covers:
 - test_cli_key_rotate_with_grace: calls POST /keys/rotate with {"grace_seconds": N}
 - test_cli_key_rotate_prints_new_token_stdout: new token on stdout, banner on stderr (S22)
 - test_cli_key_rotate_integration: rotate via CLI against TestClient; old token rejected
+
+The command calls the module-level ``httpx.post`` of ``archon_search.cli.key_cmd``; the unit tests patch it.
 """
 from __future__ import annotations
 
 import secrets
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
+import httpx
 import pytest
 from click.testing import CliRunner
+
+_ROTATE_TARGET = "archon_search.cli.key_cmd.httpx.post"
+
+
+def _rotated(token: str, **extra: object) -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={"new_key_id": "new-uuid", "token": token, "status": "active", **extra},
+    )
+
 
 # ---------------------------------------------------------------------------
 # Unit tests
@@ -27,24 +40,11 @@ def test_cli_key_rotate_no_grace():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    new_token = secrets.token_hex(32)
+    mock_response = _rotated(
+        secrets.token_hex(32), old_key_id=None, old_key_expires_at=None, old_key_status=None
+    )
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid-abc",
-        "token": new_token,
-        "status": "active",
-        "old_key_id": None,
-        "old_key_expires_at": None,
-        "old_key_status": None,
-    }
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=mock_response) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["rotate"],
@@ -53,15 +53,13 @@ def test_cli_key_rotate_no_grace():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    assert mock_client.post.call_count == 1
-    call_kwargs = mock_client.post.call_args
+    assert mock_post.call_count == 1
+    call_kwargs = mock_post.call_args
     url = call_kwargs[0][0] if call_kwargs[0] else call_kwargs.kwargs.get("url", "")
     assert "/keys/rotate" in url, f"Expected POST to /keys/rotate, got: {url}"
 
-    body = call_kwargs.kwargs.get("json") or (call_kwargs[1] or {}).get("json", {})
-    assert "grace_seconds" not in body, (
-        f"grace_seconds must not appear in body when --grace is omitted; got: {body}"
-    )
+    body = call_kwargs.kwargs["json"]
+    assert body == {}, f"the body must be empty when --grace is omitted; got: {body}"
 
 
 def test_cli_key_rotate_with_grace():
@@ -69,24 +67,14 @@ def test_cli_key_rotate_with_grace():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    new_token = secrets.token_hex(32)
+    mock_response = _rotated(
+        secrets.token_hex(32),
+        old_key_id="old-uuid-abc",
+        old_key_expires_at="2026-06-23T12:01:00+00:00",
+        old_key_status="active",
+    )
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid-xyz",
-        "token": new_token,
-        "status": "active",
-        "old_key_id": "old-uuid-abc",
-        "old_key_expires_at": "2026-06-23T12:01:00+00:00",
-        "old_key_status": "active",
-    }
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=mock_response) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["rotate", "--grace", "60s"],
@@ -95,11 +83,12 @@ def test_cli_key_rotate_with_grace():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.post.call_args
-    body = call_kwargs.kwargs.get("json") or (call_kwargs[1] or {}).get("json", {})
+    body = mock_post.call_args.kwargs["json"]
     assert body.get("grace_seconds") == 60, (
         f"Expected grace_seconds=60 in body, got: {body}"
     )
+    assert "old_key_id: old-uuid-abc" in result.stderr
+    assert "old_key_expires_at: 2026-06-23T12:01:00+00:00" in result.stderr
 
 
 def test_cli_key_rotate_grace_days():
@@ -107,21 +96,8 @@ def test_cli_key_rotate_grace_days():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    new_token = secrets.token_hex(32)
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid",
-        "token": new_token,
-        "status": "active",
-    }
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=_rotated(secrets.token_hex(32))) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["rotate", "--grace", "2d"],
@@ -130,8 +106,7 @@ def test_cli_key_rotate_grace_days():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.post.call_args
-    body = call_kwargs.kwargs.get("json") or (call_kwargs[1] or {}).get("json", {})
+    body = mock_post.call_args.kwargs["json"]
     assert body.get("grace_seconds") == 2 * 24 * 3600, (
         f"Expected grace_seconds=172800 for '2d', got: {body}"
     )
@@ -142,21 +117,8 @@ def test_cli_key_rotate_grace_hours():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    new_token = secrets.token_hex(32)
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid",
-        "token": new_token,
-        "status": "active",
-    }
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=_rotated(secrets.token_hex(32))) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["rotate", "--grace", "12h"],
@@ -165,8 +127,7 @@ def test_cli_key_rotate_grace_hours():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.post.call_args
-    body = call_kwargs.kwargs.get("json") or (call_kwargs[1] or {}).get("json", {})
+    body = mock_post.call_args.kwargs["json"]
     assert body.get("grace_seconds") == 12 * 3600, (
         f"Expected grace_seconds=43200 for '12h', got: {body}"
     )
@@ -182,21 +143,8 @@ def test_cli_key_rotate_grace_zero():
     from archon_search.cli.key_cmd import key_cmd
 
     runner = CliRunner()
-    new_token = secrets.token_hex(32)
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid",
-        "token": new_token,
-        "status": "active",
-    }
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=_rotated(secrets.token_hex(32))) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["rotate", "--grace", "0s"],
@@ -205,8 +153,7 @@ def test_cli_key_rotate_grace_zero():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.post.call_args
-    body = call_kwargs.kwargs.get("json") or (call_kwargs[1] or {}).get("json") or {}
+    body = mock_post.call_args.kwargs["json"]
     assert "grace_seconds" in body, (
         f"grace_seconds key must be present in body when --grace 0s is supplied; got: {body}"
     )
@@ -243,22 +190,11 @@ def test_cli_key_rotate_prints_new_token_stdout():
     runner = CliRunner()
     new_token = "abc" * 21 + "ab"  # 64-char hex-like token
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid-123",
-        "token": new_token,
-        "status": "active",
-        "old_key_id": None,
-        "old_key_expires_at": None,
-        "old_key_status": None,
-    }
+    mock_response = _rotated(
+        new_token, old_key_id=None, old_key_expires_at=None, old_key_status=None
+    )
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=mock_response):
         result = runner.invoke(
             key_cmd,
             ["rotate"],
@@ -286,24 +222,21 @@ def test_cli_key_rotate_server_error_exits_nonzero():
 
     runner = CliRunner()
 
-    mock_response = MagicMock()
-    mock_response.status_code = 409
-    mock_response.text = "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set"
+    mock_response = httpx.Response(
+        409, json={"detail": "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set"}
+    )
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=mock_response):
         result = runner.invoke(
             key_cmd,
             ["rotate"],
             env={"ARCHON_SEARCH_API_KEY": "a" * 64},
         )
 
-    assert result.exit_code != 0, (
-        f"Expected non-zero exit for server 409, got: {result.exit_code}"
+    assert result.exit_code == 1, (
+        f"Expected exit 1 for server 409, got: {result.exit_code}"
     )
+    assert "Cannot rotate: ARCHON_SEARCH_API_KEY env var is set" in result.stderr
 
 
 def test_cli_key_rotate_auth_header_sent():
@@ -312,21 +245,8 @@ def test_cli_key_rotate_auth_header_sent():
 
     runner = CliRunner()
     api_key = "b" * 64
-    new_token = secrets.token_hex(32)
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "new_key_id": "new-uuid",
-        "token": new_token,
-        "status": "active",
-    }
-
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.post.return_value = mock_response
-
+    with patch(_ROTATE_TARGET, return_value=_rotated(secrets.token_hex(32))) as mock_post:
         result = runner.invoke(
             key_cmd,
             ["rotate"],
@@ -335,8 +255,7 @@ def test_cli_key_rotate_auth_header_sent():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    call_kwargs = mock_client.post.call_args
-    headers = call_kwargs.kwargs.get("headers") or (call_kwargs[1] or {}).get("headers", {})
+    headers = mock_post.call_args.kwargs["headers"]
     assert "Authorization" in headers, f"Missing Authorization header: {headers}"
     assert headers["Authorization"] == f"Bearer {api_key}"
 
@@ -403,11 +322,13 @@ def test_cli_key_rotate_integration(tmp_path, monkeypatch):
     """
     from fastapi.testclient import TestClient
 
+    from archon_search.cli.key_cmd import key_cmd
     from archon_search.config import SearchConfig
     from archon_search.jobs.scheduler import JobScheduler
     from archon_search.jobs.store import JobStore
     from archon_search.key_manager import ENV_VAR as _ENV_VAR
     from archon_search.server.app import create_app
+    from tests._cli_testclient_bridge import cli_against_app
 
     monkeypatch.setenv("ARCHON_SEARCH_DATA_DIR", str(tmp_path))
     monkeypatch.delenv(_ENV_VAR, raising=False)
@@ -423,39 +344,16 @@ def test_cli_key_rotate_integration(tmp_path, monkeypatch):
     app = create_app(cfg, job_store, scheduler=scheduler)
     initial_api_key = app.state.api_key
 
-    with TestClient(app) as client:
-        from archon_search.cli.key_cmd import key_cmd
-
-        runner = CliRunner()
-
-        def _make_fake_post(test_client):
-            """Return a callable that forwards httpx POST calls to test_client."""
-            def _fake_post(url, **kwargs):
-                path = url.replace("http://localhost:8765", "")
-                headers = kwargs.get("headers", {})
-                json_body = kwargs.get("json", {})
-                real_resp = test_client.post(path, headers=headers, json=json_body)
-                mock_r = MagicMock()
-                mock_r.status_code = real_resp.status_code
-                mock_r.json.return_value = real_resp.json()
-                mock_r.text = real_resp.text
-                return mock_r
-            return _fake_post
-
-        with patch("httpx.Client") as mock_client_cls:
-            mock_client = MagicMock()
-            mock_client_cls.return_value.__enter__.return_value = mock_client
-            mock_client.post.side_effect = _make_fake_post(client)
-
-            # First rotation: auto-generated key → managed key.
-            # Pass the API key via --api-key (not via env) so CliRunner.isolation
-            # does NOT set ARCHON_SEARCH_API_KEY in os.environ — the server
-            # checks os.environ.get(ENV_VAR) and returns 409 when it is set.
-            result = runner.invoke(
-                key_cmd,
-                ["rotate", "--api-key", initial_api_key],
-                catch_exceptions=False,
-            )
+    with TestClient(app) as client, cli_against_app(client, initial_api_key, monkeypatch) as cli:
+        # First rotation: auto-generated key → managed key.
+        # Pass the API key via --api-key and keep ARCHON_SEARCH_API_KEY out of the
+        # environment (use_env_key=False): the server checks os.environ.get(ENV_VAR)
+        # and returns 409 when it is set.
+        result = cli.invoke(
+            key_cmd,
+            ["rotate", "--api-key", initial_api_key],
+            use_env_key=False,
+        )
 
         assert result.exit_code == 0, f"exit={result.exit_code}\nstdout={result.stdout!r}\nstderr={result.stderr!r}"
         first_new_token = result.stdout.strip()
@@ -470,16 +368,11 @@ def test_cli_key_rotate_integration(tmp_path, monkeypatch):
         assert auth_resp.status_code == 200, f"New token rejected: {auth_resp.text}"
 
         # Second rotation using the first new token.
-        with patch("httpx.Client") as mock_client_cls2:
-            mock_client2 = MagicMock()
-            mock_client_cls2.return_value.__enter__.return_value = mock_client2
-            mock_client2.post.side_effect = _make_fake_post(client)
-
-            result2 = runner.invoke(
-                key_cmd,
-                ["rotate", "--api-key", first_new_token],
-                catch_exceptions=False,
-            )
+        result2 = cli.invoke(
+            key_cmd,
+            ["rotate", "--api-key", first_new_token],
+            use_env_key=False,
+        )
 
         assert result2.exit_code == 0, f"Second rotation failed: {result2.stdout!r} / {result2.stderr!r}"
 

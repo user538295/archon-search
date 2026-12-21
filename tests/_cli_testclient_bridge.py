@@ -18,8 +18,9 @@ What the bridge covers and what it does not:
   without its trailing slash sees the 307 here too.
 * Connect failures cannot happen in-process, and the ``timeout=`` a command passes is dropped (the ASGI call cannot time
   out); use ``tests/_cli_server_stub.py`` for the connect-failure messages.
-* A command that builds its own ``httpx.Client`` or streams (``key_cmd``) is not bridged. Reaching ``Client``, ``stream``
-  or another network entry point raises ``NotImplementedError`` instead of silently opening a real socket.
+* A command that builds its own ``httpx.Client`` or streams is not bridged (``key_cmd`` calls the module-level helpers and
+  is bridged). Reaching ``Client``, ``stream`` or another network entry point raises ``NotImplementedError`` instead of
+  silently opening a real socket.
 * The bridge does not nest: a second ``cli_against_app`` inside the first raises, and so does a CLI module whose ``httpx``
   another test already replaced (the bridge would otherwise skip it silently).
 * Keyword arguments only the real ``httpx.get`` accepts (``verify=``, ``proxy=``) are a ``TypeError`` here.
@@ -41,6 +42,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from types import ModuleType
 from typing import Any
+from unittest.mock import patch
 
 import click
 import httpx
@@ -131,3 +133,10 @@ def cli_against_app(client: TestClient, token: str, monkeypatch: pytest.MonkeyPa
         for module in _cli_modules_using_httpx():
             patched.setattr(module, "httpx", routed)
         yield CliBridge(token)
+
+
+@contextmanager
+def simulated_terminal_stdin() -> Iterator[None]:
+    """Make ``key revoke`` see a terminal on stdin for the block; ``CliRunner`` input is otherwise a pipe (S42)."""
+    with patch("archon_search.cli.key_cmd._stdin_is_terminal", return_value=True):
+        yield

@@ -9,7 +9,7 @@ Covers:
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import httpx
 import pytest
@@ -155,18 +155,9 @@ def test_cli_key_revoke_calls_delete():
     key_id = "abc-def-123"
     api_key = "b" * 64
 
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.json.return_value = {
-        "id": key_id,
-        "status": "revoked",
-    }
+    mock_response = httpx.Response(200, json={"id": key_id, "status": "revoked"})
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.delete.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.delete", return_value=mock_response) as mock_delete:
         result = runner.invoke(
             key_cmd,
             ["revoke", key_id, "--yes"],
@@ -175,8 +166,8 @@ def test_cli_key_revoke_calls_delete():
         )
 
     assert result.exit_code == 0, f"exit={result.exit_code}\nout={result.output}"
-    assert mock_client.delete.call_count == 1
-    call_kwargs = mock_client.delete.call_args
+    assert mock_delete.call_count == 1
+    call_kwargs = mock_delete.call_args
     call_url = call_kwargs[0][0] if call_kwargs[0] else call_kwargs.kwargs.get("url", "")
     assert f"/keys/{key_id}" in call_url, f"Expected DELETE to /keys/{key_id}, got: {call_url}"
     # Check auth header
@@ -193,22 +184,17 @@ def test_cli_key_revoke_not_found_exits_nonzero():
 
     runner = CliRunner()
 
-    mock_response = MagicMock()
-    mock_response.status_code = 404
-    mock_response.text = "Key not found"
+    mock_response = httpx.Response(404, json={"detail": "Key not found: 'no-such-id'"})
 
-    with patch("httpx.Client") as mock_client_cls:
-        mock_client = MagicMock()
-        mock_client_cls.return_value.__enter__.return_value = mock_client
-        mock_client.delete.return_value = mock_response
-
+    with patch("archon_search.cli.key_cmd.httpx.delete", return_value=mock_response):
         result = runner.invoke(
             key_cmd,
             ["revoke", "no-such-id", "--yes"],
             env={"ARCHON_SEARCH_API_KEY": "a" * 64},
         )
 
-    assert result.exit_code != 0, f"Expected non-zero exit for 404, got: {result.exit_code}"
+    assert result.exit_code == 1, f"Expected exit 1 for 404, got: {result.exit_code}"
+    assert "Key not found: 'no-such-id'" in result.stderr
 
 
 # ---------------------------------------------------------------------------
