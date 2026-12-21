@@ -415,7 +415,7 @@ flowchart LR
         - #integration_test — `test_cli_key_create_naive_expires_is_rejected_locally_and_an_unknown_list_status_by_the_choice_list` (S8, S11)
         - #integration_test — `test_cli_key_list_non_admin_other_namespace_is_403_and_an_unreadable_store_prints_no_keys_found` (S12, S13)
         - #integration_test — `test_cli_key_create_with_a_wrong_token_prints_error_detail_exit_1` — bare `401` (S41)
-- [ ] **T-3** — Create the smoke module `tests/smoke/test_keys.py` (`pytestmark = pytest.mark.xdist_group("smoke_e2e")`, the `_run_cli` helper of `tests/smoke/test_cli_explain.py`, unique labels, never the default key) with the real-process `--admin` leg: the admin key is server-wide on the shared smoke server, so a `finally` teardown revokes it through REST with the smoke default key and checks that its token then answers `401` #tester-role
+- [x] **T-3** — Create the smoke module `tests/smoke/test_keys.py` (`pytestmark = pytest.mark.xdist_group("smoke_e2e")`, the `_run_cli` helper of `tests/smoke/test_cli_explain.py`, unique labels, never the default key) with the real-process `--admin` leg: the admin key is server-wide on the shared smoke server, so a `finally` teardown revokes it through REST with the smoke default key and checks that its token then answers `401` #tester-role
     - — · 4.0h
     - needs FE-1, FE-2, BE-10 · completes S2, S3
     - Tests
