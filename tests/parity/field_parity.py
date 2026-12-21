@@ -8,7 +8,9 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 ``SEARCH_WITH_CONTEXT_SURFACES``, ``EXPLAIN_SURFACES``, ``ROUTE_SURFACES``). The contracts are
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp``,
 ``tsp_contract/02_search_with_context-c10-field-parity.tsp`` and ``tsp_contract/03_explain-c10-field-parity.tsp`` and ``tsp_contract/04_route-c10-field-parity.tsp``; the jobs slice (``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp``; REST request fields are the live OpenAPI parameters) adds :class:`JobsFieldParitySurfaces` (one set per operation: list, get, and, from ``tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp``, resume and cancel) with
-:func:`collect_jobs_request_fields` and :func:`collect_jobs_response_fields`; the mapping
+:func:`collect_jobs_request_fields` and :func:`collect_jobs_response_fields`; the keys slice
+(``tsp_contract/07_keys-c9-field-parity.tsp``) adds :class:`KeysFieldParitySurfaces` (one set per operation: create, list, revoke,
+rotate) with :func:`collect_keys_request_fields` and :func:`collect_keys_response_fields`; the mapping
 data is ``field_registry.py``.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
@@ -72,6 +74,12 @@ from archon_search.server.schemas import (
     ExplainResponse,
     JobListResponse,
     JobResponse,
+    KeyCreateRequest,
+    KeyCreateResponse,
+    KeyListResponse,
+    KeyRevokeResponse,
+    KeyRotateRequest,
+    KeyRotateResponse,
     RouteRequest,
     RouteResponse,
 )
@@ -84,6 +92,16 @@ from archon_search.services.jobs_command import (
     JobsResumeCommand,
 )
 from archon_search.services.jobs_service import JobsListOutcome
+from archon_search.services.keys_command import (
+    KeysCreateCommand,
+    KeysCreateOutcome,
+    KeysListCommand,
+    KeysListOutcome,
+    KeysRevokeCommand,
+    KeysRevokeOutcome,
+    KeysRotateCommand,
+    KeysRotateOutcome,
+)
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.route_service import RouteOutcome
 from archon_search.services.search_command import (
@@ -532,6 +550,119 @@ def collect_jobs_response_fields(surfaces: JobsFieldParitySurfaces) -> LiveField
     source = page if surfaces.is_page else keys
     return {
         Surface.COMMAND: source,
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: leaf_names(surfaces.mcp_response),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Keys (plan C9 of the keys slice): four operations on the key resource, so a surface set per operation. The REST request is the
+# body model (create, rotate) joined with the live OpenAPI query and path parameters (list, revoke). The response source is the
+# service outcome's leaves (a ``KeyView`` nests under ``key`` on create and under ``keys[]`` on list) plus the leaves the shared
+# render sets to a fixed value and the outcome therefore does not carry (``status`` on revoke and rotate). The MCP tools return
+# REST's response model, as the jobs tools do.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class KeysFieldParitySurfaces:
+    """The live types and names of one keys operation: what each surface is read from."""
+
+    command: type
+    outcome: type
+    rest_path: str
+    rest_method: str
+    rest_request: type | None
+    """The REST body model, or ``None`` for an operation whose request is only query and path parameters."""
+    rest_response: type
+    mcp_tool: str
+    mcp_response: type
+    cli_command_path: tuple[str, ...]
+    fixed_response_leaves: tuple[str, ...] = ()
+    """Top-level wire leaves the render sets to a constant, so the service outcome has no field for them; :func:`check_fixed_response_leaves` guards each."""
+
+
+KEYS_CREATE_SURFACES = KeysFieldParitySurfaces(
+    command=KeysCreateCommand,
+    outcome=KeysCreateOutcome,
+    rest_path="/keys",
+    rest_method="post",
+    rest_request=KeyCreateRequest,
+    rest_response=KeyCreateResponse,
+    mcp_tool="create_key",
+    mcp_response=KeyCreateResponse,
+    cli_command_path=("key", "create"),
+)
+KEYS_LIST_SURFACES = KeysFieldParitySurfaces(
+    command=KeysListCommand,
+    outcome=KeysListOutcome,
+    rest_path="/keys",
+    rest_method="get",
+    rest_request=None,
+    rest_response=KeyListResponse,
+    mcp_tool="list_keys",
+    mcp_response=KeyListResponse,
+    cli_command_path=("key", "list"),
+)
+KEYS_REVOKE_SURFACES = KeysFieldParitySurfaces(
+    command=KeysRevokeCommand,
+    outcome=KeysRevokeOutcome,
+    rest_path="/keys/{key_id}",
+    rest_method="delete",
+    rest_request=None,
+    rest_response=KeyRevokeResponse,
+    mcp_tool="revoke_key",
+    mcp_response=KeyRevokeResponse,
+    cli_command_path=("key", "revoke"),
+    fixed_response_leaves=("status",),
+)
+KEYS_ROTATE_SURFACES = KeysFieldParitySurfaces(
+    command=KeysRotateCommand,
+    outcome=KeysRotateOutcome,
+    rest_path="/keys/rotate",
+    rest_method="post",
+    rest_request=KeyRotateRequest,
+    rest_response=KeyRotateResponse,
+    mcp_tool="rotate_key",
+    mcp_response=KeyRotateResponse,
+    cli_command_path=("key", "rotate"),
+    fixed_response_leaves=("status",),
+)
+
+
+def collect_keys_request_fields(surfaces: KeysFieldParitySurfaces) -> LiveFields:
+    """The live request fields of one keys operation: the command, REST's body model and query and path parameters, the MCP tool's inputs and the Click parameters."""
+    body = leaf_names(surfaces.rest_request) if surfaces.rest_request is not None else frozenset()
+    return {
+        Surface.COMMAND: leaf_names(surfaces.command),
+        Surface.REST: body | _rest_parameters(surfaces.rest_path, surfaces.rest_method),
+        Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
+        Surface.CLI: _cli_nested_command_fields(surfaces.cli_command_path),
+    }
+
+
+def check_fixed_response_leaves(surfaces: KeysFieldParitySurfaces) -> None:
+    """Refuse a fixed leaf that is not a constant of the wire: absent from the outcome, and a single-value ``Literal`` on REST's response model.
+
+    A fixed leaf is added to the outcome's leaves by hand, so without this check any wire leaf could be declared fixed and
+    escape the outcome comparison.
+    """
+    outcome_leaves = leaf_names(surfaces.outcome)
+    for leaf in surfaces.fixed_response_leaves:
+        if leaf in outcome_leaves:
+            raise ValueError(f"fixed response leaf {leaf!r} is a field of {surfaces.outcome.__name__}, so it is not fixed by the render")
+        field = surfaces.rest_response.model_fields.get(leaf) if issubclass(surfaces.rest_response, BaseModel) else None
+        if field is None:
+            raise ValueError(f"fixed response leaf {leaf!r} is not a top-level field of {surfaces.rest_response.__name__}")
+        if typing.get_origin(field.annotation) is not typing.Literal or len(typing.get_args(field.annotation)) != 1:
+            raise ValueError(f"fixed response leaf {leaf!r} of {surfaces.rest_response.__name__} is not a single-value Literal")
+
+
+def collect_keys_response_fields(surfaces: KeysFieldParitySurfaces) -> LiveFields:
+    """The live response fields of one keys operation: the outcome and the render's fixed leaves, REST's response model and the MCP tool's response model."""
+    check_fixed_response_leaves(surfaces)
+    return {
+        Surface.COMMAND: leaf_names(surfaces.outcome) | frozenset(surfaces.fixed_response_leaves),
         Surface.REST: leaf_names(surfaces.rest_response),
         Surface.MCP: leaf_names(surfaces.mcp_response),
     }

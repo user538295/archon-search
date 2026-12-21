@@ -5,15 +5,15 @@ schemas; ``field_registry.py`` is the mapping, plain data like ``registry.py``. 
 ``Documentation/Backlog/interface-parity/01_search-c9-field-parity.tsp`` (search) and ``tsp_contract/02_search_with_context-c10-field-parity.tsp``
 (search with context: its own ``SWC_*`` tables over ``SEARCH_WITH_CONTEXT_SURFACES``) and ``tsp_contract/03_explain-c10-field-parity.tsp``
 (explain: its own ``EXPLAIN_*`` tables over ``EXPLAIN_SURFACES``) and ``tsp_contract/04_route-c10-field-parity.tsp``
-(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and ``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp`` (jobs: ``JOBS_*`` tables over one surface set per operation) and ``tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp`` (the resume and cancel operations: ``JOBS_RESUME_*`` and ``JOBS_CANCEL_*`` tables). The unit tests here run against synthetic
+(route: its own ``ROUTE_*`` tables over ``ROUTE_SURFACES``) and ``tsp_contract/05_jobs_get_and_list-c9-field-parity.tsp`` (jobs: ``JOBS_*`` tables over one surface set per operation) and ``tsp_contract/06_job_resume_and_cancel-c9-field-parity.tsp`` (the resume and cancel operations: ``JOBS_RESUME_*`` and ``JOBS_CANCEL_*`` tables) and ``tsp_contract/07_keys-c9-field-parity.tsp`` (keys: ``KEYS_*`` tables over one surface set per operation: create, list, revoke, rotate). The unit tests here run against synthetic
 mappings and field sets; the real mapping is checked against the live tree at the end. The surface-level registry check
 (``test_parity.py``) is unchanged.
 """
 from __future__ import annotations
 
 import copy
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import Any, Literal
 
 import pytest
 from pydantic import BaseModel, Field
@@ -24,18 +24,26 @@ from tests.parity.field_parity import (
     JOBS_GET_SURFACES,
     JOBS_LIST_SURFACES,
     JOBS_RESUME_SURFACES,
+    KEYS_CREATE_SURFACES,
+    KEYS_LIST_SURFACES,
+    KEYS_REVOKE_SURFACES,
+    KEYS_ROTATE_SURFACES,
     ROUTE_SURFACES,
     SEARCH_SURFACES,
     SEARCH_WITH_CONTEXT_SURFACES,
     FieldParityFailure,
     FieldParityFinding,
     JobsFieldParitySurfaces,
+    KeysFieldParitySurfaces,
     LiveFields,
     Surface,
     _cli_nested_command_fields,
     _rest_parameters,
+    check_fixed_response_leaves,
     collect_jobs_request_fields,
     collect_jobs_response_fields,
+    collect_keys_request_fields,
+    collect_keys_response_fields,
     collect_request_fields,
     collect_response_fields,
     leaf_names,
@@ -62,6 +70,22 @@ from tests.parity.field_registry import (
     JOBS_RESUME_REQUEST_FIELD_MAPPINGS,
     JOBS_RESUME_RESPONSE_FIELD_MAPPINGS,
     JOBS_RESUME_TRANSPORT_EXEMPTIONS,
+    KEYS_CREATE_CLI_OPTION_EXEMPTION_REASONS,
+    KEYS_CREATE_REQUEST_FIELD_MAPPINGS,
+    KEYS_CREATE_RESPONSE_FIELD_MAPPINGS,
+    KEYS_CREATE_TRANSPORT_EXEMPTIONS,
+    KEYS_LIST_CLI_OPTION_EXEMPTION_REASONS,
+    KEYS_LIST_REQUEST_FIELD_MAPPINGS,
+    KEYS_LIST_RESPONSE_FIELD_MAPPINGS,
+    KEYS_LIST_TRANSPORT_EXEMPTIONS,
+    KEYS_REVOKE_CLI_OPTION_EXEMPTION_REASONS,
+    KEYS_REVOKE_REQUEST_FIELD_MAPPINGS,
+    KEYS_REVOKE_RESPONSE_FIELD_MAPPINGS,
+    KEYS_REVOKE_TRANSPORT_EXEMPTIONS,
+    KEYS_ROTATE_CLI_OPTION_EXEMPTION_REASONS,
+    KEYS_ROTATE_REQUEST_FIELD_MAPPINGS,
+    KEYS_ROTATE_RESPONSE_FIELD_MAPPINGS,
+    KEYS_ROTATE_TRANSPORT_EXEMPTIONS,
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
     ROUTE_REQUEST_FIELD_MAPPINGS,
@@ -1322,3 +1346,178 @@ def test_jobs_resume_and_cancel_surface_sets_name_the_routes_tools_and_commands(
         assert surfaces.cli_command_path == command
         assert surfaces.mcp_response is surfaces.rest_response is JOBS_GET_SURFACES.rest_response
         assert not surfaces.is_page
+
+
+# ---------------------------------------------------------------------------
+# Keys (plan C9 of the keys slice, S44): create, list, revoke and rotate, one surface set and one table set per operation
+# ---------------------------------------------------------------------------
+
+_KEY_VIEW_LEAVES = ("id", "namespace", "label", "created_at", "expires_at", "status", "admin")
+_KEYS_TRANSPORT_CLI = {"--json", "--api-url", "--api-key"}
+
+
+@dataclass(frozen=True)
+class _KeysOperation:
+    """One keys operation: its tables and the live field sets the real tree must show for it."""
+
+    surfaces: KeysFieldParitySurfaces
+    request_rows: list[dict[str, Any]]
+    response_rows: list[dict[str, Any]]
+    exemptions: dict[str, list[str]]
+    reasons: dict[str, str]
+    request_fields: set[str]
+    cli_fields: set[str]
+    result_leaves: set[str]
+    wire_leaves: set[str]
+
+
+_KEYS_OPERATIONS = {
+    "create": _KeysOperation(
+        KEYS_CREATE_SURFACES,
+        KEYS_CREATE_REQUEST_FIELD_MAPPINGS,
+        KEYS_CREATE_RESPONSE_FIELD_MAPPINGS,
+        KEYS_CREATE_TRANSPORT_EXEMPTIONS,
+        KEYS_CREATE_CLI_OPTION_EXEMPTION_REASONS,
+        request_fields={"namespace", "label", "expires_at", "admin"},
+        cli_fields={"--namespace", "--label", "--expires", "--admin"} | _KEYS_TRANSPORT_CLI,
+        result_leaves={f"key.{leaf}" for leaf in _KEY_VIEW_LEAVES} | {"token"},
+        wire_leaves={*_KEY_VIEW_LEAVES, "token"},
+    ),
+    "list": _KeysOperation(
+        KEYS_LIST_SURFACES,
+        KEYS_LIST_REQUEST_FIELD_MAPPINGS,
+        KEYS_LIST_RESPONSE_FIELD_MAPPINGS,
+        KEYS_LIST_TRANSPORT_EXEMPTIONS,
+        KEYS_LIST_CLI_OPTION_EXEMPTION_REASONS,
+        request_fields={"status", "namespace"},
+        cli_fields={"--status", "--namespace"} | _KEYS_TRANSPORT_CLI,
+        result_leaves={f"keys[].{leaf}" for leaf in _KEY_VIEW_LEAVES} | {"hidden_revoked_count"},
+        wire_leaves={f"keys[].{leaf}" for leaf in _KEY_VIEW_LEAVES} | {"hidden_revoked_count"},
+    ),
+    "revoke": _KeysOperation(
+        KEYS_REVOKE_SURFACES,
+        KEYS_REVOKE_REQUEST_FIELD_MAPPINGS,
+        KEYS_REVOKE_RESPONSE_FIELD_MAPPINGS,
+        KEYS_REVOKE_TRANSPORT_EXEMPTIONS,
+        KEYS_REVOKE_CLI_OPTION_EXEMPTION_REASONS,
+        request_fields={"key_id"},
+        cli_fields={"key_id", "--yes"} | _KEYS_TRANSPORT_CLI,
+        result_leaves={"id", "status"},
+        wire_leaves={"id", "status"},
+    ),
+    "rotate": _KeysOperation(
+        KEYS_ROTATE_SURFACES,
+        KEYS_ROTATE_REQUEST_FIELD_MAPPINGS,
+        KEYS_ROTATE_RESPONSE_FIELD_MAPPINGS,
+        KEYS_ROTATE_TRANSPORT_EXEMPTIONS,
+        KEYS_ROTATE_CLI_OPTION_EXEMPTION_REASONS,
+        request_fields={"grace_seconds"},
+        cli_fields={"--grace"} | _KEYS_TRANSPORT_CLI,
+        result_leaves={"new_key_id", "token", "status", "old_key_id", "old_key_expires_at", "old_key_status"},
+        wire_leaves={"new_key_id", "token", "status", "old_key_id", "old_key_expires_at", "old_key_status"},
+    ),
+}
+_KEYS_OPERATION_PARAMS = [pytest.param(operation, id=name) for name, operation in _KEYS_OPERATIONS.items()]
+
+
+@_LIVE_GROUP
+@pytest.mark.parametrize("operation", _KEYS_OPERATION_PARAMS)
+def test_keys_field_parity_on_the_real_tree(operation: _KeysOperation) -> None:
+    """S44: ``admin`` ↔ ``--admin``, ``expires_at`` ↔ ``--expires``, ``grace_seconds`` ↔ ``--grace``, ``key_id`` on every surface, the response leaves across the outcome, REST and MCP; no field waiver."""
+    request = collect_keys_request_fields(operation.surfaces)
+    assert verify_request(operation.request_rows, request, operation.exemptions) == []
+    for surface in (Surface.COMMAND, Surface.REST, Surface.MCP):
+        assert request[surface] == operation.request_fields, surface
+    assert request[Surface.CLI] == operation.cli_fields
+
+    response = collect_keys_response_fields(operation.surfaces)
+    assert verify_response(operation.response_rows, response) == []
+    assert response[Surface.COMMAND] == operation.result_leaves
+    for surface in (Surface.REST, Surface.MCP):
+        assert response[surface] == operation.wire_leaves, surface
+    assert {row["result_field"] for row in operation.response_rows} == operation.result_leaves
+    for rows in (operation.request_rows, operation.response_rows):
+        assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in rows)
+
+
+@dataclass
+class _SyntheticOutcome:
+    id: str
+    status: str
+
+
+class _SyntheticResponse(BaseModel):
+    id: str
+    status: Literal["revoked"] = "revoked"
+    note: Literal["a", "b"] = "a"
+
+
+def _synthetic_keys_surfaces(*fixed: str) -> KeysFieldParitySurfaces:
+    return replace(KEYS_REVOKE_SURFACES, outcome=_SyntheticOutcome, rest_response=_SyntheticResponse, fixed_response_leaves=fixed)
+
+
+def test_keys_fixed_response_leaves_must_be_single_value_literals_the_outcome_lacks() -> None:
+    """The synthetic twins that must fail: a fixed leaf the outcome carries (even a single-value Literal one), a leaf that is no Literal, a Literal with two values and a leaf the response lacks; the real surface sets pass."""
+    for surfaces in (KEYS_REVOKE_SURFACES, KEYS_ROTATE_SURFACES):
+        check_fixed_response_leaves(surfaces)
+    for leaf, reason in (
+        ("status", "is a field of"),
+        ("id", "is a field of"),
+        ("note", "not a single-value Literal"),
+        ("missing", "not a top-level field"),
+    ):
+        with pytest.raises(ValueError, match=reason):
+            check_fixed_response_leaves(_synthetic_keys_surfaces(leaf))
+    with pytest.raises(ValueError, match="not a single-value Literal"):
+        check_fixed_response_leaves(replace(KEYS_CREATE_SURFACES, fixed_response_leaves=("status",)))
+
+
+def _live_from_rows(operation: _KeysOperation) -> LiveFields:
+    """The live request fields a surface set would show when it carries exactly what the table maps (plus the exempt CLI options)."""
+    rows = operation.request_rows
+    return {
+        Surface.COMMAND: frozenset(row["command_field"] for row in rows),
+        Surface.REST: frozenset(row["rest_field"] for row in rows),
+        Surface.MCP: frozenset(row["mcp_param"] for row in rows),
+        Surface.CLI: frozenset(row["cli_option"] for row in rows) | frozenset(operation.exemptions["cli_options"]),
+    }
+
+
+@pytest.mark.parametrize("operation", _KEYS_OPERATION_PARAMS)
+def test_field_parity_flags_a_missing_cli_option_for_keys(operation: _KeysOperation) -> None:
+    """The synthetic twin that must fail: a table-shaped live set passes, and dropping any mapped CLI option or REST or MCP field (named by its command field), or adding an unmapped one, is reported."""
+    live = _live_from_rows(operation)
+    assert verify_request(operation.request_rows, live, operation.exemptions) == []
+    for row in operation.request_rows:
+        assert verify_request(operation.request_rows, _without(live, Surface.CLI, row["cli_option"]), operation.exemptions) == [
+            FieldParityFinding(_MISSING, Surface.CLI, row["command_field"])
+        ]
+        assert verify_request(operation.request_rows, _without(live, Surface.REST, row["rest_field"]), operation.exemptions) == [
+            FieldParityFinding(_MISSING, Surface.REST, row["command_field"])
+        ]
+        assert verify_request(operation.request_rows, _without(live, Surface.MCP, row["mcp_param"]), operation.exemptions) == [
+            FieldParityFinding(_MISSING, Surface.MCP, row["command_field"])
+        ]
+    assert verify_request(operation.request_rows, _with(live, Surface.CLI, "--extra"), operation.exemptions) == [
+        FieldParityFinding(_UNMAPPED, Surface.CLI, "--extra")
+    ]
+    assert verify_request(operation.request_rows, _with(live, Surface.COMMAND, "extra"), operation.exemptions) == [
+        FieldParityFinding(_UNMAPPED, Surface.COMMAND, "extra")
+    ]
+
+
+def test_field_parity_flags_each_keys_cli_option_that_is_no_longer_exempt() -> None:
+    """Dropping an exemption names that option (the exemption list is what lets ``--yes`` and the transport options pass)."""
+    for operation in _KEYS_OPERATIONS.values():
+        live = _live_from_rows(operation)
+        for option in operation.exemptions["cli_options"]:
+            remaining = {"cli_options": [other for other in operation.exemptions["cli_options"] if other != option]}
+            assert verify_request(operation.request_rows, live, remaining) == [FieldParityFinding(_UNMAPPED, Surface.CLI, option)]
+
+
+@_LIVE_GROUP
+@pytest.mark.parametrize("operation", _KEYS_OPERATION_PARAMS)
+def test_cli_option_exemptions_for_keys_each_state_a_reason(operation: _KeysOperation) -> None:
+    """Each exempt CLI option states a non-blank reason and is a live option of the real command (a stale exemption names an option the CLI no longer has)."""
+    assert all(reason.strip() for reason in operation.reasons.values())
+    assert set(operation.reasons) <= collect_keys_request_fields(operation.surfaces)[Surface.CLI]

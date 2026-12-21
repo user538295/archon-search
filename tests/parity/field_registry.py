@@ -9,7 +9,7 @@ The command carries two include-metadata flags: the top-level ``include_metadata
 ``filters.include_metadata`` reaches REST only (MCP and the CLI carry one flag each, which fills the top-level one).
 A surface field that maps to no command field is a failure, bar the CLI transport options of ``TRANSPORT_EXEMPTIONS`` (the ``JOBS_*`` tables pass their own per-operation exemption lists).
 The ``SWC_*`` tables further down are the same mapping for search with context (plan C10), over its own surface set, and the
-``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice), the ``JOBS_*`` tables for jobs (plan C9 of the jobs slice: list and get are two operations, so two tables each; plan C9 of the job resume and cancel slice adds ``JOBS_RESUME_*`` and ``JOBS_CANCEL_*``).
+``EXPLAIN_*`` tables the same mapping for explain (plan C10 of the explain slice), the ``ROUTE_*`` tables for route (plan C10 of the route slice), the ``JOBS_*`` tables for jobs (plan C9 of the jobs slice: list and get are two operations, so two tables each; plan C9 of the job resume and cancel slice adds ``JOBS_RESUME_*`` and ``JOBS_CANCEL_*``), the ``KEYS_*`` tables for keys (plan C9 of the keys slice: create, list, revoke and rotate are four operations, so four tables each).
 """
 
 _ONE_INCLUDE_METADATA_FLAG = (
@@ -608,3 +608,78 @@ JOBS_RESUME_RESPONSE_FIELD_MAPPINGS = [
 JOBS_CANCEL_RESPONSE_FIELD_MAPPINGS = [
     {"result_field": leaf, "rest_field": leaf, "mcp_field": leaf} for leaf in _JOB_RESPONSE_LEAVES
 ]
+
+
+# ---------------------------------------------------------------------------
+# Keys (plan C9 of the keys slice): four operations on the key resource (create, list, revoke, rotate). Each has its own request
+# table, response table and exemption dict, each exemption with its reason. No field-level waiver on any surface. The MCP tools
+# return REST's response models, so the REST and MCP names are identical; the CLI-side names that differ are ``--expires`` for
+# ``expires_at`` and ``--grace`` for ``grace_seconds``, and ``--admin`` is the flag for ``admin``.
+# ---------------------------------------------------------------------------
+
+# The CLI options that map to no request field, each with its reason (the same three on all four commands, plus ``--yes`` on revoke).
+_KEYS_CLI_OPTION_EXEMPTION_REASONS = {
+    "--json": "output format of the CLI (the REST body as JSON or the text rendering); a transport option the other slices exempt too",
+    "--api-url": "where the CLI sends the request; transport",
+    "--api-key": "how the CLI authenticates; transport",
+}
+
+
+def _keys_request_rows(fields: tuple[tuple[str, str, str, str], ...]) -> list[dict[str, str]]:
+    """One request row per ``(command field, REST field, MCP param, CLI option)`` tuple."""
+    return [
+        {"command_field": command, "rest_field": rest, "mcp_param": mcp, "cli_option": cli} for command, rest, mcp, cli in fields
+    ]
+
+
+def _keys_response_rows(leaves: tuple[str, ...], result_prefix: str = "", wire_prefix: str = "") -> list[dict[str, str]]:
+    """One response row per leaf: its name under *result_prefix* in the outcome and under *wire_prefix* on REST and MCP."""
+    return [
+        {"result_field": f"{result_prefix}{leaf}", "rest_field": f"{wire_prefix}{leaf}", "mcp_field": f"{wire_prefix}{leaf}"}
+        for leaf in leaves
+    ]
+
+
+KEYS_CREATE_CLI_OPTION_EXEMPTION_REASONS = dict(_KEYS_CLI_OPTION_EXEMPTION_REASONS)
+KEYS_LIST_CLI_OPTION_EXEMPTION_REASONS = dict(_KEYS_CLI_OPTION_EXEMPTION_REASONS)
+KEYS_REVOKE_CLI_OPTION_EXEMPTION_REASONS = {
+    **_KEYS_CLI_OPTION_EXEMPTION_REASONS,
+    "--yes": "a confirmation prompt of the CLI, not a command field; REST and MCP act on the call itself, with no prompt to skip",
+}
+KEYS_ROTATE_CLI_OPTION_EXEMPTION_REASONS = dict(_KEYS_CLI_OPTION_EXEMPTION_REASONS)
+
+KEYS_CREATE_TRANSPORT_EXEMPTIONS = {"cli_options": list(KEYS_CREATE_CLI_OPTION_EXEMPTION_REASONS)}
+KEYS_LIST_TRANSPORT_EXEMPTIONS = {"cli_options": list(KEYS_LIST_CLI_OPTION_EXEMPTION_REASONS)}
+KEYS_REVOKE_TRANSPORT_EXEMPTIONS = {"cli_options": list(KEYS_REVOKE_CLI_OPTION_EXEMPTION_REASONS)}
+KEYS_ROTATE_TRANSPORT_EXEMPTIONS = {"cli_options": list(KEYS_ROTATE_CLI_OPTION_EXEMPTION_REASONS)}
+
+KEYS_CREATE_REQUEST_FIELD_MAPPINGS = _keys_request_rows(
+    (
+        ("namespace", "namespace", "namespace", "--namespace"),
+        ("label", "label", "label", "--label"),
+        ("expires_at", "expires_at", "expires_at", "--expires"),
+        ("admin", "admin", "admin", "--admin"),
+    )
+)
+KEYS_LIST_REQUEST_FIELD_MAPPINGS = _keys_request_rows(
+    (
+        ("status", "status", "status", "--status"),
+        ("namespace", "namespace", "namespace", "--namespace"),
+    )
+)
+KEYS_REVOKE_REQUEST_FIELD_MAPPINGS = _keys_request_rows((("key_id", "key_id", "key_id", "key_id"),))
+KEYS_ROTATE_REQUEST_FIELD_MAPPINGS = _keys_request_rows((("grace_seconds", "grace_seconds", "grace_seconds", "--grace"),))
+
+# The key leaves of one ``KeyView``: nested under ``key`` in the create outcome (flat ``id``, ``namespace``, ... on the wire) and
+# under ``keys[]`` in the list outcome (``keys[].id``, ... on the wire).
+_KEY_VIEW_LEAVES = ("id", "namespace", "label", "created_at", "expires_at", "status", "admin")
+
+KEYS_CREATE_RESPONSE_FIELD_MAPPINGS = _keys_response_rows(_KEY_VIEW_LEAVES, result_prefix="key.") + _keys_response_rows(("token",))
+KEYS_LIST_RESPONSE_FIELD_MAPPINGS = _keys_response_rows(_KEY_VIEW_LEAVES, "keys[].", "keys[].") + _keys_response_rows(
+    ("hidden_revoked_count",)
+)
+# ``status`` is a fixed leaf of the revoke and rotate responses (``revoked``, ``active``): the render sets it, the outcome has no field.
+KEYS_REVOKE_RESPONSE_FIELD_MAPPINGS = _keys_response_rows(("id", "status"))
+KEYS_ROTATE_RESPONSE_FIELD_MAPPINGS = _keys_response_rows(
+    ("new_key_id", "token", "status", "old_key_id", "old_key_expires_at", "old_key_status")
+)
