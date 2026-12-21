@@ -189,7 +189,7 @@ flowchart LR
 
 ### Phase 1 · An agent or API client revokes a key, the old token is refused on the next request, and the current default key cannot be revoked *(the walking skeleton: the thinnest end-to-end path through the entities, the service and both server adapters; it carries the five kinds, the guard and the builders)*
 
-- [ ] **BE-1** — Pin the REST behaviour that stays with characterization tests before any handler changes, in a new `tests/test_routes_keys_characterization.py` (mirrors `tests/test_routes_jobs_characterization.py`): the four routes' statuses, bodies and field names, the `404` texts, the `403` texts, the rotate `409` and `403`, and a `keys.json` written before the `admin` field #backend-role
+- [x] **BE-1** — Pin the REST behaviour that stays with characterization tests before any handler changes, in a new `tests/test_routes_keys_characterization.py` (mirrors `tests/test_routes_jobs_characterization.py`): the four routes' statuses, bodies and field names, the `404` texts, the `403` texts, the rotate `409` and `403`, and a `keys.json` written before the `admin` field #backend-role
     - Interface Adapter · 3.0h
     - needs K1 · completes S45, S48
     - Tests
