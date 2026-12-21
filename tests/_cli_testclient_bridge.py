@@ -86,13 +86,23 @@ class CliBridge:
         self._token = token
 
     def invoke(
-        self, command: click.Command, args: Sequence[str], *, token: str | None = None, input: str | None = None
+        self,
+        command: click.Command,
+        args: Sequence[str],
+        *,
+        token: str | None = None,
+        input: str | None = None,
+        use_env_key: bool = True,
     ) -> Result:
         """Run ``command`` with ``args``; the result carries ``exit_code``, ``output`` and ``exception`` like ``CliRunner``.
 
         ``token`` overrides the bridge's key for this call (a test with two namespaces); ``input`` feeds stdin (prompts).
+        ``use_env_key=False`` removes ``ARCHON_SEARCH_API_KEY`` for this call (a test that passes the token with ``--api-key``);
+        combining it with ``token`` raises ``ValueError`` (the token would be dropped silently).
         """
-        env = {_API_KEY_ENV: self._token if token is None else token}
+        if token is not None and not use_env_key:
+            raise ValueError("token is delivered through ARCHON_SEARCH_API_KEY; it cannot be combined with use_env_key=False")
+        env = {_API_KEY_ENV: (self._token if token is None else token) if use_env_key else None}
         return self._runner.invoke(command, list(args), env=env, input=input)
 
 

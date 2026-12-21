@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import socket
 import sys
 from unittest.mock import MagicMock
 
+import click
 import httpx
 import pytest
 from fastapi import FastAPI, Header
@@ -22,6 +24,7 @@ _KEY_HEX_LENGTH = 64
 _TOKEN = "a" * _KEY_HEX_LENGTH  # the key loader accepts a lowercase hex string
 _OTHER_TOKEN = "b" * _KEY_HEX_LENGTH
 _NAME = "bridged"
+_ENV_NAME = "ARCHON_SEARCH_API_KEY"
 _OLD_PATH = "/moved"
 _REDIRECT = 307
 
@@ -145,3 +148,42 @@ def test_modules_get_the_real_httpx_back_after_the_block_even_when_it_raises(mon
 
     assert collection_module.httpx is httpx
     assert helpers_module.httpx is httpx
+
+
+@click.command()
+@click.option("--api-key", default=None)
+def _probe(api_key: str | None) -> None:
+    click.echo(f"env={os.environ.get(_ENV_NAME)};option={api_key}")
+
+
+def test_invoke_with_use_env_key_false_runs_the_command_without_the_variable_and_with_the_token_option(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with TestClient(FastAPI()) as client, cli_against_app(client, _TOKEN, monkeypatch) as cli:
+        result = cli.invoke(_probe, ["--api-key", _OTHER_TOKEN], use_env_key=False)
+
+    assert result.exit_code == 0, result.output
+    assert result.output.strip() == f"env=None;option={_OTHER_TOKEN}"
+
+
+def test_the_variable_is_back_after_the_call_and_the_default_invoke_still_sets_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(_ENV_NAME, raising=False)
+    with TestClient(FastAPI()) as client, cli_against_app(client, _TOKEN, monkeypatch) as cli:
+        default = cli.invoke(_probe, [])
+        without = cli.invoke(_probe, [], use_env_key=False)
+        assert _ENV_NAME not in os.environ
+        monkeypatch.setenv(_ENV_NAME, _OTHER_TOKEN)
+        cli.invoke(_probe, [], use_env_key=False)
+        assert os.environ[_ENV_NAME] == _OTHER_TOKEN
+
+    assert default.output.strip() == f"env={_TOKEN};option=None"
+    assert without.output.strip() == "env=None;option=None"
+
+
+def test_a_token_with_use_env_key_false_is_refused_instead_of_dropped(monkeypatch: pytest.MonkeyPatch) -> None:
+    with (
+        TestClient(FastAPI()) as client,
+        cli_against_app(client, _TOKEN, monkeypatch) as cli,
+        pytest.raises(ValueError, match="use_env_key=False"),
+    ):
+        cli.invoke(_probe, [], token=_OTHER_TOKEN, use_env_key=False)

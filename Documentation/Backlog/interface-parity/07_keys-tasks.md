@@ -384,7 +384,7 @@ flowchart LR
 
 ### Phase 4 · An operator issues an admin key from the CLI and lists it with its admin flag *(`key create --admin`, the server-wide note, the no-expiry warning, `--json`)*
 
-- [ ] **FE-1** — Give `CliBridge.invoke` in [_cli_testclient_bridge.py](../../../tests/_cli_testclient_bridge.py) the keyword `use_env_key: bool = True`; with `False` it passes `{ARCHON_SEARCH_API_KEY: None}` so the variable is removed for that call and the token goes through `--api-key` (the shim already swaps `httpx` in every `archon_search.cli` module, so no registration is needed once the key commands use module-level calls; the docstring line that says `key_cmd` is not bridged is fixed in FE-4, when the last command moves) #frontend-role
+- [x] **FE-1** — Give `CliBridge.invoke` in [_cli_testclient_bridge.py](../../../tests/_cli_testclient_bridge.py) the keyword `use_env_key: bool = True`; with `False` it passes `{ARCHON_SEARCH_API_KEY: None}` so the variable is removed for that call and the token goes through `--api-key` (the shim already swaps `httpx` in every `archon_search.cli` module, so no registration is needed once the key commands use module-level calls; the docstring line that says `key_cmd` is not bridged is fixed in FE-4, when the last command moves) #frontend-role
     - Presentation · 2.0h
     - needs K1 · completes (harness enabler; the CLI legs of S19, S28, S29, S40 run in FE-5)
     - Tests
