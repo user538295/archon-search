@@ -331,18 +331,19 @@ _RECURSION_GUARD_ENV = "_ARCHON_E2E_SUBPROCESS"
 # - 1 smoke_server_graph_enabled consumer in test_conftest.py (same importorskip)
 # - 5 SMOKE_NO_TIMING-gated tests (skipped only when that env var is set)
 # - 1 opt-in test_e2e_explain_cli_stop_message_against_a_hung_server (skipped unless ARCHON_SEARCH_RUN_EXPLAIN_STOP_SMOKE=1)
-# Measured on a machine with graph extras installed (T-7 of the job resume and cancel slice, after its end-to-end tests
-# landed): the child run (which skips this test and the graph-extra test) reports 117 passed, 2 skipped (this test and the opt-in explain-stop test), 1 xpassed.
-# Conservative floor of 109 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 117, one beyond the 7 env-dependent skips that can still lower that count: the graph-extra pair and the 5 timing tests)
+# Measured on a machine with graph extras installed (T-8 of the keys slice, after the four ``test_e2e_*`` tests of
+# ``test_keys.py`` landed): the child run (which skips this test and the opt-in explain-stop test) reports 121 passed, 2 skipped, 1 xpassed.
+# Conservative floor of 113 guards against a subset-collection regression that silently drops more than a handful of tests (8 below the measured 121, one beyond the 7 env-dependent skips that can still lower that count: the graph-extra pair and the 5 timing tests)
 # while tolerating the environment-dependent skips above (graph extra absent, timing tests gated).
-_EXPECTED_MIN_PASSED = 109
+_EXPECTED_MIN_PASSED = 113
 
 # Child budget: fixture startup (90s per health/ready poll phase + 60s ingest job poll,
 # tests/smoke/conftest.py) plus ~120 tests, several of which spawn their own
 # `uv run archon-search` subprocess (each paying its own cold-start cost).
-# Measured wall-clock on this machine (T-7 of the job resume and cancel slice, with its end-to-end tests, which
-# spawn many CLI processes): ~380s (was ~213s before them). 580s keeps ~200s (about 1.5x) of headroom over that
-# and stays under the 600s foreground Bash ceiling this test may run inside.
+# Measured wall-clock on this machine (T-8 of the keys slice, with the four ``test_keys.py`` tests, serialized
+# on a quiet machine): ~340s (338s in pytest, 340s end to end; the T-7 measurement of the job resume and cancel slice was ~380s, so the run-to-run
+# spread is about 40s). The headroom rule keeps the existing 580s bound because of that observed ~40s spread: it
+# leaves ~240s (about 1.7x) over the measured run and stays under the 600s foreground Bash ceiling this test may run inside.
 _CHILD_SUITE_TIMEOUT_S = 580
 
 
@@ -391,7 +392,8 @@ def test_full_smoke_suite_passes() -> None:
     - the five ``test_e2e_explain_*`` tests of ``test_explain.py`` each report PASSED;
     - the six ``test_e2e_route_*`` tests of ``test_route.py`` each report PASSED;
     - the eleven ``test_e2e_*`` tests of ``test_jobs.py`` each report PASSED;
-    - the seventeen ``test_e2e_*`` tests of ``test_job_resume_cancel.py`` each report PASSED.
+    - the seventeen ``test_e2e_*`` tests of ``test_job_resume_cancel.py`` each report PASSED;
+    - the four ``test_e2e_*`` tests of ``test_keys.py`` each report PASSED.
     """
     child_env = {
         **os.environ,
@@ -530,4 +532,14 @@ def test_full_smoke_suite_passes() -> None:
         # The unknown-id test is parametrised over the tool, so its node id carries a ``[...]`` suffix.
         assert re.search(rf"{resume_cancel_test}(\[[^\]]*\])?\s+PASSED", output), (
             f"positive control failed: {resume_cancel_test} did not report PASSED in the output:\n{output}"
+        )
+    for keys_test in (
+        "test_e2e_cli_key_create_admin_streams_the_token_alone_on_stdout_and_its_teardown_revoke_makes_the_token_401",
+        "test_e2e_cli_key_create_admin_with_and_without_expires_prints_the_warning_only_without_it",
+        "test_e2e_cli_key_revoke_then_a_rest_call_with_the_revoked_token_is_401",
+        "test_e2e_rotate_with_the_env_key_set_answers_the_conflict_on_rest_mcp_and_the_cli",
+    ):
+        # The tests may be parametrised, so the node id may carry a ``[...]`` suffix.
+        assert re.search(rf"{keys_test}(\[[^\]]*\])?\s+PASSED", output), (
+            f"positive control failed: {keys_test} did not report PASSED in the output:\n{output}"
         )

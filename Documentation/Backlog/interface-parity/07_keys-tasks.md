@@ -503,7 +503,7 @@ flowchart LR
     - Framework & Driver · 1.5h
     - needs BE-14 · completes C5
     - Tests
-- [ ] **T-8** — Re-measure the smoke floor once, after the smoke module's last test landed: run the smoke child suite, update `_EXPECTED_MIN_PASSED` (109 today) and its comment in `tests/smoke/test_rest.py`, add a PASSED assertion for the `test_e2e_*` tests of `tests/smoke/test_keys.py` beside the per-module lists, re-measure the wall-clock behind `_CHILD_SUITE_TIMEOUT_S` (580 today) #tester-role
+- [x] **T-8** — Re-measure the smoke floor once, after the smoke module's last test landed: run the smoke child suite, update `_EXPECTED_MIN_PASSED` (109 today) and its comment in `tests/smoke/test_rest.py`, add a PASSED assertion for the `test_e2e_*` tests of `tests/smoke/test_keys.py` beside the per-module lists, re-measure the wall-clock behind `_CHILD_SUITE_TIMEOUT_S` (580 today) #tester-role
     - — · 2.5h
     - needs T-6 · completes (acceptance gate)
     - Tests
