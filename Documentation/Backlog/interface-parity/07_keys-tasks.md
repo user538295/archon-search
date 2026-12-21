@@ -440,7 +440,7 @@ flowchart LR
         - #unit_test — the 12 tests of `tests/test_key_revoke_confirm.py`, the revoke and rotate tests of `tests/test_keystore_fe1.py` to `test_keystore_fe3.py` and of `tests/test_cli_260_connection_refused_ux.py` (existing, rewritten) — the module-level call style
         - #integration_test — `tests/integration/test_key_revoke_confirm_e2e.py` (existing, rewritten) — the module-level call style
         - #integration_test — `test_cli_startup_latency` and `test_layer_import_boundary` (existing) — `key_cmd` imports only `_helpers` among `cli/` modules
-- [ ] **FE-5** — Prove `key revoke` and `key rotate` against the real app through the REST bridge: revoke outcomes, the default-key refusal, rotate with `use_env_key=False` after `delenv`, the env conflict, and the id that must never reach another route (extends `tests/integration/test_cli_keys_real_app.py`) #frontend-role
+- [x] **FE-5** — Prove `key revoke` and `key rotate` against the real app through the REST bridge: revoke outcomes, the default-key refusal, rotate with `use_env_key=False` after `delenv`, the env conflict, and the id that must never reach another route (extends `tests/integration/test_cli_keys_real_app.py`) #frontend-role
     - Presentation · 5.0h
     - needs FE-1, FE-3, FE-4, BE-5, BE-14 · completes S14, S15, S16, S17, S19, S28, S29, S31, S40, S42, S50, S52
     - Tests
