@@ -1041,6 +1041,7 @@ def create_app(
                             config=config,
                             embedder_cache=app.state.embedder_cache,
                             job_store=app.state.job_store,
+                            state_store=app.state.state_store,
                             hyde_generator=app.state.hyde_generator,
                             rag_fusion_generator=app.state.rag_fusion_generator,
                             key_store=app.state.key_store,

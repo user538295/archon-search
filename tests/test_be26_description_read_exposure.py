@@ -32,7 +32,6 @@ from archon_search.jobs.store import JobStore
 from archon_search.server.app import create_app
 from archon_search.server.mcp_schemas import (
     CollectionDetailSchema,
-    CollectionListItemSchema,
     CollectionMetaMcpSchema,
 )
 from archon_search.sync import path_to_collection_name
@@ -123,7 +122,7 @@ def test_pending_overlays_an_empty_stored_status_too() -> None:
 # ---------------------------------------------------------------------------
 
 
-_MCP_SCHEMAS = [CollectionListItemSchema, CollectionDetailSchema, CollectionMetaMcpSchema]
+_MCP_SCHEMAS = [CollectionDetailSchema, CollectionMetaMcpSchema]
 
 
 @pytest.mark.parametrize("schema", _MCP_SCHEMAS)

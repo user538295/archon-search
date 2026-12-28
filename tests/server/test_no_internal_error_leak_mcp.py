@@ -58,13 +58,13 @@ from archon_search.pipeline import (
 )
 from archon_search.server.mcp import (
     _INVALID_EXPLAIN_RESPONSE_DETAIL,
+    _INVALID_LIST_COLLECTIONS_RESPONSE_DETAIL,
     _INVALID_SEARCH_RESPONSE_DETAIL,
     INTERNAL_ERROR_DETAIL,
     SCHEMA_VALIDATION_DETAIL,
 )
 from archon_search.server.mcp_schemas import (
     CollectionDetailSchema,
-    CollectionListItemSchema,
     CollectionMetaMcpSchema,
     DocumentInfoSchema,
     IngestResultSchema,
@@ -85,7 +85,7 @@ from archon_search.services.service_error import (
 from archon_search.store import StoreBusyError
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._docling_stubs import reset_parser_worker_globals  # noqa: F401 — autouse fixture
-from tests._fastmcp_stub import stub_mcp_tools, stubbed_fastmcp
+from tests._fastmcp_stub import stub_collections_store, stub_mcp_tools, stubbed_fastmcp
 from tests._internal_error_leak import (
     DEFREF_PARSE_MSG,
     LANCE_MSG,
@@ -214,8 +214,6 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("ingest_directory", "ingest_directory", {"path": "/data", "collection": "col"}, "ingest_directory",
                   False, INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("list_collections", "list_collections", {}, "get_all_collections_meta", False,
-                  INTERNAL_ERROR_DETAIL),
     _CatchAllCase("get_collections_meta", "get_collections_meta", {}, "get_all_collections_meta", False,
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("get_collection_meta", "get_collection_meta", {"name": "col"}, "get_collection_meta", False,
@@ -257,6 +255,37 @@ async def test_catch_all_internal_error_does_not_echo_exception(
     else:
         # A tool that starts recording telemetry must join _TELEMETRY_TOOLS (and its assertions).
         writer.enqueue.assert_not_called()
+
+
+async def test_list_collections_metadata_read_error_does_not_echo_store_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pipeline = mock_pipeline()
+    raiser = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
+    pipeline.store.get_all_collections_meta = raiser
+
+    with caplog.at_level(logging.ERROR):
+        result, wire = await _wire(_tools(pipeline), "list_collections")
+
+    raiser.assert_awaited_once()
+    _assert_error_without_leak(result, wire, METADATA_STORE_UNAVAILABLE_CODE, METADATA_STORE_UNAVAILABLE_DETAIL)
+    assert_logged_with_traceback(caplog, LANCE_MSG)
+
+
+async def test_list_collections_unexpected_error_does_not_echo_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pipeline = mock_pipeline()
+    pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
+    raiser = MagicMock(side_effect=RuntimeError(LANCE_MSG))
+
+    with patch("archon_search.services.collections_service.configured_collection_paths", raiser), \
+            caplog.at_level(logging.ERROR):
+        result, wire = await _wire(_tools(pipeline, config=SearchConfig()), "list_collections")
+
+    raiser.assert_called_once()
+    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, INTERNAL_ERROR_DETAIL)
+    assert_logged_with_traceback(caplog, LANCE_MSG)
 
 
 # ---------------------------------------------------------------------------
@@ -354,6 +383,10 @@ def _setup_collections(pipeline: MagicMock) -> None:
     pipeline.get_all_collections_meta = AsyncMock(return_value=[CollectionMeta(name="col", namespace="default")])
 
 
+def _setup_collections_store(pipeline: MagicMock) -> None:
+    stub_collections_store(pipeline, CollectionMeta(name="col", namespace="default"))
+
+
 def _setup_documents(pipeline: MagicMock) -> None:
     pipeline.list_documents = AsyncMock(return_value=([MagicMock()], None, 1))
 
@@ -407,8 +440,10 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                 _patch_from_result(IngestResultSchema)),
     _SchemaCase("ingest_directory", "ingest_directory", {"path": "/data", "collection": "col"},
                 _setup_ingest_directory, _patch_from_result(IngestResultSchema)),
-    _SchemaCase("list_collections", "list_collections", {}, _setup_collections,
-                _patch_from_result(CollectionListItemSchema)),
+    _SchemaCase("list_collections", "list_collections", {}, _setup_collections_store,
+                lambda: patch.object(_mcp_module(), "render_collection_summary",
+                                     MagicMock(side_effect=_schema_validation_error())),
+                _INVALID_LIST_COLLECTIONS_RESPONSE_DETAIL),
     _SchemaCase("get_collections_meta", "get_collections_meta", {}, _setup_collections,
                 _patch_from_result(CollectionMetaMcpSchema)),
     _SchemaCase("get_collection_meta", "get_collection_meta", {"name": "col"}, lambda p: None,

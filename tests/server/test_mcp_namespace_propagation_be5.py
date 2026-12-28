@@ -23,9 +23,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastmcp.exceptions import ToolError
 
+from archon_search.collection_meta import CollectionMeta
 from archon_search.services.authz import AuthIdentity
 from tests._collection_lock_stub import with_locked_collection_meta
-from tests._fastmcp_stub import stubbed_fastmcp
+from tests._fastmcp_stub import stub_collections_store, stubbed_fastmcp
 
 # ---------------------------------------------------------------------------
 # Helpers: a fake Request for get_http_request(), and a patch of
@@ -44,9 +45,10 @@ def _make_fake_request(namespace: str) -> MagicMock:
 def _patch_namespace(ns: str):
     """Context manager that patches _get_request_namespace() in mcp module to return ns.
 
+    Tools that resolve the whole identity (``list_collections``, ``search``) need ``_patch_identity`` instead.
+
     ContextVar.get is a read-only slot — cannot be patched with patch.object.
-    Instead we patch the module-level helper function _get_request_namespace() directly,
-    which is the single call site tested by all tool closures.
+    Instead we patch the module-level helper function _get_request_namespace() directly.
     """
     return patch("archon_search.server.mcp._get_request_namespace", return_value=ns)
 
@@ -226,25 +228,22 @@ async def test_explain_uses_resolved_namespace() -> None:
 
 @pytest.mark.asyncio
 async def test_list_collections_uses_resolved_namespace() -> None:
-    """list_collections tool calls pipeline.get_all_collections_meta with resolved namespace."""
+    """list_collections lists the rows of the resolved namespace only."""
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
+    stub_collections_store(
+        pipeline, CollectionMeta(name="mine", namespace="ns-list"), CollectionMeta(name="theirs", namespace="other")
+    )
 
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
         fn = app.tools["list_collections"]
 
-    with _patch_namespace("ns-list"):
-        await fn()
+    with _patch_identity("ns-list"):
+        result = await fn()
 
-    pipeline.get_all_collections_meta.assert_called_once()
-    call_args = pipeline.get_all_collections_meta.call_args
-    ns_passed = call_args.args[0] if call_args.args else call_args.kwargs.get("namespace")
-    assert ns_passed == "ns-list", (
-        f"pipeline.get_all_collections_meta must be called with namespace='ns-list', got {call_args}"
-    )
+    assert [entry["name"] for entry in result] == ["mine"]
 
 
 # ---------------------------------------------------------------------------
@@ -733,22 +732,22 @@ async def test_resolve_embedder_skips_meta_fetch_when_meta_provided() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_get_request_namespace_refuses_without_an_http_request
+# test_get_request_identity_refuses_without_an_http_request
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.usefixtures("real_mcp_auth_context")
-def test_get_request_namespace_refuses_without_an_http_request() -> None:
+def test_get_request_identity_refuses_without_an_http_request() -> None:
     """A tool call with no authenticated request is refused: it never falls back to DEFAULT_NAMESPACE.
 
     Exercised end to end through a real tool closure: list_collections runs with
-    _get_request_namespace NOT patched and no HTTP request context, so the real
+    _get_request_identity NOT patched and no HTTP request context, so the real
     get_http_request() raises RuntimeError and the call is refused before the pipeline is touched.
     """
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
+    pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
 
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
@@ -757,25 +756,29 @@ def test_get_request_namespace_refuses_without_an_http_request() -> None:
     with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
         asyncio.run(fn())
 
-    pipeline.get_all_collections_meta.assert_not_called()
+    pipeline.store.get_all_collections_meta.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
-# test_get_request_namespace_returns_state_namespace
+# test_get_request_identity_returns_state_namespace
 # ---------------------------------------------------------------------------
 
 
-def test_get_request_namespace_returns_state_namespace() -> None:
-    """_get_request_namespace() reads .state.namespace from the active HTTP request.
+def test_get_request_identity_returns_state_namespace() -> None:
+    """_get_request_identity() reads .state.namespace from the active HTTP request.
 
-    Exercised through a real tool closure with _get_request_namespace NOT patched:
+    Exercised through a real tool closure with _get_request_identity NOT patched:
     only get_http_request() (as imported into archon_search.server.mcp) is replaced
     by one returning a request whose .state.namespace is set, as APIKeyMiddleware does.
     """
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
+    stub_collections_store(
+        pipeline,
+        CollectionMeta(name="mine", namespace="ns-request"),
+        CollectionMeta(name="theirs", namespace="default"),
+    )
 
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
@@ -785,15 +788,10 @@ def test_get_request_namespace_returns_state_namespace() -> None:
         "archon_search.server.mcp.get_http_request",
         return_value=_make_fake_request("ns-request"),
     ):
-        asyncio.run(fn())
+        result = asyncio.run(fn())
 
-    pipeline.get_all_collections_meta.assert_called_once()
-    call_args = pipeline.get_all_collections_meta.call_args
-    ns_passed = (
-        call_args.args[0] if call_args.args else call_args.kwargs.get("namespace")
-    )
-    assert ns_passed == "ns-request", (
-        f"_get_request_namespace() must return request.state.namespace, got {ns_passed!r}"
+    assert [entry["name"] for entry in result] == ["mine"], (
+        "_get_request_identity() must return request.state.namespace"
     )
 
 

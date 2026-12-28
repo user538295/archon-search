@@ -133,7 +133,7 @@ async def test_mcp_explain_rejects_blank_query_on_fanout_with_the_rules_own_text
 async def test_mcp_explain_without_config_answers_explain_failed_and_logs(caplog: pytest.LogCaptureFixture) -> None:
     """Flips ``test_old_collectionless_call_without_config_falls_back_to_the_default_collection`` (S32)."""
     pipeline = _pipeline()
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
+    pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
     app = _app(pipeline)
 
     with caplog.at_level(logging.ERROR, logger=mcp_module.logger.name):

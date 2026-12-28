@@ -283,7 +283,7 @@ def test_toml_namespace_scope_honoured(tmp_path, monkeypatch) -> None:
         # toml-col-b must be present (ns-b belongs to this token)
         assert "toml-col-b" in collection_names, (
             f"TOML ns-b token must see 'toml-col-b'. Got: {collection_names!r}. "
-            "list_collections must use _get_request_namespace() → 'ns-b'."
+            "list_collections must use _get_request_identity() → 'ns-b'."
         )
 
         # toml-col-a must NOT be present (ns-a is a different namespace)

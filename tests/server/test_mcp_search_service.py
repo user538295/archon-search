@@ -197,7 +197,7 @@ async def test_mcp_search_without_config_answers_the_fixed_internal_error_and_lo
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     pipeline = _pipeline()
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
+    pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "configured-default")
 

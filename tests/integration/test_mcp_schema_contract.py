@@ -6,7 +6,6 @@ pipeline: no internal fields leak, required public fields are present, and
 
 Tests:
     test_mcp_search_real_pipeline_result_passes_pydantic_gate
-    test_mcp_list_collections_real_pipeline_result_field_rename
     test_mcp_search_with_context_excludes_transient_chunk_fields
     test_e2e_mcp_search_tool_response_shape_after_real_ingest
 
@@ -80,19 +79,6 @@ _SEARCH_RESPONSE_PUBLIC_FIELDS = {
     "ppr_entities_matched",
 }
 
-_COLLECTION_LIST_PUBLIC_FIELDS = {
-    "name",
-    "description",
-    "description_source",
-    "description_status",
-    "doc_count",
-    "chunk_count",
-    "last_indexed",
-    "last_described",
-    "embedding_model",
-    "pending_embedding_model",
-}
-
 _CONTEXT_CHUNK_PUBLIC_FIELDS = {
     "doc_id",
     "chunk_id",
@@ -108,19 +94,6 @@ _CONTEXT_CHUNK_PUBLIC_FIELDS = {
 }
 
 _CONTEXT_CHUNK_EXCLUDED_FIELDS = {"vector", "start_offset", "end_offset", "custom_score"}
-
-_COLLECTION_INTERNAL_FIELDS = {
-    "centroid_sum_json",
-    "centroid_sum",
-    "namespace",
-    "needs_reindex",
-    "reindex_job_id",
-    "mutations_since_recompute",
-    "active_embedding_model",
-    "needs_recompute",
-    "described_at_doc_count",
-    "description_embedding",
-}
 
 
 # ---------------------------------------------------------------------------
@@ -178,64 +151,7 @@ async def test_mcp_search_real_pipeline_result_passes_pydantic_gate(
 
 
 # ---------------------------------------------------------------------------
-# Test 2 — CollectionListItemSchema renames active_embedding_model → embedding_model
-# ---------------------------------------------------------------------------
-
-
-async def test_mcp_list_collections_real_pipeline_result_field_rename(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """Real collection → get_all_collections_meta() → CollectionListItemSchema.
-
-    Asserts:
-    - ``embedding_model`` present (renamed from ``active_embedding_model``).
-    - Internal fields (``centroid_sum_json``, ``namespace``, ``needs_reindex``,
-      ``reindex_job_id``, ``mutations_since_recompute``) absent.
-    - Serialized keys exactly match the public contract.
-    """
-    from pydantic import ValidationError
-
-    from archon_search.server.mcp_schemas import CollectionListItemSchema
-
-    doc = tmp_path / "col-list.txt"
-    doc.write_text("Collection listing schema contract test document. " * 6)
-
-    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
-        col = "mcp-schema-collections"
-        ingest_file_via_path(client, col, str(doc), api_key=api_key)
-
-        pipeline = client.app.state.pipeline
-        all_meta = await pipeline.get_all_collections_meta()
-
-        assert all_meta, "expected at least one collection after ingest"
-
-        for meta in all_meta:
-            try:
-                schema = CollectionListItemSchema.from_result(meta)
-            except ValidationError as exc:
-                pytest.fail(f"CollectionListItemSchema.from_result() raised ValidationError: {exc}")
-
-            serialized = schema.model_dump(mode="json")
-            actual_keys = set(serialized.keys())
-
-            # Renamed field must be present under the public name.
-            assert "embedding_model" in actual_keys, (
-                f"expected 'embedding_model' key in serialized output, got: {actual_keys}"
-            )
-
-            # Internal fields must not leak.
-            leaked = _COLLECTION_INTERNAL_FIELDS & actual_keys
-            assert not leaked, f"internal fields leaked into public schema: {leaked}"
-
-            # Exact public contract shape.
-            missing = _COLLECTION_LIST_PUBLIC_FIELDS - actual_keys
-            extra = actual_keys - _COLLECTION_LIST_PUBLIC_FIELDS
-            assert not missing, f"missing required public fields: {missing}"
-            assert not extra, f"unexpected extra fields: {extra}"
-
-
-# ---------------------------------------------------------------------------
-# Test 3 — ContextChunkSchema excludes transient fields
+# Test 2 — ContextChunkSchema excludes transient fields
 # ---------------------------------------------------------------------------
 
 
@@ -336,7 +252,7 @@ async def test_mcp_search_with_context_excludes_transient_chunk_fields(
 
 
 # ---------------------------------------------------------------------------
-# Test 4 — E2E: MCP search tool response shape after real ingest
+# Test 3 — E2E: MCP search tool response shape after real ingest
 # ---------------------------------------------------------------------------
 
 

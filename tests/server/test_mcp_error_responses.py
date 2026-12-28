@@ -79,13 +79,13 @@ async def test_ingest_directory_error_returns_structured_error() -> None:
 
 @pytest.mark.asyncio
 async def test_list_collections_error_returns_structured_error() -> None:
-    """When pipeline.get_all_collections_meta() raises, tool returns structured error dict."""
+    """When the metadata read raises, tool returns structured error dict."""
     pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("store error"))
+    pipeline.store.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("store error"))
     app = _make_app(pipeline)
     result = await app.tools["list_collections"]()
     assert isinstance(result, dict)
-    assert result.get("code") == "internal_error"
+    assert result.get("code") == "metadata_store_error"
 
 
 @pytest.mark.asyncio

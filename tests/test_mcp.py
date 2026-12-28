@@ -18,7 +18,7 @@ from archon_search.progress import (
 )
 from archon_search.server.mcp import _needs_install_trigger
 from tests._collection_lock_stub import with_locked_collection_meta
-from tests._fastmcp_stub import stub_mcp_tool, stub_mcp_tools
+from tests._fastmcp_stub import stub_collections_store, stub_mcp_tool, stub_mcp_tools
 
 # ---------------------------------------------------------------------------
 # M12.13 — no state file → fresh install, must trigger
@@ -108,6 +108,7 @@ def _make_pipeline_mock(meta):
     pipeline = MagicMock()
     pipeline.get_all_collections_meta = AsyncMock(return_value=[meta])
     pipeline.get_collection_meta = AsyncMock(return_value=meta)
+    stub_collections_store(pipeline, meta)
     return pipeline
 
 
@@ -1661,6 +1662,7 @@ def _get_collections_tool_fn(tool_name: str, meta, config=None):
     """Build a stub-backed MCP app and return the named tool function."""
     pipeline = MagicMock()
     pipeline.get_all_collections_meta = AsyncMock(return_value=[meta])
+    stub_collections_store(pipeline, meta)
     return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
 
 
@@ -1677,8 +1679,10 @@ _INTERNAL_FIELDS = {
 
 
 def test_list_collections_excludes_internal_fields() -> None:
-    """list_collections must exclude all internal CollectionMeta fields."""
+    """list_collections answers exactly the fields of REST's entry, with the row's model."""
     import asyncio
+
+    from archon_search.server.schemas import CollectionSummary
 
     meta = _make_full_collection_meta()
     tool_fn = _get_collections_tool_fn("list_collections", meta)
@@ -1687,23 +1691,9 @@ def test_list_collections_excludes_internal_fields() -> None:
     assert isinstance(result, list)
     assert len(result) == 1
     item = result[0]
-    for field in _INTERNAL_FIELDS:
-        assert field not in item, f"internal field {field!r} must not appear in list_collections output"
-
-
-def test_list_collections_renames_active_embedding_model() -> None:
-    """list_collections must return embedding_model (not active_embedding_model)."""
-    import asyncio
-
-    meta = _make_full_collection_meta()
-    tool_fn = _get_collections_tool_fn("list_collections", meta)
-    result = asyncio.run(tool_fn())
-
-    assert isinstance(result, list)
-    item = result[0]
-    assert "embedding_model" in item
-    assert item["embedding_model"] == "text-embed-v2"
-    assert "active_embedding_model" not in item
+    assert set(item) == set(CollectionSummary.model_fields)
+    assert item["active_embedding_model"] == "text-embed-v2"
+    assert "embedding_model" not in item
 
 
 def test_get_collections_meta_without_description_embedding() -> None:
@@ -1731,34 +1721,6 @@ def test_get_collections_meta_with_description_embedding() -> None:
     assert isinstance(result, list)
     item = result[0]
     assert item["description_embedding"] == [0.4, 0.5, 0.6]
-
-
-def test_list_collections_schema_drift_returns_schema_validation_error() -> None:
-    """list_collections returns schema_validation_error when from_result raises ValidationError."""
-    import asyncio
-    from unittest.mock import patch
-
-    from pydantic import ValidationError
-
-    from archon_search.server.mcp import _ERR_SCHEMA
-    from archon_search.server.mcp_schemas import CollectionListItemSchema
-
-    try:
-        CollectionListItemSchema.model_validate({"bad": 1})
-    except ValidationError as e:
-        _fake_err = e
-
-    meta = _make_full_collection_meta()
-    tool_fn = _get_collections_tool_fn("list_collections", meta)
-
-    with patch(
-        "archon_search.server.mcp.CollectionListItemSchema.from_result",
-        side_effect=_fake_err,
-    ):
-        result = asyncio.run(tool_fn())
-
-    assert isinstance(result, dict)
-    assert result.get("code") == _ERR_SCHEMA
 
 
 def test_get_collections_meta_schema_drift_returns_schema_validation_error() -> None:
@@ -1789,17 +1751,17 @@ def test_get_collections_meta_schema_drift_returns_schema_validation_error() -> 
     assert result.get("code") == _ERR_SCHEMA
 
 
-def test_list_collections_pipeline_error_returns_internal_error() -> None:
-    """list_collections outer exception handler returns internal_error on pipeline failure."""
+def test_list_collections_metadata_error_returns_coded_error() -> None:
+    """list_collections answers metadata_store_error when the metadata cannot be read."""
     import asyncio
     pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("db down"))
+    pipeline.store.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("db down"))
     tool_fn = stub_mcp_tool("list_collections", pipeline, "col1")
 
     result = asyncio.run(tool_fn())
 
     assert isinstance(result, dict)
-    assert result.get("code") == "internal_error"
+    assert result.get("code") == "metadata_store_error"
 
 
 def test_get_collections_meta_pipeline_error_returns_internal_error() -> None:

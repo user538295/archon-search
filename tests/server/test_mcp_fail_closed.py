@@ -13,7 +13,9 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 
 import archon_search.server.mcp as mcp_module
+from archon_search.collection_meta import CollectionMeta
 from archon_search.services.authz import ADMIN_REQUIRED_DETAIL, FORBIDDEN_CODE
+from tests._fastmcp_stub import stub_collections_store
 
 pytestmark = pytest.mark.usefixtures("real_mcp_auth_context")
 
@@ -33,6 +35,7 @@ def _pipeline() -> MagicMock:
     pipeline = MagicMock()
     for name in ("get_all_collections_meta", "get_collection_meta", "list_documents", "search", "delete_document"):
         setattr(pipeline, name, AsyncMock(return_value=[]))
+    stub_collections_store(pipeline)
     return pipeline
 
 
@@ -46,6 +49,7 @@ async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool:
             await client.call_tool(tool, arguments)
 
     pipeline.get_all_collections_meta.assert_not_called()
+    pipeline.store.get_all_collections_meta.assert_not_called()
     pipeline.get_collection_meta.assert_not_called()
     pipeline.list_documents.assert_not_called()
     pipeline.delete_document.assert_not_called()
@@ -63,14 +67,17 @@ async def test_a_refused_call_logs_no_traceback(caplog: pytest.LogCaptureFixture
 
 async def test_a_call_with_an_authenticated_request_is_served_in_that_namespace() -> None:
     pipeline = _pipeline()
+    stub_collections_store(
+        pipeline, CollectionMeta(name="mine", namespace="ns-a"), CollectionMeta(name="theirs", namespace="default")
+    )
     app = mcp_module.create_app(pipeline, "docs")
     request = types.SimpleNamespace(state=types.SimpleNamespace(namespace="ns-a", admin=False))
 
     with patch("archon_search.server.mcp.get_http_request", return_value=request):
         async with Client(app) as client:
-            await client.call_tool("list_collections", {})
+            listed = await client.call_tool("list_collections", {})
 
-    pipeline.get_all_collections_meta.assert_awaited_once_with("ns-a")
+    assert [entry["name"] for entry in listed.structured_content["result"]] == ["mine"]
 
 
 async def test_key_tools_refuse_a_request_whose_state_has_a_namespace_but_no_admin_flag() -> None:

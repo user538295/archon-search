@@ -111,11 +111,13 @@ def test_mcp_collection_tools_return_source_and_status(tmp_path: Path, monkeypat
                     call("get_collection_meta", {"name": _COLLECTION}),
                 ]
 
-            for item in read_all():
+            listed, *others = read_all()
+            assert listed["active_embedding_model"]
+            assert all(item["embedding_model"] for item in others)
+            for item in (listed, *others):
                 assert item["description"] == _MANUAL_TEXT
                 assert item["description_source"] == "manual"
                 assert item["description_status"] == "ok"
-                assert item["embedding_model"]
 
             lifecycle: DescriptionLifecycle = client.app.state.description_lifecycle
             with monkeypatch.context() as patched:

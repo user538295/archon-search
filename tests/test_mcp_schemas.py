@@ -470,31 +470,6 @@ def _make_collection_meta(active_embedding_model: str = "model-x"):
     )
 
 
-def test_collection_list_item_schema_fields():
-    from archon_search.server.mcp_schemas import CollectionListItemSchema
-
-    actual = set(CollectionListItemSchema.model_fields.keys())
-    assert actual == COLLECTION_PUBLIC_FIELDS
-    for f in COLLECTION_INTERNAL_FIELDS:
-        assert f not in actual, f"Internal field {f!r} leaked into CollectionListItemSchema"
-
-
-def test_collection_list_item_schema_from_result_field_mapping():
-    from archon_search.server.mcp_schemas import CollectionListItemSchema
-
-    meta = _make_collection_meta("model-x")
-    schema = CollectionListItemSchema.from_result(meta)
-    assert schema.embedding_model == "model-x"
-    assert not hasattr(schema, "active_embedding_model")
-
-
-def test_collection_list_item_schema_extra_forbid():
-    from archon_search.server.mcp_schemas import CollectionListItemSchema
-
-    with pytest.raises(ValidationError):
-        CollectionListItemSchema.model_validate({"name": "col", "bad": 1})
-
-
 def test_collection_detail_schema_fields():
     from archon_search.server.mcp_schemas import CollectionDetailSchema
 

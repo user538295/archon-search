@@ -218,10 +218,6 @@ def _public_fields(meta: CollectionMeta, overlay: DescriptionStatusOverlay | Non
     }
 
 
-class CollectionListItemSchema(_CollectionPublicFields):
-    """Public ``CollectionMeta`` fields for the ``list_collections`` tool."""
-
-
 class CollectionDetailSchema(_CollectionPublicFields):
     """Public ``CollectionMeta`` fields for the ``get_collection_meta``, ``update_collection``, ``set_collection_description`` and ``clear_collection_description`` tools."""
 

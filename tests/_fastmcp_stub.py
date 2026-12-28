@@ -12,7 +12,7 @@ import importlib
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 _MCP_MODULE = "archon_search.server.mcp"
 
@@ -57,6 +57,13 @@ def stubbed_fastmcp() -> Iterator[type[StubFastMCP]]:
     """
     with patch.object(importlib.import_module(_MCP_MODULE), "FastMCP", StubFastMCP):
         yield StubFastMCP
+
+
+def stub_collections_store(pipeline: Any, *rows: Any) -> None:
+    """The store reads of ``list_collections``: the given metadata rows, each with no chunks or documents."""
+    pipeline.store.get_all_collections_meta = AsyncMock(return_value=list(rows))
+    pipeline.store.count_chunks = AsyncMock(return_value=0)
+    pipeline.store.count_documents = AsyncMock(return_value=0)
 
 
 def stub_mcp_tools(pipeline: Any, collection: str, **create_app_kwargs: Any) -> dict[str, Callable[..., Any]]:
