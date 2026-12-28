@@ -205,7 +205,7 @@ flowchart LR
         - #unit_test — `test_names_lengthenUntilUnique` — a derived name another path holds, recorded and manifest names included, gets more path components, then a hash
         - #unit_test — `test_added_nameAndRefusals` — `b/docs` beside `a/docs` is `b_docs`; stored or invalid name refused
         - #unit_test — `test_remember_prunes_recordAndForgetDoNot` — only startup pruning drops paths; a failed write does not raise
-- [ ] **BE-9** — The server lifespan in [app.py](../../../archon_search/server/app.py) records folder names before the watcher's `build_desired` and before the startup sync, outside the watch condition (a deliberate exception to the no-file-I/O-before-yield rule of the startup sync); `_bootstrap_collections` in [installer.py](../../../archon_search/install/installer.py) records them too before its sync of the pinned paths only, so it names a pinned folder as the server does #backend-role
+- [x] **BE-9** — The server lifespan in [app.py](../../../archon_search/server/app.py) records folder names before the watcher's `build_desired` and before the startup sync, outside the watch condition (a deliberate exception to the no-file-I/O-before-yield rule of the startup sync); `_bootstrap_collections` in [installer.py](../../../archon_search/install/installer.py) records them too before its sync of the pinned paths only, so it names a pinned folder as the server does #backend-role
     - Frameworks & Drivers · 3.0h
     - needs BE-8 · completes S31, S32
     - Tests

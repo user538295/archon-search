@@ -209,8 +209,14 @@ def _name_resolved(resolved_paths: list[str], db_dir: Path) -> dict[str, str]:
     recorded = _read_name_map(db_dir / _FOLDER_NAMES_FILE)
     manifest_names: dict[str, str] = {}
     for name, path in _read_name_map(db_dir / _MANIFEST_FILE).items():
-        if name != _LEGACY_COLLECTION:
-            manifest_names.setdefault(str(Path(path).expanduser().resolve()), name)
+        if name == _LEGACY_COLLECTION:
+            continue
+        try:
+            resolved = str(Path(path).expanduser().resolve())
+        except (OSError, RuntimeError, ValueError) as exc:  # an unknown ``~user``, a NUL byte
+            _warn_bad_name_file(db_dir / _MANIFEST_FILE, "Ignoring the path of %r in the sync manifest: %s", name, exc)
+            continue
+        manifest_names.setdefault(resolved, name)
 
     names: dict[str, str] = {}
     held: set[str] = set()

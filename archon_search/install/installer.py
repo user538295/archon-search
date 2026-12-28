@@ -391,7 +391,7 @@ class BaseInstaller(ABC):
     async def _bootstrap_collections(self) -> None:
         """Sync configured collections into the search store."""
         from archon_search.progress import IndexingStateStore
-        from archon_search.sync import SearchCollectionSync
+        from archon_search.sync import SearchCollectionSync, remember_folder_names
 
         pipeline = create_pipeline(self.cfg)
         try:
@@ -406,6 +406,8 @@ class BaseInstaller(ABC):
                 auto_reindex_on_chunk_size_change=self.cfg.auto_reindex_on_chunk_size_change,
                 device=self.cfg.device,
             )
+            # The sync below sees the pinned paths only; the record gives them the names the server gives them.
+            remember_folder_names(self.cfg)
             await sync.sync(self.cfg.pinned_collections)
         finally:
             await pipeline.store.disconnect()

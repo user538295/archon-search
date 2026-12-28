@@ -1064,6 +1064,20 @@ def create_app(
                             "MCP server failed to start; continuing without MCP", exc_info=True
                         )
 
+                # Startup: record the names of the configured folders and drop those the config no longer holds. It
+                # runs before the watcher and the startup sync name the folders (the sync rewrites its manifest,
+                # which may hold the only copy of a name), watching or not. Awaited although startup never awaits slow
+                # work: it is two small reads and one atomic write, in a thread to keep the loop free.
+                from archon_search.sync import remember_folder_names
+
+                try:
+                    await asyncio.to_thread(remember_folder_names, config)
+                except Exception:
+                    logger.warning(
+                        "Could not record the configured folder names; continuing without",
+                        exc_info=True,
+                    )
+
                 # Startup: create filesystem watcher when watch=True.
                 # The WatcherManager fires a callback when files change in a
                 # collection's source directory; the callback calls
