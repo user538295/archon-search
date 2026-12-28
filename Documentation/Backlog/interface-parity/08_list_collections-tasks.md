@@ -166,7 +166,7 @@ flowchart LR
         - #unit_test — `test_listRows_cleanControlCharacters` — control characters in name or path do not break rows
         - #unit_test — `test_listHint_mentionsPathAndSync` — hint when a `doc_count` is 0, naming the path check, `archon-search sync`, `jobs list`, `jobs show <id>` and the log path; none otherwise
         - #integration_test — `test_listText_throughApp_marksMissingFolder` — a configured folder with a wrong path is marked
-- [ ] **T-1** — e2e and manual: the three-interface equality and the configured-folder, namespace and CLI cases, in `test_list_collections_e2e.py` with a manual checklist file, under [tests/integration](../../../tests/integration); no new smoke test. Use a nonexistent path for `not_yet_indexed` (an empty existing folder records `done`); read MCP `structuredContent` for the empty list (the shared tool-call helper rejects empty content) #tester-role
+- [x] **T-1** — e2e and manual: the three-interface equality and the configured-folder, namespace and CLI cases, in `test_list_collections_e2e.py` with a manual checklist file, under [tests/integration](../../../tests/integration); no new smoke test. Use a nonexistent path for `not_yet_indexed` (an empty existing folder records `done`); read MCP `structuredContent` for the empty list (the shared tool-call helper rejects empty content) #tester-role
     - — · 6.0h
     - needs BE-5, FE-2 · completes S1, S2, S3, S4, S8, S11, S13, S17, S18, S22
     - Tests
