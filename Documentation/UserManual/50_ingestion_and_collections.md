@@ -7,7 +7,7 @@
 
 ## Principles
 
-1. **A "collection" is a named index over one source path.** The name is derived from the path via `archon_search.sync.path_to_collection_name`; the same path always produces the same name. `path_to_collection_name` is collision-unaware by design — two distinct paths with the same `Path.name` (e.g. `/a/docs` and `/b/docs`) produce the same raw name and are disambiguated downstream by `SearchCollectionSync`.
+1. **A "collection" is a named index over one source path.** A configured folder is named after the folder (`archon_search.sync.path_to_collection_name`); folders that share a folder name take longer ones (`/a/docs` and `/b/docs` become `a_docs` and `b_docs`; `b/docs` added beside a configured `a/docs` becomes `b_docs` and `a/docs` stays `docs`). A folder keeps the name it first got while it stays in the config: a restart, a sync, `collection add` and removing another folder rename nothing. The names are recorded in `<db_path>/folder_names.json`. The folder watcher keeps the names it took at startup, so changes in a folder re-added under another name are ignored until a restart (`sync` still picks them up).
 2. **Two collection lists.** `[collections].collections` are normal collections; `[collections].pinned_collections` are always included in every search regardless of routing. Pinned-only collections cannot be removed without first unpinning (enforced in `cli/collection.py` and by `DELETE /collections/{name}`).
 3. **Only `sync` is incremental.** `archon-search sync` consults the indexing-state store, skips already-indexed files, and resets stale `IN_PROGRESS` entries to `PENDING` for crash recovery (`sync.py:_reset_stale_in_progress`). By contrast, `archon-search ingest` submits an async `POST /ingest` job that re-processes every file under the path with no state-store consultation. Use `collection reindex` to force a full rebuild (clears state and drops the LanceDB table).
 4. **The watcher is opt-in.** Set `[collections].watch = true` to keep the index in sync with on-disk changes via watchdog (`archon_search/watcher.py`, `sync.py`).
@@ -154,9 +154,15 @@ Output (no `--wait`): `Sync job submitted: <job_id>. Track progress with: archon
 
 ### `archon-search collection list`
 
-Proxies `GET /collections/`. Prints one line per collection: `<name>  docs=<n>  chunks=<n>` (or `No collections found.`).
+Proxies `GET /collections/`. Prints one line per collection, sorted by name: `<name>  docs=<n>  chunks=<n>  status=<status>` (or `No collections found.`). A collection that cannot be searched also shows `not searchable  path=<path>`: a configured folder that was never ingested, for example because its path is wrong. `status` is `pending`, `in_progress`, `done` or `failed` (the recorded sync progress), else `indexed` when the collection has chunks, else `not_yet_indexed`. A new folder appears before it is ingested.
 
-When any listed collection shows `docs=0`, the command prints a hint pointing to `archon-search jobs list` (then `archon-search jobs show <id>`) and the server log at `~/.archon-search/logs/archon-search.log` (or the equivalent path under `ARCHON_SEARCH_DATA_DIR`) so a failed ingest can be diagnosed. The path is best-effort: the CLI cannot read the server's config, so it will differ if the server sets a custom `[logging].log_file` or has file logging disabled.
+`--json` prints the REST body (an array, `[]` when empty) instead, with the same exit codes; its entries hold `name`, `path`, `namespace`, `description`, `description_source`, `description_status`, `doc_count`, `chunk_count`, `status`, `searchable`, `active_embedding_model`, `pending_embedding_model`, `needs_reindex`, `last_indexed` and `last_described`. A rejected key, an unreachable server, a server error or a malformed body prints a message on stderr and exits `1`.
+
+```bash
+archon-search collection list --json | jq -r '.[] | select(.searchable) | .name'
+```
+
+When any listed collection shows `docs=0`, the command prints a hint to check the folder path and run `archon-search sync`, pointing to `archon-search jobs list` (then `archon-search jobs show <id>`) and the server log at `~/.archon-search/logs/archon-search.log` (or the equivalent path under `ARCHON_SEARCH_DATA_DIR`) so a failed ingest can be diagnosed. The path is best-effort: the CLI cannot read the server's config, so it will differ if the server sets a custom `[logging].log_file` or has file logging disabled.
 
 ### `archon-search collection add <path>`
 
@@ -168,7 +174,7 @@ archon-search collection add /Users/me/docs --wait
 ```
 
 - `--wait` — poll `GET /jobs/{id}` until terminal; prints `Collection '<name>' ingested successfully.` on DONE, exits `1` on FAILED. Ctrl-C during `--wait` cancels the local poll only; the server job keeps running.
-- If the path/name is already registered the server returns **409** and the CLI exits `1`.
+- The new collection takes the folder's name, or a longer one when another configured folder holds it (the response prints the name). If the path or the name is already registered, or the name is not valid or longer than 64 characters, the server returns **409** and the CLI exits `1`; nothing is saved.
 - A symlink to a file as `<path>` is refused: the CLI sends the path as typed, and the server answers `400` `path is unsafe: symlink_path` (exit `1`). A symlink to a directory is accepted.
 - If the path does not exist, the server still accepts the request (**202**) and creates a collection entry, but the background ingest job transitions to **FAILED** with `"path does not exist or is not a file/directory: <path>"`, `<path>` being the request's `path` as the server received it (the server's own `~` expansion and symlink resolution are not applied to the message) (other ingest failures report `"ingest failed; see the server log for details"`). The collection remains registered (with `docs=0`); use `collection remove` to clean it up.
 - There is no "pin" flag — add pinned collections to `pinned_collections` in TOML manually. The request body accepts only `path` and optional `embedding_model` (name is always server-derived).
@@ -181,6 +187,7 @@ Proxies `DELETE /collections/{name}`.
 archon-search collection remove docs
 ```
 
+- Removing a collection also clears its recorded sync progress and its sync manifest entry, so content added under the name later is kept, and removing one of two same-named folders leaves the other's name and documents.
 - Pinned-only collections → server **409**, CLI prints `"Cannot remove '<name>': collection is pinned-only. Un-pin it first."`
 - Active write in progress → server **503**, CLI prints a retry-after-job message.
 - The old `--dry-run`, `--force`, and `--config` flags were removed (see `BREAKING.md`).
@@ -261,7 +268,7 @@ Proxies `POST /collections/{name}/migrate`. Without flags (or with `--dry-run`) 
 The same operations are available over HTTP for programmatic use (all require a `Bearer` token):
 
 - `POST /collections/` (202) — add (**admin key only**: it edits the shared collection list in `archon-search.toml`, so any other key gets `403`); `DELETE /collections/{name}` — remove (409 pinned-only, 404 unknown, 503 `store_busy` on a collection-lock timeout or while a job may still be writing to the collection — an ingest, reindex, import, migration, metadata reindex (a `--dry-run` one only reads, so it never blocks) or community rebuild; wait for it to finish — a job cancelled with `DELETE /jobs/{id}` blocks until it settles, so never cancel a metadata-reindex or community-rebuild job an older server left `PENDING`: it does not block, but once cancelled it blocks until the next server restart — then retry).
-- `GET /collections/` / `GET /collections/{name}` — list / detail.
+- `GET /collections/` / `GET /collections/{name}` — list / detail. The detail holds the values of the list entry plus a few extra fields; both answer `503` `metadata_store_error` when the metadata cannot be read.
 - `PUT /collections/{name}/description` / `DELETE /collections/{name}/description` — set (body `{"description": "<text>"}`) or clear a description by hand; `200` with the collection detail, `404` for an unknown collection or one another namespace owns, `422` for text that is blank, over 600 characters or not one line of plain text, `503` `store_busy` when another write holds the collection lock. No admin key is needed, only ownership of the collection. `POST /collections/{name}/describe` (202) — generate now: answers with a `description` job (`GET /jobs/{id}`, `GET /jobs?kind=description`); `409` for a manual description and `409` with a setup message when descriptions are not configured. A description job cannot be cancelled (`DELETE /jobs/{id}` answers `409`). `GET` list, detail and `PATCH` report `description_source` and `description_status`.
 - `POST /collections/{name}/reindex` (202) / `.../reindex-metadata` (202) / `.../migrate` (202). Reindex and reindex-metadata answer `409` at once while a job of their kind already runs on the collection, `503` `store_busy` (with `Retry-After`; no job created) when another write holds the collection lock too long, and `404` also when a concurrent `DELETE` removed the collection. Reindex answers `503` `service not ready` when the server lacks its embedder cache, pipeline or search store — a defensive check, as startup sets them before the port opens — even for a collection that does not exist; reindex-metadata (and `graph build-communities`) answer it when the server has no search store. A `--dry-run` reindex-metadata gets the `409` while a non-dry-run one runs, and otherwise waits behind another dry-run.
 - `POST /ingest` (202), `POST /sync` (admin key only), `GET /jobs/{id}`, `DELETE /jobs/{id}` — job lifecycle. A collection name is owned by the namespace that created it: ingesting into a name another namespace owns fails the job with `collection name is not available to this namespace` (MCP: `{"error": …, "code": "collection_unavailable"}`) — for the admin key too. When more than `[ingest].max_concurrent_tasks` ingest jobs run, `POST /ingest` answers `503` `ingest_busy` with `Retry-After`.

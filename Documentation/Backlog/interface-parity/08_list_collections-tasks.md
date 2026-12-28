@@ -1,7 +1,7 @@
 ---
 feature: List collections on one shared service (REST, MCP, CLI)
 plan: 08_list_collections-team-plan.md
-status: draft
+status: done
 ---
 
 # 08-LIST · List collections on one shared service (REST, MCP, CLI) — Task Breakdown
@@ -251,7 +251,7 @@ flowchart LR
 
 ### Phase 6 · Close-out
 
-- [ ] **T-4** — Project close-out and acceptance fact-check #tester-role
+- [x] **T-4** — Project close-out and acceptance fact-check #tester-role
     - — · 10.0h
     - needs all prior tasks · completes (acceptance gate)
     - Tests

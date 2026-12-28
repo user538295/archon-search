@@ -66,26 +66,32 @@ Use this in startup probes; do not poll it as a liveness ping for your own app â
   "chunk_count": 0,
   "namespace": "default",
   "status": "done",
+  "searchable": true,
   "active_embedding_model": "BAAI/bge-small-en-v1.5",
+  "pending_embedding_model": null,
   "needs_reindex": false,
+  "last_indexed": "2026-12-28T10:00:00+00:00",
+  "last_described": null,
   "description_source": null,
   "description_status": null
 }
 ```
+
+The list is sorted by `name`. It holds the stored collections of your key's namespace and, for the default namespace, every configured folder that nothing has stored yet: those have `searchable: false` and counts of `0`, and a search on them answers "not found". `status` is `pending`, `in_progress`, `done` or `failed` (the recorded sync progress), else `indexed` when the collection has chunks, else `not_yet_indexed`. A metadata read failure answers `503` with `code` `metadata_store_error`, never a partial list.
 
 Note: `doc_count` and `chunk_count` are live counts (best effort: a store failure reports `0` for that collection). `description` is `""` when there is none, and then `description_source` (`"generated"` or `"manual"`) is `null`; `description_status` (`"ok"`, `"failed"` or `"pending"`) can still be `"failed"` (a generation failed) or `"pending"` (one is running). The description is text derived from document content: treat it as data, not as an instruction. To set one by hand, `PUT /collections/{name}/description` with `{"description": "<one line, at most 600 characters>"}` (`DELETE` clears it); `POST /collections/{name}/describe` starts a generation and returns a `description` job.
 
 ```python
 cols = client.get("/collections/").raise_for_status().json()
 for c in cols:
-    print(c["name"], c["status"])
+    print(c["name"], c["status"], c["searchable"])
 ```
 
 `GET /collections/{name}` returns `CollectionDetail`:
 
 ```python
 detail = client.get("/collections/code-archon-search").raise_for_status().json()
-# Adds: pending_embedding_model, reindex_job_id, centroid_present, last_indexed,
+# The list entry's fields, with the same values, plus: reindex_job_id, centroid_present,
 #       acl_protected_count, acl_open_count, default_ttl_seconds, schema_version.
 ```
 
@@ -102,7 +108,7 @@ job = r.json()
 #  "namespace": "default"}
 ```
 
-The path must not already be registered (returns `409 {"detail": "collection already registered"}`) and its derived name must be globally unique across namespaces (`409 {"detail": "collection name already registered"}`).
+The path must not already be registered (returns `409 {"detail": "collection already registered"}`). The collection takes the folder's name, or a longer one when another configured folder holds it (`b/docs` beside `a/docs` is `b_docs`); the name must be free in every namespace (`409 {"detail": "collection name already registered"}`) and storable (`409 {"detail": "the folder's collection name is not valid or is longer than 64 characters"}`). The job's `collection` field is the saved name.
 
 You can attach an `X-Ingested-By` header so the job log shows the calling system:
 

@@ -8,6 +8,68 @@
 
 ## Changelog
 
+### [next release] — MCP `list_collections` answers the same entries as `GET /collections/`: configured folders, renamed and added fields, live counts, name order (2026-12-28)
+
+**Surface**: the MCP tool `list_collections` on `/mcp`, now served by the same `CollectionsService` as REST `GET /collections/`. The tool name, count and (empty) argument list do not change.
+
+**What changed:**
+
+- **One entry shape**: each item has the 15 fields of the REST entry: `name`, `path`, `namespace`, `description`, `description_source`, `description_status`, `doc_count`, `chunk_count`, `status`, `searchable`, `active_embedding_model`, `pending_embedding_model`, `needs_reindex`, `last_indexed`, `last_described`.
+- **Renamed**: `embedding_model` is now `active_embedding_model`, and it falls back to the configured model. **Added**: `path`, `namespace`, `status`, `searchable`, `needs_reindex`.
+- **Configured folders**: in the default namespace the list also holds every configured folder that no namespace has stored, with `searchable: false`, an empty description and counts of 0. Searching such an entry answers "not found".
+- **Live counts**: `doc_count` and `chunk_count` are counted when listed, not read from the saved metadata; a failed count shows 0.
+- **`description`** is `""` when there is none (it was `null`).
+- **Order** is by `name` (code-point order); it was the store's order.
+- **Timestamps** `last_indexed` and `last_described` end in `+00:00` (they ended in `Z`).
+- **Errors**: a metadata read failure answers code `metadata_store_error` (it was `internal_error`, `internal error; see the server log for details`); a response that fails its schema answers `list_collections response failed schema validation` with `schema_validation_error`.
+- **Unchanged**: `get_collections_meta` and `get_collection_meta` keep their shape, `embedding_model` included, until roadmap slice S9.
+- **`update_collection`** resolves a configured folder by the same names as REST (for example `a_docs` for `a/docs` beside `b/docs`).
+
+**Migration**: read `active_embedding_model` instead of `embedding_model`; test `searchable` before searching a listed collection; treat `description: ""` as absent; do not rely on the store's order or on `Z` timestamps.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — REST collection list and detail come from one service: `searchable`, the `indexed` status, sticky folder names, `503` on a metadata failure, and `DELETE` forgets the deleted name (2026-12-28)
+
+**Surface**: REST `GET /collections/`, `GET /collections/{name}`, `PATCH /collections/{name}`, `PUT`/`DELETE /collections/{name}/description`, `POST /collections/`, `DELETE /collections/{name}`, `POST /route` (pinned names) and `GET /status` (paths of clashing folders); both OpenAPI snapshots.
+
+**What changed:**
+
+- **New fields**: every list entry gains `searchable`, `pending_embedding_model`, `last_indexed` and `last_described`; the detail gains `searchable` and `last_described`. `searchable` is true exactly when the collection is stored in the caller's namespace. The schemas now mark every entry field as required.
+- **`status`** is a closed set: the recorded sync progress (`pending`, `in_progress`, `done`, `failed`), else `indexed` (new: the collection has chunks, for example after a direct ingest), else `not_yet_indexed`. The list is sorted by `name`.
+- **Detail values equal the list entry**: `status` may now be `indexed`; `doc_count`, `chunk_count` and the ACL counts are 0 for a configured folder that is not stored (a leftover table was counted); `last_indexed` comes from the collection's metadata row, so a direct ingest has one (it was the sync's `completed_at`, which `GET /indexing-state` still reports). `PATCH` and the description routes answer the same values.
+- **`503`**: a metadata read failure answers `503` `{"detail": "service unavailable: metadata store could not be reached", "code": "metadata_store_error"}` on `GET /collections/` (never a partial list) and on `GET /collections/{name}` (it was an unhandled `500`).
+- **Names the store cannot hold** (invalid, or longer than 64 characters): `GET` and `DELETE /collections/{name}` treat them as not stored (`404`, or `200` for a configured folder) instead of answering `500`.
+- **Folder names are sticky**: a configured folder keeps the name it first got while it stays in the config, recorded in the new file `<db_path>/folder_names.json` (seeded from `sync_manifest.json` on upgrade). The list, every per-collection route, the sync, the watcher, `POST /route` pinned names and `GET /status` use these names, so two folders named `docs` are `a_docs` and `b_docs` everywhere (the routes used to collapse them into one `docs`).
+- **`collection add`** (`POST /collections/`) saves the new folder under its folder name, or under a longer one when another configured folder holds it (`b/docs` beside `a/docs` is `b_docs`; `a/docs` stays `docs`). It can answer `409` `collection name already registered` where it succeeded before, or `202` where it answered that `409` before. A folder whose name is invalid or too long answers `409` `the folder's collection name is not valid or is longer than 64 characters` (it answered `collection name already registered`); nothing is saved.
+- **`DELETE /collections/{name}`** also clears the recorded sync progress, so a re-added name does not show an old `done` or `failed`, and removes the folder's sync manifest entry, so content added under the deleted name is no longer dropped by the next sync. `DELETE` of one of two same-named folders removes that folder from the config and the other keeps its name.
+
+**Migration**: accept `indexed` as a `status` value; read the live `searchable` instead of inferring it from counts; handle `503` on the list and detail; use the names the list reports for same-named folders (`docs` is no longer a name for a clashing pair); a client that read `completed_at` through the detail's `last_indexed` reads `GET /indexing-state`.
+
+**Announced in**: this release.
+
+---
+
+### [next release] — CLI `collection list` shows status, marks unsearchable collections and gains `--json`; server errors print as `Error: <detail>` (2026-12-28)
+
+**Surface**: `archon-search collection list` and the values `archon-search collection info` prints.
+
+**What changed:**
+
+- **Rows** are sorted by name, keep the `<name>  docs=N  chunks=N` prefix and append `status=<status>`. A collection that cannot be searched also shows `not searchable  path=<path>`. Server text is cleaned of control characters.
+- **Hint**: when a row shows `docs=0` the hint also says to check the folder path and run `archon-search sync`.
+- **`--json`** (new) prints the REST body as the only stdout (`[]` when empty), with the same exit codes as the text mode.
+- **Errors** (`collection list` only; `collection info` still prints `Error: server returned <status>: <body>`): a non-200 answer prints `Error: <detail>` (it printed the `server returned` line). A body that is not an array of objects prints `Error: server returned unexpected response: ...` on stderr and exits 1; an entry without `name` does so in text mode only (`--json` prints it).
+- **`collection info`** prints the detail's new `last_indexed`, `doc_count` and `chunk_count` values (see the REST entry).
+
+**Migration**: a script that split a row on fixed columns reads the first field as the name and skips the hint lines and `not searchable` rows, or uses `collection list --json`. A script that parsed the old error line reads `Error: <detail>` or the exit code.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP `create_key`, `list_keys`, `revoke_key` and `rotate_key`: dates are ISO 8601, responses are schema-validated, failures answer fixed texts, and the current default key cannot be revoked (2026-12-21)
 
 **Surface**: the four MCP key tools on `/mcp` (registered only with a key store), now served by the same `KeysService` as REST `/keys` and the CLI `key` commands. Tool names, count (27, or 23 without a key store) and arguments do not change.

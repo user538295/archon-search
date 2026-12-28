@@ -98,7 +98,7 @@ Underlying causes typically logged in `archon-search.log`: parser failure on a s
 
 **Triage**:
 
-1. Confirm the collection is in the caller's namespace: `GET /collections/`.
+1. Confirm the collection is in the caller's namespace and searchable: `GET /collections/`. An absent name is another namespace's or unknown; `searchable: false` is a configured folder that was never stored (check its `path`, then run `archon-search sync`); `status` shows `failed` or `in_progress` indexing.
 2. `GET /status` and `GET /indexing-state` — look for `status: "failed"` or a non-zero `error_count`.
 3. Grep the log for `search pipeline failed`, `meta lookup failed` (a single `collection`) or `metadata lookup failed` (a `collections` fan-out: `multi-collection search: metadata lookup failed`) and `explain failed for` (a HyDE failure on `POST /search` logs `search pipeline failed`; on `POST /explain`, `explain failed for <collection>`, `multi-collection explain failed` on a fan-out).
 4. If telemetry is on, `GET /telemetry/entries` and filter `endpoint="search"` (or `"search_with_context"`, or `"explain"`) with `status="internal_error"` or `status="timeout"`.

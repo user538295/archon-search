@@ -33,18 +33,22 @@ export interface CollectionSummary {
   doc_count: number;
   chunk_count: number;
   namespace: string;
-  status: string;
+  // Recorded sync progress, else "indexed" with content, else "not_yet_indexed".
+  status: "pending" | "in_progress" | "done" | "failed" | "indexed" | "not_yet_indexed";
+  // False for a configured folder nothing has stored: a search on it answers "not found".
+  searchable: boolean;
   active_embedding_model: string;
+  pending_embedding_model: string | null;
   needs_reindex: boolean;
+  last_indexed: string | null;
+  last_described: string | null;
   description_source: "generated" | "manual" | null;
   description_status: "ok" | "failed" | "pending" | null;
 }
 
 export interface CollectionDetail extends CollectionSummary {
-  pending_embedding_model: string | null;
   reindex_job_id: string | null;
   centroid_present: boolean;
-  last_indexed: string | null;
   acl_protected_count: number;
   acl_open_count: number;
   default_ttl_seconds: number | null;

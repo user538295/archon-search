@@ -4,7 +4,7 @@ feature: List collections on one shared service (REST, MCP, CLI)
 brief: 08_list_collections-brief.md
 purpose: Operators, MCP agents and REST clients get the same collections with the same fields and values on every interface, each entry saying whether it can be searched and what its indexing status is.
 audience: Maintainers of archon-search and the coding agents that build roadmap slice S8 without memory of this discussion.
-status: planned      # draft (open questions remain) → planned → in-progress → done
+status: done         # draft (open questions remain) → planned → in-progress → done
 roles: [frontend, backend, tester]
 architecture: clean
 ---
@@ -472,10 +472,10 @@ erDiagram
 **Owns layer:** Presentation.
 
 **Done when**
-- [ ] `--json` prints the REST array unchanged in content; exit codes match text mode — S1, S17, S19
-- [ ] Every row keeps `<name>  docs=N  chunks=N` and appends the status; unsearchable rows are marked and show the path — S18
-- [ ] The hint also says to check the folder path and run a sync; the empty text is unchanged — S17, S18
-- [ ] Existing tests in [test_cli_collection.py](../../../tests/test_cli_collection.py) and [test_collection_list_info_210.py](../../../tests/cli/test_collection_list_info_210.py) stay green; `describe --all` still works on the name-sorted list — S18, S19
+- [x] `--json` prints the REST array unchanged in content; exit codes match text mode — S1, S17, S19
+- [x] Every row keeps `<name>  docs=N  chunks=N` and appends the status; unsearchable rows are marked and show the path — S18
+- [x] The hint also says to check the folder path and run a sync; the empty text is unchanged — S17, S18
+- [x] Existing tests in [test_cli_collection.py](../../../tests/test_cli_collection.py) and [test_collection_list_info_210.py](../../../tests/cli/test_collection_list_info_210.py) stay green; `describe --all` still works on the name-sorted list — S18, S19
 
 ---
 
@@ -485,21 +485,21 @@ erDiagram
 **Owns layers:** Entities, Use Cases, Interface Adapters, Frameworks & Drivers.
 
 **Done when**
-- [ ] REST and MCP `list_collections` only build the caller identity, call `CollectionsService.list` and render; [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) covers both — S1, S11, S12, S20, S22
-- [ ] MCP is wired with the indexing state store and returns REST's model; `CollectionListItemSchema` is deleted; the other collection tools are unchanged — S1, S23
-- [ ] Membership, `searchable`, sorting and namespace rules hold — S2–S5, S11, S12, S17, S21, S24
-- [ ] The count and status rule serves list and detail, including the failure fallback and the missing-state case — S6–S10, S15, S25
-- [ ] One entry builder in `collections_service.py` serves list and detail; the detail maps a metadata read failure to `503`; neither it nor `DELETE` makes a store call with an invalid name — S15, S20, S34
-- [ ] `_all_collection_paths` is gone and every former caller uses `configured_collection_paths`; the two allowlist entries are deleted — S13, S14, S24
-- [ ] `configured_collection_paths` assigns names as specified, `build_desired` uses it, and the server lifespan and the installer's bootstrap sync record them — S26–S28, S31, S32, S36
-- [ ] `POST /route` pinned names use `configured_collection_paths` — S33
-- [ ] The sync and watcher write check requires the live config to map the name to the path — S38
-- [ ] List and detail/`DELETE` visibility use the one membership predicate of `collections_service.py` — S11, S12
-- [ ] REST `DELETE` removes recorded progress after the removal succeeded, and the folder's recorded name and sync manifest entry whenever the config entry stays removed — S16, S28
-- [ ] `POST /collections/` saves and records the new folder under the C4 name, clears that name's recorded progress, refuses with the C4 `409` texts before the config write, records the current names before computing the new one, has no `await` between the dedup check and the name record, re-reads the stored names under the collection lock before the stub write, and forgets the new record on rollback — S26, S27, S29, S30, S34, S35, S37
-- [ ] The "S8 List collections" row in [registry.py](../../../tests/parity/registry.py) names `CollectionsService.list` (pinned in [test_parity.py](../../../tests/parity/test_parity.py)); response field parity is added to [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py)
-- [ ] [openapi.json](../../../openapi.json), [the contract snapshot](../../../tests/contract/openapi_snapshot.json) and [the server snapshot](../../../tests/server/openapi_snapshot.json) are regenerated
-- [ ] Tests that pin changed behaviour are updated, not re-pinned: the MCP rename tests in [test_mcp.py](../../../tests/test_mcp.py), [test_mcp_schema_contract.py](../../../tests/integration/test_mcp_schema_contract.py) and [test_mcp_schemas.py](../../../tests/test_mcp_schemas.py); the basename-clash test in [test_routes_status.py](../../../tests/test_routes_status.py); the `CollectionListItemSchema` imports and cases in [test_no_internal_error_leak_mcp.py](../../../tests/server/test_no_internal_error_leak_mcp.py) and [test_be26_description_read_exposure.py](../../../tests/test_be26_description_read_exposure.py); the two `list_collections` namespace tests in [test_mcp_namespace_propagation_be5.py](../../../tests/server/test_mcp_namespace_propagation_be5.py) (they assert the pipeline call); the `list_collections` store-failure cases in [test_mcp_error_responses.py](../../../tests/server/test_mcp_error_responses.py) and `test_no_internal_error_leak_mcp.py` (they inject the failure into the pipeline and expect `internal_error`); the `list_collections` assertions in [test_mcp_search_service.py](../../../tests/server/test_mcp_search_service.py) and [test_mcp_explain_service.py](../../../tests/server/test_mcp_explain_service.py) (their mock pipeline has no awaitable store); the `_all_collection_paths` import in [test_lcd_be32_mcp_description_tools.py](../../../tests/integration/test_lcd_be32_mcp_description_tools.py)
+- [x] REST and MCP `list_collections` only build the caller identity, call `CollectionsService.list` and render; [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) covers both — S1, S11, S12, S20, S22
+- [x] MCP is wired with the indexing state store and returns REST's model; `CollectionListItemSchema` is deleted; the other collection tools are unchanged — S1, S23
+- [x] Membership, `searchable`, sorting and namespace rules hold — S2–S5, S11, S12, S17, S21, S24
+- [x] The count and status rule serves list and detail, including the failure fallback and the missing-state case — S6–S10, S15, S25
+- [x] One entry builder in `collections_service.py` serves list and detail; the detail maps a metadata read failure to `503`; neither it nor `DELETE` makes a store call with an invalid name — S15, S20, S34
+- [x] `_all_collection_paths` is gone and every former caller uses `configured_collection_paths`; the two allowlist entries are deleted — S13, S14, S24
+- [x] `configured_collection_paths` assigns names as specified, `build_desired` uses it, and the server lifespan and the installer's bootstrap sync record them — S26–S28, S31, S32, S36
+- [x] `POST /route` pinned names use `configured_collection_paths` — S33
+- [x] The sync and watcher write check requires the live config to map the name to the path — S38
+- [x] List and detail/`DELETE` visibility use the one membership predicate of `collections_service.py` — S11, S12
+- [x] REST `DELETE` removes recorded progress after the removal succeeded, and the folder's recorded name and sync manifest entry whenever the config entry stays removed — S16, S28
+- [x] `POST /collections/` saves and records the new folder under the C4 name, clears that name's recorded progress, refuses with the C4 `409` texts before the config write, records the current names before computing the new one, has no `await` between the dedup check and the name record, re-reads the stored names under the collection lock before the stub write, and forgets the new record on rollback — S26, S27, S29, S30, S34, S35, S37
+- [x] The "S8 List collections" row in [registry.py](../../../tests/parity/registry.py) names `CollectionsService.list` (pinned in [test_parity.py](../../../tests/parity/test_parity.py)); response field parity is added to [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py)
+- [x] [openapi.json](../../../openapi.json), [the contract snapshot](../../../tests/contract/openapi_snapshot.json) and [the server snapshot](../../../tests/server/openapi_snapshot.json) are regenerated
+- [x] Tests that pin changed behaviour are updated, not re-pinned: the MCP rename tests in [test_mcp.py](../../../tests/test_mcp.py), [test_mcp_schema_contract.py](../../../tests/integration/test_mcp_schema_contract.py) and [test_mcp_schemas.py](../../../tests/test_mcp_schemas.py); the basename-clash test in [test_routes_status.py](../../../tests/test_routes_status.py); the `CollectionListItemSchema` imports and cases in [test_no_internal_error_leak_mcp.py](../../../tests/server/test_no_internal_error_leak_mcp.py) and [test_be26_description_read_exposure.py](../../../tests/test_be26_description_read_exposure.py); the two `list_collections` namespace tests in [test_mcp_namespace_propagation_be5.py](../../../tests/server/test_mcp_namespace_propagation_be5.py) (they assert the pipeline call); the `list_collections` store-failure cases in [test_mcp_error_responses.py](../../../tests/server/test_mcp_error_responses.py) and `test_no_internal_error_leak_mcp.py` (they inject the failure into the pipeline and expect `internal_error`); the `list_collections` assertions in [test_mcp_search_service.py](../../../tests/server/test_mcp_search_service.py) and [test_mcp_explain_service.py](../../../tests/server/test_mcp_explain_service.py) (their mock pipeline has no awaitable store); the `_all_collection_paths` import in [test_lcd_be32_mcp_description_tools.py](../../../tests/integration/test_lcd_be32_mcp_description_tools.py)
 
 ---
 
@@ -525,48 +525,48 @@ The name assignment of C4 (S26, S27, S31, S32) also gets unit tests from the dev
 **Manual** (checklist, no scenario depends on it): the CLI rows are readable on a real terminal with long paths; a real MCP agent on an installed server picks a searchable collection; documentation sweep for completeness.
 
 **Done when**
-- [ ] The e2e set passes: the three-interface equality, the configured-folder and namespace cases, and detail equal to the list — S1–S4, S8, S11, S13, S15, S17, S18, S22, S26
-- [ ] The existing `collection list` smoke assertions stay green — no scenario
-- [ ] Manual checks pass, [BREAKING.md](../../../BREAKING.md) and its index row included
-- [ ] Close-out: the Documentation update list is worked through; S8 is ticked in [roadmap.md](./roadmap.md); the C5 `.openapi.yaml` is regenerated if the contract changed; [learnings.md](../../../learnings.md) was read before the work and is updated as the root [CLAUDE.md](../../../CLAUDE.md) requires
+- [x] The e2e set passes: the three-interface equality, the configured-folder and namespace cases, and detail equal to the list — S1–S4, S8, S11, S13, S15, S17, S18, S22, S26
+- [x] The existing `collection list` smoke assertions stay green — no scenario
+- [x] Manual checks pass, [BREAKING.md](../../../BREAKING.md) and its index row included
+- [x] Close-out: the Documentation update list is worked through; S8 is ticked in [roadmap.md](./roadmap.md); the C5 `.openapi.yaml` is regenerated if the contract changed; [learnings.md](../../../learnings.md) was read before the work and is updated as the root [CLAUDE.md](../../../CLAUDE.md) requires
 
 ---
 
 ## Documentation update
 
-- [ ] [08_list_collections-brief.md](./08_list_collections-brief.md) — *no change needed* (source brief; already carries the planning decisions)
-- [ ] [08_list_collections-team-plan.md](./08_list_collections-team-plan.md) — *new feature* (this file)
-- [ ] [roadmap.md](./roadmap.md) — *new feature* (tick S8 at close-out)
-- [ ] [20_application_service_layer_with_enforced_boundaries_and_interface_parity.md](../../ADRs/20_application_service_layer_with_enforced_boundaries_and_interface_parity.md) — *new feature* (S8 Amendment: service, shared rules, the sticky-name decision, removed allowlist edges)
-- [ ] [BREAKING.md](../../../BREAKING.md) — *new feature*: MCP list shape (renamed and added fields, configured folders, live counts, `""` description, order, timestamp format `Z` → `+00:00`); REST fields, `indexed`, clash names, `503` on list and detail; detail `status`, counts, and `last_indexed` now from the metadata row instead of the sync's `completed_at`; names that cannot be stored answer `404`/`200` instead of `500`; `DELETE` clears progress and removes the sync manifest entry (content added under a deleted name is no longer dropped by the next sync); sticky folder names (`folder_names.json`, `collection add` naming for clashing folders and its new `409` text); `DELETE` of one of two same-named folders removes that folder from the config and the other keeps its name; `POST /route` pinned names; `/status` path resolution for clashing folders; `get_collections_meta` / `get_collection_meta` keep `embedding_model` until S9; `collection info` values (`last_indexed`, `doc_count`, `chunk_count`); CLI output
-- [ ] [06_error_handling.md](../../DeveloperGuide/06_error_handling.md) — *new feature* (list and detail `503`, the `POST /collections/` `409` texts, MCP `metadata_store_error` on `list_collections`)
-- [ ] [200_testing_strategy.md](../../Architecture/200_testing_strategy.md) — *new feature* (service tests list)
-- [ ] [90_incident_runbook.md](../../OperatorGuide/90_incident_runbook.md) — *new feature* (the `GET /collections/` triage step reads `searchable`)
-- [ ] [120_services_and_integration_architecture.md](../../Architecture/120_services_and_integration_architecture.md) — *contradiction with code*
-- [ ] [130_data_architecture_and_persistence.md](../../Architecture/130_data_architecture_and_persistence.md) — *new feature* (`folder_names.json` in the data layout)
-- [ ] [210_performance_and_scalability.md](../../Architecture/210_performance_and_scalability.md) — *contradiction with code* (`collection list` is an HTTP proxy)
-- [ ] [03_authorization_and_acl.md](../../SecurityGuide/03_authorization_and_acl.md) — *contradiction with code*
-- [ ] [02_authentication.md](../../DeveloperGuide/02_authentication.md) — *contradiction with code*
-- [ ] [50_ingestion_and_collections.md](../../UserManual/50_ingestion_and_collections.md) — *contradiction with code* (folder naming: a folder keeps its name, `collection add` and removal rename nothing; new output, `--json`, statuses)
-- [ ] [05_data_migration.md](../../MigrationGuide/05_data_migration.md) — *contradiction with code* (row format; the `awk` reindex loop must not feed hint lines or unsearchable rows into `reindex`)
-- [ ] [README.md](../../../README.md) — *contradiction with code*
-- [ ] [20_monitoring_and_alerts.md](../../OperatorGuide/20_monitoring_and_alerts.md) — *contradiction with code* (stale line reference into the status route)
-- [ ] [600_api_reference_or_public_interface.md](../../Architecture/600_api_reference_or_public_interface.md) — *new feature* (list, detail and add routes, MCP tool, CLI rows; the S9 tools no longer share the list's fields)
-- [ ] [110_component_catalog_and_layer_breakdown.md](../../Architecture/110_component_catalog_and_layer_breakdown.md) — *new feature*
-- [ ] [140_error_handling_strategy.md](../../Architecture/140_error_handling_strategy.md) — *new feature* (list `503`)
-- [ ] [03_rest_client_python.md](../../DeveloperGuide/03_rest_client_python.md) — *new feature*
-- [ ] [04_rest_client_typescript.md](../../DeveloperGuide/04_rest_client_typescript.md) — *new feature*
-- [ ] [05_mcp_integration.md](../../DeveloperGuide/05_mcp_integration.md) — *new feature*
-- [ ] [160_troubleshooting.md](../../UserManual/160_troubleshooting.md) — *new feature* (`searchable` and status in the diagnosis steps)
-- [ ] [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) — *new feature*
-- [ ] [CLAUDE.md](../../../CLAUDE.md) — *new feature* (services list)
-- [ ] [AGENTS.md](../../../AGENTS.md) — *new feature* (services list)
-- [ ] [tests/CLAUDE.md](../../../tests/CLAUDE.md) — *new feature* (parity and thinness coverage)
-- [ ] [learnings.md](../../../learnings.md) — *new feature* (read before work, update within its caps)
-- [ ] [160_operational_readiness_monitoring_and_reliability.md](../../Architecture/160_operational_readiness_monitoring_and_reliability.md) — *no change needed* (its status note is about `/status`, roadmap S25)
-- [ ] [520_api_design_and_contracts.md](../../Architecture/520_api_design_and_contracts.md) — *no change needed* (tool list unchanged)
-- [ ] [140_running_with_docker.md](../../UserManual/140_running_with_docker.md) — *no change needed*
-- [ ] [CHANGELOG.md](../../../CHANGELOG.md) — *no change needed*
+- [x] [08_list_collections-brief.md](./08_list_collections-brief.md) — *no change needed* (source brief; already carries the planning decisions)
+- [x] [08_list_collections-team-plan.md](./08_list_collections-team-plan.md) — *new feature* (this file)
+- [x] [roadmap.md](./roadmap.md) — *new feature* (tick S8 at close-out)
+- [x] [20_application_service_layer_with_enforced_boundaries_and_interface_parity.md](../../ADRs/20_application_service_layer_with_enforced_boundaries_and_interface_parity.md) — *new feature* (S8 Amendment: service, shared rules, the sticky-name decision, removed allowlist edges)
+- [x] [BREAKING.md](../../../BREAKING.md) — *new feature*: MCP list shape (renamed and added fields, configured folders, live counts, `""` description, order, timestamp format `Z` → `+00:00`); REST fields, `indexed`, clash names, `503` on list and detail; detail `status`, counts, and `last_indexed` now from the metadata row instead of the sync's `completed_at`; names that cannot be stored answer `404`/`200` instead of `500`; `DELETE` clears progress and removes the sync manifest entry (content added under a deleted name is no longer dropped by the next sync); sticky folder names (`folder_names.json`, `collection add` naming for clashing folders and its new `409` text); `DELETE` of one of two same-named folders removes that folder from the config and the other keeps its name; `POST /route` pinned names; `/status` path resolution for clashing folders; `get_collections_meta` / `get_collection_meta` keep `embedding_model` until S9; `collection info` values (`last_indexed`, `doc_count`, `chunk_count`); CLI output
+- [x] [06_error_handling.md](../../DeveloperGuide/06_error_handling.md) — *new feature* (list and detail `503`, the `POST /collections/` `409` texts, MCP `metadata_store_error` on `list_collections`)
+- [x] [200_testing_strategy.md](../../Architecture/200_testing_strategy.md) — *new feature* (service tests list)
+- [x] [90_incident_runbook.md](../../OperatorGuide/90_incident_runbook.md) — *new feature* (the `GET /collections/` triage step reads `searchable`)
+- [x] [120_services_and_integration_architecture.md](../../Architecture/120_services_and_integration_architecture.md) — *contradiction with code*
+- [x] [130_data_architecture_and_persistence.md](../../Architecture/130_data_architecture_and_persistence.md) — *new feature* (`folder_names.json` in the data layout)
+- [x] [210_performance_and_scalability.md](../../Architecture/210_performance_and_scalability.md) — *contradiction with code* (`collection list` is an HTTP proxy)
+- [x] [03_authorization_and_acl.md](../../SecurityGuide/03_authorization_and_acl.md) — *contradiction with code*
+- [x] [02_authentication.md](../../DeveloperGuide/02_authentication.md) — *contradiction with code*
+- [x] [50_ingestion_and_collections.md](../../UserManual/50_ingestion_and_collections.md) — *contradiction with code* (folder naming: a folder keeps its name, `collection add` and removal rename nothing; new output, `--json`, statuses)
+- [x] [05_data_migration.md](../../MigrationGuide/05_data_migration.md) — *contradiction with code* (row format; the `awk` reindex loop must not feed hint lines or unsearchable rows into `reindex`)
+- [x] [README.md](../../../README.md) — *contradiction with code*
+- [x] [20_monitoring_and_alerts.md](../../OperatorGuide/20_monitoring_and_alerts.md) — *contradiction with code* (stale line reference into the status route)
+- [x] [600_api_reference_or_public_interface.md](../../Architecture/600_api_reference_or_public_interface.md) — *new feature* (list, detail and add routes, MCP tool, CLI rows; the S9 tools no longer share the list's fields)
+- [x] [110_component_catalog_and_layer_breakdown.md](../../Architecture/110_component_catalog_and_layer_breakdown.md) — *new feature*
+- [x] [140_error_handling_strategy.md](../../Architecture/140_error_handling_strategy.md) — *new feature* (list `503`)
+- [x] [03_rest_client_python.md](../../DeveloperGuide/03_rest_client_python.md) — *new feature*
+- [x] [04_rest_client_typescript.md](../../DeveloperGuide/04_rest_client_typescript.md) — *new feature*
+- [x] [05_mcp_integration.md](../../DeveloperGuide/05_mcp_integration.md) — *new feature*
+- [x] [160_troubleshooting.md](../../UserManual/160_troubleshooting.md) — *new feature* (`searchable` and status in the diagnosis steps)
+- [x] [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) — *new feature*
+- [x] [CLAUDE.md](../../../CLAUDE.md) — *new feature* (services list)
+- [x] [AGENTS.md](../../../AGENTS.md) — *new feature* (services list)
+- [x] [tests/CLAUDE.md](../../../tests/CLAUDE.md) — *new feature* (parity and thinness coverage)
+- [x] [learnings.md](../../../learnings.md) — *new feature* (read before work, update within its caps)
+- [x] [160_operational_readiness_monitoring_and_reliability.md](../../Architecture/160_operational_readiness_monitoring_and_reliability.md) — *no change needed* (its status note is about `/status`, roadmap S25)
+- [x] [520_api_design_and_contracts.md](../../Architecture/520_api_design_and_contracts.md) — *no change needed* (tool list unchanged)
+- [x] [140_running_with_docker.md](../../UserManual/140_running_with_docker.md) — *no change needed*
+- [x] [CHANGELOG.md](../../../CHANGELOG.md) — *no change needed*
 
 **Consulted (read-only)**
 - [00_service_layer_foundation_brief.md](./00_service_layer_foundation_brief.md), [07_keys-team-plan.md](./07_keys-team-plan.md) — rules C1–C14 and the slice conventions

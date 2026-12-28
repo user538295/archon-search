@@ -52,8 +52,8 @@ See [`../SecurityGuide/02_authentication_and_keys.md`](../SecurityGuide/02_authe
 
 In order of likelihood:
 
-1. **Wrong collection name.** Run `archon-search collection list` and compare to the `collection` field in your request. Names are derived from paths, not the path itself.
-2. **Collection not yet indexed.** Hit `GET /status` or `GET /indexing-state`. If the collection's status is not `done`, indexing is still running (or failed). Look at `processed_files / total_files` and `error_count`.
+1. **Wrong collection name.** Run `archon-search collection list` and compare to the `collection` field in your request. Names are derived from folder names, not the path itself, and same-named folders take longer ones (`a_docs`, `b_docs`); use the name the list prints. A row marked `not searchable` is a configured folder that was never ingested: check its `path=`, run `archon-search sync`, and read `jobs list` and the server log.
+2. **Collection not yet indexed.** Check `status` in `collection list`, or hit `GET /status` or `GET /indexing-state`. `pending`, `in_progress` or `failed` means indexing is still running (or failed); `not_yet_indexed` means no chunks exist. Look at `processed_files / total_files` and `error_count`.
 3. **Collection lives in a different namespace.** `POST /search` returns `404` (not empty results) for cross-namespace access; `GET /collections/` filters silently, so a missing collection there points at a namespace mismatch.
 4. **Routing thresholds too strict.** If you reach `/search` via a route call, `[routing].routing_confidence_threshold` may be filtering all candidates. The default is `0.30`; lowering it temporarily (e.g. `0.10`) is a common diagnostic. #Unverified (exact value is operational judgement)
 5. **HTTP 200 with `results: []`** means the pipeline completed successfully but found nothing — not a failure signal.

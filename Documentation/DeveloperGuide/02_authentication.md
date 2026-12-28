@@ -98,7 +98,7 @@ Each entry maps a token (at least 32 characters of printable ASCII without white
 Consequences for clients:
 
 - **A client picks a namespace by picking a key.** There is no `?namespace=` parameter. The token *is* the tenant identity.
-- **Collections and jobs are namespace-scoped server-side.** `GET /collections/`, `GET /jobs/{id}`, `POST /search` and `POST /search-with-context` only see resources that belong to the caller's namespace. Cross-namespace access returns `404`.
+- **Collections and jobs are namespace-scoped server-side.** `GET /collections/`, `GET /jobs/{id}`, `POST /search` and `POST /search-with-context` only see resources that belong to the caller's namespace; the one exception is that `GET /collections/` also shows the `default` namespace the configured folders nothing has stored (`searchable: false`). Cross-namespace access returns `404`.
 - **Namespace names are validated.** `_validate_namespace` (`archon_search/constants.py`) restricts them to `^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$` and additionally rejects the reserved name `"deny-all"`, a trailing `_` and `__` (`_validate_segment_safe`); an invalid `[namespaces]` value fails config load with `ConfigError` (`config.py`, the `[namespaces]` branch of `_apply_toml`). Treat namespace names as opaque from the client side.
 
 If you need to support multiple teams with one process, give each team a distinct token from the `[namespaces]` map. Do not share the default `~/.archon-search/.search.env` key between tenants — that key always resolves to `default`.

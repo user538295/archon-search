@@ -95,11 +95,11 @@ These are diagnostics, not an SLA. Detailed field shapes and log-record attribut
 
 ## What `/status` exposes (path and doc-count correctness)
 
-`/status` joins three sources (`routes_status.py:82-113`): (1) `SearchStore.get_all_collections_meta()`, (2) `IndexingStateStore.read()` from `db_path/.indexing_state.json`, and (3) the config-derived collection paths. The result is namespace-filtered. Per-collection field semantics:
+`/status` joins three sources (`routes_status.py`, `status()`): (1) `SearchStore.get_all_collections_meta()`, (2) `IndexingStateStore.read()` from `db_path/.indexing_state.json`, and (3) the config-derived collection paths. The result is namespace-filtered. Per-collection field semantics:
 
 - `path`: the config-resolved absolute storage path (e.g. `~/.archon-search/collections/my-docs`), or `""` when the collection has no configured path (ad-hoc-ingested or config-removed). Fixed in feature `2026-07-15-100` — it is no longer a hardcoded placeholder.
 - `doc_count`: the cached `meta.doc_count` (fast, may lag a live recount). `chunk_count`: a **live** store count (`count_chunks`); a failure here logs a warning and reports `0` rather than 500-ing the endpoint.
-- `status`: one of the `IndexingStatus` values `pending`, `in_progress`, `done`, `failed`, or the synthetic `not_yet_indexed` when no progress entry exists for a known collection (`routes_status.py:157`).
+- `status`: one of the `IndexingStatus` values `pending`, `in_progress`, `done`, `failed`, or the synthetic `not_yet_indexed` when no progress entry exists for a known collection (`routes_status.py`, `status()`). `GET /collections/` uses the same recorded values and adds `indexed` for a collection with chunks but no recorded progress.
 - `processed_files` / `total_files`: monotonic counters reset per ingest. `processed_files < total_files` with `status == "in_progress"` is normal.
 - `eta_seconds`: `compute_eta_seconds(cp)` — `None` if not enough samples or already complete.
 - `error` / `error_count`: last error message and lifetime count for that collection. A non-null `error` does not necessarily mean the collection is unusable — re-ingest may succeed.

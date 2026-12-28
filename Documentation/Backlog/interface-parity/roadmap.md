@@ -66,7 +66,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 
 ### Phase C — Collections
 
-- [ ] **S8 List collections**: converge (REST merges config-path collections, MCP does not). - What does the "merges config-path collections"?
+- [x] **S8 List collections**: converge. REST also listed the folders named in the config file that were never ingested (the "config-path collections") and MCP listed stored collections only; both now answer from one `CollectionsService`, and `collection list` gains `--json` and status. [Brief](./08_list_collections-brief.md), [Plan](./08_list_collections-team-plan.md), [Tasks](./08_list_collections-tasks.md)
 - [ ] **S9 Collection info**: converge; REST route for all-collection metadata (`get_collections_meta`).
 - [ ] **S10 List documents**: converge (cursor, total, 404); CLI new.
 - [ ] **S11 Delete document**: REST new; CLI new.

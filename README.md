@@ -219,7 +219,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `route` — pick the collections to search for a query: pinned names, routable names and a `pre_context` block for a decomposing model (mirrors `POST /route` and `archon-search route`)
 - `ingest_file` — index a single file into a collection
 - `ingest_directory` — recursively index a directory
-- `list_collections` — list collection names
+- `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
 - `get_collections_meta` — metadata for all collections
 - `get_collection_meta` — metadata for one collection
 - `list_documents` — list documents in a collection
