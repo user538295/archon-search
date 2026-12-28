@@ -7,14 +7,10 @@ from unittest.mock import patch
 import httpx
 import pytest
 from _cli_server_stub import server_reported_stopped
-from click.testing import CliRunner, Result
+from click.testing import CliRunner
 
 from archon_search.cli.collection import collection
-
-
-def _list(response: httpx.Response, *flags: str) -> Result:
-    with patch("archon_search.cli.collection.httpx.get", return_value=response):
-        return CliRunner().invoke(collection, ["list", *flags, "--api-key", "testkey"])
+from tests.cli._collection_list import BAD_SHAPE_BODIES, BAD_SHAPE_MESSAGE, run_list
 
 
 @pytest.mark.parametrize(
@@ -28,7 +24,7 @@ def _list(response: httpx.Response, *flags: str) -> Result:
     ],
 )
 def test_listJson_printsRestArray(body: list) -> None:
-    result = _list(httpx.Response(200, json=body), "--json")
+    result = run_list(httpx.Response(200, json=body), "--json")
 
     assert result.exit_code == 0, result.output
     assert result.stdout == json.dumps(body, indent=2, sort_keys=True) + "\n"
@@ -46,15 +42,14 @@ def test_listJson_printsRestArray(body: list) -> None:
             httpx.Response(503, json={"detail": "metadata store could not be reached", "code": "metadata_store_error"}),
             "Error: metadata store could not be reached",
         ),
-        (httpx.Response(200, json={"name": "docs"}), "unexpected response: expected a JSON array of objects"),
-        (httpx.Response(200, json=[{"name": "docs"}, "docs"]), "unexpected response: expected a JSON array of objects"),
-        (httpx.Response(200, text="null"), "unexpected response: expected a JSON array of objects"),
+        *((httpx.Response(200, json=body), BAD_SHAPE_MESSAGE) for body in BAD_SHAPE_BODIES.values()),
+        (httpx.Response(200, text="null"), BAD_SHAPE_MESSAGE),
         (httpx.Response(200, text="<html>proxy</html>"), "unexpected response"),
     ],
-    ids=["401", "503", "object", "non-object-entry", "null", "not-json"],
+    ids=["401", "503", *BAD_SHAPE_BODIES, "null", "not-json"],
 )
 def test_listJson_non200OrBadBody_exit1(response: httpx.Response, message: str) -> None:
-    result = _list(response, "--json")
+    result = run_list(response, "--json")
 
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)

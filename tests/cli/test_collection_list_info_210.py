@@ -41,8 +41,8 @@ def _mock_list_resp(collections: list) -> MagicMock:
 
 def test_list_cmd_shows_collections() -> None:
     data = [
-        {"name": "col-a", "doc_count": 3, "chunk_count": 12},
-        {"name": "col-b", "doc_count": 0, "chunk_count": 0},
+        {"name": "col-a", "doc_count": 3, "chunk_count": 12, "path": "/c/a", "status": "done", "searchable": True},
+        {"name": "col-b", "doc_count": 0, "chunk_count": 0, "path": "/c/b", "status": "not_yet_indexed", "searchable": False},
     ]
     with patch("archon_search.cli.collection.httpx.get", return_value=_mock_list_resp(data)):
         result = CliRunner().invoke(collection, ["list", "--api-key", "testkey"])

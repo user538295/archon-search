@@ -29,6 +29,7 @@ from archon_search.cli._helpers import (
     _response_message,
     _send_or_exit,
     _server_connect_fail_msg,
+    _unexpected_shape_exit,
 )
 from archon_search.collection_meta import (
     DESCRIPTION_SOURCE_MANUAL,
@@ -55,6 +56,11 @@ _EMPTY_SERVER_MESSAGE = "the server refused the description"
 _NOT_UTF8_MESSAGE = "the description is not valid UTF-8 text"
 # Timeout of the `GET /status` preflight of `describe --all`.
 _STATUS_PREFLIGHT_TIMEOUT_S = 5.0
+
+
+def _shown(value: object) -> str:
+    """*value* as one printable piece of a row."""
+    return _clean(str(value))
 
 
 @click.group()
@@ -91,16 +97,25 @@ def list_cmd(api_url: str, api_key: str | None, as_json: bool) -> None:
     if not collections:
         click.echo("No collections found.")
     else:
+        if not all("name" in c for c in collections):
+            _unexpected_shape_exit("a name in every collection entry")
         any_empty = False
         for c in collections:
             doc_count = c.get("doc_count", 0)
             any_empty = any_empty or doc_count == 0
-            click.echo(f"{c['name']}  docs={doc_count}  chunks={c.get('chunk_count', 0)}")
+            row = (
+                f"{_shown(c['name'])}  docs={_shown(doc_count)}  chunks={_shown(c.get('chunk_count', 0))}"
+                f"  status={_shown(c.get('status', 'unknown'))}"
+            )
+            # Only an explicit false: a body from an older server has no `searchable` and marks nothing.
+            if c.get("searchable") is False:
+                row += f"  not searchable  path={_shown(c.get('path', ''))}"
+            click.echo(row)
         if any_empty:
             log_path = get_data_dir() / "logs" / "archon-search.log"
             click.echo(
-                "\nSome collections show docs=0. If ingestion failed, run "
-                "'archon-search jobs list' (then 'archon-search jobs show <id>') "
+                "\nSome collections show docs=0. Check the folder path and run 'archon-search sync'. "
+                "If ingestion failed, run 'archon-search jobs list' (then 'archon-search jobs show <id>') "
                 f"and check the server log at {log_path}."
             )
 

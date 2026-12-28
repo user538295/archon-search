@@ -32,6 +32,23 @@ def test_listJson_throughApp_matchesRest(tmp_path: Path, monkeypatch: pytest.Mon
     assert listed.stdout == json.dumps(rest.json(), indent=2, sort_keys=True) + "\n"
 
 
+def test_listText_throughApp_marksMissingFolder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = tmp_path / "corpora" / "gone"
+    with make_real_app(tmp_path, monkeypatch) as (client, config, key):
+        ingest_doc(client, "mid", "Some text about retrieval.", "/virtual/mid.txt", api_key=key)
+        config.collections = [str(missing.resolve())]
+        with cli_against_app(client, key, monkeypatch) as cli:
+            listed = cli.invoke(collection, ["list"])
+
+    assert listed.exit_code == 0, listed.output
+    rows = {line.split("  ")[0]: line for line in listed.stdout.splitlines() if "  docs=" in line}
+    assert rows["gone"] == (
+        f"gone  docs=0  chunks=0  status=not_yet_indexed  not searchable  path={missing.resolve()}"
+    )
+    assert "status=indexed" in rows["mid"]
+    assert "not searchable" not in rows["mid"]
+
+
 @pytest.mark.parametrize("flags", [[], ["--json"]], ids=["text", "json"])
 def test_list_throughApp_rejectedKeyAnd503_exit1(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: list[str]

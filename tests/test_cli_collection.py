@@ -821,7 +821,7 @@ def test_create_pipeline_not_a_module_attribute() -> None:
 def test_list_cmd_displays_collections() -> None:
     """list_cmd proxies GET /collections/ and prints name/docs/chunks."""
     collections_data = [
-        {"name": "mytest-list", "doc_count": 0, "chunk_count": 0, "namespace": "default", "status": "ready", "path": "/data/mytest-list", "active_embedding_model": "", "needs_reindex": False},
+        {"name": "mytest-list", "doc_count": 0, "chunk_count": 0, "namespace": "default", "status": "not_yet_indexed", "path": "/data/mytest-list", "active_embedding_model": "", "needs_reindex": False, "searchable": True, "pending_embedding_model": None, "last_indexed": None, "last_described": None},
     ]
     mock_resp = MagicMock()
     mock_resp.status_code = 200
@@ -893,7 +893,7 @@ def test_list_cmd_empty_collection_hints_jobs_and_log_path() -> None:
     """S284: a collection with doc_count == 0 triggers a hint mentioning
     `jobs list` and the server log path so users know where to find the reason."""
     collections_data = [
-        {"name": "failed-col", "doc_count": 0, "chunk_count": 0, "namespace": "default", "status": "ready", "path": "/data/failed-col", "active_embedding_model": "", "needs_reindex": False},
+        {"name": "failed-col", "doc_count": 0, "chunk_count": 0, "namespace": "default", "status": "not_yet_indexed", "path": "/data/failed-col", "active_embedding_model": "", "needs_reindex": False, "searchable": True, "pending_embedding_model": None, "last_indexed": None, "last_described": None},
     ]
     mock_resp = MagicMock()
     mock_resp.status_code = 200
@@ -914,7 +914,7 @@ def test_list_cmd_all_collections_have_docs_no_hint() -> None:
     """S284: the hint is conditional — it must NOT appear when every collection
     has docs > 0."""
     collections_data = [
-        {"name": "good-col", "doc_count": 3, "chunk_count": 12, "namespace": "default", "status": "ready", "path": "/data/good-col", "active_embedding_model": "", "needs_reindex": False},
+        {"name": "good-col", "doc_count": 3, "chunk_count": 12, "namespace": "default", "status": "done", "path": "/data/good-col", "active_embedding_model": "", "needs_reindex": False, "searchable": True, "pending_embedding_model": None, "last_indexed": None, "last_described": None},
     ]
     mock_resp = MagicMock()
     mock_resp.status_code = 200
