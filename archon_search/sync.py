@@ -22,6 +22,7 @@ from archon_search.torch_runtime import AUTO_DEVICE
 
 if TYPE_CHECKING:
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.config import SearchConfig
     from archon_search.jobs.store import JobStore
     from archon_search.pipeline import SearchPipeline
     from archon_search.progress import (
@@ -34,6 +35,7 @@ logger = logging.getLogger(__name__)
 
 _LEGACY_COLLECTION = "archon-history"
 _DEFAULT_SESSIONS_NAME = "sessions"
+_HASH_SUFFIX_LENGTH = 6
 
 
 def collection_sync_failed_detail(name: str) -> str:
@@ -77,7 +79,7 @@ def path_to_collection_name(path: str) -> str:
     - Fall back to ``"collection"`` if the result is empty.
 
     This function is collision-unaware by design.  Collision resolution is
-    applied in :class:`SearchCollectionSync`.
+    applied in :func:`configured_collection_paths`.
     """
     resolved = Path(path).expanduser().resolve()
     name = resolved.name.lower()
@@ -90,6 +92,63 @@ def _sanitize(raw: str) -> str:
     name = raw.lower()
     name = re.sub(r"[^a-z0-9]+", "_", name).strip("_")
     return name or "collection"
+
+
+def _name_at_depth(resolved_path: str, depth: int) -> str:
+    """Build a collection name using `depth` path components from the right."""
+    parts = Path(resolved_path).parts
+    components = parts[-depth:] if depth <= len(parts) else parts
+    return _sanitize("_".join(components))
+
+
+def _lengthen_clashing_names(resolved_paths: list[str], names: list[str]) -> None:
+    """Give clashing names more path components, in place, until all differ or the paths run out."""
+    max_depth = max((len(Path(p).parts) for p in resolved_paths), default=1)
+    depth = 1
+    while depth <= max_depth and len(set(names)) < len(names):
+        # Find collision groups and increase depth for colliders
+        seen: dict[str, int] = {}
+        for i, name in enumerate(names):
+            if name in seen:
+                # collision — increase depth for both
+                prev_i = seen[name]
+                names[i] = _name_at_depth(resolved_paths[i], depth + 1)
+                names[prev_i] = _name_at_depth(resolved_paths[prev_i], depth + 1)
+            else:
+                seen[name] = i
+        depth += 1
+
+
+def _hash_clashing_names(resolved_paths: list[str], names: list[str]) -> None:
+    """Rename, in place, every entry of a still-clashing name to its base name plus a hash of its path."""
+    if len(set(names)) == len(names):
+        return
+    name_to_indices: dict[str, list[int]] = {}
+    for i, name in enumerate(names):
+        name_to_indices.setdefault(name, []).append(i)
+    for group_indices in name_to_indices.values():
+        if len(group_indices) > 1:
+            for i in group_indices:
+                base = path_to_collection_name(resolved_paths[i])
+                digest = hashlib.sha1(resolved_paths[i].encode()).hexdigest()
+                names[i] = f"{base}_{digest[:_HASH_SUFFIX_LENGTH]}"
+
+
+def _name_paths(paths: Iterable[str]) -> dict[str, str]:
+    """Return {collection_name: resolved_path}, one entry per resolved path, in first-seen order.
+
+    Folders whose names clash take more path components, then a hash of the path, until every name is distinct.
+    """
+    resolved_paths = list(dict.fromkeys(str(Path(p).expanduser().resolve()) for p in paths))
+    names = [path_to_collection_name(p) for p in resolved_paths]
+    _lengthen_clashing_names(resolved_paths, names)
+    _hash_clashing_names(resolved_paths, names)
+    return dict(zip(names, resolved_paths))
+
+
+def configured_collection_paths(config: SearchConfig) -> dict[str, str]:
+    """Return {collection_name: resolved_path} over the pinned then the plain folders of ``config``."""
+    return _name_paths((*config.pinned_collections, *config.collections))
 
 
 @dataclass
@@ -1152,58 +1211,8 @@ class SearchCollectionSync:
             )
 
     def build_desired(self, collections: list[str]) -> dict[str, str]:
-        """Return {collection_name: resolved_path} with collision resolution."""
-        if not collections:
-            return {}
-
-        # Deduplicate while preserving order
-        seen_paths: dict[str, None] = {}
-        for p in collections:
-            seen_paths[str(Path(p).expanduser().resolve())] = None
-        resolved_paths = list(seen_paths.keys())
-
-        # Start with depth=1 (basename only)
-        depth = 1
-        max_depth = max(len(Path(p).parts) for p in resolved_paths) if resolved_paths else 1
-
-        names = [path_to_collection_name(p) for p in resolved_paths]
-
-        while depth <= max_depth:
-            if len(set(names)) == len(names):
-                break  # no collisions
-            # Find collision groups and increase depth for colliders
-            seen: dict[str, int] = {}
-            for i, name in enumerate(names):
-                if name in seen:
-                    # collision — increase depth for both
-                    prev_i = seen[name]
-                    names[i] = self._name_at_depth(resolved_paths[i], depth + 1)
-                    names[prev_i] = self._name_at_depth(resolved_paths[prev_i], depth + 1)
-                else:
-                    seen[name] = i
-            depth += 1
-        else:
-            # Hash fallback for remaining collisions after max depth.
-            # Group ALL entries with the same name and hash every one of them.
-            name_to_indices: dict[str, list[int]] = {}
-            for i, name in enumerate(names):
-                name_to_indices.setdefault(name, []).append(i)
-            for group_indices in name_to_indices.values():
-                if len(group_indices) > 1:
-                    for i in group_indices:
-                        base = path_to_collection_name(resolved_paths[i])
-                        h = hashlib.sha1(resolved_paths[i].encode()).hexdigest()[:6]
-                        names[i] = f"{base}_{h}"
-
-        return dict(zip(names, resolved_paths))
-
-    def _name_at_depth(self, resolved_path: str, depth: int) -> str:
-        """Build a collection name using `depth` path components from the right."""
-        parts = Path(resolved_path).parts
-        components = parts[-depth:] if depth <= len(parts) else parts
-        raw = "_".join(components)
-        name = _sanitize(raw)
-        return name or "collection"
+        """Return {collection_name: resolved_path}, named as :func:`configured_collection_paths` names them."""
+        return _name_paths(collections)
 
     def _load_manifest(self, manifest_path: Path) -> dict[str, str]:
         """Return the manifest's ``{collection_name: path}``, or ``{}`` when it is absent or unreadable."""

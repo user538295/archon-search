@@ -96,7 +96,7 @@ flowchart LR
 
 ### Phase 1 · List stored and configured collections over REST, with same-named folders under names every route accepts *(walking skeleton: one shape, `searchable`, status, live counts)*
 
-- [ ] **BE-1** — One folder-naming function in [sync.py](../../../archon_search/sync.py): `configured_collection_paths`, the clash rule over pinned then plain folders, one entry per resolved path; `SearchCollectionSync.build_desired` delegates to it; `_name_at_depth` moves to module level; base names still come from `path_to_collection_name` #backend-role
+- [x] **BE-1** — One folder-naming function in [sync.py](../../../archon_search/sync.py): `configured_collection_paths`, the clash rule over pinned then plain folders, one entry per resolved path; `SearchCollectionSync.build_desired` delegates to it; `_name_at_depth` moves to module level; base names still come from `path_to_collection_name` #backend-role
     - Use Case · 3.0h
     - needs K1 · completes C4, S24
     - Tests

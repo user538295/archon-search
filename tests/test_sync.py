@@ -10,9 +10,14 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 
 from archon_search._types import CollectionInfo
+from archon_search.config import SearchConfig
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.store import SearchStore
-from archon_search.sync import collection_sync_failed_detail, path_to_collection_name
+from archon_search.sync import (
+    collection_sync_failed_detail,
+    configured_collection_paths,
+    path_to_collection_name,
+)
 
 
 class TestPathToCollectionName:
@@ -5931,3 +5936,48 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
         call_kwargs = pipeline.ingest_directory.call_args
         assert call_kwargs is not None
         assert call_kwargs.kwargs.get("embedder") is sentinel_embedder
+
+
+# ---------------------------------------------------------------------------
+# configured_collection_paths — one folder-naming rule for sync and the list
+# ---------------------------------------------------------------------------
+
+
+def test_configuredPaths_sameBasename_getsDistinctNames(tmp_path):
+    """Pinned a/docs and configured b/docs are named a_docs and b_docs, with no bare docs entry."""
+    config = SearchConfig(pinned_collections=[str(tmp_path / "a" / "docs")], collections=[str(tmp_path / "b" / "docs")])
+
+    assert configured_collection_paths(config) == {
+        "a_docs": str((tmp_path / "a" / "docs").resolve()),
+        "b_docs": str((tmp_path / "b" / "docs").resolve()),
+    }
+
+
+def test_configuredPaths_tildeAndAbsolute_oneEntry(tmp_path, monkeypatch):
+    """One folder written as ``~`` and absolute, across both lists, is one entry under its plain name."""
+    monkeypatch.setenv("HOME", str(tmp_path))
+    config = SearchConfig(pinned_collections=["~/docs"], collections=[str(tmp_path / "docs"), "~/docs"])
+
+    assert configured_collection_paths(config) == {"docs": str((tmp_path / "docs").resolve())}
+
+
+@pytest.mark.asyncio
+async def test_buildDesired_matchesConfiguredPaths(tmp_path):
+    """A sync of pinned + configured records each folder under the name the config-driven naming gives it."""
+    from archon_search.sync import SearchCollectionSync
+
+    for folder in ("a/docs", "b/docs", "notes"):
+        (tmp_path / folder).mkdir(parents=True)
+    config = SearchConfig(
+        pinned_collections=[str(tmp_path / "a" / "docs"), str(tmp_path / "notes")],
+        collections=[str(tmp_path / "b" / "docs"), str(tmp_path / "notes")],
+    )
+    syncer = SearchCollectionSync(make_mock_pipeline(tmp_path))
+
+    result = await syncer.sync([*config.pinned_collections, *config.collections])
+
+    named = configured_collection_paths(config)
+    assert list(named) == ["a_docs", "notes", "b_docs"]
+    assert result.errors == []
+    assert sorted(result.added) == sorted(named)
+    assert json.loads((tmp_path / "db" / "sync_manifest.json").read_text()) == named
