@@ -17,6 +17,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import socket
 import stat
 import subprocess
 from collections.abc import Callable, Iterator
@@ -112,6 +113,17 @@ class _FakeHub(BaseHTTPRequestHandler):
         self._send_file_headers(self.path.split("?")[0].rsplit("/", 1)[-1])
 
 
+class _FakeHubServer(ThreadingHTTPServer):
+    """A listen backlog that holds every connection ``snapshot_download``'s threads open at once.
+
+    ``socketserver``'s default of 5 is fewer than the graph model's files. On a loaded machine the accept thread lags,
+    macOS resets the overflow, and the hub answers a repeated ``ConnectError`` by closing the client all its threads
+    share: another thread's download then dies with ``ReadError: [Errno 9] Bad file descriptor``.
+    """
+
+    request_queue_size = socket.SOMAXCONN
+
+
 @pytest.fixture
 def serve_hub(
     monkeypatch: pytest.MonkeyPatch,
@@ -121,7 +133,7 @@ def serve_hub(
 
         def serve(repo: str, revision: str, files: tuple[str, ...]) -> None:
             handler = type("Hub", (_FakeHub,), {"repo": repo, "revision": revision, "files": files})
-            server = ThreadingHTTPServer((_LOOPBACK, 0), handler)
+            server = _FakeHubServer((_LOOPBACK, 0), handler)
             running.enter_context(serving_in_thread(server))
             endpoint = f"http://{_LOOPBACK}:{server.server_port}"
             monkeypatch.setattr(hub_constants, "ENDPOINT", endpoint)
