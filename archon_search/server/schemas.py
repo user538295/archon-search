@@ -49,6 +49,7 @@ if TYPE_CHECKING:
         SearchScoreBreakdown,
     )
     from archon_search._types import ChunkRecord, SearchResult
+    from archon_search.services.collections_service import CollectionRecord
     from archon_search.services.explain_service import (
         ExplainHit,
         ExplainOutcome,
@@ -585,31 +586,39 @@ class IndexingStateResponse(BaseModel):
     trigger: str | None = None
 
 
+# Built from the service's ``CollectionRecord``; the docstring is client-facing OpenAPI text.
 class CollectionSummary(BaseModel):
+    """One collection entry, with the same fields and values on every interface."""
+
     name: str
     path: str
-    description: str = ""
-    doc_count: int = 0
-    chunk_count: int = 0
     namespace: str
-    status: str
-    active_embedding_model: str = ""
-    needs_reindex: bool = False
-    description_source: DescriptionSource | None = None
-    description_status: DescriptionStatus | None = None
+    description: str
+    description_source: DescriptionSource | None
+    description_status: DescriptionStatus | None
+    doc_count: int
+    chunk_count: int
+    status: Literal["pending", "in_progress", "done", "failed", "indexed", "not_yet_indexed"]
+    searchable: bool
+    active_embedding_model: str
+    pending_embedding_model: str | None
+    needs_reindex: bool
+    last_indexed: str | None
+    last_described: str | None
 
 
 class CollectionDetail(CollectionSummary):
-    active_embedding_model: str
-    pending_embedding_model: str | None = None
-    needs_reindex: bool = False
-    reindex_job_id: str | None = None
-    centroid_present: bool = False
-    last_indexed: str | None = None
-    acl_protected_count: int = 0
-    acl_open_count: int = 0
-    default_ttl_seconds: int | None = None
-    schema_version: int = 0
+    reindex_job_id: str | None
+    centroid_present: bool
+    acl_protected_count: int
+    acl_open_count: int
+    default_ttl_seconds: int | None
+    schema_version: int
+
+
+def render_collection_summary(record: CollectionRecord) -> CollectionSummary:
+    """The wire entry of the service's *record*."""
+    return CollectionSummary.model_validate(record, from_attributes=True)
 
 
 class JobResponse(BaseModel):

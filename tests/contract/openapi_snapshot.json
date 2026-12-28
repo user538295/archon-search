@@ -270,12 +270,10 @@
       "CollectionDetail": {
         "properties": {
           "acl_open_count": {
-            "default": 0,
             "title": "Acl Open Count",
             "type": "integer"
           },
           "acl_protected_count": {
-            "default": 0,
             "title": "Acl Protected Count",
             "type": "integer"
           },
@@ -284,12 +282,10 @@
             "type": "string"
           },
           "centroid_present": {
-            "default": false,
             "title": "Centroid Present",
             "type": "boolean"
           },
           "chunk_count": {
-            "default": 0,
             "title": "Chunk Count",
             "type": "integer"
           },
@@ -305,7 +301,6 @@
             "title": "Default Ttl Seconds"
           },
           "description": {
-            "default": "",
             "title": "Description",
             "type": "string"
           },
@@ -335,9 +330,19 @@
             ]
           },
           "doc_count": {
-            "default": 0,
             "title": "Doc Count",
             "type": "integer"
+          },
+          "last_described": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Described"
           },
           "last_indexed": {
             "anyOf": [
@@ -359,7 +364,6 @@
             "type": "string"
           },
           "needs_reindex": {
-            "default": false,
             "title": "Needs Reindex",
             "type": "boolean"
           },
@@ -390,11 +394,22 @@
             "title": "Reindex Job Id"
           },
           "schema_version": {
-            "default": 0,
             "title": "Schema Version",
             "type": "integer"
           },
+          "searchable": {
+            "title": "Searchable",
+            "type": "boolean"
+          },
           "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "done",
+              "failed",
+              "indexed",
+              "not_yet_indexed"
+            ],
             "title": "Status",
             "type": "string"
           }
@@ -403,8 +418,24 @@
           "name",
           "path",
           "namespace",
+          "description",
+          "description_source",
+          "description_status",
+          "doc_count",
+          "chunk_count",
           "status",
-          "active_embedding_model"
+          "searchable",
+          "active_embedding_model",
+          "pending_embedding_model",
+          "needs_reindex",
+          "last_indexed",
+          "last_described",
+          "reindex_job_id",
+          "centroid_present",
+          "acl_protected_count",
+          "acl_open_count",
+          "default_ttl_seconds",
+          "schema_version"
         ],
         "title": "CollectionDetail",
         "type": "object"
@@ -510,19 +541,17 @@
         "type": "object"
       },
       "CollectionSummary": {
+        "description": "One collection entry, with the same fields and values on every interface.",
         "properties": {
           "active_embedding_model": {
-            "default": "",
             "title": "Active Embedding Model",
             "type": "string"
           },
           "chunk_count": {
-            "default": 0,
             "title": "Chunk Count",
             "type": "integer"
           },
           "description": {
-            "default": "",
             "title": "Description",
             "type": "string"
           },
@@ -552,9 +581,30 @@
             ]
           },
           "doc_count": {
-            "default": 0,
             "title": "Doc Count",
             "type": "integer"
+          },
+          "last_described": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Described"
+          },
+          "last_indexed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Indexed"
           },
           "name": {
             "title": "Name",
@@ -565,7 +615,6 @@
             "type": "string"
           },
           "needs_reindex": {
-            "default": false,
             "title": "Needs Reindex",
             "type": "boolean"
           },
@@ -573,7 +622,30 @@
             "title": "Path",
             "type": "string"
           },
+          "pending_embedding_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pending Embedding Model"
+          },
+          "searchable": {
+            "title": "Searchable",
+            "type": "boolean"
+          },
           "status": {
+            "enum": [
+              "pending",
+              "in_progress",
+              "done",
+              "failed",
+              "indexed",
+              "not_yet_indexed"
+            ],
             "title": "Status",
             "type": "string"
           }
@@ -582,7 +654,18 @@
           "name",
           "path",
           "namespace",
-          "status"
+          "description",
+          "description_source",
+          "description_status",
+          "doc_count",
+          "chunk_count",
+          "status",
+          "searchable",
+          "active_embedding_model",
+          "pending_embedding_model",
+          "needs_reindex",
+          "last_indexed",
+          "last_described"
         ],
         "title": "CollectionSummary",
         "type": "object"
@@ -4676,7 +4759,7 @@
     },
     "/collections/": {
       "get": {
-        "description": "List all known collections with basic metadata.",
+        "description": "Every collection the caller sees, sorted by name: stored ones and, in the default namespace, configured folders.",
         "operationId": "list_collections_collections__get",
         "responses": {
           "200": {
@@ -4702,6 +4785,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The collection metadata could not be read; no partial list is answered"
           }
         },
         "security": [

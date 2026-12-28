@@ -8,6 +8,7 @@ import logging
 import math
 from collections.abc import Callable
 from pathlib import Path
+from typing import assert_never
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
@@ -22,9 +23,8 @@ from archon_search._path_safety import (
 from archon_search.collection_meta import (
     DESCRIPTION_SOURCE_MANUAL,
     CollectionMeta,
-    visible_description_status,
 )
-from archon_search.config import SearchConfig, resolve_active_model, save_config
+from archon_search.config import SearchConfig, save_config
 from archon_search.constants import (
     DEFAULT_NAMESPACE,
     DESCRIBE_MANUAL_DETAIL,
@@ -92,8 +92,17 @@ from archon_search.server.schemas import (
     MigrationSpecSchema,
     PatchCollectionBody,
     SetDescriptionBody,
+    render_collection_summary,
 )
-from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
+from archon_search.services.container import (
+    build_collections_service,
+    build_collections_service_from_state,
+)
+from archon_search.services.service_error import (
+    REST_INTERNAL_ERROR_DETAIL,
+    ServiceError,
+    ServiceErrorKind,
+)
 from archon_search.store import (
     STORE_SCHEMA_VERSION,
     ReindexResult,
@@ -154,17 +163,6 @@ class ReindexMetadataRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Collection registry helpers
 # ---------------------------------------------------------------------------
-
-
-def _collection_status(config: SearchConfig, state_store, name: str) -> str:
-    """Return the indexing status string for a collection."""
-    try:
-        state = state_store.read()
-        if state and name in state.collections:
-            return str(state.collections[name].status)
-    except Exception:  # noqa: BLE001, S110 — status is best-effort display data; any state-store read failure yields "not_yet_indexed"
-        pass
-    return "not_yet_indexed"
 
 
 def _maybe_save_config(config: SearchConfig, request: Request) -> None:
@@ -279,6 +277,53 @@ async def _visible_meta_or_404(
     return meta
 
 
+def _error_response(error: ServiceError) -> JSONResponse:
+    """The one error table of the collection routes: a :class:`ServiceError` kind to its REST body and status.
+
+    The service has already logged the failure with its exception; the wire body carries only the error's fixed,
+    sanitized detail.  The collections service raises ``METADATA_STORE_ERROR`` (``503``); every other kind is an
+    unreachable row that keeps the table exhaustive.
+    """
+    kind = error.kind
+    match kind:
+        case ServiceErrorKind.METADATA_STORE_ERROR:
+            return JSONResponse({"detail": error.detail, "code": error.code}, status_code=503)
+        case (
+            ServiceErrorKind.VALIDATION
+            | ServiceErrorKind.INVALID_GRAPH_MODE
+            | ServiceErrorKind.GRAPH_DISABLED
+            | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE
+            | ServiceErrorKind.INVALID_SCOPE_FILTER
+            | ServiceErrorKind.GRAPH_COMMUNITIES_NOT_BUILT
+            | ServiceErrorKind.NOT_FOUND
+            | ServiceErrorKind.EMBEDDER_NOT_READY
+            | ServiceErrorKind.TIMEOUT
+            | ServiceErrorKind.HYDE_FAILED
+            | ServiceErrorKind.INTERNAL
+            | ServiceErrorKind.EXPLAIN_FAILED
+            | ServiceErrorKind.EXPLAIN_STAGE_FAILED
+            | ServiceErrorKind.EMBEDDER_LOAD_FAILED
+            | ServiceErrorKind.ROUTING_UNAVAILABLE
+            | ServiceErrorKind.GRAPH_MODE_MULTI_COLLECTION_UNSUPPORTED
+            | ServiceErrorKind.NO_COLLECTIONS_AVAILABLE
+            | ServiceErrorKind.ROUTING_TIMED_OUT
+            | ServiceErrorKind.ROUTE_FAILED
+            | ServiceErrorKind.JOB_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_RESUMABLE
+            | ServiceErrorKind.JOB_NOT_FAILED
+            | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
+            | ServiceErrorKind.JOB_NOT_CANCELLABLE
+            | ServiceErrorKind.JOB_STORE_WRITE_FAILED
+            | ServiceErrorKind.KEY_FORBIDDEN
+            | ServiceErrorKind.KEY_NOT_FOUND
+            | ServiceErrorKind.KEY_CONFLICT
+            | ServiceErrorKind.KEY_STORE_UNREADABLE
+            | ServiceErrorKind.KEY_OPERATION_FAILED
+        ):
+            return JSONResponse({"detail": error.detail}, status_code=500)
+    assert_never(kind)
+
+
 def _collection_job_in_progress_503(job: IngestJob, name: str, ns: str) -> JSONResponse:
     """Log and build the 503 ``store_busy`` refusing DELETE of *name* while *job* may write to it.
 
@@ -309,69 +354,25 @@ def _collection_writer_in_progress_503(name: str) -> JSONResponse:
 # ---------------------------------------------------------------------------
 
 
-@router.get("/", response_model=list[CollectionSummary], responses={401: {"model": ErrorDetail}})
-async def list_collections(request: Request) -> list[CollectionSummary]:
-    """List all known collections with basic metadata."""
-    config: SearchConfig = request.app.state.config
-    state_store = request.app.state.state_store
-    search_store = request.app.state.search_store
-    ns: str = request.state.namespace
-    description_lifecycle = getattr(request.app.state, "description_lifecycle", None)
-
-    all_meta = await search_store.get_all_collections_meta()
-    ns_names = {m.name for m in all_meta if m.namespace == ns}
-    meta_by_name = {m.name: m for m in all_meta}
-
-    path_to_name = configured_collection_paths(config)
-    # Include namespace-visible collections that exist only in the meta store
-    # (e.g. created by a single-file `POST /ingest`, which never adds a config path).
-    all_names = list(dict.fromkeys([*path_to_name, *ns_names]))
-    result = []
-    for name in all_names:
-        resolved = path_to_name.get(name, "")
-        if name in ns_names:
-            namespace = meta_by_name[name].namespace
-        elif name not in meta_by_name and ns == DEFAULT_NAMESPACE:
-            namespace = DEFAULT_NAMESPACE
-        else:
-            continue
-        status = _collection_status(config, state_store, name)
-        col_meta = meta_by_name.get(name)
-        # Live count, not the maintained meta.chunk_count: the cached value drifts
-        # (delete subtracts a vector count, TTL-expiry pruning never decrements it).
-        # A metaless entry is a configured-but-not-yet-indexed collection → 0; this
-        # also avoids surfacing an orphaned table's rows to a caller that has no meta
-        # row for it. count_chunks is table-wide (its namespace arg is ignored by the
-        # store), but one collection name maps to exactly one namespace, so the count
-        # is namespace-isolated in practice.
-        chunk_count = 0
-        doc_count = 0
-        if col_meta is not None:
-            try:
-                chunk_count = await search_store.count_chunks(name, namespace=namespace)
-            except Exception:  # noqa: BLE001 — count is best-effort listing data; any store failure falls back to 0
-                chunk_count = 0
-            try:
-                doc_count = await search_store.count_documents(name)
-            except Exception:  # noqa: BLE001 — count is best-effort listing data; any store failure falls back to 0
-                doc_count = 0
-        result.append(CollectionSummary(
-            name=name,
-            path=resolved,
-            description=(col_meta.description or "") if col_meta is not None else "",
-            doc_count=doc_count,
-            chunk_count=chunk_count,
-            namespace=namespace,
-            status=status,
-            active_embedding_model=resolve_active_model(col_meta, config),
-            needs_reindex=col_meta.needs_reindex if col_meta is not None else False,
-            description_source=col_meta.description_source if col_meta is not None else None,
-            description_status=(
-                visible_description_status(col_meta, description_lifecycle) if col_meta is not None else None
-            ),
-        ))
-
-    return result
+@router.get(
+    "/",
+    response_model=list[CollectionSummary],
+    responses={
+        401: {"model": ErrorDetail},
+        503: {
+            "model": ErrorDetail,
+            "description": "The collection metadata could not be read; no partial list is answered",
+        },
+    },
+)
+async def list_collections(request: Request) -> list[CollectionSummary] | JSONResponse:
+    """Every collection the caller sees, sorted by name: stored ones and, in the default namespace, configured folders."""
+    service = build_collections_service_from_state(request.app.state)
+    try:
+        outcome = await service.list(caller_identity(request))
+    except ServiceError as error:
+        return _error_response(error)
+    return [render_collection_summary(record) for record in outcome.items]
 
 
 _ERROR_401 = {401: {"model": ErrorDetail}}
@@ -717,61 +718,35 @@ async def _build_collection_detail(
     """The one ``CollectionDetail`` builder: GET /collections/{name}, the PATCH response and the PUT and DELETE
     ``/description`` responses share it.
 
-    *meta* is ``None`` for a configured collection that has no meta row yet (and when the store is absent); every
-    count is best-effort and falls back to 0. ``description_status`` carries the lifecycle's overlay of the stored status
+    The fields of the list entry come from the service's entry builder, so the two cannot disagree. *meta* is ``None``
+    for a configured collection that has no meta row yet (and when the store is absent): no store call is made for it
+    and every count is 0. A count is best-effort and falls back to 0. ``description_status`` carries the lifecycle's overlay of the stored status
     (``pending`` while a generation is in flight, ``failed`` for a failed one the store could not record; never for a
     manual description) and the stored status otherwise, which is all it carries when *lifecycle_overlay* is false (C6).
     """
-    config: SearchConfig = request.app.state.config
-    state_store = request.app.state.state_store
-    ns: str = request.state.namespace
     search_store = getattr(request.app.state, "search_store", None)
     description_lifecycle = getattr(request.app.state, "description_lifecycle", None) if lifecycle_overlay else None
 
-    # Pull extra detail from state if available
-    last_indexed: str | None = None
-    try:
-        state = state_store.read()
-        if state and name in state.collections:
-            cp = state.collections[name]
-            last_indexed = getattr(cp, "completed_at", None)
-    except Exception:  # noqa: BLE001, S110 — last_indexed is best-effort detail; any state-store read failure leaves it None
-        pass
+    service = build_collections_service(
+        search_store,
+        request.app.state.config,
+        request.app.state.state_store,
+        description_lifecycle=description_lifecycle,
+    )
+    record = await service.entry(name, path=resolved, meta=meta)
 
-    doc_count = 0
-    chunk_count = 0
     acl_protected = 0
     acl_open = 0
-    if search_store is not None:
-        try:
-            doc_count = await search_store.count_documents(name)
-        except Exception:  # noqa: BLE001 — stat is best-effort detail data; any store failure falls back to 0
-            doc_count = 0
-        try:
-            chunk_count = await search_store.count_chunks(name, namespace=ns)
-        except Exception:  # noqa: BLE001 — stat is best-effort detail data; any store failure falls back to 0
-            chunk_count = 0
+    if meta is not None:
         try:
             acl_protected, acl_open = await search_store.get_acl_stats(name)
         except Exception:  # noqa: BLE001 — stat is best-effort detail data; any store failure falls back to 0
             acl_protected, acl_open = 0, 0
 
     return CollectionDetail(
-        name=name,
-        path=resolved,
-        description=(meta.description or "") if meta is not None else "",
-        description_source=meta.description_source if meta is not None else None,
-        description_status=visible_description_status(meta, description_lifecycle) if meta is not None else None,
-        doc_count=doc_count,
-        chunk_count=chunk_count,
-        status=_collection_status(config, state_store, name),
-        active_embedding_model=resolve_active_model(meta, config),
-        pending_embedding_model=meta.pending_embedding_model if meta is not None else None,
-        needs_reindex=meta.needs_reindex if meta is not None else False,
+        **dict(render_collection_summary(record)),
         reindex_job_id=meta.reindex_job_id if meta is not None else None,
         centroid_present=bool(meta is not None and meta.centroid),
-        last_indexed=last_indexed,
-        namespace=meta.namespace if meta is not None else DEFAULT_NAMESPACE,
         acl_protected_count=acl_protected,
         acl_open_count=acl_open,
         default_ttl_seconds=meta.default_ttl_seconds if meta is not None else None,

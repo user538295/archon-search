@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from typing import get_args
 
 import pytest
 from pydantic import ValidationError
@@ -21,6 +22,7 @@ from archon_search.server.schemas import (
     StatusCollectionEntry,
     StatusResponse,
 )
+from archon_search.services.collections_service import CollectionStatus
 
 
 def test_job_response_from_job_to_dict() -> None:
@@ -52,15 +54,21 @@ def test_collection_detail_inherits_summary_fields() -> None:
         doc_count=10,
         chunk_count=100,
         namespace="default",
-        status="DONE",
+        status="done",
         active_embedding_model="all-MiniLM-L6-v2",
         pending_embedding_model=None,
         needs_reindex=False,
         reindex_job_id=None,
         centroid_present=True,
         last_indexed="2026-01-01T00:00:00Z",
+        last_described=None,
+        searchable=True,
+        description_source=None,
+        description_status=None,
         acl_protected_count=2,
         acl_open_count=8,
+        default_ttl_seconds=None,
+        schema_version=1,
     )
     # All CollectionSummary fields are present on CollectionDetail
     assert detail.name == "docs"
@@ -69,7 +77,7 @@ def test_collection_detail_inherits_summary_fields() -> None:
     assert detail.doc_count == 10
     assert detail.chunk_count == 100
     assert detail.namespace == "default"
-    assert detail.status == "DONE"
+    assert detail.status == "done"
     # CollectionDetail-specific fields
     assert detail.active_embedding_model == "all-MiniLM-L6-v2"
     assert detail.pending_embedding_model is None
@@ -81,6 +89,12 @@ def test_collection_detail_inherits_summary_fields() -> None:
     assert detail.acl_open_count == 8
     # Verify CollectionDetail is a subclass of CollectionSummary
     assert isinstance(detail, CollectionSummary)
+
+
+def test_collection_summary_status_is_the_closed_set() -> None:
+    """The wire ``Literal`` holds exactly the service's statuses, so neither can gain a value alone."""
+    literal = CollectionSummary.model_fields["status"].annotation
+    assert set(get_args(literal)) == {status.value for status in CollectionStatus}
 
 
 def test_indexing_state_response_empty_collections() -> None:

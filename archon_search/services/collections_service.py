@@ -2,8 +2,8 @@
 
 :class:`CollectionsService` merges the stored collections of the caller's namespace with the configured folders.  The
 membership rule (:func:`is_visible`), the count and status rule (:func:`collection_counts`, :func:`collection_status`)
-and the entry builder (:func:`build_collection_record`) are public, so the REST collection detail cannot disagree with
-the list.
+and the entry builder (:func:`build_collection_record`) are public. The REST collection detail takes its entry from
+:meth:`CollectionsService.entry`, which builds it as the list does, so the two cannot disagree.
 """
 from __future__ import annotations
 
@@ -238,7 +238,6 @@ class CollectionsService:
         own_rows = {row.name: row for row in rows if row.namespace == caller.namespace}
         stored_names = {row.name for row in rows}
         paths = configured_collection_paths(self._config) if self._config is not None else {}
-        recorded = await recorded_statuses(self._state_store)
         names = [
             name
             for name in sorted(own_rows.keys() | paths.keys())
@@ -250,20 +249,30 @@ class CollectionsService:
             )
         ]
 
+        return CollectionsListOutcome(items=await self._records(names, own_rows, paths))
+
+    async def entry(self, name: str, *, path: str, meta: CollectionMeta | None) -> CollectionRecord:
+        """The entry of one collection the caller may see; *meta* is its row in the caller's namespace, if any."""
+        (record,) = await self._records([name], {} if meta is None else {name: meta}, {name: path})
+        return record
+
+    async def _records(
+        self, names: Sequence[str], own_rows: Mapping[str, CollectionMeta], paths: Mapping[str, str]
+    ) -> tuple[CollectionRecord, ...]:
+        """The entries of *names*, in order: the recorded progress is read once, then the stored ones are counted."""
+        recorded = await recorded_statuses(self._state_store)
         counted = await self._count_all(names, own_rows)
-        return CollectionsListOutcome(
-            items=tuple(
-                build_collection_record(
-                    name,
-                    path=paths.get(name, ""),
-                    meta=own_rows.get(name),
-                    counts=counts,
-                    recorded=recorded.get(name),
-                    config=self._config,
-                    overlay=self._description_lifecycle,
-                )
-                for name, counts in zip(names, counted, strict=True)
+        return tuple(
+            build_collection_record(
+                name,
+                path=paths.get(name, ""),
+                meta=own_rows.get(name),
+                counts=counts,
+                recorded=recorded.get(name),
+                config=self._config,
+                overlay=self._description_lifecycle,
             )
+            for name, counts in zip(names, counted, strict=True)
         )
 
     async def _count_all(
