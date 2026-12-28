@@ -6,21 +6,21 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from tests.integration.conftest import make_real_app, search, wait_for_job_done
-from tests.integration.test_collection_add_naming import (
-    _add_done,
-    _entries,
-    _folder,
-    _meta_rows,
-    _persisting,
-    _toml,
+from tests.integration._collection_helpers import (
+    add_done,
+    collections_toml,
+    list_entries,
+    make_folder,
+    persisting,
 )
+from tests.integration.conftest import make_real_app, search, wait_for_job_done
+from tests.integration.test_collection_add_naming import _meta_rows
 
 pytestmark = pytest.mark.integration
 
 
 def _assert_names(client: TestClient, key: str, first: str, second: str) -> None:
-    entries = _entries(client)
+    entries = list_entries(client)
     assert {name: entry["path"] for name, entry in entries.items()} == {"docs": first, "b_docs": second}
     assert (entries["b_docs"]["searchable"], entries["b_docs"]["doc_count"]) == (True, 1)
     assert (entries["docs"]["searchable"], entries["docs"]["doc_count"]) == (False, 0)
@@ -35,15 +35,15 @@ def _assert_names(client: TestClient, key: str, first: str, second: str) -> None
 def test_e2e_addSameNamedFolder_keepsNamesAfterRestart(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, first_exists: bool
 ) -> None:
-    first = _folder(tmp_path, "a/docs", create=False)
+    first = make_folder(tmp_path, "a/docs", create=False)
     if first_exists:
         Path(first).mkdir(parents=True)
-    second = _folder(tmp_path, "b/docs")
+    second = make_folder(tmp_path, "b/docs")
 
-    with make_real_app(tmp_path, monkeypatch, toml_content=_toml([first])) as (client, _cfg, key):
-        config_path = _persisting(client, tmp_path, key)
+    with make_real_app(tmp_path, monkeypatch, toml_content=collections_toml([first])) as (client, _cfg, key):
+        config_path = persisting(client, tmp_path, key)
 
-        assert _add_done(client, second) == "b_docs"
+        assert add_done(client, second) == "b_docs"
 
         _assert_names(client, key, first, second)
 
