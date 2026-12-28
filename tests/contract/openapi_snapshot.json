@@ -5002,7 +5002,7 @@
         "summary": "Remove Collection"
       },
       "get": {
-        "description": "Return CollectionDetail for a single collection. 404 if not found.",
+        "description": "Return CollectionDetail for a single collection. 404 if not found, 503 if the metadata cannot be read.",
         "operationId": "get_collection_info_collections__name__get",
         "parameters": [
           {
@@ -5055,6 +5055,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The collection metadata could not be read"
           }
         },
         "security": [

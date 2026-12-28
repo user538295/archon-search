@@ -179,7 +179,7 @@ flowchart LR
 
 ### Phase 3 · View one collection without a failure on an unstorable name or an unreadable metadata store *(same values as its list entry, a leftover table included; `DELETE` lookup agrees)*
 
-- [ ] **BE-7** — Detail and `DELETE` visibility use the service membership predicate in `_visible_meta_or_404`; a name that is invalid or over 64 characters is unstored with no store call (configured answers as unstored, otherwise `404`); a metadata read failure answers `503` on `GET /collections/{name}`, declared in OpenAPI, mapped in that route and not in `_visible_meta_or_404`, so `DELETE` answers it as today; regenerate both snapshots and [openapi.json](../../../openapi.json) #backend-role
+- [x] **BE-7** — Detail and `DELETE` visibility use the service membership predicate in `_visible_meta_or_404`; a name that is invalid or over 64 characters is unstored with no store call (configured answers as unstored, otherwise `404`); a metadata read failure answers `503` on `GET /collections/{name}`, declared in OpenAPI, mapped in that route and not in `_visible_meta_or_404`, so `DELETE` answers it as today; regenerate both snapshots and [openapi.json](../../../openapi.json) #backend-role
     - Interface Adapter · 5.0h
     - needs BE-4 · completes C5, S9, S15, S20, S34
     - Tests

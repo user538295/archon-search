@@ -18,7 +18,7 @@ from archon_search.collection_meta import visible_description_status
 from archon_search.config import resolve_active_model
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import CollectionOwnershipError
+from archon_search.store import CollectionOwnershipError, is_valid_collection_name
 from archon_search.sync import configured_collection_paths
 
 if TYPE_CHECKING:
@@ -96,6 +96,33 @@ def is_visible(
     return stored_in_caller_namespace or (
         caller_namespace == DEFAULT_NAMESPACE and configured and not stored_in_any_namespace
     )
+
+
+async def lookup_visible(
+    store: SearchStore, name: str, caller_namespace: str, *, configured: bool
+) -> tuple[bool, CollectionMeta | None]:
+    """Whether *caller_namespace* sees the one collection *name*, and its row there when it is stored there.
+
+    A name that cannot be stored (invalid, or too long) counts as not stored, and the store is not asked about it.
+    The other namespaces' rows are read only when they can hide the collection.  A store failure propagates.
+    """
+    storable = is_valid_collection_name(name)
+    meta = await store.get_collection_meta(name, namespace=caller_namespace) if storable else None
+    stored_in_caller_namespace = meta is not None
+    visible = is_visible(
+        caller_namespace,
+        stored_in_caller_namespace=stored_in_caller_namespace,
+        stored_in_any_namespace=stored_in_caller_namespace,
+        configured=configured,
+    )
+    if visible and storable and not stored_in_caller_namespace:
+        visible = is_visible(
+            caller_namespace,
+            stored_in_caller_namespace=False,
+            stored_in_any_namespace=any(row.name == name for row in await store.get_all_collections_meta()),
+            configured=configured,
+        )
+    return visible, meta
 
 
 async def collection_counts(store: SearchStore, name: str, meta: CollectionMeta | None) -> CollectionCounts:

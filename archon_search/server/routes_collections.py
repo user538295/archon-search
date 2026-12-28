@@ -26,7 +26,6 @@ from archon_search.collection_meta import (
 )
 from archon_search.config import SearchConfig, save_config
 from archon_search.constants import (
-    DEFAULT_NAMESPACE,
     DESCRIBE_MANUAL_DETAIL,
     DESCRIBE_NOT_CONFIGURED_DETAIL,
 )
@@ -94,6 +93,7 @@ from archon_search.server.schemas import (
     SetDescriptionBody,
     render_collection_summary,
 )
+from archon_search.services.collections_service import lookup_visible
 from archon_search.services.container import (
     build_collections_service,
     build_collections_service_from_state,
@@ -263,17 +263,11 @@ async def _visible_meta_or_404(
 ) -> CollectionMeta | None:
     """*name*'s meta row in namespace *ns*, or ``None`` for a config-only collection; 404 when *ns* cannot see *name*.
 
-    Mirrors list_collections: a config-only path is visible only in the default namespace AND only when it has no
-    meta row in ANY namespace.
+    Visibility is the list's rule (:func:`lookup_visible`).
     """
-    meta = await search_store.get_collection_meta(name, namespace=ns)
-    if meta is None:
-        config_only_visible = False
-        if ns == DEFAULT_NAMESPACE and name in path_to_name:
-            all_meta = await search_store.get_all_collections_meta()
-            config_only_visible = not any(m.name == name for m in all_meta)
-        if not config_only_visible:
-            raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
+    visible, meta = await lookup_visible(search_store, name, ns, configured=name in path_to_name)
+    if not visible:
+        raise _collection_not_found(name)
     return meta
 
 
@@ -282,7 +276,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
 
     The service has already logged the failure with its exception; the wire body carries only the error's fixed,
     sanitized detail.  The collections service raises ``METADATA_STORE_ERROR`` (``503``); every other kind is an
-    unreachable row that keeps the table exhaustive.
+    unreachable row that keeps the table exhaustive.  The collection detail answers the same ``503`` for its own read.
     """
     kind = error.kind
     match kind:
@@ -754,9 +748,16 @@ async def _build_collection_detail(
     )
 
 
-@router.get("/{name}", response_model=CollectionDetail, responses={401: {"model": ErrorDetail}, 404: {"model": ErrorDetail}})
-async def get_collection_info(name: str, request: Request) -> CollectionDetail:
-    """Return CollectionDetail for a single collection. 404 if not found."""
+@router.get(
+    "/{name}",
+    response_model=CollectionDetail,
+    responses={
+        **_ERROR_401_404,
+        503: {"model": ErrorDetail, "description": "The collection metadata could not be read"},
+    },
+)
+async def get_collection_info(name: str, request: Request) -> CollectionDetail | JSONResponse:
+    """Return CollectionDetail for a single collection. 404 if not found, 503 if the metadata cannot be read."""
     config: SearchConfig = request.app.state.config
     ns: str = request.state.namespace
 
@@ -769,7 +770,13 @@ async def get_collection_info(name: str, request: Request) -> CollectionDetail:
     search_store = getattr(request.app.state, "search_store", None)
     meta = None
     if search_store is not None:
-        meta = await _visible_meta_or_404(search_store, name, ns, path_to_name)
+        try:
+            visible, meta = await lookup_visible(search_store, name, ns, configured=name in path_to_name)
+        except Exception:
+            logger.exception("Reading the metadata of collection %r failed", name)
+            return _error_response(ServiceError(ServiceErrorKind.METADATA_STORE_ERROR))
+        if not visible:
+            raise _collection_not_found(name)
     elif name not in path_to_name:
         raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
 
