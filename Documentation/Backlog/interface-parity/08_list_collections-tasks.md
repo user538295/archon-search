@@ -188,7 +188,7 @@ flowchart LR
         - #integration_test — `test_detail_metadataFailure_503` — `metadata_store_error`, not an unhandled `500`
         - #integration_test — `test_detailAndList_countFailure_keepIndexed` — also right after the first ingest of an added collection
         - #integration_test — `test_detail_leftoverTable_reportsZeroCounts` — unstored configured folder reports counts and ACL counts 0
-- [ ] **T-2** — e2e: every listed collection's detail equals its list entry, including a direct-ingest one and a configured-only one with a leftover table #tester-role
+- [x] **T-2** — e2e: every listed collection's detail equals its list entry, including a direct-ingest one and a configured-only one with a leftover table #tester-role
     - — · 2.0h
     - needs BE-7 · completes S15
     - Tests
