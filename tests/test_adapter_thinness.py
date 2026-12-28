@@ -14,6 +14,12 @@ inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is
 ``routes_jobs.py`` (the jobs REST adapter) joins the whole-module set and the ``list_jobs``, ``get_job``, ``resume_job`` and
 ``cancel_job`` tool bodies the scanned MCP set.
 
+A second check (:func:`store_call_violations`) scans only the ``resume_job`` and ``delete_job`` handler bodies of
+``routes_jobs.py`` and the ``resume_job`` and ``cancel_job`` tool bodies of ``mcp.py`` for a job-store use: the service owns
+every ``JobStore`` call of resume and cancel. It cannot be module-wide, since both modules keep other store writes (the ingest
+and reindex tasks, the export and import tools). It matches names, not types, so a store reached under another name or inside
+a helper the body calls is a blind spot.
+
 A third check (:func:`keys_name_violations`, S43; it joins the two above) scans the four handlers of ``routes_keys.py`` and the four key tool bodies of
 ``mcp.py`` (``create_key``, ``list_keys``, ``revoke_key``, ``rotate_key``) for a key-store name or a policy-function name: the
 service owns every ``KeyStore`` call and every authorization rule. It is a whole-name check in the style of the store-call scan,
@@ -24,11 +30,12 @@ store-call scan it matches names, not types, so a store or policy reached inside
 module-level alias of a banned name (an aliased import, an assignment, a string constant) and a string constant naming one
 (``getattr(state, "key_store")``). The inline ``caller.admin`` check is outside the scan: it is a field read, not a banned name.
 
-A second check (:func:`store_call_violations`) scans only the ``resume_job`` and ``delete_job`` handler bodies of
-``routes_jobs.py`` and the ``resume_job`` and ``cancel_job`` tool bodies of ``mcp.py`` for a job-store use: the service owns
-every ``JobStore`` call of resume and cancel. It cannot be module-wide, since both modules keep other store writes (the ingest
-and reindex tasks, the export and import tools). It matches names, not types, so a store reached under another name or inside
-a helper the body calls is a blind spot.
+A fourth check (:func:`list_name_violations`) scans the ``list_collections`` bodies of ``routes_collections.py`` and
+``mcp.py`` for the names in :data:`_LIST_BANNED_NAMES` (counts, metadata reads, configured folders, the indexing state, the
+visibility and status rules, ``DEFAULT_NAMESPACE`` and the string ``"default"``), matched as the keys names are (both checks
+read names with :func:`banned_name_violations`'s rules): ``CollectionsService`` owns membership, counts and status, and the
+module ban list alone would pass any list body. Unlike the keys check it follows helpers; the service factory
+``_shared_collections_service`` may name ``state_store``, which it hands to the service.
 
 Accepted blind spots of the import scan (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a
 module, ``from pkg import *``, a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
@@ -40,6 +47,7 @@ from __future__ import annotations
 import ast
 import tempfile
 import textwrap
+from collections.abc import Callable
 from functools import cache
 from pathlib import Path
 from typing import NamedTuple
@@ -65,6 +73,7 @@ _ROUTES_SEARCH_WITH_CONTEXT = f"{_SERVER}/routes_search_with_context.py"
 _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
 _ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
 _ROUTES_JOBS = f"{_SERVER}/routes_jobs.py"
+_ROUTES_COLLECTIONS = f"{_SERVER}/routes_collections.py"
 _MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list_jobs", "get_job", "resume_job", "cancel_job")
 # Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps ``_ingest_task`` and
 # ``_reindex_task`` and the MCP module keeps ``ingest_file``, which write the store).
@@ -81,6 +90,25 @@ _KEYS_STORE_NAMES = frozenset(
 _KEYS_POLICY_NAMES = frozenset(
     {"authorize_key_create", "authorize_key_listing_namespace", "can_manage_key", "caller_may_revoke", "require_admin"}
 )
+# List scope (S8): the two list bodies hold no counting, metadata read or namespace test; ``CollectionsService`` owns them.
+_LIST_FUNCTION = "list_collections"
+_LIST_BANNED_NAMES = frozenset(
+    {
+        "count_chunks",
+        "count_documents",
+        "get_all_collections_meta",
+        "get_collection_meta",
+        "configured_collection_paths",
+        "state_store",
+        "recorded_statuses",
+        "collection_status",
+        "is_visible",
+        "DEFAULT_NAMESPACE",
+        "default",
+    }
+)
+# What a helper the list body calls may name: the factory passes the state store on to the service.
+_LIST_HELPER_ALLOWED = {"_shared_collections_service": frozenset({"state_store"})}
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
 
 
@@ -210,19 +238,17 @@ def _find_function(tree: ast.AST, name: str, file: str) -> ast.FunctionDef | ast
     return found[0]
 
 
-def _tainted_helpers(tree: ast.Module, target: ast.AST, module_bound: dict[str, str], file: str) -> set[str]:
-    """Functions other than `target` and the ones enclosing it that use a forbidden module directly or by calling another
-    tainted function (the old telemetry and validation wrappers). Each is judged by the module imports plus its own."""
+def _tainted_helpers(
+    tree: ast.Module, target: ast.AST, offends: Callable[[ast.FunctionDef | ast.AsyncFunctionDef], bool]
+) -> set[str]:
+    """Functions other than `target` and the ones enclosing it that `offends` directly or by calling another tainted
+    function."""
     functions = [
         node
         for node in ast.walk(tree)
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node is not target and target not in ast.walk(node)
     ]
-    tainted = {
-        node.name
-        for node in functions
-        if _forbidden_uses(node, {**module_bound, **_bindings(node, file)}, file, node.name) or _forbidden_imports(node, file, node.name)
-    }
+    tainted = {node.name for node in functions if offends(node)}
     while grown := {
         node.name for node in functions if node.name not in tainted and tainted & {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
     }:
@@ -240,7 +266,13 @@ def function_body_violations(source: str, file: str, function: str) -> set[Thinn
     module_bound = _bindings(tree, file, module_level_only=True)
     found = _forbidden_uses(target, {**module_bound, **_bindings(target, file)}, file, scope) | _forbidden_imports(target, file, scope)
     used_names = {node.id for node in ast.walk(target) if isinstance(node, ast.Name)}
-    found |= {ThinnessViolation(file, f"helper {name}", scope) for name in sorted(_tainted_helpers(tree, target, module_bound, file) & used_names)}
+
+    def offends(helper: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        # A helper is judged by the module imports plus its own (the old telemetry and validation wrappers).
+        uses = _forbidden_uses(helper, {**module_bound, **_bindings(helper, file)}, file, helper.name)
+        return bool(uses or _forbidden_imports(helper, file, helper.name))
+
+    found |= {ThinnessViolation(file, f"helper {name}", scope) for name in sorted(_tainted_helpers(tree, target, offends) & used_names)}
     return found
 
 
@@ -263,48 +295,75 @@ def _used_names(target: ast.AST) -> set[str]:
 _KEYS_BANNED_NAMES = _KEYS_STORE_NAMES | _KEYS_POLICY_NAMES
 
 
-def _keys_module_aliases(tree: ast.Module, file: str) -> dict[str, str]:
-    """Module-level local name -> the banned key name it stands for: an import bound under another name
+def _module_aliases(tree: ast.Module, file: str, banned: frozenset[str]) -> dict[str, str]:
+    """Module-level local name -> the banned name it stands for: an import bound under another name
     (``from ...authz import can_manage_key as _c``), a plain assignment of a banned name or attribute chain
     (``_c = authz.can_manage_key``) and a string constant naming one (``_NAME = "key_store"``)."""
     aliases: dict[str, str] = {}
     for node in _module_level_nodes(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for local, path in _import_targets(node, file).items():
-                if (last := path.rsplit(".", 1)[-1]) in _KEYS_BANNED_NAMES:
+                if (last := path.rsplit(".", 1)[-1]) in banned:
                     aliases[local] = last
         elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
             value = node.value
             named = value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else (_dotted(value) or "").rsplit(".", 1)[-1]
-            if named in _KEYS_BANNED_NAMES:
+            if named in banned:
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 aliases.update({t.id: named for t in targets if isinstance(t, ast.Name)})
     return aliases
 
 
-def keys_name_violations(source: str, file: str, function: str) -> set[ThinnessViolation]:
-    """Key-store and policy-function names inside the one function named `function` (S43): any name or attribute spelled like
-    one of :data:`_KEYS_STORE_NAMES` or :data:`_KEYS_POLICY_NAMES`, imported under it by the body, written as a string constant
-    (``getattr(state, "key_store")``; a whole string or one dot-separated part of it), or reached through a module-level alias of
-    one (:func:`_keys_module_aliases`). The violation's module reads ``keys <name>`` with the banned name, not the alias. Names
-    are matched whole, so ``require_admin_dependency`` and ``KeyStoreError`` are not violations."""
+def banned_name_violations(source: str, file: str, function: str, banned: frozenset[str], kind: str) -> set[ThinnessViolation]:
+    """`banned` names inside the one function named `function`: any name or attribute spelled like one, imported under it by
+    the body, written as a string constant (``getattr(state, "key_store")``; a whole string or one dot-separated part of it),
+    or reached through a module-level alias of one (:func:`_module_aliases`). The violation's module reads ``<kind> <name>``
+    with the banned name, not the alias. Names are matched whole, so ``require_admin_dependency`` and ``KeyStoreError`` are
+    not violations."""
     tree = ast.parse(source, filename=file)
     target = _find_function(tree, function, file)
     scope = f"function {function}"
-    aliases = _keys_module_aliases(tree, file)
-    used = _used_names(target) | {alias.name for node in ast.walk(target) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    aliases = _module_aliases(tree, file, banned)
+    return {ThinnessViolation(file, f"{kind} {name}", scope) for name in sorted(_banned_in(target, aliases, banned))}
+
+
+def _banned_in(node: ast.AST, aliases: dict[str, str], banned: frozenset[str]) -> set[str]:
+    """The `banned` names used under `node`, read as :func:`banned_name_violations` describes."""
+    used = _used_names(node) | {alias.name for child in ast.walk(node) if isinstance(child, ast.ImportFrom) for alias in child.names}
     named = {aliases[name] for name in used & aliases.keys()}
     named |= {
         part
-        for node in ast.walk(target)
-        if isinstance(node, ast.Constant) and isinstance(node.value, str)
-        for part in node.value.strip().split(".")
+        for child in ast.walk(node)
+        if isinstance(child, ast.Constant) and isinstance(child.value, str)
+        for part in child.value.strip().split(".")
     }
-    return {ThinnessViolation(file, f"keys {name}", scope) for name in sorted((used | named) & _KEYS_BANNED_NAMES)}
+    return (used | named) & banned
+
+
+def list_name_violations(source: str, file: str, function: str) -> set[ThinnessViolation]:
+    """The list scope (S8): :data:`_LIST_BANNED_NAMES` in the body of `function`, and every helper it calls that uses one
+    (directly or through other helpers), bar what :data:`_LIST_HELPER_ALLOWED` grants. A helper reads ``list helper X``."""
+    tree = ast.parse(source, filename=file)
+    target = _find_function(tree, function, file)
+    aliases = _module_aliases(tree, file, _LIST_BANNED_NAMES)
+
+    def offends(helper: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+        return bool(_banned_in(helper, aliases, _LIST_BANNED_NAMES) - _LIST_HELPER_ALLOWED.get(helper.name, frozenset()))
+
+    helpers = _tainted_helpers(tree, target, offends) & _used_names(target)
+    return banned_name_violations(source, file, function, _LIST_BANNED_NAMES, "list") | {
+        ThinnessViolation(file, f"list helper {name}", f"function {function}") for name in helpers
+    }
+
+
+def keys_name_violations(source: str, file: str, function: str) -> set[ThinnessViolation]:
+    """Key-store and policy-function names inside the one function named `function` (S43), read as
+    :func:`banned_name_violations` reads them."""
+    return banned_name_violations(source, file, function, _KEYS_BANNED_NAMES, "keys")
 
 
 def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
-    """The thinness violations of the Search, search-with-context and jobs adapters under `root`; a missing adapter file raises."""
+    """The thinness violations of the scanned adapters under `root`; a missing adapter file or function raises."""
     found: set[ThinnessViolation] = set()
     for file in _WHOLE_MODULE_ADAPTERS:
         found |= whole_module_violations((root / file).read_text(encoding="utf-8"), file)
@@ -321,6 +380,9 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
     keys_route_source = (root / _ROUTES_KEYS).read_text(encoding="utf-8")
     for handler in _KEYS_FUNCTIONS:
         found |= keys_name_violations(keys_route_source, _ROUTES_KEYS, handler)
+    list_route_source = (root / _ROUTES_COLLECTIONS).read_text(encoding="utf-8")
+    for source, file in ((mcp_source, _MCP), (list_route_source, _ROUTES_COLLECTIONS)):
+        found |= list_name_violations(source, file, _LIST_FUNCTION)
     return found
 
 
@@ -438,11 +500,34 @@ def _inject(source: str, function: str, statement: str) -> str:
     return "".join(lines)
 
 
+# Beside each clean list body: a helper it does not call that holds the names the scan bans (allowed there).
+_UNCALLED_LIST_HELPER = """\
+def _detail(store):
+    return store.count_chunks, store.state_store, is_visible, DEFAULT_NAMESPACE, "default"
+"""
+_CLEAN_LIST_ROUTE = _UNCALLED_LIST_HELPER + """\
+@router.get("/")
+async def list_collections(request):
+    outcome = await service.list(caller_identity(request))
+    return [render_collection_summary(record) for record in outcome.items]
+"""
+_CLEAN_LIST_TOOL = _UNCALLED_LIST_HELPER + """\
+def _shared_collections_service():
+    return build_collections_service(pipeline.store, config, state_store)
+
+
+@app.tool()
+async def list_collections():
+    outcome = await _shared_collections_service().list(_get_request_identity())
+    return [render_collection_summary(record) for record in outcome.items]
+"""
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
-    """A tree of the scanned adapters; the jobs route and the key route and tools get their clean handlers unless the given
-    source defines its own."""
+    """A tree of the scanned adapters; the jobs route, the key route and tools and the two list bodies get their clean
+    handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
-    for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS):
+    for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         source = files.get(relative, "")
@@ -452,6 +537,10 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_keys_tools_source()}"
         if relative == _ROUTES_KEYS and not source:
             source = _keys_routes_source()
+        if relative == _MCP and "def list_collections(" not in source:
+            source += f"\n\n{_CLEAN_LIST_TOOL}"
+        if relative == _ROUTES_COLLECTIONS and not source:
+            source = _CLEAN_LIST_ROUTE
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -965,4 +1054,59 @@ def test_thinness_scan_raises_filenotfound_for_a_missing_routes_keys(tmp_path: P
     root = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
     (root / _ROUTES_KEYS).unlink()
     with pytest.raises(FileNotFoundError, match="routes_keys.py"):
+        scan_adapters(root)
+
+
+_LIST_SITES = ((_ROUTES_COLLECTIONS, _CLEAN_LIST_ROUTE), (_MCP, _CLEAN_LIST_TOOL))
+_LIST_NAMES = (
+    "count_chunks",
+    "count_documents",
+    "get_all_collections_meta",
+    "get_collection_meta",
+    "configured_collection_paths",
+    "state_store",
+    "recorded_statuses",
+    "collection_status",
+    "is_visible",
+    "DEFAULT_NAMESPACE",
+    "default",
+)
+
+
+def _list_tree(tmp_path: Path, file: str, source: str) -> Path:
+    if file == _MCP:
+        source = f"{_MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN}\n\n{source}"
+    return _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN, file: source})
+
+
+@pytest.mark.parametrize("form", ["direct", "alias", "helper"])
+@pytest.mark.parametrize("name", _LIST_NAMES)
+@pytest.mark.parametrize(("file", "clean"), _LIST_SITES, ids=["route", "tool"])
+def test_listAdapters_areThin(tmp_path: Path, file: str, clean: str, name: str, form: str) -> None:
+    """S1: neither real list body holds membership, count or status logic; each such use in a fake list body is reported,
+    also through a module-level alias or a chain of helpers."""
+    assert scan_adapters() == set()
+    literal = name == "default"
+    expression = '"default"' if literal else f"store.{name}"
+    preamble, statement, reported = "", f"x = {expression}", f"list {name}"
+    if form == "alias":
+        preamble = f"_alias = {expression}\n" if literal else f"from archon_search.constants import {name} as _alias\n"
+        statement = "x = _alias"
+    elif form == "helper":
+        preamble = f"def _inner():\n    return {expression}\n\n\ndef _outer():\n    return _inner()\n\n\n"
+        statement, reported = "_outer()", "list helper _outer"
+
+    found = scan_adapters(_list_tree(tmp_path, file, preamble + _inject(clean, "list_collections", statement)))
+
+    assert found == {ThinnessViolation(file, reported, "function list_collections")}
+
+
+@pytest.mark.parametrize(("file", "clean"), _LIST_SITES, ids=["route", "tool"])
+def test_thinness_scan_refuses_a_tree_without_a_list_body(tmp_path: Path, file: str, clean: str) -> None:
+    assert scan_adapters(_list_tree(tmp_path, file, clean)) == set()
+    renamed = clean.replace("def list_collections(", "def renamed(")
+    root = _list_tree(tmp_path, file, clean)
+    path = root / file
+    path.write_text(path.read_text(encoding="utf-8").replace(clean, renamed), encoding="utf-8")
+    with pytest.raises(LookupError, match="exactly one function named 'list_collections'"):
         scan_adapters(root)

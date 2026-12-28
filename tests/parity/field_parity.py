@@ -11,7 +11,8 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 :func:`collect_jobs_request_fields` and :func:`collect_jobs_response_fields`; the keys slice
 (``tsp_contract/07_keys-c9-field-parity.tsp``) adds :class:`KeysFieldParitySurfaces` (one set per operation: create, list, revoke,
 rotate) with :func:`collect_keys_request_fields` and :func:`collect_keys_response_fields`; the mapping
-data is ``field_registry.py``.
+data is ``field_registry.py``. The collection list (``tsp_contract/08_list_collections-c2-collection-entry.tsp``) is response
+only: :class:`CollectionsListFieldSurfaces` with :func:`collect_collections_list_response_fields`.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -40,6 +41,7 @@ be wrong or ambiguous). Values are not compared: a name is either carried or not
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import os
 import secrets
@@ -51,7 +53,7 @@ from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import click
 from pydantic import BaseModel
@@ -61,6 +63,7 @@ from archon_search.config import SearchConfig
 from archon_search.jobs.model import job_to_dict
 from archon_search.jobs.store import JobStore
 from archon_search.key_manager import KeyStore
+from archon_search.server import mcp as mcp_module
 from archon_search.server.app import create_app
 from archon_search.server.mcp_schemas import (
     McpSearchResponse,
@@ -72,6 +75,7 @@ from archon_search.server.routes_search_with_context import (
     SearchWithContextResponse,
 )
 from archon_search.server.schemas import (
+    CollectionSummary,
     ExplainRequest,
     ExplainResponse,
     JobListResponse,
@@ -84,6 +88,13 @@ from archon_search.server.schemas import (
     KeyRotateResponse,
     RouteRequest,
     RouteResponse,
+)
+from archon_search.services.authz import AuthIdentity
+from archon_search.services.collections_service import (
+    CollectionCounts,
+    CollectionRecord,
+    CollectionsListOutcome,
+    build_collection_record,
 )
 from archon_search.services.explain_command import ExplainCommand
 from archon_search.services.explain_service import ExplainOutcome
@@ -413,6 +424,57 @@ def _cli_nested_command_fields(command_path: Sequence[str]) -> frozenset[str]:
         command = child
         context = click.Context(command, parent=context, info_name=name)
     return _click_parameter_names(command)
+
+
+@dataclass(frozen=True)
+class CollectionsListFieldSurfaces:
+    """The live types and names of one collection entry, response only: the list has no request fields and the CLI prints
+    the REST body."""
+
+    record: type
+    rest_response: type
+    mcp_tool: str
+
+
+COLLECTIONS_LIST_SURFACES = CollectionsListFieldSurfaces(
+    record=CollectionRecord,
+    rest_response=CollectionSummary,
+    mcp_tool="list_collections",
+)
+
+
+def _mcp_list_entry_fields(tool_name: str) -> frozenset[str]:
+    """The keys of the entry the real MCP list tool answers, over a stand-in service that lists one collection.
+
+    The tool declares plain dicts, so there is no response model to read: what it renders is the wire.
+    """
+    record = build_collection_record(
+        "c", path="", meta=None, counts=CollectionCounts(), recorded=None, config=None, overlay=None
+    )
+    service = MagicMock()
+    service.list = AsyncMock(return_value=CollectionsListOutcome(items=(record,)))
+    identity = AuthIdentity(namespace="default", admin=False)
+    with (
+        patch.object(mcp_module, "build_collections_service", return_value=service),
+        patch.object(mcp_module, "_get_request_identity", return_value=identity),
+    ):
+        app = mcp_module.create_app(MagicMock(), "default")
+        result = asyncio.run(app.call_tool(tool_name, {}))
+    (entry,) = result.structured_content["result"]
+    return frozenset(entry)
+
+
+def collect_collections_list_response_fields(surfaces: CollectionsListFieldSurfaces) -> LiveFields:
+    """The live entry fields: the service record, REST's response model and the entry the MCP tool answers.
+
+    The record is flat and its annotations name types imported for type checking only, so its field names are read
+    without resolving them.
+    """
+    return {
+        Surface.COMMAND: frozenset(field.name for field in fields(surfaces.record)),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: _mcp_list_entry_fields(surfaces.mcp_tool),
+    }
 
 
 def collect_request_fields(surfaces: FieldParitySurfaces) -> LiveFields:

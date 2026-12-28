@@ -77,6 +77,7 @@ from archon_search.constants import MIN_API_KEY_LENGTH
 from archon_search.jobs.store import JobStore
 from archon_search.key_manager import KeyStore
 from archon_search.server.app import create_app
+from archon_search.services.collections_service import CollectionsService
 from archon_search.services.keys_service import KeysService
 from tests._mcp_tools import registered_tools
 from tests.parity.registry import REGISTRY
@@ -676,6 +677,20 @@ def test_registry_s7_row_names_the_four_keys_methods_and_the_admin_toggle_waiver
         assert "D3" in waiver["reason"]
         assert "issue a new admin key" in waiver["reason"]
         assert "time-boxed" not in waiver["reason"]
+
+
+def test_listRow_namesCollectionsService() -> None:
+    """S1: the S8 row names the one list method, a real method of the service, and keeps its three claims unwaived."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S8 "))
+
+    assert row["service_method"] == "CollectionsService.list"
+    assert callable(getattr(CollectionsService, row["service_method"].partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "GET /collections/"),
+        ("mcp", "list_collections"),
+        ("cli", "collection list"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 
 
 def test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands() -> None:

@@ -683,3 +683,30 @@ KEYS_REVOKE_RESPONSE_FIELD_MAPPINGS = _keys_response_rows(("id", "status"))
 KEYS_ROTATE_RESPONSE_FIELD_MAPPINGS = _keys_response_rows(
     ("new_key_id", "token", "status", "old_key_id", "old_key_expires_at", "old_key_status")
 )
+
+
+# ---------------------------------------------------------------------------
+# Collection list (plan C2 of the list collections slice): one entry, response only. REST and the MCP tool carry the same
+# names as the service record; the CLI's ``--json`` prints the REST body. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": field, "rest_field": field, "mcp_field": field}
+    for field in (
+        "name",
+        "path",
+        "namespace",
+        "description",
+        "description_source",
+        "description_status",
+        "doc_count",
+        "chunk_count",
+        "status",
+        "searchable",
+        "active_embedding_model",
+        "pending_embedding_model",
+        "needs_reindex",
+        "last_indexed",
+        "last_described",
+    )
+]

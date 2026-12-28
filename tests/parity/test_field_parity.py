@@ -18,7 +18,9 @@ from typing import Any, Literal
 import pytest
 from pydantic import BaseModel, Field
 
+from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
+    COLLECTIONS_LIST_SURFACES,
     EXPLAIN_SURFACES,
     JOBS_CANCEL_SURFACES,
     JOBS_GET_SURFACES,
@@ -40,6 +42,7 @@ from tests.parity.field_parity import (
     _cli_nested_command_fields,
     _rest_parameters,
     check_fixed_response_leaves,
+    collect_collections_list_response_fields,
     collect_jobs_request_fields,
     collect_jobs_response_fields,
     collect_keys_request_fields,
@@ -54,6 +57,7 @@ from tests.parity.field_parity import (
     _openapi_parameters as field_parity_openapi_parameters,
 )
 from tests.parity.field_registry import (
+    COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS,
     EXPLAIN_REQUEST_FIELD_MAPPINGS,
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
     JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS,
@@ -1521,3 +1525,65 @@ def test_cli_option_exemptions_for_keys_each_state_a_reason(operation: _KeysOper
     """Each exempt CLI option states a non-blank reason and is a live option of the real command (a stale exemption names an option the CLI no longer has)."""
     assert all(reason.strip() for reason in operation.reasons.values())
     assert set(operation.reasons) <= collect_keys_request_fields(operation.surfaces)[Surface.CLI]
+
+
+# ---------------------------------------------------------------------------
+# Collection list (S8)
+# ---------------------------------------------------------------------------
+
+_COLLECTION_ENTRY_FIELDS = frozenset(
+    {
+        "name",
+        "path",
+        "namespace",
+        "description",
+        "description_source",
+        "description_status",
+        "doc_count",
+        "chunk_count",
+        "status",
+        "searchable",
+        "active_embedding_model",
+        "pending_embedding_model",
+        "needs_reindex",
+        "last_indexed",
+        "last_described",
+    }
+)
+
+
+def test_listFields_matchAcrossRestMcp() -> None:
+    """S1: every entry field is claimed on REST and MCP with no waiver, and a field lost or added on one surface is reported."""
+    live = collect_collections_list_response_fields(COLLECTIONS_LIST_SURFACES)
+    rows = COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS
+
+    assert verify_response(rows, live) == []
+    assert live == {surface: _COLLECTION_ENTRY_FIELDS for surface in (Surface.COMMAND, Surface.REST, Surface.MCP)}
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in rows)
+    for surface in (Surface.REST, Surface.MCP):
+        assert verify_response(rows, _without(live, surface, "searchable")) == [
+            FieldParityFinding(_MISSING, surface, "searchable")
+        ]
+        assert verify_response(rows, _with(live, surface, "embedding_model")) == [
+            FieldParityFinding(_UNMAPPED, surface, "embedding_model")
+        ]
+    assert verify_response(rows, _with(live, Surface.COMMAND, "extra")) == [
+        FieldParityFinding(_UNMAPPED, Surface.COMMAND, "extra")
+    ]
+
+
+def test_listFields_mcpColumn_readsTheRealToolAnswer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1: a tool that answers another shape than REST's entry is reported, since the MCP column is what the tool answers."""
+
+    class _Drifted(BaseModel):
+        name: str
+        embedding_model: str
+
+    monkeypatch.setattr(mcp_module, "render_collection_summary", lambda record: _Drifted(name=record.name, embedding_model=""))
+
+    findings = verify_response(
+        COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS, collect_collections_list_response_fields(COLLECTIONS_LIST_SURFACES)
+    )
+
+    assert FieldParityFinding(_UNMAPPED, Surface.MCP, "embedding_model") in findings
+    assert FieldParityFinding(_MISSING, Surface.MCP, "searchable") in findings

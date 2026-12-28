@@ -249,7 +249,7 @@ REGISTRY = [
     },
     {
         "name": "S8 List collections",
-        "service_method": None,
+        "service_method": "CollectionsService.list",
         "claims": [
             {
                 "surface": "rest",
