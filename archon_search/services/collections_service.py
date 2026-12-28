@@ -1,0 +1,288 @@
+"""The one collection list of every interface, and the rules its entries follow.
+
+:class:`CollectionsService` merges the stored collections of the caller's namespace with the configured folders.  The
+membership rule (:func:`is_visible`), the count and status rule (:func:`collection_counts`, :func:`collection_status`)
+and the entry builder (:func:`build_collection_record`) are public, so the REST collection detail cannot disagree with
+the list.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from enum import StrEnum
+from typing import TYPE_CHECKING, Final
+
+from archon_search.collection_meta import visible_description_status
+from archon_search.config import resolve_active_model
+from archon_search.constants import DEFAULT_NAMESPACE
+from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.store import CollectionOwnershipError
+from archon_search.sync import configured_collection_paths
+
+if TYPE_CHECKING:
+    from datetime import datetime
+
+    from archon_search.collection_meta import (
+        CollectionMeta,
+        DescriptionSource,
+        DescriptionStatus,
+        DescriptionStatusOverlay,
+    )
+    from archon_search.config import SearchConfig
+    from archon_search.progress import IndexingStateStore, IndexingStatus
+    from archon_search.services.authz import AuthIdentity
+    from archon_search.store import SearchStore
+
+logger = logging.getLogger(__name__)
+
+#: Collections counted at once by the list: each count opens tables and reads rows.
+_COUNT_CONCURRENCY: Final = 8
+
+
+class CollectionStatus(StrEnum):
+    """What the folder sync records, plus what the content says when it recorded nothing."""
+
+    PENDING = "pending"
+    IN_PROGRESS = "in_progress"
+    DONE = "done"
+    FAILED = "failed"
+    INDEXED = "indexed"
+    NOT_YET_INDEXED = "not_yet_indexed"
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionCounts:
+    """Live counts of a collection; 0 when it is not stored or the count failed."""
+
+    doc_count: int = 0
+    chunk_count: int = 0
+    has_content: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionRecord:
+    """One collection entry, the same on every interface."""
+
+    name: str
+    path: str
+    namespace: str
+    description: str
+    description_source: DescriptionSource | None
+    description_status: DescriptionStatus | None
+    doc_count: int
+    chunk_count: int
+    status: CollectionStatus
+    searchable: bool
+    active_embedding_model: str
+    pending_embedding_model: str | None
+    needs_reindex: bool
+    last_indexed: str | None
+    last_described: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionsListOutcome:
+    """The collections the caller sees, sorted by name."""
+
+    items: tuple[CollectionRecord, ...]
+
+
+def is_visible(
+    caller_namespace: str, *, stored_in_caller_namespace: bool, stored_in_any_namespace: bool, configured: bool
+) -> bool:
+    """Whether a caller sees a collection: its own stored ones, and in the default namespace the unstored folders."""
+    return stored_in_caller_namespace or (
+        caller_namespace == DEFAULT_NAMESPACE and configured and not stored_in_any_namespace
+    )
+
+
+async def collection_counts(store: SearchStore, name: str, meta: CollectionMeta | None) -> CollectionCounts:
+    """The live counts of *name*, whose row in the caller's namespace is *meta*.
+
+    Without a row no store call is made: an orphaned table's rows are not surfaced.  The same holds for a name another
+    namespace owns by now.  A failed count shows 0 and, for the chunk count, the row's saved signals decide whether there
+    is content; a failure is logged once.
+    """
+    counts, failure = await _count(store, name, meta)
+    if failure is not None:
+        logger.warning("Counting collection %r failed", name, exc_info=failure)
+    return counts
+
+
+async def _count(store: SearchStore, name: str, meta: CollectionMeta | None) -> tuple[CollectionCounts, Exception | None]:
+    """:func:`collection_counts` without the logging: the counts, and the first store failure for the caller to log."""
+    if meta is None:
+        return CollectionCounts(), None
+    failure: Exception | None = None
+    try:
+        chunk_count = await store.count_chunks(name, namespace=meta.namespace)
+        has_content = chunk_count > 0
+    except CollectionOwnershipError:
+        # Re-created by another namespace since the metadata read: counting its documents would leak them.
+        return CollectionCounts(), None
+    except Exception as exc:  # noqa: BLE001 — a count is best-effort data; any store failure shows 0
+        failure = exc
+        chunk_count = 0
+        has_content = meta.chunk_count > 0 or meta.last_indexed is not None
+    try:
+        doc_count = await store.count_documents(name)
+    except Exception as exc:  # noqa: BLE001 — a count is best-effort data; any store failure shows 0
+        failure = failure or exc
+        doc_count = 0
+    return CollectionCounts(doc_count=doc_count, chunk_count=chunk_count, has_content=has_content), failure
+
+
+async def recorded_statuses(state_store: IndexingStateStore | None) -> Mapping[str, IndexingStatus]:
+    """The sync progress recorded per collection name; empty when there is no state or it cannot be read."""
+    if state_store is None:
+        return {}
+    try:
+        state = await asyncio.to_thread(state_store.read)
+        if state is None:
+            return {}
+        return {name: progress.status for name, progress in state.collections.items()}
+    except Exception:
+        logger.warning("Reading the indexing state failed", exc_info=True)
+        return {}
+
+
+def collection_status(recorded: IndexingStatus | None, counts: CollectionCounts) -> CollectionStatus:
+    """Recorded progress wins; otherwise the content decides."""
+    if recorded is not None:
+        return CollectionStatus(recorded)
+    return CollectionStatus.INDEXED if counts.has_content else CollectionStatus.NOT_YET_INDEXED
+
+
+def build_collection_record(
+    name: str,
+    *,
+    path: str,
+    meta: CollectionMeta | None,
+    counts: CollectionCounts,
+    recorded: IndexingStatus | None,
+    config: SearchConfig | None,
+    overlay: DescriptionStatusOverlay | None,
+) -> CollectionRecord:
+    """The entry of *name*; *meta* is its row in the caller's namespace, ``None`` when it is not stored there."""
+    status = collection_status(recorded, counts)
+    if meta is None:
+        return CollectionRecord(
+            name=name,
+            path=path,
+            namespace=DEFAULT_NAMESPACE,
+            description="",
+            description_source=None,
+            description_status=None,
+            doc_count=counts.doc_count,
+            chunk_count=counts.chunk_count,
+            status=status,
+            searchable=False,
+            active_embedding_model=resolve_active_model(None, config),
+            pending_embedding_model=None,
+            needs_reindex=False,
+            last_indexed=None,
+            last_described=None,
+        )
+    return CollectionRecord(
+        name=name,
+        path=path,
+        namespace=meta.namespace,
+        description=meta.description or "",
+        description_source=meta.description_source,
+        description_status=visible_description_status(meta, overlay),
+        doc_count=counts.doc_count,
+        chunk_count=counts.chunk_count,
+        status=status,
+        searchable=True,
+        active_embedding_model=resolve_active_model(meta, config),
+        pending_embedding_model=meta.pending_embedding_model,
+        needs_reindex=meta.needs_reindex,
+        last_indexed=_timestamp(meta.last_indexed),
+        last_described=_timestamp(meta.last_described),
+    )
+
+
+def _timestamp(value: datetime | None) -> str | None:
+    return None if value is None else value.isoformat()
+
+
+class CollectionsService:
+    """Lists the collections a caller sees."""
+
+    def __init__(
+        self,
+        search_store: SearchStore,
+        config: SearchConfig | None = None,
+        state_store: IndexingStateStore | None = None,
+        *,
+        description_lifecycle: DescriptionStatusOverlay | None = None,
+    ) -> None:
+        self._search_store = search_store
+        self._config = config
+        self._state_store = state_store
+        self._description_lifecycle = description_lifecycle
+
+    async def list(self, caller: AuthIdentity) -> CollectionsListOutcome:
+        """Every collection *caller* sees, sorted by name.
+
+        Raises ``ServiceError(METADATA_STORE_ERROR)`` when the metadata cannot be read: never a partial list.
+        """
+        try:
+            rows = await self._search_store.get_all_collections_meta()
+        except Exception as exc:
+            logger.exception("Listing collections: reading the collection metadata failed")
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+
+        own_rows = {row.name: row for row in rows if row.namespace == caller.namespace}
+        stored_names = {row.name for row in rows}
+        paths = configured_collection_paths(self._config) if self._config is not None else {}
+        recorded = await recorded_statuses(self._state_store)
+        names = [
+            name
+            for name in sorted(own_rows.keys() | paths.keys())
+            if is_visible(
+                caller.namespace,
+                stored_in_caller_namespace=name in own_rows,
+                stored_in_any_namespace=name in stored_names,
+                configured=name in paths,
+            )
+        ]
+
+        counted = await self._count_all(names, own_rows)
+        return CollectionsListOutcome(
+            items=tuple(
+                build_collection_record(
+                    name,
+                    path=paths.get(name, ""),
+                    meta=own_rows.get(name),
+                    counts=counts,
+                    recorded=recorded.get(name),
+                    config=self._config,
+                    overlay=self._description_lifecycle,
+                )
+                for name, counts in zip(names, counted, strict=True)
+            )
+        )
+
+    async def _count_all(
+        self, names: Sequence[str], own_rows: Mapping[str, CollectionMeta]
+    ) -> Sequence[CollectionCounts]:
+        """The counts of *names*, in order, a bounded number at a time; failures are logged once for the whole call."""
+        limit = asyncio.Semaphore(_COUNT_CONCURRENCY)
+
+        async def count(name: str) -> tuple[CollectionCounts, Exception | None]:
+            async with limit:
+                return await _count(self._search_store, name, own_rows.get(name))
+
+        results = await asyncio.gather(*(count(name) for name in names))
+        failed = [(name, failure) for name, (_, failure) in zip(names, results, strict=True) if failure is not None]
+        if failed:
+            logger.warning(
+                "Counting failed for %d collection(s): %s",
+                len(failed),
+                ", ".join(repr(name) for name, _ in failed),
+                exc_info=failed[0][1],
+            )
+        return [counts for counts, _ in results]

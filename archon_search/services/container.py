@@ -1,12 +1,14 @@
-"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService` or a :class:`KeysService`.
+"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService` or a :class:`CollectionsService`.
 
 There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
 (:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain,
-route, jobs and keys services have the same per-request builders (:func:`build_explain_service_from_state`,
-:func:`build_route_service_from_state`, :func:`build_jobs_service_from_state`, :func:`build_keys_service_from_state`).  The MCP factory (lazy build on its first
+route, jobs, keys and collections services have the same per-request builders (:func:`build_explain_service_from_state`,
+:func:`build_route_service_from_state`, :func:`build_jobs_service_from_state`, :func:`build_keys_service_from_state`,
+:func:`build_collections_service_from_state`).  The MCP factory (lazy build on its first
 ``search`` call, BE-15) calls the same factory from its own arguments (:func:`build_search_service`);
-:func:`build_explain_service`, :func:`build_route_service`, :func:`build_jobs_service` and :func:`build_keys_service` are
-its explain, route, jobs and keys counterparts.  Every caller builds the same class, so there is one code path.
+:func:`build_explain_service`, :func:`build_route_service`, :func:`build_jobs_service`, :func:`build_keys_service` and
+:func:`build_collections_service` are its explain, route, jobs, keys and collections counterparts.  Every caller builds
+the same class, so there is one code path.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import TYPE_CHECKING, Any
 
 from archon_search.config import ConfigError
 from archon_search.key_manager import load_or_generate_key, peek_key
+from archon_search.services.collections_service import CollectionsService
 from archon_search.services.explain_service import ExplainService
 from archon_search.services.jobs_service import JobsService
 from archon_search.services.keys_service import KeysService
@@ -25,13 +28,16 @@ from archon_search.services.search_service import SearchService
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
 
+    from archon_search.collection_meta import DescriptionStatusOverlay
     from archon_search.config import SearchConfig
     from archon_search.embedder_cache import EmbedderCache
     from archon_search.hyde import HyDEGenerator
     from archon_search.jobs.store import JobStore
     from archon_search.key_manager import KeyStore
     from archon_search.pipeline import SearchPipeline
+    from archon_search.progress import IndexingStateStore
     from archon_search.rag_fusion import RAGFusionGenerator
+    from archon_search.store import SearchStore
     from archon_search.telemetry.writer import TelemetryWriter
 
 
@@ -136,6 +142,35 @@ def build_jobs_service_from_state(state: Any) -> JobsService:
     ``job_store`` is required: a state without one raises ``AttributeError`` rather than defaulting.
     """
     return build_jobs_service(state.job_store)
+
+
+def build_collections_service(
+    search_store: SearchStore,
+    config: SearchConfig | None = None,
+    state_store: IndexingStateStore | None = None,
+    *,
+    description_lifecycle: DescriptionStatusOverlay | None = None,
+) -> CollectionsService:
+    """Build a :class:`CollectionsService`.
+
+    Without a ``config`` there are no configured folders and no global model; without a ``state_store`` there is no
+    recorded progress.
+    """
+    return CollectionsService(search_store, config, state_store, description_lifecycle=description_lifecycle)
+
+
+def build_collections_service_from_state(state: Any) -> CollectionsService:
+    """Build a :class:`CollectionsService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``search_store`` is required; the config, the state store and the description lifecycle are optional and default to
+    ``None`` when absent from *state*.
+    """
+    return build_collections_service(
+        state.search_store,
+        getattr(state, "config", None),
+        getattr(state, "state_store", None),
+        description_lifecycle=getattr(state, "description_lifecycle", None),
+    )
 
 
 def build_keys_service(

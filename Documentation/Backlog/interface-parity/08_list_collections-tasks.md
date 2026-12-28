@@ -109,7 +109,7 @@ flowchart LR
     - Tests
         - #integration_test — `test_perCollectionRoutes_resolveClashNames` — list, detail, delete, `migrations/pending`, `update_collection` and `/status` resolve `a_docs`; `docs` is unknown
         - #integration_test — `test_route_pinsClashResolvedName` — `POST /route` pins `a_docs`
-- [ ] **BE-3** — New `CollectionsService.list` in a new `collections_service.py` under [services](../../../archon_search/services): membership predicate, caller-namespace keying, `searchable`, live counts for stored entries, status rule with count-failure fallback, one entry builder, sort by name, `ServiceError` `METADATA_STORE_ERROR` on a metadata read failure; factory in [container.py](../../../archon_search/services/container.py) that tolerates a missing config or state store #backend-role
+- [x] **BE-3** — New `CollectionsService.list` in a new `collections_service.py` under [services](../../../archon_search/services): membership predicate, caller-namespace keying, `searchable`, live counts for stored entries, status rule with count-failure fallback, one entry builder, sort by name, `ServiceError` `METADATA_STORE_ERROR` on a metadata read failure; factory in [container.py](../../../archon_search/services/container.py) that tolerates a missing config or state store #backend-role
     - Use Case · 8.0h
     - needs BE-1 · completes C1, C3, S2, S3, S4, S8, S25
     - Tests
