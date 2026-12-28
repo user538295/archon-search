@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -25,7 +26,13 @@ from archon_search.progress import (
     IndexingStatus,
 )
 from archon_search.store import SearchStore
-from archon_search.sync import SearchCollectionSync, collection_sync_failed_detail
+from archon_search.sync import (
+    SearchCollectionSync,
+    collection_sync_failed_detail,
+    manifest_remove_entry,
+    record_folder_names,
+    sync_manifest_path,
+)
 
 _SHORT_LOCK_TIMEOUT_S = 0.05
 _STEP_TIMEOUT_S = 10.0
@@ -179,6 +186,37 @@ async def test_a_collection_removed_from_the_config_before_the_sync_reaches_it_i
     ), [record.getMessage() for record in caplog.records]
 
 
+async def test_changes_seen_before_a_delete_and_readd_are_detected_again_before_the_write(tmp_path: Path) -> None:
+    """``DELETE`` clears the recorded progress: after a re-add under the same name, every file is new again."""
+    sources = {name: _source(tmp_path, name) for name in (_FIRST, _SECOND)}
+    state_store = IndexingStateStore(tmp_path / "state")
+    for name, source in sources.items():
+        doc = source / "doc.md"
+        state_store.update_collection(
+            name,
+            CollectionProgress(
+                status=IndexingStatus.DONE, total_files=1, indexed_chunk_size=0, file_mtimes={str(doc): doc.stat().st_mtime}
+            ),
+        )
+        (source / "new.md").write_text("# new\n")
+    pipeline = _pipeline(tmp_path, existing=(_FIRST, _SECOND))
+    ingested: list[tuple[str, str]] = []
+
+    async def ingest(path: Path, collection: str, **_kwargs: Any) -> IngestResult:
+        if collection == _FIRST:
+            state_store.remove_collection(_SECOND)  # DELETE and re-add of the second, while the first is written
+        ingested.append((collection, path.name))
+        return IngestResult(doc_id="d0", chunks_created=1, status="ok")
+
+    pipeline.ingest_file.side_effect = ingest
+    syncer = SearchCollectionSync(pipeline, state_store=state_store)
+
+    result = await syncer.sync([str(source) for source in sources.values()])
+
+    assert sorted(ingested) == [(_FIRST, "new.md"), (_SECOND, "doc.md"), (_SECOND, "new.md")]
+    assert result.updated == [_FIRST, _SECOND]
+
+
 async def test_a_configured_path_is_compared_resolved(tmp_path: Path) -> None:
     """The sync's own list and the config may spell one directory differently (``~``, ``..``)."""
     world = _site(tmp_path, "new")
@@ -188,6 +226,26 @@ async def test_a_configured_path_is_compared_resolved(tmp_path: Path) -> None:
 
     assert sorted(result.added) == [_FIRST, _SECOND]
     assert result.errors == []
+
+
+async def test_isConfigured_staleName_false(tmp_path: Path) -> None:
+    """``a/docs`` was ``docs``; after a DELETE, the add of ``b/docs`` and its own re-add it is ``a_docs``."""
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    first, second = str(_source(tmp_path / "a", "docs")), str(_source(tmp_path / "b", "docs"))
+    configured = [first]
+    syncer = SearchCollectionSync(_pipeline(tmp_path), configured_paths=lambda: list(configured))
+    assert await syncer.is_configured("docs", first)
+
+    configured[:] = [second, first]
+    record_folder_names(tmp_path / "db", {second: "docs", first: "a_docs"})
+    write = AsyncMock(return_value=None)
+
+    assert not await syncer.is_configured("docs", first)
+    assert await syncer._write_collection("docs", first, write) == (False, None)
+    write.assert_not_awaited()
+    assert await syncer.is_configured("a_docs", first)
+    assert await SearchCollectionSync(_pipeline(tmp_path)).is_configured("docs", first), "no config reader: written"
 
 
 async def test_a_collection_with_an_invalid_name_is_written_unregistered_and_fails_as_before(tmp_path: Path) -> None:
@@ -233,10 +291,12 @@ async def test_a_collection_whose_lock_is_not_acquired_is_an_error_and_the_other
 _OLD = "oldcol"
 
 
-def _drop_world(tmp_path: Path, *, job_store: Any = None) -> tuple[SearchCollectionSync, MagicMock]:
+def _drop_world(
+    tmp_path: Path, *, job_store: Any = None, configured_paths: Callable[[], list[str]] | None = None
+) -> tuple[SearchCollectionSync, MagicMock]:
     _write_manifest(tmp_path, {_OLD: "/some/old/path"})
     pipeline = _pipeline(tmp_path, existing=(_OLD,))
-    return SearchCollectionSync(pipeline, job_store=job_store), pipeline
+    return SearchCollectionSync(pipeline, job_store=job_store, configured_paths=configured_paths), pipeline
 
 
 async def test_the_drop_runs_under_the_collection_lock_like_delete_does(tmp_path: Path) -> None:
@@ -283,10 +343,14 @@ async def test_a_collection_with_an_active_writer_is_not_dropped_and_is_retried_
     assert _read_manifest(tmp_path) == {}
 
 
-async def test_a_collection_with_an_active_job_is_not_dropped(tmp_path: Path) -> None:
+@pytest.mark.parametrize("configured_paths", [None, list], ids=["no-config-reader", "config-reader"])
+async def test_a_collection_with_an_active_job_is_not_dropped(
+    tmp_path: Path, configured_paths: Callable[[], list[str]] | None
+) -> None:
+    """A deferred drop stays managed although the live config (here: no folder at all) names it nowhere."""
     job_store = MagicMock()
     job_store.find_active_collection_job.return_value = MagicMock(job_id="j-1")
-    syncer, pipeline = _drop_world(tmp_path, job_store=job_store)
+    syncer, pipeline = _drop_world(tmp_path, job_store=job_store, configured_paths=configured_paths)
 
     result = await syncer.sync([])
 
@@ -296,6 +360,31 @@ async def test_a_collection_with_an_active_job_is_not_dropped(tmp_path: Path) ->
     assert len(result.errors) == 1 and _OLD in result.errors[0]
     assert _read_manifest(tmp_path) == {_OLD: "/some/old/path"}
     assert not pipeline.store.lock_for(_OLD).locked()
+
+
+@pytest.mark.parametrize("meanwhile", ["entry_removed", "manifest_unreadable"])
+async def test_a_deferred_drop_follows_the_manifest_as_it_is_at_the_last_write(tmp_path: Path, meanwhile: str) -> None:
+    """A ``DELETE`` that succeeds once the job ended removes the entry: the sync must not restore it. A manifest that
+    cannot be read says nothing about a ``DELETE``, so the entry the sync started with is kept."""
+    job_store = MagicMock()
+    job_store.find_active_collection_job.return_value = MagicMock(job_id="j-1")
+    syncer, pipeline = _drop_world(tmp_path, job_store=job_store)
+    source = _source(tmp_path, _FIRST)
+
+    async def change_manifest(*_args: Any, **_kwargs: Any) -> list[IngestResult]:
+        if meanwhile == "entry_removed":
+            manifest_remove_entry(sync_manifest_path(tmp_path / "db"), _OLD)
+        else:
+            sync_manifest_path(tmp_path / "db").write_bytes(b"\xff{")
+        return []
+
+    pipeline.ingest_directory.side_effect = change_manifest
+
+    await syncer.sync([str(source)])
+
+    pipeline.ingest_directory.assert_awaited_once()
+    kept = {} if meanwhile == "entry_removed" else {_OLD: "/some/old/path"}
+    assert _read_manifest(tmp_path) == {_FIRST: str(source), **kept}
 
 
 async def test_a_collection_whose_lock_is_not_acquired_is_not_dropped(

@@ -224,9 +224,10 @@ async def _sync_watched_collection(app: FastAPI, col_name: str, source_path: str
     The sync creates no job, so it registers as a writer of the collection (``SearchStore.collection_writer``) for its
     whole run: ``DELETE /collections/{name}`` refuses meanwhile instead of dropping a collection the sync would
     re-create. The watcher's ``{collection: path}`` snapshot is taken at startup and a DELETE leaves it alone, so the
-    path is checked against the live config after the registration (made under the collection lock the DELETE holds
-    while it edits the config): a collection deleted meanwhile — or earlier — is ignored, not re-created from changes
-    its stale indexing state still reports.
+    name and path are checked against the live config after the registration (made under the collection lock the DELETE
+    holds while it edits the config): a collection deleted meanwhile — or earlier — is ignored, not re-created from
+    changes its stale indexing state still reports, and a folder added back under another name is not written under
+    the old one.
 
     Raises:
         StoreBusyError: if the collection lock is not acquired within ``INGEST_LOCK_TIMEOUT_S``; the change is
@@ -242,13 +243,11 @@ async def _sync_watched_collection(app: FastAPI, col_name: str, source_path: str
         )
         return
     async with app.state.search_store.collection_writer(col_name):
-        config: SearchConfig = app.state.config
-        configured_paths = {
-            str(Path(path).expanduser().resolve()) for path in (*config.pinned_collections, *config.collections)
-        }
-        if source_path not in configured_paths:
+        if not await app.state.collection_sync.is_configured(col_name, source_path):
             logger.info(
-                "watcher: change in %r ignored — collection %r is no longer configured (deleted)", source_path, col_name
+                "watcher: change in %r ignored — that folder is no longer configured as collection %r (deleted)",
+                source_path,
+                col_name,
             )
             return
         await app.state.collection_sync.sync_collection(col_name, Path(source_path))

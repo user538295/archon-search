@@ -175,6 +175,8 @@ async def test_a_watcher_sync_blocks_delete_while_it_runs_and_is_ignored_once_th
     class _GatedSync:
         """``sync_collection`` that pauses mid-write and then writes the table, as the real one does."""
 
+        is_configured = world.app.state.collection_sync.is_configured
+
         async def sync_collection(self, collection_name: str, _source_path: Path) -> None:
             syncs.append(collection_name)
             world.first_write_started.set()

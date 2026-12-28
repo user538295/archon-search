@@ -18,6 +18,7 @@ from archon_search.config import SearchConfig
 from archon_search.server.app import _sync_watched_collection
 from archon_search.server.schemas import StartupSyncResult
 from archon_search.store import SearchStore, StoreBusyError
+from archon_search.sync import SearchCollectionSync
 
 _COLLECTION = "docs"
 _SHORT_LOCK_TIMEOUT_S = 0.05
@@ -51,6 +52,10 @@ def _app(
     config = SearchConfig(db_path=str(store._db_path))
     config.collections = collections
     config.pinned_collections = pinned or []
+    # The write check is the real sync's, over this config.
+    sync.is_configured = SearchCollectionSync(
+        SimpleNamespace(store=store), configured_paths=lambda: (*config.pinned_collections, *config.collections)
+    ).is_configured
     return SimpleNamespace(
         state=SimpleNamespace(config=config, search_store=store, collection_sync=sync, sync_result=sync_result)
     )

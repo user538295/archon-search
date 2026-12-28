@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from enum import Enum, auto
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from archon_search._durable_io import atomic_write_json, ensure_private_dir
 from archon_search.constants import DEFAULT_NAMESPACE
@@ -165,16 +165,21 @@ def _read_name_map(path: Path) -> dict[str, str]:
     ``{}`` when the file is absent. A file that is unreadable or holds no JSON object also reads as ``{}``, and an
     entry whose value is not a string is left out; both are warned about.
     """
+    return _read_name_map_or_none(path) or {}
+
+
+def _read_name_map_or_none(path: Path) -> dict[str, str] | None:
+    """As :func:`_read_name_map`, but ``None`` when no JSON object could be read from *path*."""
     try:
         data = json.loads(path.read_text())
     except FileNotFoundError:
-        return {}
+        return None
     except (OSError, ValueError) as exc:  # ValueError covers undecodable bytes and corrupt JSON
         _warn_bad_name_file(path, "Could not read %s: %s", path, exc)
-        return {}
+        return None
     if not isinstance(data, dict):
         _warn_bad_name_file(path, "Ignoring %s: it is not a JSON object", path)
-        return {}
+        return None
     entries = {key: value for key, value in data.items() if isinstance(value, str)}
     if len(entries) < len(data):
         _warn_bad_name_file(path, "Ignoring the entries of %s whose value is not a string", path)
@@ -324,6 +329,22 @@ def forget_folder_name(db_path: str | Path, resolved_path: str) -> None:
         _write_folder_names(db_dir, record)
 
 
+class _Changes(NamedTuple):
+    """The file changes of one collection, with the recorded progress and meta row they were detected from."""
+
+    entry: CollectionProgress | None
+    meta: CollectionMeta | None
+    file_mtimes: dict[str, float]
+    new_files: list[Path]
+    changed_files: list[Path]
+    deleted_paths: list[str]
+    force_reindex: bool
+
+    @property
+    def pending(self) -> bool:
+        return bool(self.new_files or self.changed_files or self.deleted_paths)
+
+
 @dataclass
 class SyncResult:
     added: list[str] = field(default_factory=list)
@@ -386,8 +407,9 @@ class SearchCollectionSync:
         *job_store* is consulted before the sync drops a collection gone from the config
         (``JobStore.find_active_collection_job``, as ``DELETE /collections/{name}`` does); without it only registered
         writers refuse the drop. *configured_paths* returns the paths the live config holds now: a collection whose
-        path is no longer among them — ``DELETE /collections/{name}`` removed it after the sync's list was taken — is
-        not written. Without it the sync's own list is trusted.
+        name those paths no longer give its folder — ``DELETE /collections/{name}`` removed it after the sync's list
+        was taken, and it may since have been added under another name — is not written. Without it the sync's own list
+        is trusted.
         """
         self._pipeline = pipeline
         self._state_store = state_store
@@ -409,19 +431,20 @@ class SearchCollectionSync:
         """Synchronise LanceDB collections with the given filesystem paths.
 
         Steps:
-        0. Run migration: archon-history → sessions if needed.
+        0. Run migration: archon-history → sessions if needed; get existing collections from the store.
         1. Build desired: {collection_name: resolved_path}.
-        2. Get existing collections from store.
         3. Load manifest → managed_names.
         4. Drop undesired managed collections (not one a job or writer may still write: it stays managed and the next
            sync retries).
         5. Record skipped (unmanaged, not in desired).
         6. Ingest new collections.
-        7. Unchanged = existing ∩ desired.
-        8. Update manifest atomically.
+        6.5. Resume incomplete existing collections.
+        7. Apply the file changes of the other existing collections.
+        8. Unchanged = those with no change.
+        9. Update manifest atomically, keeping no name the live config no longer gives its folder.
 
         Each collection's write runs as a registered writer of that collection (``SearchStore.collection_writer``),
-        for that write only, and is skipped when the live config no longer holds its path — see
+        for that write only, and is skipped when the live config no longer maps its name to its path — see
         :meth:`_write_collection`. ``DELETE /collections/{name}`` therefore refuses while the collection is being
         written, and a collection it removed before the sync reached it is not re-created.
         """
@@ -562,34 +585,17 @@ class SearchCollectionSync:
                 if not p.exists():
                     result.errors.append(f"path does not exist: {path_str}")
                     continue
-                file_mtimes = self._load_file_mtimes(name, state=state)
-                cp = state.collections.get(name) if state else None
-                indexed_model = cp.indexed_embedding_model if cp else ""
-                indexed_cs = cp.indexed_chunk_size if cp else None
                 _ns = name_to_ns.get(name, DEFAULT_NAMESPACE)
-                try:
-                    meta = await self._pipeline.store.get_collection_meta(name, _ns)
-                except Exception:  # noqa: BLE001 — meta lookup is advisory; any store failure means "no meta"
-                    meta = None
-                new_f, changed_f, deleted_p, force_reindex = self._check_collection_changes(
-                    name, p, file_mtimes,
-                    indexed_embedding_model=indexed_model,
-                    indexed_chunk_size=indexed_cs,
-                    meta=meta,
-                )
-                if new_f or changed_f or deleted_p:
+                changes = await self._detect_changes(name, p, _ns, state)
+                if changes.pending:
                     to_update.add(name)
                     still_configured, error = await self._write_collection(
                         name,
                         path_str,
                         partial(
-                            self._apply_collection_changes,
-                            name, p, new_f, changed_f, deleted_p, file_mtimes, progress_cb,
-                            meta=meta, namespace=_ns,
-                            ingested_by="reindex" if (
-                                force_reindex
-                                and (indexed_cs is not None or name_to_chunk_count.get(name, 0) > 0)
-                            ) else "watcher",
+                            self._apply_detected_changes,
+                            name, p, _ns, changes, progress_cb,
+                            stored_chunks=name_to_chunk_count.get(name, 0),
                         ),
                     )
                     if not still_configured:
@@ -604,13 +610,21 @@ class SearchCollectionSync:
         unchanged = to_check - to_update
         result.unchanged.extend(sorted(unchanged))
 
-        # Step 9: update manifest atomically
-        new_manifest: dict[str, str] = {}
-        for name, path_str in desired.items():
-            if name in successfully_added or name in unchanged or name in successfully_updated:
-                new_manifest[name] = path_str
-        for name in deferred_drops:
-            new_manifest[name] = manifest[name]
+        # Step 9: update manifest atomically. A DELETE made while this sync ran must stay: a name the live config no
+        # longer gives its folder is left out, and so is a deferred drop whose entry the DELETE already removed.
+        # No await from here to the write, so no DELETE can fall between the check and the write.
+        live = None if self._configured_paths is None else self.build_desired(list(self._configured_paths()))
+        new_manifest = {
+            name: path_str
+            for name, path_str in desired.items()
+            if (name in successfully_added or name in unchanged or name in successfully_updated)
+            and (live is None or live.get(name) == path_str)
+        }
+        if deferred_drops:
+            on_disk = _read_name_map_or_none(manifest_path)
+            # An unreadable manifest says nothing about a DELETE: keep what the sync started with.
+            kept = manifest if on_disk is None else on_disk
+            new_manifest.update((name, kept[name]) for name in deferred_drops & kept.keys())
         self._write_manifest(manifest_path, new_manifest)
 
         return result
@@ -834,6 +848,54 @@ class SearchCollectionSync:
                     changed_files.append(file)
 
         return new_files, changed_files, deleted_paths, False
+
+    async def _detect_changes(
+        self, name: str, path: Path, namespace: str, state: IndexingState | None
+    ) -> _Changes:
+        """Compare the files under *path* with what *state* and the meta row say was indexed for *name*."""
+        entry = state.collections.get(name) if state else None
+        meta = await self._meta_or_none(name, namespace)
+        file_mtimes = self._load_file_mtimes(name, state=state)
+        new_files, changed_files, deleted_paths, force_reindex = self._check_collection_changes(
+            name, path, file_mtimes,
+            indexed_embedding_model=entry.indexed_embedding_model if entry else "",
+            indexed_chunk_size=entry.indexed_chunk_size if entry else None,
+            meta=meta,
+        )
+        return _Changes(entry, meta, file_mtimes, new_files, changed_files, deleted_paths, force_reindex)
+
+    async def _meta_or_none(self, name: str, namespace: str) -> CollectionMeta | None:
+        try:
+            return await self._pipeline.store.get_collection_meta(name, namespace)
+        except Exception:  # noqa: BLE001 — meta lookup is advisory; any store failure means "no meta"
+            return None
+
+    async def _apply_detected_changes(
+        self,
+        name: str,
+        path: Path,
+        namespace: str,
+        changes: _Changes,
+        progress_cb: Callable[[int, int], None | Awaitable[None]] | None,
+        stored_chunks: int,
+    ) -> str | None:
+        """Apply *changes*, the body of one Step 7 write; return as :meth:`_apply_collection_changes` does.
+
+        They were detected before this writer registered: if the recorded progress or the meta row changed since (a
+        ``DELETE`` and re-add under the same name, say), they are detected again.
+        """
+        state = self._state_store.read() if self._state_store else None
+        entry = state.collections.get(name) if state else None
+        if entry != changes.entry or await self._meta_or_none(name, namespace) != changes.meta:
+            changes = await self._detect_changes(name, path, namespace, state)
+        indexed_chunk_size = changes.entry.indexed_chunk_size if changes.entry else None
+        return await self._apply_collection_changes(
+            name, path, changes.new_files, changes.changed_files, changes.deleted_paths, changes.file_mtimes,
+            progress_cb, meta=changes.meta, namespace=namespace,
+            ingested_by="reindex" if (
+                changes.force_reindex and (indexed_chunk_size is not None or stored_chunks > 0)
+            ) else "watcher",
+        )
 
     # ------------------------------------------------------------------
     # Collection ingestion (shared by to_add and to_resume)
@@ -1222,11 +1284,18 @@ class SearchCollectionSync:
     # Guarding a collection's write against DELETE /collections/{name}
     # ------------------------------------------------------------------
 
-    def _is_configured(self, path: str) -> bool:
-        """Whether the live config holds *path* (an absolute, resolved path); true when no config reader was given."""
+    async def is_configured(self, name: str, path: str) -> bool:
+        """Whether the live config still maps *name* to *path* (resolved); true when no config reader was given.
+
+        The write check of the sync and of the filesystem watcher. Call it once registered as a writer of *name*: a
+        ``DELETE`` of that name then cannot run between the answer and the write.
+        """
         if self._configured_paths is None:
             return True
-        return path in {str(Path(configured).expanduser().resolve()) for configured in self._configured_paths()}
+        # Copied on the event loop, where requests edit the config; naming reads two files and resolves every path.
+        paths = list(self._configured_paths())
+        live = await asyncio.to_thread(self.build_desired, paths)
+        return live.get(name) == path
 
     async def _write_collection(
         self,
@@ -1241,11 +1310,12 @@ class SearchCollectionSync:
         in ``SearchStore.collection_writer`` for *this* collection's write only — never for the whole sync, so a
         ``DELETE`` of a collection the sync is not writing stays possible — and ``DELETE /collections/{name}`` then
         refuses (503 ``store_busy``). The registration is made under the collection lock ``DELETE`` holds across its
-        config edit and drop, and *path* is checked against the live config after it: a collection ``DELETE``
-        removed before the sync reached it is skipped, not re-created from the list the sync started with.
+        config edit and drop, and *name* and *path* are checked against the live config after it: a collection
+        ``DELETE`` removed before the sync reached it is skipped, not re-created from the list the sync started with,
+        and so is a folder added back under another name.
 
         Returns:
-            ``(still_configured, error)``: ``(False, None)`` when the collection is no longer configured (nothing
+            ``(still_configured, error)``: ``(False, None)`` when *name* no longer names *path* in the config (nothing
             written, not an error); ``(True, <wire-facing error>)`` when its collection lock was not acquired within
             ``INGEST_LOCK_TIMEOUT_S`` (nothing written; the next sync retries); otherwise ``(True, write()'s result)``.
         """
@@ -1262,8 +1332,10 @@ class SearchCollectionSync:
                 # Not a valid collection name (more than 64 characters, say): no such collection can exist for a
                 # DELETE to drop, so nothing needs registering, and the write fails and reports it as it always did.
                 logger.debug("sync: %r is no valid collection name; writing it unregistered", name)
-            if not self._is_configured(path):
-                logger.info("sync: collection %r skipped — it is no longer configured (deleted)", name)
+            if not await self.is_configured(name, path):
+                logger.info(
+                    "sync: collection %r skipped — its folder is no longer configured under that name (deleted)", name
+                )
                 return False, None
             return True, await write()
 

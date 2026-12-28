@@ -240,7 +240,7 @@ flowchart LR
         - #integration_test — `test_delete_metaDeleteFails_forgetsName` — after the `500`, the record no longer holds the removed path
         - #integration_test — `test_delete_rolledBack_keepsNameAndProgress` — a failed delete changes neither
         - #integration_test — `test_delete_damagedManifest_succeeds` — an undecodable or non-object manifest does not turn the delete into a `500`
-- [ ] **BE-10** — `SearchCollectionSync._is_configured` and the watcher's `_sync_watched_collection` write only while the live config still maps that name to that path (a sync with no config reader writes), and the sync's last manifest write keeps no name that no longer maps to its path (deferred drops stay) #backend-role
+- [x] **BE-10** — `SearchCollectionSync._is_configured` and the watcher's `_sync_watched_collection` write only while the live config still maps that name to that path (a sync with no config reader writes), and the sync's last manifest write keeps no name that no longer maps to its path (deferred drops stay) #backend-role
     - Use Case · 4.0h
     - needs BE-8, BE-12 · completes C4, S38
     - Tests
