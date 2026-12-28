@@ -148,7 +148,7 @@ flowchart LR
         - #unit_test — `test_listRow_namesCollectionsService` — the registry row names `CollectionsService.list`
         - #unit_test — `test_listFields_matchAcrossRestMcp` — every entry field is claimed on REST and MCP (`--json` equality is T-1)
         - #unit_test — `test_listAdapters_areThin` — adapters add no membership, count or status logic
-- [ ] **FE-1** — `collection list --json` in [collection.py](../../../archon_search/cli/collection.py): send through the shared CLI helpers, shape-check the array, print the REST body with `_echo_json` (widen its type hint in [_helpers.py](../../../archon_search/cli/_helpers.py) to accept a list); same exit codes as text mode #frontend-role
+- [x] **FE-1** — `collection list --json` in [collection.py](../../../archon_search/cli/collection.py): send through the shared CLI helpers, shape-check the array, print the REST body with `_echo_json` (widen its type hint in [_helpers.py](../../../archon_search/cli/_helpers.py) to accept a list); same exit codes as text mode #frontend-role
     - Presentation · 2.0h
     - needs K1, BE-4 · completes C7, S1, S17, S19, S20
     - Tests

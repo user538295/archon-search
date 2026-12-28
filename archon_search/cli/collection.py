@@ -17,9 +17,12 @@ from archon_search.cli._helpers import (
     _DESCRIPTION_SET_REQUEST_TIMEOUT_S,
     _LOCK_WAITING_REQUEST_TIMEOUT_S,
     _clean,
+    _echo_json,
+    _error_message,
     _jobs_show_hint,
     _json_body,
     _json_payload,
+    _list_of_objects_body_or_exit,
     _poll_job,
     _poll_job_to_end,
     _resolve_api_key,
@@ -71,30 +74,20 @@ def collection() -> None:
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
-def list_cmd(api_url: str, api_key: str | None) -> None:
+@click.option("--json", "as_json", is_flag=True, default=False, help="Print the REST body as JSON.")
+def list_cmd(api_url: str, api_key: str | None, as_json: bool) -> None:
     """List all collections (proxies GET /collections/; requires server running)."""
-    key = _resolve_api_key(api_key)
-    headers = {"Authorization": f"Bearer {key}"}
-    url = f"{api_url.rstrip('/')}/collections/"
-
-    try:
-        resp = httpx.get(url, headers=headers)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(api_url.rstrip('/')), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
-
+    base_url = api_url.rstrip("/")
+    headers = {"Authorization": f"Bearer {_resolve_api_key(api_key)}"}
+    resp = _send_or_exit(base_url, lambda: httpx.get(f"{base_url}/collections/", headers=headers))
     if resp.status_code != 200:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    try:
-        collections = _json_payload(resp)
-    except ValueError as exc:
-        click.echo(f"Error: server returned unexpected response: {exc}", err=True)
-        raise SystemExit(1)
+    collections = _list_of_objects_body_or_exit(resp)
+    if as_json:
+        _echo_json(collections)
+        return
     if not collections:
         click.echo("No collections found.")
     else:

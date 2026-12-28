@@ -8,6 +8,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from typing import NoReturn
 
 import click
 import httpx
@@ -129,8 +130,8 @@ def _clean(value: str) -> str:
     Applied to stdout; the ``err=True`` error paths are each followed by
     ``SystemExit(1)``, so no row can follow them, and an operator debugging a
     failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
-    the error text of ``collection set-description`` / ``clear-description`` /
-    ``describe`` and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
+    the error text of ``collection list``, ``collection set-description`` /
+    ``clear-description`` / ``describe`` and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
     the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
     server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
     (its progress and interrupt lines are not errors: they go to stdout, or to its ``echo`` callable).
@@ -432,20 +433,37 @@ def _error_message(resp: httpx.Response, *, echo_body: bool = True) -> str:
     return f"Error: {message.strip()}{_retry_after_note(resp)}"
 
 
-def _object_body_or_exit(resp: httpx.Response) -> dict:
-    """The JSON object of a successful answer; any other body prints one stderr message and exits 1."""
+def _payload_or_exit(resp: httpx.Response) -> object:
+    """The decoded JSON of a successful answer; a body that does not decode prints one stderr message and exits 1."""
     try:
-        data = _json_payload(resp)
+        return _json_payload(resp)
     except ValueError as exc:
         click.echo(f"Error: server returned unexpected response: {_clean(str(exc))}", err=True)
         raise SystemExit(1) from None
+
+
+def _unexpected_shape_exit(expected: str) -> NoReturn:
+    click.echo(f"Error: server returned unexpected response: expected {expected}", err=True)
+    raise SystemExit(1)
+
+
+def _object_body_or_exit(resp: httpx.Response) -> dict:
+    """The JSON object of a successful answer; any other body prints one stderr message and exits 1."""
+    data = _payload_or_exit(resp)
     if not isinstance(data, dict):
-        click.echo("Error: server returned unexpected response: expected a JSON object", err=True)
-        raise SystemExit(1)
+        _unexpected_shape_exit("a JSON object")
     return data
 
 
-def _echo_json(data: dict) -> None:
+def _list_of_objects_body_or_exit(resp: httpx.Response) -> list[dict]:
+    """The JSON array of objects of a successful answer; any other body prints one stderr message and exits 1."""
+    data = _payload_or_exit(resp)
+    if not _is_list_of_objects(data):
+        _unexpected_shape_exit("a JSON array of objects")
+    return data
+
+
+def _echo_json(data: dict | list) -> None:
     """Print *data* as the REST body: indent 2, sorted keys, nothing else on stdout."""
     click.echo(json.dumps(data, indent=2, sort_keys=True))
 

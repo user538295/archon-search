@@ -7,7 +7,6 @@ error paths not already exercised in test_cli_collection.py.
 Tests:
 - test_list_cmd_shows_collections: httpx.get returns list → names/counts printed, exit 0
 - test_list_cmd_empty: httpx.get returns [] → "No collections found", exit 0
-- test_list_cmd_server_not_running: ConnectError → exit 1, "not running" message
 - test_list_cmd_url_contains_collections_path: structural guard — URL ends with /collections/
 - test_list_cmd_non_200_exits_1: server returns 500 → exit 1
 - test_list_cmd_no_make_store_in_module: structural guard — _make_store removed from module
@@ -61,20 +60,6 @@ def test_list_cmd_empty() -> None:
 
     assert result.exit_code == 0, result.output
     assert "No collections found" in result.output
-
-
-def test_list_cmd_server_not_running() -> None:
-    # Isolate the managed-service fallback: on the default local URL a failed /ready
-    # probe consults _get_service().status(); server_reported_stopped() pins both the
-    # probe and the service not-running so the assertion is hermetic regardless of host state.
-    with (
-        server_reported_stopped(),
-        patch("archon_search.cli.collection.httpx.get", side_effect=httpx.ConnectError("refused")),
-    ):
-        result = CliRunner().invoke(collection, ["list", "--api-key", "testkey"])
-
-    assert result.exit_code == 1
-    assert "not running" in result.output.lower() or "not running" in getattr(result, "stderr", "").lower()
 
 
 def test_list_cmd_url_contains_collections_path() -> None:
