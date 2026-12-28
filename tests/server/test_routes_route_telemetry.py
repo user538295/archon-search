@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -88,7 +89,7 @@ class _FakeColRouter:
 # ---------------------------------------------------------------------------
 
 
-def test_route_handler_logs_entry_on_success() -> None:
+def test_route_handler_logs_entry_on_success(tmp_path: Path) -> None:
     writer = _make_mock_writer()
     # col_a is pinned and belongs to DEFAULT_NAMESPACE so the namespace filter includes it.
     app = _make_test_app(writer, all_meta=[CollectionMeta(name="col_a", namespace=DEFAULT_NAMESPACE)])
@@ -105,6 +106,7 @@ def test_route_handler_logs_entry_on_success() -> None:
     ):
         # Override pinned_collections to have one entry so col_a is pinned
         app.state.config.pinned_collections = ["/some/path"]
+        app.state.config.db_path = str(tmp_path)
         with TestClient(app) as client:
             resp = client.post("/route", json={"query": "what is archon?"})
 

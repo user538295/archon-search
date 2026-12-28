@@ -6,10 +6,11 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -17,7 +18,7 @@ from typing import TYPE_CHECKING
 from archon_search._durable_io import atomic_write_json, ensure_private_dir
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.embedder import make_embedder
-from archon_search.store import StoreBusyError, refresh_fts
+from archon_search.store import StoreBusyError, is_valid_collection_name, refresh_fts
 from archon_search.torch_runtime import AUTO_DEVICE
 
 if TYPE_CHECKING:
@@ -36,6 +37,8 @@ logger = logging.getLogger(__name__)
 _LEGACY_COLLECTION = "archon-history"
 _DEFAULT_SESSIONS_NAME = "sessions"
 _HASH_SUFFIX_LENGTH = 6
+_MANIFEST_FILE = "sync_manifest.json"
+_FOLDER_NAMES_FILE = "folder_names.json"
 
 
 def collection_sync_failed_detail(name: str) -> str:
@@ -119,6 +122,12 @@ def _lengthen_clashing_names(resolved_paths: list[str], names: list[str]) -> Non
         depth += 1
 
 
+def _hashed_name(resolved_path: str, length: int) -> str:
+    """Return the folder's base name plus ``length`` characters of the hash of its path."""
+    digest = hashlib.sha1(resolved_path.encode()).hexdigest()
+    return f"{path_to_collection_name(resolved_path)}_{digest[:length]}"
+
+
 def _hash_clashing_names(resolved_paths: list[str], names: list[str]) -> None:
     """Rename, in place, every entry of a still-clashing name to its base name plus a hash of its path."""
     if len(set(names)) == len(names):
@@ -129,9 +138,7 @@ def _hash_clashing_names(resolved_paths: list[str], names: list[str]) -> None:
     for group_indices in name_to_indices.values():
         if len(group_indices) > 1:
             for i in group_indices:
-                base = path_to_collection_name(resolved_paths[i])
-                digest = hashlib.sha1(resolved_paths[i].encode()).hexdigest()
-                names[i] = f"{base}_{digest[:_HASH_SUFFIX_LENGTH]}"
+                names[i] = _hashed_name(resolved_paths[i], _HASH_SUFFIX_LENGTH)
 
 
 def _resolve_unique(paths: Iterable[str]) -> list[str]:
@@ -139,31 +146,172 @@ def _resolve_unique(paths: Iterable[str]) -> list[str]:
     return list(dict.fromkeys(str(Path(p).expanduser().resolve()) for p in paths))
 
 
-def _name_resolved(resolved_paths: list[str]) -> dict[str, str]:
-    """Return {collection_name: resolved_path} for distinct resolved paths, in their order.
+def _warn_bad_name_file(path: Path, message: str, *args: object) -> None:
+    """Warn about a bad name file once per state of the file: the files are read on every name lookup."""
+    # At the point of use: CLI start-up imports this module and must not load the LLM client package.
+    from archon_search.llm_client.once_per_process import warn_once
 
-    Folders whose names clash take more path components, then a hash of the path, until every name is distinct.
+    try:
+        stat = path.stat()
+        state = f"{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_size}"
+    except OSError:
+        state = "unknown"
+    warn_once(logger, f"name_file:{path}:{state}", message, *args)
+
+
+def _read_name_map(path: Path) -> dict[str, str]:
+    """Return the string entries of the JSON object in *path*.
+
+    ``{}`` when the file is absent. A file that is unreadable or holds no JSON object also reads as ``{}``, and an
+    entry whose value is not a string is left out; both are warned about.
     """
-    names = [path_to_collection_name(p) for p in resolved_paths]
-    _lengthen_clashing_names(resolved_paths, names)
-    _hash_clashing_names(resolved_paths, names)
-    return dict(zip(names, resolved_paths))
+    try:
+        data = json.loads(path.read_text())
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:  # ValueError covers undecodable bytes and corrupt JSON
+        _warn_bad_name_file(path, "Could not read %s: %s", path, exc)
+        return {}
+    if not isinstance(data, dict):
+        _warn_bad_name_file(path, "Ignoring %s: it is not a JSON object", path)
+        return {}
+    entries = {key: value for key, value in data.items() if isinstance(value, str)}
+    if len(entries) < len(data):
+        _warn_bad_name_file(path, "Ignoring the entries of %s whose value is not a string", path)
+    return entries
+
+
+def _lengthen_held_name(resolved_path: str, derived: str, held: set[str]) -> str:
+    """Return a name for ``resolved_path`` not in ``held``: more components than ``derived`` has, else a hash."""
+    depths = range(1, len(Path(resolved_path).parts) + 1)
+    # A hashed ``derived`` is no depth's name: every longer depth is then open.
+    derived_depth = next((d for d in depths if _name_at_depth(resolved_path, d) == derived), 1)
+    for depth in depths[derived_depth:]:
+        name = _name_at_depth(resolved_path, depth)
+        if name not in held:
+            return name
+    return next(
+        name
+        for length in range(_HASH_SUFFIX_LENGTH, hashlib.sha1().digest_size * 2 + 1)
+        if (name := _hashed_name(resolved_path, length)) not in held
+    )
+
+
+def _name_resolved(resolved_paths: list[str], db_dir: Path) -> dict[str, str]:
+    """Return {collection_name: resolved_path} for distinct resolved paths, in their order. Writes nothing.
+
+    A path takes its name in ``<db_dir>/folder_names.json``, else the first one ``<db_dir>/sync_manifest.json`` holds
+    for it, else the derived one: folders whose names clash take more path components, then a hash of the path. All
+    recorded names are taken before any manifest name, and those before any derived one; no name is given twice.
+    """
+    if not resolved_paths:
+        return {}
+    recorded = _read_name_map(db_dir / _FOLDER_NAMES_FILE)
+    manifest_names: dict[str, str] = {}
+    for name, path in _read_name_map(db_dir / _MANIFEST_FILE).items():
+        if name != _LEGACY_COLLECTION:
+            manifest_names.setdefault(str(Path(path).expanduser().resolve()), name)
+
+    names: dict[str, str] = {}
+    held: set[str] = set()
+    for source in (recorded, manifest_names):
+        for path in resolved_paths:
+            name = source.get(path)
+            if path not in names and name is not None and name not in held:
+                names[path] = name
+                held.add(name)
+
+    unnamed = [path for path in resolved_paths if path not in names]
+    if unnamed:
+        # The clash rule runs over all the paths, so a new folder is told apart from an already named one.
+        derived = [path_to_collection_name(p) for p in resolved_paths]
+        _lengthen_clashing_names(resolved_paths, derived)
+        _hash_clashing_names(resolved_paths, derived)
+        derived_names = dict(zip(resolved_paths, derived))
+        clashing: list[str] = []
+        for path in unnamed:
+            if derived_names[path] in held:
+                clashing.append(path)
+            else:
+                names[path] = derived_names[path]
+                held.add(names[path])
+        for path in clashing:
+            names[path] = _lengthen_held_name(path, derived_names[path], held)
+            held.add(names[path])
+    return {names[path]: path for path in resolved_paths}
+
+
+def _db_dir(db_path: str | Path) -> Path:
+    return Path(db_path).expanduser()
 
 
 def configured_collection_paths(config: SearchConfig) -> dict[str, str]:
     """Return {collection_name: resolved_path} over the pinned then the plain folders of ``config``."""
-    return _name_resolved(_resolve_unique((*config.pinned_collections, *config.collections)))
+    paths = _resolve_unique((*config.pinned_collections, *config.collections))
+    return _name_resolved(paths, _db_dir(config.db_path))
 
 
 def pinned_collection_names(config: SearchConfig) -> list[str]:
     """Return the names :func:`configured_collection_paths` gives the pinned folders, in pinned config order."""
     if not config.pinned_collections:
         return []
-    pinned = _resolve_unique(config.pinned_collections)
-    # The plain folders are resolved too: a clash with one of them lengthens a pinned folder's name.
-    named = _name_resolved(list(dict.fromkeys((*pinned, *_resolve_unique(config.collections)))))
-    pinned_paths = set(pinned)
-    return [name for name, path in named.items() if path in pinned_paths]
+    # The plain folders are named too: a clash with one of them lengthens a pinned folder's name.
+    path_to_name = {path: name for name, path in configured_collection_paths(config).items()}
+    return [path_to_name[path] for path in _resolve_unique(config.pinned_collections)]
+
+
+class AddRefusal(Enum):
+    """Why a folder cannot be added under its collection name. Never equal to a name, which is a ``str``."""
+
+    NAME_TAKEN = auto()
+    NAME_INVALID = auto()
+
+
+def added_collection_name(
+    config: SearchConfig, folder_path: str, stored_names: Collection[str]
+) -> str | AddRefusal:
+    """Return the name adding the folder ``folder_path`` (in neither config list yet) saves, or why it is refused.
+
+    ``stored_names`` are the stored collections of all namespaces. Writes nothing.
+    """
+    [added_path] = _resolve_unique((folder_path,))
+    paths = _resolve_unique((*config.pinned_collections, *config.collections, added_path))
+    named = _name_resolved(paths, _db_dir(config.db_path))
+    name = next(name for name, path in named.items() if path == added_path)
+    if not is_valid_collection_name(name):
+        return AddRefusal.NAME_INVALID
+    if name in stored_names:
+        return AddRefusal.NAME_TAKEN
+    return name
+
+
+def _write_folder_names(db_dir: Path, record: dict[str, str]) -> None:
+    """Replace the name record ({resolved path: name}); a failure is logged, never raised."""
+    try:
+        ensure_private_dir(db_dir)
+        atomic_write_json(db_dir / _FOLDER_NAMES_FILE, record)
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", db_dir / _FOLDER_NAMES_FILE, exc)
+
+
+def remember_folder_names(config: SearchConfig) -> None:
+    """Record the name of every configured folder and drop the folders ``config`` no longer holds."""
+    record = {path: name for name, path in configured_collection_paths(config).items()}
+    _write_folder_names(_db_dir(config.db_path), record)
+
+
+def record_folder_names(db_path: str | Path, names: dict[str, str]) -> None:
+    """Merge ``names`` ({resolved path: name}) into the name record; drops nothing."""
+    db_dir = _db_dir(db_path)
+    _write_folder_names(db_dir, _read_name_map(db_dir / _FOLDER_NAMES_FILE) | names)
+
+
+def forget_folder_name(db_path: str | Path, resolved_path: str) -> None:
+    """Drop ``resolved_path`` from the name record."""
+    db_dir = _db_dir(db_path)
+    record = _read_name_map(db_dir / _FOLDER_NAMES_FILE)
+    if record.pop(resolved_path, None) is not None:
+        _write_folder_names(db_dir, record)
 
 
 @dataclass
@@ -260,7 +408,7 @@ class SearchCollectionSync:
 
         result = SyncResult()
         store = self._pipeline.store
-        manifest_path = store._db_path / "sync_manifest.json"
+        manifest_path = store._db_path / _MANIFEST_FILE
 
         # Crash recovery: reset stale IN_PROGRESS → PENDING
         self._reset_stale_in_progress()
@@ -1199,15 +1347,14 @@ class SearchCollectionSync:
                 await store.rename_collection(_LEGACY_COLLECTION, _DEFAULT_SESSIONS_NAME)
                 logger.info("Migrated LanceDB table %r → %r", _LEGACY_COLLECTION, _DEFAULT_SESSIONS_NAME)
                 # Update manifest: replace archon-history key with sessions
-                if manifest_path.exists():
+                manifest = self._load_manifest(manifest_path)
+                if _LEGACY_COLLECTION in manifest:
                     try:
-                        manifest: dict[str, str] = json.loads(manifest_path.read_text())
-                        if _LEGACY_COLLECTION in manifest:
-                            path = manifest.pop(_LEGACY_COLLECTION)
-                            manifest[_DEFAULT_SESSIONS_NAME] = path
-                            self._write_manifest(manifest_path, manifest)
-                    except (json.JSONDecodeError, OSError):
-                        pass  # manifest corruption handled elsewhere
+                        path = manifest.pop(_LEGACY_COLLECTION)
+                        manifest[_DEFAULT_SESSIONS_NAME] = path
+                        self._write_manifest(manifest_path, manifest)
+                    except OSError:
+                        pass  # the next sync's manifest write replaces the legacy key
             except NotImplementedError:
                 logger.warning(
                     "rename_table not supported by this LanceDB version. "
@@ -1227,18 +1374,11 @@ class SearchCollectionSync:
 
     def build_desired(self, collections: list[str]) -> dict[str, str]:
         """Return {collection_name: resolved_path}, named as :func:`configured_collection_paths` names them."""
-        return _name_resolved(_resolve_unique(collections))
+        return _name_resolved(_resolve_unique(collections), self._pipeline.store._db_path)
 
     def _load_manifest(self, manifest_path: Path) -> dict[str, str]:
         """Return the manifest's ``{collection_name: path}``, or ``{}`` when it is absent or unreadable."""
-        if not manifest_path.exists():
-            return {}
-        try:
-            data: dict[str, str] = json.loads(manifest_path.read_text())
-            return data
-        except (json.JSONDecodeError, OSError) as exc:
-            logger.warning("Could not read sync manifest %s: %s", manifest_path, exc)
-            return {}
+        return _read_name_map(manifest_path)
 
     def _write_manifest(self, manifest_path: Path, manifest: dict[str, str]) -> None:
         ensure_private_dir(manifest_path.parent)

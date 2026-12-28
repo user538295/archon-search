@@ -48,7 +48,7 @@ def _app(
     pinned: list[str] | None = None,
     sync_result: StartupSyncResult | None = None,
 ) -> Any:
-    config = SearchConfig()
+    config = SearchConfig(db_path=str(store._db_path))
     config.collections = collections
     config.pinned_collections = pinned or []
     return SimpleNamespace(

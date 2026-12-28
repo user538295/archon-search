@@ -119,8 +119,10 @@ def test_route_service_returns_a_copy_of_the_routable_names() -> None:
     assert outcome.routable_names == ["a"]
 
 
-def test_route_service_pinned_names_follow_config_order_stay_in_the_namespace_and_are_never_scored() -> None:
-    config = SearchConfig(pinned_collections=["/data/zeta", "/data/elsewhere", "/data/alpha"])
+def test_route_service_pinned_names_follow_config_order_stay_in_the_namespace_and_are_never_scored(tmp_path) -> None:
+    config = SearchConfig(
+        pinned_collections=["/data/zeta", "/data/elsewhere", "/data/alpha"], db_path=str(tmp_path)
+    )
     fake = _fake_router(routable=["beta"])
     pipeline = _pipeline(_meta("alpha", "beta", "zeta"))
     with _patched_router(fake) as build:
@@ -131,8 +133,8 @@ def test_route_service_pinned_names_follow_config_order_stay_in_the_namespace_an
     assert [meta.name for meta in build.call_args.kwargs["initial_metadata"]] == ["alpha", "beta", "zeta"]
 
 
-def test_route_service_all_pinned_gives_empty_routable_names() -> None:
-    config = SearchConfig(pinned_collections=["/data/alpha"])
+def test_route_service_all_pinned_gives_empty_routable_names(tmp_path) -> None:
+    config = SearchConfig(pinned_collections=["/data/alpha"], db_path=str(tmp_path))
     fake = _fake_router()
     with _patched_router(fake):
         outcome = _route(_pipeline(_meta("alpha")), config)

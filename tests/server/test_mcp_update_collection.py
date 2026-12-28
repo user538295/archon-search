@@ -15,6 +15,7 @@ Verifies:
 """
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -64,10 +65,10 @@ def _make_ctx(namespace: str = "default") -> MagicMock:
     return ctx
 
 
-def _make_config(collections: list[str] | None = None) -> Any:
+def _make_config(db_path: Path, collections: list[str] | None = None) -> Any:
     from archon_search.config import SearchConfig
 
-    cfg = SearchConfig()
+    cfg = SearchConfig(db_path=str(db_path))
     # Ensure the collection name "col" maps via path_to_collection_name.
     # The simplest way: set collections to a single path whose name resolves to "col".
     # path_to_collection_name uses the last path component (stem).
@@ -101,7 +102,7 @@ def test_mcp_tool_count_is_23_without_key_store() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_returns_updated_meta() -> None:
+async def test_update_collection_returns_updated_meta(tmp_path: Path) -> None:
     """update_collection returns a dict with needs_reindex=True and pending_embedding_model set."""
     meta = _make_meta(active_model="old-model", needs_reindex=False)
 
@@ -118,7 +119,7 @@ async def test_update_collection_returns_updated_meta() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=None)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -146,7 +147,7 @@ async def test_update_collection_returns_updated_meta() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_unknown_model_returns_error() -> None:
+async def test_update_collection_unknown_model_returns_error(tmp_path: Path) -> None:
     """validate_embedding_model raises ModelValidationError → returned dict has 'error' key."""
     from archon_search.model_validation import ModelValidationError
 
@@ -161,7 +162,7 @@ async def test_update_collection_unknown_model_returns_error() -> None:
 
     job_store = MagicMock()
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -183,7 +184,7 @@ async def test_update_collection_unknown_model_returns_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_running_reindex_returns_error() -> None:
+async def test_update_collection_running_reindex_returns_error(tmp_path: Path) -> None:
     """When meta.reindex_job_id points to a RUNNING job, return a 409-equivalent error."""
     from archon_search.types import JobStatus
 
@@ -203,7 +204,7 @@ async def test_update_collection_running_reindex_returns_error() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=running_job)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -226,7 +227,7 @@ async def test_update_collection_running_reindex_returns_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_namespace_isolation() -> None:
+async def test_update_collection_namespace_isolation(tmp_path: Path) -> None:
     """When get_collection_meta returns None for caller's namespace, return an error."""
     store = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)  # not in caller's namespace
@@ -235,7 +236,7 @@ async def test_update_collection_namespace_isolation() -> None:
     pipeline.store = store
 
     job_store = MagicMock()
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     app = _make_mcp_app(pipeline, config=config, job_store=job_store)
     ctx = _make_ctx(namespace="tenant-A")
@@ -256,7 +257,7 @@ async def test_update_collection_namespace_isolation() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_noop_active_equals_requested() -> None:
+async def test_update_collection_noop_active_equals_requested(tmp_path: Path) -> None:
     """When active == requested and pending is None, no store write and returns meta."""
     meta = _make_meta(active_model="model-X", pending_model=None)
 
@@ -272,7 +273,7 @@ async def test_update_collection_noop_active_equals_requested() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=None)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -295,7 +296,7 @@ async def test_update_collection_noop_active_equals_requested() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_noop_pending_equals_requested() -> None:
+async def test_update_collection_noop_pending_equals_requested(tmp_path: Path) -> None:
     """When pending == requested, no store write and returns meta."""
     meta = _make_meta(active_model="old-model", pending_model="model-X")
 
@@ -311,7 +312,7 @@ async def test_update_collection_noop_pending_equals_requested() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=None)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -334,7 +335,7 @@ async def test_update_collection_noop_pending_equals_requested() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_revert_clears_pending() -> None:
+async def test_update_collection_revert_clears_pending(tmp_path: Path) -> None:
     """When pending != None and active == requested, clears pending_embedding_model and writes store."""
     meta = _make_meta(active_model="model-A", pending_model="model-B")
 
@@ -350,7 +351,7 @@ async def test_update_collection_revert_clears_pending() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=None)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -376,7 +377,7 @@ async def test_update_collection_revert_clears_pending() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_empty_collection_sets_active_model() -> None:
+async def test_update_collection_empty_collection_sets_active_model(tmp_path: Path) -> None:
     """When chunk_count == 0, model is set directly as active_embedding_model, no reindex needed."""
     meta = _make_meta(active_model="old-model")
     meta.description = "a meta-only collection"
@@ -395,7 +396,7 @@ async def test_update_collection_empty_collection_sets_active_model() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=None)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -425,7 +426,7 @@ async def test_update_collection_empty_collection_sets_active_model() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_dimension_mismatch_returns_error() -> None:
+async def test_update_collection_dimension_mismatch_returns_error(tmp_path: Path) -> None:
     """When stored_dim != new_dim, return an error dict."""
     meta = _make_meta(active_model="old-model")
 
@@ -439,7 +440,7 @@ async def test_update_collection_dimension_mismatch_returns_error() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=None)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -461,7 +462,7 @@ async def test_update_collection_dimension_mismatch_returns_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_pending_reindex_returns_error() -> None:
+async def test_update_collection_pending_reindex_returns_error(tmp_path: Path) -> None:
     """When meta.reindex_job_id points to a PENDING job, return a 409-equivalent error."""
     from archon_search.types import JobStatus
 
@@ -481,7 +482,7 @@ async def test_update_collection_pending_reindex_returns_error() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=pending_job)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",
@@ -504,7 +505,7 @@ async def test_update_collection_pending_reindex_returns_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_update_collection_stale_job_noop_writes_store() -> None:
+async def test_update_collection_stale_job_noop_writes_store(tmp_path: Path) -> None:
     """Stale reindex_job_id (job DONE) + no-op branch → store IS written to clear stale ID."""
     from archon_search.types import JobStatus
 
@@ -529,7 +530,7 @@ async def test_update_collection_stale_job_noop_writes_store() -> None:
     job_store = MagicMock()
     job_store.get = MagicMock(return_value=done_job)
 
-    config = _make_config()
+    config = _make_config(tmp_path)
 
     with patch(
         "archon_search.server.mcp.validate_embedding_model",

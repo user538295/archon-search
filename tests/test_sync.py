@@ -1,6 +1,8 @@
 """Tests for archon/rag/sync.py — path_to_collection_name and SearchCollectionSync."""
 from __future__ import annotations
 
+import asyncio
+import hashlib
 import json
 import logging
 from datetime import UTC
@@ -14,9 +16,15 @@ from archon_search.config import SearchConfig
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.store import SearchStore
 from archon_search.sync import (
+    AddRefusal,
+    SearchCollectionSync,
+    added_collection_name,
     collection_sync_failed_detail,
     configured_collection_paths,
+    forget_folder_name,
     path_to_collection_name,
+    record_folder_names,
+    remember_folder_names,
 )
 
 
@@ -5945,7 +5953,11 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
 
 def test_configuredPaths_sameBasename_getsDistinctNames(tmp_path):
     """Pinned a/docs and configured b/docs are named a_docs and b_docs, with no bare docs entry."""
-    config = SearchConfig(pinned_collections=[str(tmp_path / "a" / "docs")], collections=[str(tmp_path / "b" / "docs")])
+    config = SearchConfig(
+        pinned_collections=[str(tmp_path / "a" / "docs")],
+        collections=[str(tmp_path / "b" / "docs")],
+        db_path=str(tmp_path / "db"),
+    )
 
     assert configured_collection_paths(config) == {
         "a_docs": str((tmp_path / "a" / "docs").resolve()),
@@ -5956,7 +5968,9 @@ def test_configuredPaths_sameBasename_getsDistinctNames(tmp_path):
 def test_configuredPaths_tildeAndAbsolute_oneEntry(tmp_path, monkeypatch):
     """One folder written as ``~`` and absolute, across both lists, is one entry under its plain name."""
     monkeypatch.setenv("HOME", str(tmp_path))
-    config = SearchConfig(pinned_collections=["~/docs"], collections=[str(tmp_path / "docs"), "~/docs"])
+    config = SearchConfig(
+        pinned_collections=["~/docs"], collections=[str(tmp_path / "docs"), "~/docs"], db_path=str(tmp_path / "db")
+    )
 
     assert configured_collection_paths(config) == {"docs": str((tmp_path / "docs").resolve())}
 
@@ -5971,6 +5985,7 @@ async def test_buildDesired_matchesConfiguredPaths(tmp_path):
     config = SearchConfig(
         pinned_collections=[str(tmp_path / "a" / "docs"), str(tmp_path / "notes")],
         collections=[str(tmp_path / "b" / "docs"), str(tmp_path / "notes")],
+        db_path=str(tmp_path / "db"),
     )
     syncer = SearchCollectionSync(make_mock_pipeline(tmp_path))
 
@@ -5981,3 +5996,175 @@ async def test_buildDesired_matchesConfiguredPaths(tmp_path):
     assert result.errors == []
     assert sorted(result.added) == sorted(named)
     assert json.loads((tmp_path / "db" / "sync_manifest.json").read_text()) == named
+
+
+# ---------------------------------------------------------------------------
+# Name record — folder_names.json keeps the names of configured folders
+# ---------------------------------------------------------------------------
+
+
+def _named_config(tmp_path, *folders):
+    return SearchConfig(collections=[str(tmp_path / f) for f in folders], db_path=str(tmp_path / "db"))
+
+
+def _resolved(tmp_path, folder):
+    return str((tmp_path / folder).resolve())
+
+
+def _write_names(tmp_path, file_name, data):
+    (tmp_path / "db").mkdir(exist_ok=True)
+    (tmp_path / "db" / file_name).write_text(json.dumps(data))
+
+
+def test_names_recordedBeatsManifestBeatsDerived(tmp_path):
+    """A recorded name wins over a manifest name, also another path's; the manifest wins over derivation."""
+    x, y, z, w = (_resolved(tmp_path, f) for f in ("x", "y", "z", "w"))
+    _write_names(tmp_path, "sync_manifest.json", {
+        "archon-history": w,
+        "shared": x,
+        "z_first": z,
+        "z_second": z,
+        "y_old": y,
+    })
+    _write_names(tmp_path, "folder_names.json", {y: "shared"})
+
+    named = configured_collection_paths(_named_config(tmp_path, "x", "y", "z", "w"))
+
+    assert list(named.items()) == [("x", x), ("shared", y), ("z_first", z), ("w", w)]
+    assert SearchCollectionSync(make_mock_pipeline(tmp_path)).build_desired([x, y, z, w]) == named
+
+    # Two paths recorded under one name: the first holds it, the second falls to the manifest.
+    _write_names(tmp_path, "folder_names.json", {x: "docs", y: "docs"})
+    named = configured_collection_paths(_named_config(tmp_path, "x", "y"))
+    assert named == {"docs": x, "y_old": y}
+
+
+@pytest.mark.parametrize("content", [b"{not json", b"\xff\xfe\x00", b"[1, 2]", b'{"a": 1}', None])
+@pytest.mark.parametrize("file_name", ["folder_names.json", "sync_manifest.json"])
+def test_names_badRecordOrManifest_fallsBack(tmp_path, caplog, file_name, content):
+    """A bad record or manifest reads as empty with a warning (None: a directory, unreadable); a sync does not raise."""
+    (tmp_path / "docs").mkdir()
+    config = _named_config(tmp_path, "docs")
+    expected = {"docs": _resolved(tmp_path, "docs")}
+    with caplog.at_level(logging.WARNING, logger="archon_search.sync"):
+        assert configured_collection_paths(config) == expected
+    assert caplog.records == []  # missing files are silent
+
+    (tmp_path / "db").mkdir()
+    if content is None:
+        (tmp_path / "db" / file_name).mkdir()
+    else:
+        (tmp_path / "db" / file_name).write_bytes(content)
+    with caplog.at_level(logging.WARNING, logger="archon_search.sync"):
+        assert configured_collection_paths(config) == expected
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+    assert file_name in caplog.records[0].getMessage()
+    with caplog.at_level(logging.WARNING, logger="archon_search.sync"):
+        assert configured_collection_paths(config) == expected
+    assert len(caplog.records) == 1  # the same bad file is not reported again
+
+    if file_name == "sync_manifest.json" and content is not None:
+        syncer = SearchCollectionSync(make_mock_pipeline(tmp_path, existing_collections=["archon-history"]))
+        result = asyncio.run(syncer.sync(config.collections))
+        assert result.added == ["docs"]
+
+
+@pytest.mark.parametrize("file_name", ["folder_names.json", "sync_manifest.json"])
+def test_names_badEntry_dropsOnlyThatEntry(tmp_path, caplog, file_name):
+    """A non-string value loses its own entry, not the others; a changed bad file is reported again."""
+    docs, other = _resolved(tmp_path, "docs"), _resolved(tmp_path, "other")
+    config = _named_config(tmp_path, "docs", "other")
+    good = {docs: "kept"} if file_name == "folder_names.json" else {"kept": docs}
+    for bad_entries in (1, 2):
+        _write_names(tmp_path, file_name, good | {f"bad{i}": i for i in range(bad_entries)})
+        with caplog.at_level(logging.WARNING, logger="archon_search.sync"):
+            assert configured_collection_paths(config) == {"kept": docs, "other": other}
+        assert len(caplog.records) == bad_entries
+
+
+def test_names_lengthenUntilUnique(tmp_path):
+    """A derived name that a recorded, manifest or other derived name holds gets more components, then a hash."""
+    other = _resolved(tmp_path, "other")
+    manifest_held = _resolved(tmp_path, "held")
+    docs = _resolved(tmp_path, "p/q/docs")
+    _write_names(tmp_path, "folder_names.json", {other: "docs"})
+    _write_names(tmp_path, "sync_manifest.json", {"q_docs": manifest_held})
+
+    named = configured_collection_paths(_named_config(tmp_path, "p/q/docs", "other", "held"))
+    assert named == {"p_q_docs": docs, "docs": other, "q_docs": manifest_held}
+
+    # The longer name another folder derives is held too.
+    named = configured_collection_paths(_named_config(tmp_path, "p/q/docs", "other", "q_docs"))
+    assert named == {"p_q_docs": docs, "docs": other, "q_docs": _resolved(tmp_path, "q_docs")}
+
+    # No more path components to add: the base name plus a hash of the path.
+    root_docs = str(Path("/docs").resolve())
+    config = SearchConfig(collections=[root_docs, str(tmp_path / "other")], db_path=str(tmp_path / "db"))
+    hashed = f"docs_{hashlib.sha1(root_docs.encode()).hexdigest()[:6]}"
+    assert configured_collection_paths(config) == {hashed: root_docs, "docs": other}
+
+
+def test_names_lengthenByDepthNotByLength(tmp_path):
+    """A longer path's name counts as longer although its text is shorter than the base name's."""
+    other, odd = _resolved(tmp_path, "other"), _resolved(tmp_path, "a/!!!")
+    _write_names(tmp_path, "folder_names.json", {other: "collection"})
+
+    assert configured_collection_paths(_named_config(tmp_path, "a/!!!", "other")) == {"a": odd, "collection": other}
+
+
+def test_names_hashedNameAndFolderOfThatName_bothKept(tmp_path):
+    """A folder literally named like another's hashed name is lengthened; neither path is dropped."""
+    dashed, underscored = _resolved(tmp_path, "a-b"), _resolved(tmp_path, "a_b")
+    hashed = f"a_b_{hashlib.sha1(dashed.encode()).hexdigest()[:6]}"
+    literal = _resolved(tmp_path, f"c/{hashed}")
+
+    named = configured_collection_paths(_named_config(tmp_path, "a-b", "a_b", f"c/{hashed}"))
+
+    assert list(named.values()) == [dashed, underscored, literal]
+    assert named[hashed] == dashed
+    assert named[f"c_{hashed}"] == literal
+
+
+def test_added_nameAndRefusals(tmp_path):
+    """The added folder takes its name among the configured ones; a stored or invalid name is refused."""
+    config = _named_config(tmp_path, "a/docs")
+    added = _resolved(tmp_path, "b/docs")
+
+    assert added_collection_name(config, added, []) == "b_docs"
+    assert added_collection_name(config, added, ["docs", "a_docs"]) == "b_docs"
+    assert added_collection_name(config, added, ["b_docs"]) is AddRefusal.NAME_TAKEN
+    assert added_collection_name(config, f"{tmp_path}/a/../b/docs", []) == "b_docs"  # resolved inside
+    # A folder literally named like a refusal is a name, not a refusal.
+    named_like_refusal = added_collection_name(config, _resolved(tmp_path, "name_taken"), [])
+    assert named_like_refusal == "name_taken"
+    assert named_like_refusal != AddRefusal.NAME_TAKEN
+    too_long = _resolved(tmp_path, "n" * 65)
+    assert added_collection_name(config, too_long, []) is AddRefusal.NAME_INVALID
+    assert added_collection_name(config, too_long, ["n" * 65]) is AddRefusal.NAME_INVALID
+    assert not (tmp_path / "db").exists()  # writes nothing
+
+
+def test_remember_prunes_recordAndForgetDoNot(tmp_path, caplog):
+    """Only the startup write drops paths the config no longer holds; a failed write is logged, never raised."""
+    db_path = str(tmp_path / "db")
+    a, b, gone = (_resolved(tmp_path, f) for f in ("a", "b", "gone"))
+    record = tmp_path / "db" / "folder_names.json"
+
+    record_folder_names(db_path, {gone: "kept", a: "a_rec"})
+    record_folder_names(db_path, {b: "b"})
+    assert json.loads(record.read_text()) == {gone: "kept", a: "a_rec", b: "b"}
+
+    forget_folder_name(db_path, b)
+    assert json.loads(record.read_text()) == {gone: "kept", a: "a_rec"}
+
+    config = _named_config(tmp_path, "a", "b")
+    remember_folder_names(config)
+    assert json.loads(record.read_text()) == {a: "a_rec", b: "b"}
+
+    failing_write = patch("archon_search.sync.atomic_write_json", side_effect=OSError("disk full"))
+    with caplog.at_level(logging.WARNING, logger="archon_search.sync"), failing_write:
+        remember_folder_names(config)
+        record_folder_names(db_path, {gone: "kept"})
+        forget_folder_name(db_path, a)
+    assert [r.levelno for r in caplog.records] == [logging.WARNING] * 3
+    assert json.loads(record.read_text()) == {a: "a_rec", b: "b"}

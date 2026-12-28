@@ -90,8 +90,10 @@ def _state_store(tmp_path: Path, **statuses: IndexingStatus) -> _CountingStateSt
     return store
 
 
-def _config(*paths: Path) -> SearchConfig:
-    return SearchConfig(collections=[str(p) for p in paths], embedding_model="global-model")
+def _config(tmp_path: Path, *paths: Path) -> SearchConfig:
+    return SearchConfig(
+        collections=[str(p) for p in paths], embedding_model="global-model", db_path=str(tmp_path / "db")
+    )
 
 
 async def _list(service: CollectionsService, caller: AuthIdentity = DEFAULT) -> dict[str, CollectionRecord]:
@@ -112,7 +114,7 @@ async def test_list_membershipByNamespace(tmp_path: Path) -> None:
             CollectionMeta(name="thrice", namespace="default", description="default row"),
         ]
     )
-    config = _config(tmp_path / "taken", tmp_path / "fresh")
+    config = _config(tmp_path, tmp_path / "taken", tmp_path / "fresh")
     service = CollectionsService(store, config, _state_store(tmp_path))
 
     default = await service.list(DEFAULT)
@@ -139,7 +141,7 @@ async def test_status_recordedElseIndexedElseNotYet(tmp_path: Path) -> None:
     rows = [CollectionMeta(name=n) for n in (*recorded, "full", "empty")]
     store = _Store(rows, chunks={"f": 3, "full": 3})
 
-    entries = await _list(CollectionsService(store, _config(), _state_store(tmp_path, **recorded)))
+    entries = await _list(CollectionsService(store, _config(tmp_path), _state_store(tmp_path, **recorded)))
 
     assert {n: e.status for n, e in entries.items()} == {
         "p": CollectionStatus.PENDING,
@@ -161,7 +163,7 @@ async def test_status_recordedElseIndexedElseNotYet_badState(tmp_path: Path, con
         (tmp_path / "state" / ".indexing_state.json").write_bytes(content)
     store = _Store([CollectionMeta(name="full"), CollectionMeta(name="empty")], chunks={"full": 1})
 
-    entries = await _list(CollectionsService(store, _config(), state_store))
+    entries = await _list(CollectionsService(store, _config(tmp_path), state_store))
 
     assert entries["full"].status == CollectionStatus.INDEXED
     assert entries["empty"].status == CollectionStatus.NOT_YET_INDEXED
@@ -182,7 +184,7 @@ async def test_counts_failure_fallsBackToSavedOrLastIndexed(tmp_path: Path) -> N
         fail_docs=frozenset({"docfail"}),
     )
 
-    entries = await _list(CollectionsService(store, _config(), _state_store(tmp_path)))
+    entries = await _list(CollectionsService(store, _config(tmp_path), _state_store(tmp_path)))
 
     assert {n: (e.chunk_count, e.doc_count, e.status) for n, e in entries.items()} == {
         "saved": (0, 2, CollectionStatus.INDEXED),
@@ -199,7 +201,7 @@ async def test_counts_ownershipRefusal_showsNothingOfTheOtherNamespace(tmp_path:
 
     store = _Recreated([CollectionMeta(name="moved", chunk_count=5, last_indexed=STAMP)], docs={"moved": 8})
 
-    entry = (await _list(CollectionsService(store, _config(), _state_store(tmp_path))))["moved"]
+    entry = (await _list(CollectionsService(store, _config(tmp_path), _state_store(tmp_path))))["moved"]
 
     assert (entry.doc_count, entry.chunk_count, entry.status) == (0, 0, CollectionStatus.NOT_YET_INDEXED)
     assert store.doc_calls == []
@@ -210,7 +212,7 @@ async def test_counts_storeOutage_logsOneWarningPerList(tmp_path: Path, caplog: 
     store = _Store([CollectionMeta(name=n) for n in names], fail_chunks=names, fail_docs=names)
 
     with caplog.at_level(logging.DEBUG, logger="archon_search.services.collections_service"):
-        await _list(CollectionsService(store, _config(), _state_store(tmp_path)))
+        await _list(CollectionsService(store, _config(tmp_path), _state_store(tmp_path)))
 
     [record] = [r for r in caplog.records if r.name == "archon_search.services.collections_service"]
     assert record.levelno == logging.WARNING
@@ -232,7 +234,7 @@ async def test_counts_runConcurrentlyWithinABound(tmp_path: Path) -> None:
 
     store = _Slow([CollectionMeta(name=f"c{i:02}") for i in range(30)])
 
-    entries = await _list(CollectionsService(store, _config(), _state_store(tmp_path)))
+    entries = await _list(CollectionsService(store, _config(tmp_path), _state_store(tmp_path)))
 
     assert 1 < store.peak <= 8
     assert {n: e.chunk_count for n, e in entries.items()} == {f"c{i:02}": i for i in range(30)}
@@ -241,7 +243,7 @@ async def test_counts_runConcurrentlyWithinABound(tmp_path: Path) -> None:
 async def test_list_readsStateOnce_countsOnlyStored(tmp_path: Path) -> None:
     store = _Store([CollectionMeta(name="one"), CollectionMeta(name="two"), CollectionMeta(name="hidden", namespace="alice")])
     state_store = _state_store(tmp_path)
-    service = CollectionsService(store, _config(tmp_path / "cfg_a", tmp_path / "cfg_b"), state_store)
+    service = CollectionsService(store, _config(tmp_path, tmp_path / "cfg_a", tmp_path / "cfg_b"), state_store)
 
     entries = await _list(service)
 
@@ -271,7 +273,7 @@ async def test_list_entryValuesByOrigin(tmp_path: Path) -> None:
     ]
     store = _Store(rows, chunks={"synced": 7, "direct": 3}, docs={"synced": 2, "direct": 1})
     service = CollectionsService(
-        store, _config(synced_dir, tmp_path / "missing"), _state_store(tmp_path, synced=IndexingStatus.DONE)
+        store, _config(tmp_path, synced_dir, tmp_path / "missing"), _state_store(tmp_path, synced=IndexingStatus.DONE)
     )
 
     entries = await _list(service)
@@ -320,7 +322,7 @@ async def test_list_entryValuesByOrigin(tmp_path: Path) -> None:
 async def test_list_descriptionStatusTakesTheOverlay(tmp_path: Path) -> None:
     overlay = SimpleNamespace(overlay_status=lambda collection, stored: "pending" if collection == "busy" else stored)
     store = _Store([CollectionMeta(name="busy"), CollectionMeta(name="idle")])
-    service = CollectionsService(store, _config(), _state_store(tmp_path), description_lifecycle=overlay)
+    service = CollectionsService(store, _config(tmp_path), _state_store(tmp_path), description_lifecycle=overlay)
 
     entries = await _list(service)
 
@@ -329,7 +331,7 @@ async def test_list_descriptionStatusTakesTheOverlay(tmp_path: Path) -> None:
 
 
 async def test_list_metadataReadFailure_isMetadataStoreError(tmp_path: Path) -> None:
-    service = CollectionsService(_Store([], fail_meta=True), _config(tmp_path / "cfg"), _state_store(tmp_path))
+    service = CollectionsService(_Store([], fail_meta=True), _config(tmp_path, tmp_path / "cfg"), _state_store(tmp_path))
 
     with pytest.raises(ServiceError) as caught:
         await service.list(DEFAULT)

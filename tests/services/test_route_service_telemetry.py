@@ -41,8 +41,13 @@ _PINNED_PATH = "/data/pinned-docs"
 _PINNED_NAME = path_to_collection_name(_PINNED_PATH)
 
 
-def _config(*, stage_timings: bool = False, pinned: list[str] | None = None) -> SearchConfig:
+def _config(
+    *, stage_timings: bool = False, pinned: list[str] | None = None, db_path: Path | None = None
+) -> SearchConfig:
+    """``db_path`` is required with ``pinned``: naming the pinned folders reads the name files there."""
     config = SearchConfig()
+    if pinned is not None:
+        config.db_path = str(db_path)
     config.observability.stage_timings_enabled = stage_timings
     config.pinned_collections = pinned if pinned is not None else []
     return config
@@ -74,14 +79,16 @@ async def _failure(service: RouteService, command: RouteCommand | None = None) -
     return caught.value
 
 
-async def test_route_service_records_one_route_entry_per_success_with_pinned_then_routable_names_and_no_query() -> None:
+async def test_route_service_records_one_route_entry_per_success_with_pinned_then_routable_names_and_no_query(
+    tmp_path: Path,
+) -> None:
     """S19: ``collections`` is pinned then routable; ``decomposer_invoked`` follows the router; the query is not in the entry."""
     pipeline = _pipeline(_meta_with_pinned())
     writer = MagicMock()
     token = correlation_id.set(_CORRELATION_ID)
     try:
         with _patched_router(_fake_router(routable=["x", "y"], decomposer=True)):
-            await _service(pipeline, writer=writer, config=_config(pinned=[_PINNED_PATH])).route(
+            await _service(pipeline, writer=writer, config=_config(pinned=[_PINNED_PATH], db_path=tmp_path)).route(
                 RouteCommand(query=_SENTINEL), _CALLER
             )
         with _patched_router(_fake_router(routable=[], decomposer=False)):

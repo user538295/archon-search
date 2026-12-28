@@ -60,6 +60,7 @@ def _make_app(
     pinned: list[str] | None = None,
     stage_timings: bool = False,
     embedder: object | None = None,
+    db_path: Path | None = None,
 ) -> FastAPI:
     """Bare app with only the route router, a mocked pipeline and a fixed namespace."""
     from archon_search.server.middleware_context import RequestContextMiddleware
@@ -69,6 +70,7 @@ def _make_app(
     config.observability.stage_timings_enabled = stage_timings
     if pinned is not None:
         config.pinned_collections = pinned
+        config.db_path = str(db_path)  # naming the pinned folders reads the name files there
 
     app = FastAPI()
     app.state.config = config
@@ -193,9 +195,9 @@ def test_route_listing_and_router_build_failures_are_the_same_plain_text_500(fai
 # ---------------------------------------------------------------------------
 
 
-def test_route_response_has_exactly_four_keys_and_the_router_gets_the_query_unstripped() -> None:
+def test_route_response_has_exactly_four_keys_and_the_router_gets_the_query_unstripped(tmp_path: Path) -> None:
     fake = _FakeColRouter(pre_context="block", routable=["col_b", "col_c"], decomposer=True)
-    app = _make_app(all_meta=[CollectionMeta(name="col_a", namespace=DEFAULT_NAMESPACE)], pinned=["/data/col_a"])
+    app = _make_app(all_meta=[CollectionMeta(name="col_a", namespace=DEFAULT_NAMESPACE)], pinned=["/data/col_a"], db_path=tmp_path)
     query = "  a padded query \n"
     with patch(_BUILD_ROUTER, return_value=fake):
         resp = _post(app, {"query": query})
@@ -262,7 +264,7 @@ def test_route_an_unauthenticated_call_answers_401_and_records_nothing(tmp_path:
 # ---------------------------------------------------------------------------
 
 
-def test_route_builds_one_router_seeded_with_the_namespace_meta_and_keeps_pinned_config_order() -> None:
+def test_route_builds_one_router_seeded_with_the_namespace_meta_and_keeps_pinned_config_order(tmp_path: Path) -> None:
     meta = [
         CollectionMeta(name="alpha", namespace=DEFAULT_NAMESPACE),
         CollectionMeta(name="zeta", namespace=DEFAULT_NAMESPACE),
@@ -276,6 +278,7 @@ def test_route_builds_one_router_seeded_with_the_namespace_meta_and_keeps_pinned
         # "missing" is not in any namespace.
         pinned=["/data/zeta", "/data/other", "/data/alpha", "/data/missing"],
         embedder=embedder,
+        db_path=tmp_path,
     )
     app.state.config.routing_shortlist_size = 6
     fake = _FakeColRouter(pre_context=None, routable=["gamma"])
