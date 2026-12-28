@@ -17,7 +17,6 @@ from archon_search.llm_client.protocol import ContextWindowTokens
 from archon_search.llm_client.provider_key import provider_key_available
 from archon_search.progress import compute_eta_seconds
 from archon_search.server.readiness import collect_readiness
-from archon_search.server.routes_collections import _all_collection_paths
 from archon_search.server.schemas import (
     BackupStatusDetail,
     CodeParsersStatusDetail,
@@ -38,6 +37,7 @@ from archon_search.server.schemas import (
     TelemetryStatusDetail,
 )
 from archon_search.store import STORE_SCHEMA_VERSION, SearchStore
+from archon_search.sync import configured_collection_paths
 from archon_search.types import is_base_ingest
 
 logger = logging.getLogger(__name__)
@@ -51,14 +51,10 @@ _missing_path_logged: set[str] = set()
 def _resolve_collection_path(paths: dict[str, str], name: str) -> str:
     """Return the collection's absolute path, or ``""`` (logged once at DEBUG) when absent.
 
-    An absent name is an expected steady state — ad-hoc-ingested, collision-resolved
-    (``docs_2``), or config-removed collections have no entry in
-    ``_all_collection_paths(config)``. Resolved paths from that helper are never the empty
+    An absent name is an expected steady state — ad-hoc-ingested or config-removed collections have no entry in
+    ``configured_collection_paths(config)``. Resolved paths from that helper are never the empty
     string (``Path(p).resolve()`` yields at least the CWD), so ``is not None`` reliably
-    distinguishes "present" from "absent". Caveat (plan Q1): the map is keyed by a
-    collision-unaware basename, so two configured paths sharing a basename collapse
-    last-write-wins — the surviving name may resolve to the *wrong* absolute path, not
-    ``""``. That is an accepted limitation, not a guarantee.
+    distinguishes "present" from "absent".
     """
     path = paths.get(name)
     if path is not None:
@@ -115,7 +111,7 @@ async def status(request: Request) -> StatusResponse:
     graph_store = getattr(request.app.state, "graph_store", None)
 
     # SPD — resolve config-derived absolute paths once; looked up by name in the loop.
-    collection_paths = _all_collection_paths(config)
+    collection_paths = configured_collection_paths(config)
 
     collection_entries: list[StatusCollectionEntry] = []
     for name in sorted(all_names):

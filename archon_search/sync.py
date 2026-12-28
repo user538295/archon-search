@@ -134,12 +134,16 @@ def _hash_clashing_names(resolved_paths: list[str], names: list[str]) -> None:
                 names[i] = f"{base}_{digest[:_HASH_SUFFIX_LENGTH]}"
 
 
-def _name_paths(paths: Iterable[str]) -> dict[str, str]:
-    """Return {collection_name: resolved_path}, one entry per resolved path, in first-seen order.
+def _resolve_unique(paths: Iterable[str]) -> list[str]:
+    """Return the resolved form of ``paths``, each once, in first-seen order."""
+    return list(dict.fromkeys(str(Path(p).expanduser().resolve()) for p in paths))
+
+
+def _name_resolved(resolved_paths: list[str]) -> dict[str, str]:
+    """Return {collection_name: resolved_path} for distinct resolved paths, in their order.
 
     Folders whose names clash take more path components, then a hash of the path, until every name is distinct.
     """
-    resolved_paths = list(dict.fromkeys(str(Path(p).expanduser().resolve()) for p in paths))
     names = [path_to_collection_name(p) for p in resolved_paths]
     _lengthen_clashing_names(resolved_paths, names)
     _hash_clashing_names(resolved_paths, names)
@@ -148,7 +152,18 @@ def _name_paths(paths: Iterable[str]) -> dict[str, str]:
 
 def configured_collection_paths(config: SearchConfig) -> dict[str, str]:
     """Return {collection_name: resolved_path} over the pinned then the plain folders of ``config``."""
-    return _name_paths((*config.pinned_collections, *config.collections))
+    return _name_resolved(_resolve_unique((*config.pinned_collections, *config.collections)))
+
+
+def pinned_collection_names(config: SearchConfig) -> list[str]:
+    """Return the names :func:`configured_collection_paths` gives the pinned folders, in pinned config order."""
+    if not config.pinned_collections:
+        return []
+    pinned = _resolve_unique(config.pinned_collections)
+    # The plain folders are resolved too: a clash with one of them lengthens a pinned folder's name.
+    named = _name_resolved(list(dict.fromkeys((*pinned, *_resolve_unique(config.collections)))))
+    pinned_paths = set(pinned)
+    return [name for name, path in named.items() if path in pinned_paths]
 
 
 @dataclass
@@ -1212,7 +1227,7 @@ class SearchCollectionSync:
 
     def build_desired(self, collections: list[str]) -> dict[str, str]:
         """Return {collection_name: resolved_path}, named as :func:`configured_collection_paths` names them."""
-        return _name_paths(collections)
+        return _name_resolved(_resolve_unique(collections))
 
     def _load_manifest(self, manifest_path: Path) -> dict[str, str]:
         """Return the manifest's ``{collection_name: path}``, or ``{}`` when it is absent or unreadable."""

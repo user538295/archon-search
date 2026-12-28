@@ -147,6 +147,7 @@ from archon_search.store import (
     CollectionOwnershipError,
     StoreBusyError,
 )
+from archon_search.sync import configured_collection_paths
 from archon_search.telemetry.writer import TelemetryWriter
 from archon_search.types import JobStatus
 
@@ -1142,13 +1143,8 @@ def create_app(
             store = pipeline.store
 
             # 404 if collection not in config
-            if config is not None:
-                from archon_search.server.routes_collections import (
-                    _all_collection_paths,
-                )
-                path_to_name = _all_collection_paths(config)
-                if collection_name not in path_to_name:
-                    return McpErrorResponse(error=f"Collection {collection_name!r} not found", code="not_found")
+            if config is not None and collection_name not in configured_collection_paths(config):
+                return McpErrorResponse(error=f"Collection {collection_name!r} not found", code="not_found")
 
             # 404 if meta not found for this namespace (read again under the lock below, where it is authoritative)
             if await store.get_collection_meta(collection_name, namespace=ns) is None:

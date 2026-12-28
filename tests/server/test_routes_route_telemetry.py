@@ -101,7 +101,7 @@ def test_route_handler_logs_entry_on_success() -> None:
 
     with (
         patch("archon_search.services.route_service._build_router", return_value=fake_router),
-        patch("archon_search.services.route_service.path_to_collection_name", return_value="col_a"),
+        patch("archon_search.services.route_service.pinned_collection_names", return_value=["col_a"]),
     ):
         # Override pinned_collections to have one entry so col_a is pinned
         app.state.config.pinned_collections = ["/some/path"]

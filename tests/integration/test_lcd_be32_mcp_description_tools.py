@@ -12,7 +12,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from archon_search.key_manager import KeyStore
-from archon_search.server.routes_collections import _all_collection_paths
+from archon_search.sync import configured_collection_paths
 from tests._mcp_tools import registered_tools
 from tests.integration.conftest import (
     ingest_file_via_path,
@@ -64,7 +64,7 @@ def test_mcp_set_and_clear_work_on_meta_only_collection_without_admin(
     namespaces = {owner_key: _OWNER_NAMESPACE, other_key: _OTHER_NAMESPACE}
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, namespaces=namespaces) as (client, config, _admin):
         ingest_file_via_path(client, _COLLECTION, str(corpus), api_key=owner_key)
-        assert _COLLECTION not in _all_collection_paths(config).values(), "no config-path entry"
+        assert _COLLECTION not in configured_collection_paths(config), "no config-path entry"
         owner_session = mcp_initialize(client, owner_key)
 
         set_result = mcp_tool_call(

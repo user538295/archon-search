@@ -36,7 +36,7 @@ from archon_search.services.service_steps import (
     report_failure,
     run_with_stage_timings,
 )
-from archon_search.sync import path_to_collection_name
+from archon_search.sync import pinned_collection_names
 from archon_search.telemetry.entry import (
     EndpointKind,
     ErrorKind,
@@ -204,8 +204,7 @@ class RouteService:
             embedder=self._pipeline.global_embedder,
             initial_metadata=namespace_meta,
         )
-        all_pinned = [path_to_collection_name(path) for path in self._config.pinned_collections]
-        pinned_names = [name for name in all_pinned if name in namespace_names]
+        pinned_names = [name for name in pinned_collection_names(self._config) if name in namespace_names]
         pre_context = await asyncio.wait_for(
             col_router.get_pre_context(
                 query=command.query,

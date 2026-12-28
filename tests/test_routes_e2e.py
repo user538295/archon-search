@@ -739,7 +739,7 @@ def _make_two_namespace_clients(
     config = SearchConfig()
     config.db_path = str(tmp_path / "search")
     config.namespaces = {"keyA": "tenantA", "keyB": "tenantB"}
-    # Register both collection paths so route helpers (_all_collection_paths) know their names
+    # Register both collection paths so route helpers (configured_collection_paths) know their names
     config.collections = [str(tmp_path / "col-a"), str(tmp_path / "col-b")]
 
     job_store = JobStore(path=tmp_path / "jobs.json")

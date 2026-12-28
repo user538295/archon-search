@@ -101,7 +101,7 @@ from archon_search.store import (
     StoreBusyError,
     is_valid_collection_name,
 )
-from archon_search.sync import path_to_collection_name
+from archon_search.sync import configured_collection_paths, path_to_collection_name
 from archon_search.types import (
     DescriptionJob,
     IngestJob,
@@ -154,17 +154,6 @@ class ReindexMetadataRequest(BaseModel):
 # ---------------------------------------------------------------------------
 # Collection registry helpers
 # ---------------------------------------------------------------------------
-
-
-def _all_collection_paths(config: SearchConfig) -> dict[str, str]:
-    """Return {name: resolved_path} for all known paths (collections + pinned)."""
-    result: dict[str, str] = {}
-    all_paths = list(dict.fromkeys(config.collections + config.pinned_collections))
-    for p in all_paths:
-        name = path_to_collection_name(p)
-        resolved = str(Path(p).expanduser().resolve())
-        result[name] = resolved
-    return result
 
 
 def _collection_status(config: SearchConfig, state_store, name: str) -> str:
@@ -333,7 +322,7 @@ async def list_collections(request: Request) -> list[CollectionSummary]:
     ns_names = {m.name for m in all_meta if m.namespace == ns}
     meta_by_name = {m.name: m for m in all_meta}
 
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
     # Include namespace-visible collections that exist only in the meta store
     # (e.g. created by a single-file `POST /ingest`, which never adds a config path).
     all_names = list(dict.fromkeys([*path_to_name, *ns_names]))
@@ -602,7 +591,7 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
     search_store = getattr(request.app.state, "search_store", None)
     ns: str = request.state.namespace
 
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
 
     # A collection is visible (and removable) if it has a meta row in this
     # namespace — which a single-file `POST /ingest` writes even without adding
@@ -796,7 +785,7 @@ async def get_collection_info(name: str, request: Request) -> CollectionDetail:
     config: SearchConfig = request.app.state.config
     ns: str = request.state.namespace
 
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
 
     # Namespace gate: 404 for cross-namespace access; also fetches meta for centroid/namespace.
     # A collection is visible if it has a meta row in this namespace (which a
@@ -915,7 +904,7 @@ async def patch_collection(name: str, body: PatchCollectionBody, request: Reques
     ns: str = request.state.namespace
 
     # 404 if collection not in config
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
     if name not in path_to_name:
         raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
 
@@ -1054,7 +1043,7 @@ async def _apply_description_change(
     # The response says what the write stored: a generation that began earlier is refused at its own write, so it must
     # not make the cleared (or manual) collection read ``pending``.
     return await _build_collection_detail(
-        request, name, changed.meta, _all_collection_paths(config).get(name, ""), lifecycle_overlay=False
+        request, name, changed.meta, configured_collection_paths(config).get(name, ""), lifecycle_overlay=False
     )
 
 
@@ -1269,7 +1258,7 @@ async def reindex_collection(name: str, request: Request) -> JobResponse | JSONR
     if isinstance(job, JSONResponse):
         return job
 
-    resolved = _all_collection_paths(config).get(name, "")
+    resolved = configured_collection_paths(config).get(name, "")
     task = asyncio.create_task(
         _reindex_task(
             job_id=job.job_id,
@@ -1376,7 +1365,7 @@ async def get_migrations_pending(name: str, request: Request) -> MigrationPendin
     search_store = request.app.state.search_store
     ns: str = request.state.namespace
 
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
     if name not in path_to_name:
         raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
 
@@ -1471,7 +1460,7 @@ async def migrate_collection(
     ns: str = request.state.namespace
 
     # Gate 1: config-path check (matches all sibling /{name} routes).
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
     if name not in path_to_name:
         raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
 
@@ -1729,7 +1718,7 @@ async def reindex_metadata(
     ns: str = request.state.namespace
 
     # Guard 1: collection must be in the configured path list.
-    path_to_name = _all_collection_paths(config)
+    path_to_name = configured_collection_paths(config)
     if name not in path_to_name:
         raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
 

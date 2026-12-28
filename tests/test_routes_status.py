@@ -1280,7 +1280,7 @@ def test_status_missing_path_falls_back_and_logs_debug(
     from archon_search.constants import DEFAULT_NAMESPACE
 
     meta_rows = [CollectionMeta(name="adhoc", namespace=DEFAULT_NAMESPACE, doc_count=7)]
-    # No config.collections → _all_collection_paths is empty → fallback path.
+    # No config.collections → configured_collection_paths is empty → fallback path.
     c = _make_client_spd(tmp_db, meta_rows, collections=[])
     with caplog.at_level(logging.DEBUG, logger="archon_search.server.routes_status"):
         response = c.get("/status")
@@ -1347,26 +1347,26 @@ def test_status_does_not_recount_documents_live(tmp_db: Path) -> None:
     spy.assert_not_called()
 
 
-def test_status_collision_basename_reports_last_write_wins_path(tmp_db: Path) -> None:
-    """S3/Q1 regression: two configured paths sharing a basename collapse to one name in
-    `_all_collection_paths` (collision-unaware key), so `/status` reports the LAST-registered
-    path for the surviving name. This pins the accepted (documented) last-write-wins behavior
-    so a future change to the lookup does not silently alter it."""
+def test_status_collision_basename_reports_each_folder_under_its_clash_name(tmp_db: Path) -> None:
+    """S14: two configured paths sharing a basename are named apart, so `/status` reports each its own path and
+    the bare basename names no configured folder."""
     from pathlib import Path as _Path
 
     from archon_search.constants import DEFAULT_NAMESPACE
 
-    # Both basenames are "reports"; the second entry wins the shared dict key.
-    meta_rows = [CollectionMeta(name="reports", namespace=DEFAULT_NAMESPACE, doc_count=3)]
+    meta_rows = [
+        CollectionMeta(name=name, namespace=DEFAULT_NAMESPACE)
+        for name in ("team_a_reports", "team_b_reports", "reports")
+    ]
     c = _make_client_spd(
         tmp_db, meta_rows, collections=["/team-a/reports", "/team-b/reports"]
     )
-    data = c.get("/status").json()
-    col = next(col for col in data["collections"] if col["name"] == "reports")
-    # Accepted limitation: the reported path is the second (last-write-wins) config path,
-    # which may be the "wrong" one for the collection — documented under the plan's Q1.
-    assert col["path"] == str(_Path("/team-b/reports").expanduser().resolve())
-    assert col["doc_count"] == 3
+    paths = {col["name"]: col["path"] for col in c.get("/status").json()["collections"]}
+    assert paths == {
+        "team_a_reports": str(_Path("/team-a/reports").resolve()),
+        "team_b_reports": str(_Path("/team-b/reports").resolve()),
+        "reports": "",
+    }
 
 
 def test_status_configured_but_not_ingested_collection_absent(tmp_db: Path) -> None:
