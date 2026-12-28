@@ -5,7 +5,6 @@ import asyncio
 import contextlib
 import dataclasses
 import logging
-import math
 from collections.abc import Callable
 from pathlib import Path
 from typing import assert_never
@@ -41,6 +40,7 @@ from archon_search.model_validation import (
     ModelValidationError,
     validate_embedding_model,
 )
+from archon_search.progress import IndexingStateStore
 from archon_search.server._collection_job import (
     SERVICE_NOT_READY_DETAIL,
     create_collection_job,
@@ -110,7 +110,13 @@ from archon_search.store import (
     StoreBusyError,
     is_valid_collection_name,
 )
-from archon_search.sync import configured_collection_paths, path_to_collection_name
+from archon_search.sync import (
+    AddRefusal,
+    added_collection_name,
+    configured_collection_paths,
+    forget_folder_name,
+    record_folder_names,
+)
 from archon_search.types import (
     DescriptionJob,
     IngestJob,
@@ -134,6 +140,13 @@ CONFIG_PERSIST_FAILED_CODE = "config_persist_failed"
 #: (a failed table drop also rolls the config change back); the exception text (store paths) is logged only.
 COLLECTION_DROP_FAILED_DETAIL = "could not remove the collection from the store; see the server log for details"
 COLLECTION_DROP_FAILED_CODE = "collection_drop_failed"
+#: Wire-facing 409 bodies of ``POST /collections/``.
+COLLECTION_REGISTERED_DETAIL = "collection already registered"
+COLLECTION_NAME_REGISTERED_DETAIL = "collection name already registered"
+_ADD_REFUSAL_DETAILS = {
+    AddRefusal.NAME_TAKEN: COLLECTION_NAME_REGISTERED_DETAIL,
+    AddRefusal.NAME_INVALID: "the folder's collection name is not valid or is longer than 64 characters",
+}
 
 # Job ``error`` text for background-task failures: the caught exception's message
 # may embed internals (LanceDB paths), so it goes to the server log only.
@@ -186,6 +199,16 @@ def _persist_config_or_500(config: SearchConfig, request: Request, rollback: Cal
     return None
 
 
+def _resolve_path(path: str) -> str:
+    """The form config paths are compared in: ``~/x`` and its absolute spelling are one path."""
+    return str(Path(path).expanduser().resolve())
+
+
+def _registered_paths(config: SearchConfig) -> set[str]:
+    """The resolved form of every path in both config lists."""
+    return {_resolve_path(p) for p in config.collections + config.pinned_collections}
+
+
 def _drop_path_from_config(config: SearchConfig, resolved: str) -> Callable[[], None]:
     """Remove *resolved* from both config path lists; return a callback re-inserting the removed entries.
 
@@ -195,14 +218,11 @@ def _drop_path_from_config(config: SearchConfig, resolved: str) -> Callable[[], 
     path (matched like the removal, so ``~/x`` and its absolute spelling are one entry).
     """
 
-    def _resolve(path: str) -> str:
-        return str(Path(path).expanduser().resolve())
-
     def _split(paths: list[str]) -> tuple[list[str], list[tuple[int, str]]]:
         kept: list[str] = []
         removed: list[tuple[int, str]] = []
         for index, p in enumerate(paths):
-            if _resolve(p) == resolved:
+            if _resolve_path(p) == resolved:
                 removed.append((index, p))
             else:
                 kept.append(p)
@@ -213,9 +233,9 @@ def _drop_path_from_config(config: SearchConfig, resolved: str) -> Callable[[], 
 
     def _restore() -> None:
         for paths, removed in ((config.collections, removed_collections), (config.pinned_collections, removed_pinned)):
-            present = {_resolve(p) for p in paths}
+            present = {_resolve_path(p) for p in paths}
             for index, p in removed:
-                if _resolve(p) not in present:
+                if _resolve_path(p) not in present:
                     paths.insert(index, p)
 
     return _restore
@@ -230,9 +250,15 @@ def _save_config_after_rollback(config: SearchConfig, request: Request, reason: 
 
 
 def _rollback_config_entry(config: SearchConfig, request: Request, resolved: str, reason: str) -> None:
-    """Remove *resolved* from ``config.collections`` if still there (a concurrent DELETE may have removed it), then save best-effort."""
+    """Undo add_collection's config entry and folder name record.
+
+    *resolved* is removed from ``config.collections`` if still there (a concurrent DELETE may have removed it), and its
+    name is forgotten unless the config still holds the path; the config is saved best-effort.
+    """
     if resolved in config.collections:
         config.collections.remove(resolved)
+    if resolved not in _registered_paths(config):
+        forget_folder_name(config.db_path, resolved)
     _save_config_after_rollback(config, request, reason)
 
 
@@ -246,12 +272,20 @@ async def _rollback_add(
     ns: str,
     reason: str,
 ) -> None:
-    """Undo add_collection's config entry and stub meta row; failures are logged, never raised."""
+    """Undo add_collection's config entry, name record and stub meta row; failures are logged, never raised."""
     _rollback_config_entry(config, request, resolved, reason)
     try:
         await search_store.delete_collection_meta(collection_name, ns)
     except Exception:
         logger.exception("Failed to rollback meta after %s", reason)
+
+
+def _clear_recorded_progress(state_store: IndexingStateStore, name: str) -> None:
+    """Drop the recorded indexing progress of *name*, best-effort: a failure is logged, never raised."""
+    try:
+        state_store.remove_collection(name)
+    except Exception:
+        logger.warning("Could not clear the recorded progress of collection %s", name, exc_info=True)
 
 
 def _collection_drop_failed_response() -> JSONResponse:
@@ -420,6 +454,9 @@ _ERROR_500_ADD_COLLECTION = {
 async def add_collection(body: AddCollectionRequest, request: Request) -> JobResponse | JSONResponse:
     """Add a new collection: persist config + enqueue ingest. Returns 202 + IngestJob.
 
+    The collection takes the folder's name, or a longer one when another configured folder holds it; no other folder
+    changes its name.
+
     Admin key required: it appends the path to the shared ``archon-search.toml`` collection list, which the
     startup sync and ``POST /sync`` process for every namespace.
 
@@ -437,7 +474,6 @@ async def add_collection(body: AddCollectionRequest, request: Request) -> JobRes
 async def _add_collection(body: AddCollectionRequest, request: Request, slot: IngestSlot) -> JobResponse | JSONResponse:
     """The body of :func:`add_collection`; *slot* passes to the ingest task it starts."""
     config: SearchConfig = request.app.state.config
-    store: JobStore = request.app.state.job_store
     search_store = request.app.state.search_store
     ns: str = request.state.namespace
 
@@ -461,27 +497,93 @@ async def _add_collection(body: AddCollectionRequest, request: Request, slot: In
     except PathUnsafeError as e:
         raise HTTPException(status_code=400, detail=unsafe_path_detail(e.reason))
 
-    # Dedup check against resolved paths from both lists
-    existing_resolved = {
-        str(Path(p).expanduser().resolve())
-        for p in config.collections + config.pinned_collections
-    }
-    if resolved in existing_resolved:
-        return JSONResponse({"detail": "collection already registered"}, status_code=409)
-
-    # Global name uniqueness check across all namespaces
-    collection_name = path_to_collection_name(resolved)
+    if resolved in _registered_paths(config):
+        return JSONResponse({"detail": COLLECTION_REGISTERED_DETAIL}, status_code=409)
     all_meta = await search_store.get_all_collections_meta()
-    if any(m.name == collection_name for m in all_meta):
-        return JSONResponse({"detail": "collection name already registered"}, status_code=409)
 
+    # No await from here to the name record: a concurrent add sees this one in the config and the record.
+    current = configured_collection_paths(config)
+    # Checked again: another add may have registered the path during the read above.
+    if resolved in current.values():
+        return JSONResponse({"detail": COLLECTION_REGISTERED_DETAIL}, status_code=409)
+    # First the current folders' names, so a lost or never-written record renames none of them.
+    record_folder_names(config.db_path, {path: name for name, path in current.items()})
+    # Stored names of all namespaces: a collection name is global.
+    collection_name = added_collection_name(config, resolved, {m.name for m in all_meta})
+    if isinstance(collection_name, AddRefusal):
+        return JSONResponse({"detail": _ADD_REFUSAL_DETAILS[collection_name]}, status_code=409)
+    # A folder that left the config before it was stored may have left progress under this name.
+    _clear_recorded_progress(request.app.state.state_store, collection_name)
     config.collections.append(resolved)
     persist_error = _persist_config_or_500(config, request, lambda: config.collections.remove(resolved))
     if persist_error is not None:
         return persist_error
+    record_folder_names(config.db_path, {resolved: collection_name})
 
-    # Write stub meta — update_collection_meta acquires the per-collection lock internally.
-    # StoreBusyError → 503; ValueError → 409 TOCTOU race; other → 500.
+    # Taken before the stub write and then held for the ingest task, so no other write of this name interleaves.
+    lock_result = await acquire_collection_lock_or_503(search_store, collection_name)
+    if isinstance(lock_result, JSONResponse):
+        _rollback_config_entry(config, request, resolved, "ingest-lock timeout")
+        retry_after = lock_result.headers.get("Retry-After", "")
+        return JSONResponse(
+            {"detail": f"store busy; retry in {retry_after} seconds"},
+            status_code=503,
+            headers={"Retry-After": retry_after},
+        )
+
+    handed_to_task = False
+    try:
+        job = await _write_stub_and_create_job(
+            config, request, search_store=search_store, resolved=resolved, collection_name=collection_name, ns=ns,
+            active_model=active_model,
+        )
+        if isinstance(job, JSONResponse):
+            return job
+        ingest_body = IngestRequest(
+            collection=collection_name,
+            path=body.path,
+            ingested_by=parse_ingested_by_header(request.headers.get("X-Ingested-By")),
+        ).with_resolved_path(resolved)
+        _track_background_task(
+            request.app.state, _ingest_task(request.app.state, job.job_id, ingest_body, ns, lock_result), slot=slot
+        )
+        handed_to_task = True
+    finally:
+        if not handed_to_task:
+            if isinstance(lock_result, asyncio.Lock) and lock_result.locked():
+                lock_result.release()
+            # Only after the release (as in DELETE): discard_lock keeps an entry a queued waiter still needs.
+            search_store.discard_lock(collection_name)
+
+    return JobResponse(**job_to_dict(job))
+
+
+async def _write_stub_and_create_job(
+    config: SearchConfig,
+    request: Request,
+    *,
+    search_store: SearchStore,
+    resolved: str,
+    collection_name: str,
+    ns: str,
+    active_model: str,
+) -> IngestJob | JSONResponse:
+    """Write the stub meta row of the added collection and create its ingest job.
+
+    The caller holds ``lock_for(collection_name)``. A refusal or failure rolls back what the add wrote and returns the
+    response to send.
+    """
+    try:
+        stored = await search_store.get_all_collections_meta()
+    except Exception:
+        logger.exception("Failed to re-read the stored collection names before adding %s", collection_name)
+        _rollback_config_entry(config, request, resolved, "stored-name re-read failure")
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
+    # An ingest may have stored the name since the first read; its row must not be overwritten by the stub.
+    if any(m.name == collection_name for m in stored):
+        _rollback_config_entry(config, request, resolved, "name stored meanwhile")
+        return JSONResponse({"detail": COLLECTION_NAME_REGISTERED_DETAIL}, status_code=409)
+
     try:
         await search_store.update_collection_meta(
             CollectionMeta(
@@ -494,64 +596,27 @@ async def _add_collection(body: AddCollectionRequest, request: Request, slot: In
                 community_rebuild_job_id=None,
                 metadata_reindex_job_id=None,
                 schema_version=STORE_SCHEMA_VERSION,
-            )
+            ),
+            _locked_by_caller=True,
         )
-    except StoreBusyError as e:
-        _rollback_config_entry(config, request, resolved, "stub meta write store-busy")
-        retry_after = str(math.ceil(e.timeout_s))
-        return JSONResponse(
-            {"detail": f"store busy; retry in {retry_after} seconds"},
-            status_code=503,
-            headers={"Retry-After": retry_after},
-        )
-    except ValueError:
-        # TOCTOU race: name claimed by another namespace between check and write
-        _rollback_config_entry(config, request, resolved, "stub meta write name race")
-        return JSONResponse({"detail": "collection name already registered"}, status_code=409)
     except Exception:
         logger.exception("Failed to write the stub meta row for collection %s", collection_name)
-        _rollback_config_entry(config, request, resolved, "stub meta write failure")
-        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
-
-    # Pre-acquire the per-collection lock for the ingest task.
-    lock_result = await acquire_collection_lock_or_503(search_store, collection_name)
-    if isinstance(lock_result, JSONResponse):
-        # Lock busy for ingest task — roll back config and meta to leave clean state.
+        # The write may have failed after storing the row, which would refuse every later add of the name.
         await _rollback_add(
             config, request, search_store=search_store, resolved=resolved, collection_name=collection_name, ns=ns,
-            reason="ingest-lock timeout",
+            reason="stub meta write failure",
         )
-        retry_after_val = lock_result.headers.get("Retry-After", "")
-        return JSONResponse(
-            {"detail": f"store busy; retry in {retry_after_val} seconds"},
-            status_code=503,
-            headers={"Retry-After": retry_after_val},
-        )
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
-    ingested_by = parse_ingested_by_header(request.headers.get("X-Ingested-By"))
     try:
-        job = store.create(namespace=ns, collection=collection_name)
+        return request.app.state.job_store.create(namespace=ns, collection=collection_name)
     except Exception:
         logger.exception("Failed to create the ingest job for collection %s", collection_name)
-        try:
-            await _rollback_add(
-                config, request, search_store=search_store, resolved=resolved, collection_name=collection_name, ns=ns,
-                reason="job creation failure",
-            )
-        finally:
-            if isinstance(lock_result, asyncio.Lock) and lock_result.locked():
-                lock_result.release()
-            # Only after the release (as in DELETE): discard_lock keeps an entry a queued waiter still needs.
-            search_store.discard_lock(collection_name)
+        await _rollback_add(
+            config, request, search_store=search_store, resolved=resolved, collection_name=collection_name, ns=ns,
+            reason="job creation failure",
+        )
         return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
-    ingest_body = IngestRequest(
-        collection=collection_name, path=body.path, ingested_by=ingested_by
-    ).with_resolved_path(resolved)
-    _track_background_task(
-        request.app.state, _ingest_task(request.app.state, job.job_id, ingest_body, ns, lock_result), slot=slot
-    )
-
-    return JobResponse(**job_to_dict(job))
 
 
 @router.delete(
@@ -600,8 +665,8 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
     resolved = path_to_name.get(name, "")
 
     # Resolve config lists for comparison
-    collections_resolved = [str(Path(p).expanduser().resolve()) for p in config.collections]
-    pinned_resolved = [str(Path(p).expanduser().resolve()) for p in config.pinned_collections]
+    collections_resolved = [_resolve_path(p) for p in config.collections]
+    pinned_resolved = [_resolve_path(p) for p in config.pinned_collections]
 
     in_collections = resolved in collections_resolved
     in_pinned = resolved in pinned_resolved

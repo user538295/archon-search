@@ -7929,3 +7929,21 @@ async def test_ingest_chunks_still_stores_lone_chunk_with_int_text(connected_sto
 
     [row] = await connected_store.get_chunks_by_ids(col_name, [chunk.chunk_id])
     assert row["text"] == "7"
+
+
+@pytest.mark.asyncio
+async def test_update_collection_meta_concurrent_first_writes_both_land(tmp_path: Path) -> None:
+    """Two collections' first meta writes hold different locks: both succeed although each may create the table."""
+    from archon_search.collection_meta import CollectionMeta
+
+    store = SearchStore(tmp_path / "db")
+    await store.connect()
+    try:
+        await asyncio.gather(
+            store.update_collection_meta(CollectionMeta(name="first", namespace="default")),
+            store.update_collection_meta(CollectionMeta(name="second", namespace="default")),
+        )
+
+        assert sorted(meta.name for meta in await store.get_all_collections_meta()) == ["first", "second"]
+    finally:
+        await store.disconnect()

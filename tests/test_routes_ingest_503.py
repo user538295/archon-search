@@ -233,9 +233,9 @@ def test_post_collections_503_leaves_no_orphaned_state(
         "503 must not leave the collection path in config.collections"
     )
 
-    # Stub meta was written then rolled back via delete_collection_meta.
-    mock_store.update_collection_meta.assert_called_once()
-    mock_store.delete_collection_meta.assert_called_once()
+    # The lock is taken before the stub meta write, so there is no row to write or roll back.
+    mock_store.update_collection_meta.assert_not_called()
+    mock_store.delete_collection_meta.assert_not_called()
 
     # No new job must have been created.
     final_job_count = len(jobs._jobs) if hasattr(jobs, "_jobs") else 0

@@ -4805,7 +4805,7 @@
         "summary": "List Collections"
       },
       "post": {
-        "description": "Add a new collection: persist config + enqueue ingest. Returns 202 + IngestJob.\n\nAdmin key required: it appends the path to the shared ``archon-search.toml`` collection list, which the\nstartup sync and ``POST /sync`` process for every namespace.\n\nRefused ``503 ingest_busy`` while ``[ingest].max_concurrent_tasks`` ingest jobs are running, before any side effect.",
+        "description": "Add a new collection: persist config + enqueue ingest. Returns 202 + IngestJob.\n\nThe collection takes the folder's name, or a longer one when another configured folder holds it; no other folder\nchanges its name.\n\nAdmin key required: it appends the path to the shared ``archon-search.toml`` collection list, which the\nstartup sync and ``POST /sync`` process for every namespace.\n\nRefused ``503 ingest_busy`` while ``[ingest].max_concurrent_tasks`` ingest jobs are running, before any side effect.",
         "operationId": "add_collection_collections__post",
         "requestBody": {
           "content": {

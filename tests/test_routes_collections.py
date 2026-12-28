@@ -30,7 +30,7 @@ from archon_search.server._ingest_lock import (
     STORE_BUSY_DETAIL,
 )
 from archon_search.server.app import create_app
-from archon_search.store import CollectionLockNotHeldError, StoreBusyError
+from archon_search.store import CollectionLockNotHeldError
 from archon_search.sync import path_to_collection_name
 from archon_search.types import (
     CommunityRebuildJob,
@@ -1092,7 +1092,7 @@ def test_add_collection_writes_stub_meta(
 def test_add_collection_rollback_on_meta_failure(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """POST /collections/ returns 500 and reverts config when update_collection_meta raises non-ValueError."""
+    """POST /collections/ returns 500 and reverts config when the stub meta write raises."""
     import asyncio as _asyncio
 
     src = tmp_path / "myproject"
@@ -1106,7 +1106,7 @@ def test_add_collection_rollback_on_meta_failure(
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
-    # Provide a real lock so the pre-acquire (moved before state mutation) can succeed.
+    # Provide a real lock: the route takes it before the stub write.
     mock_store.lock_for = MagicMock(return_value=_asyncio.Lock())
 
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
@@ -1124,7 +1124,7 @@ def test_add_collection_rollback_on_meta_failure(
 def test_add_collection_cross_namespace_race_returns_409(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """POST /collections/ returns 409 (not 500) when update_collection_meta raises ValueError (TOCTOU race)."""
+    """POST /collections/ returns 409 when the name is stored between the first read and the stub write (TOCTOU)."""
     import asyncio as _asyncio
 
     src = tmp_path / "myproject"
@@ -1133,14 +1133,13 @@ def test_add_collection_cross_namespace_race_returns_409(
     cfg.db_path = str(tmp_path / "search")
 
     mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=[])
-    mock_store.update_collection_meta = AsyncMock(
-        side_effect=ValueError("Collection belongs to other namespace")
-    )
+    stored_meanwhile = CollectionMeta(name=path_to_collection_name(str(src)), namespace="other")
+    mock_store.get_all_collections_meta = AsyncMock(side_effect=[[], [stored_meanwhile]])
+    mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
-    # Provide a real lock so the pre-acquire (moved before state mutation) can succeed.
+    # Provide a real lock: the route takes it before the stub write.
     mock_store.lock_for = MagicMock(return_value=_asyncio.Lock())
 
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
@@ -1150,6 +1149,8 @@ def test_add_collection_cross_namespace_race_returns_409(
     response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 409
+    assert response.json() == {"detail": "collection name already registered"}
+    mock_store.update_collection_meta.assert_not_awaited()
     # Config must be reverted
     updated_config: SearchConfig = app.state.config
     assert str(src.resolve()) not in updated_config.collections
@@ -3178,7 +3179,7 @@ def test_add_collection_rollback_save_failure(
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
-    # Provide a real lock so the pre-acquire (moved before state mutation) can succeed.
+    # Provide a real lock: the route takes it before the stub write.
     mock_store.lock_for = MagicMock(return_value=_asyncio.Lock())
 
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
@@ -3358,35 +3359,35 @@ _BUSY_BODY = {"detail": "store busy; retry in 30 seconds"}
 
 
 @pytest.mark.parametrize(
-    ("meta_error", "lock_busy", "expected_status", "expected_body"),
+    ("lock_busy", "expected_status", "expected_body"),
     [
-        (StoreBusyError(timeout_s=30.0), False, 503, _BUSY_BODY),
-        (ValueError("name taken"), False, 409, {"detail": "collection name already registered"}),
-        (None, True, 503, _BUSY_BODY),
+        (False, 409, {"detail": "collection name already registered"}),
+        (True, 503, _BUSY_BODY),
     ],
-    ids=["store-busy-503", "name-race-409", "ingest-lock-503"],
+    ids=["name-race-409", "ingest-lock-503"],
 )
 def test_add_collection_error_status_preserved_when_rollback_save_fails(
     tmp_path: Path,
     tmp_store: JobStore,
-    meta_error: Exception | None,
     lock_busy: bool,
     expected_status: int,
     expected_body: dict[str, str],
 ) -> None:
-    """A StoreBusyError (503) or TOCTOU ValueError (409) on the stub meta write, or an ingest-lock timeout
-    (503, stub meta deleted), keeps its status even when the rollback config save raises."""
+    """A name stored since the first read (409), or an ingest-lock timeout (503), writes no stub meta and keeps its
+    status even when the rollback config save raises."""
     src = tmp_path / "myproject"
     src.mkdir()
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
     mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=[])
-    mock_store.update_collection_meta = AsyncMock(side_effect=meta_error)
+    stored_meanwhile = CollectionMeta(name=path_to_collection_name(str(src)), namespace="other")
+    mock_store.get_all_collections_meta = AsyncMock(side_effect=[[], [stored_meanwhile]])
+    mock_store.update_collection_meta = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
+    mock_store.lock_for = MagicMock(return_value=asyncio.Lock())
 
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
     app.state.config_path = str(tmp_path / "archon-search.toml")
@@ -3419,7 +3420,8 @@ def test_add_collection_error_status_preserved_when_rollback_save_fails(
         assert response.headers["Retry-After"] == "30"
     assert calls["n"] == 2
     assert app.state.config.collections == []
-    assert mock_store.delete_collection_meta.await_count == (1 if lock_busy else 0)
+    mock_store.update_collection_meta.assert_not_awaited()
+    mock_store.delete_collection_meta.assert_not_awaited()
 
 
 _SECRET_EXC_TEXT = "/very/secret/internal/path/store.lance"
@@ -3582,10 +3584,8 @@ def _raise_after_concurrent_delete(app: object, resolved: str, error: Exception)
 @pytest.mark.parametrize(
     ("failure_point", "expected_status", "expected_body", "expected_meta_deletes"),
     [
-        ("stub-meta-store-busy", 503, _BUSY_BODY, 0),
-        ("stub-meta-name-race", 409, {"detail": "collection name already registered"}, 0),
-        ("stub-meta-other", 500, {"detail": "internal error"}, 0),
-        ("ingest-lock-busy", 503, _BUSY_BODY, 1),
+        ("stub-meta", 500, {"detail": "internal error"}, 1),
+        ("ingest-lock-busy", 503, _BUSY_BODY, 0),
         ("job-create", 500, {"detail": "internal error"}, 1),
     ],
 )
@@ -3609,15 +3609,10 @@ def test_add_collection_rollback_tolerates_entry_already_removed_by_concurrent_d
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
     c = _authed_client(app)
 
-    stub_meta_errors = {
-        "stub-meta-store-busy": StoreBusyError(timeout_s=30.0),
-        "stub-meta-name-race": ValueError("name taken"),
-        "stub-meta-other": RuntimeError("disk error"),
-    }
     busy_response = JSONResponse({"detail": "busy"}, status_code=503, headers={"Retry-After": "30"})
-    if failure_point in stub_meta_errors:
+    if failure_point == "stub-meta":
         mock_store.update_collection_meta.side_effect = _raise_after_concurrent_delete(
-            app, resolved, stub_meta_errors[failure_point]
+            app, resolved, RuntimeError("disk error")
         )
         failure_patch = nullcontext()
     elif failure_point == "ingest-lock-busy":
@@ -4317,45 +4312,6 @@ def test_collection_add_oserror_returns_500_envelope(
 
     assert response.status_code == 500
     assert response.json() == {"detail": "internal error"}
-
-
-def test_create_collection_returns_503_on_lock_timeout(
-    tmp_path: Path, tmp_store: JobStore
-) -> None:
-    """POST /collections/ returns 503 with Retry-After when update_collection_meta raises StoreBusyError."""
-    import asyncio as _asyncio
-
-    from archon_search.store import StoreBusyError
-
-    src = tmp_path / "myproject"
-    src.mkdir()
-    cfg = SearchConfig()
-    cfg.db_path = str(tmp_path / "search")
-
-    mock_store = MagicMock()
-    mock_store.get_all_collections_meta = AsyncMock(return_value=[])
-    mock_store.update_collection_meta = AsyncMock(side_effect=StoreBusyError(timeout_s=30.0))
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-    mock_store.lock_for = MagicMock(return_value=_asyncio.Lock())
-
-    app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
-
-    key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
-    c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
-
-    response = c.post("/collections/", json={"path": str(src)})
-
-    assert response.status_code == 503
-    assert response.headers["Retry-After"] == "30"
-    # Body must use standard {"detail": "..."} shape — no "error" key
-    data = response.json()
-    assert "error" not in data
-    assert data["detail"] == "store busy; retry in 30 seconds"
-    # Config must be reverted — path should not be persisted on busy lock
-    updated_config: SearchConfig = app.state.config
-    assert str(src.resolve()) not in updated_config.collections
 
 
 def test_create_collection_returns_503_on_ingest_lock_timeout(

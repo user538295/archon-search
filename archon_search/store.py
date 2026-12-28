@@ -1922,6 +1922,13 @@ class SearchStore:
             if meta is None:
                 self.discard_lock(collection)
 
+    async def _open_or_create_meta_table(self, db: lancedb.db.AsyncConnection) -> lancedb.table.AsyncTable:
+        """Open the shared metadata table, creating it on first use."""
+        if _META_TABLE in await list_all_table_names(db):
+            return await db.open_table(_META_TABLE)
+        # exist_ok: the write locks are per collection, so another collection's first write may create it meanwhile.
+        return await db.create_table(_META_TABLE, schema=self._meta_schema(), exist_ok=True)
+
     async def update_collection_meta(self, meta: CollectionMeta, *, _locked_by_caller: bool = False) -> None:
         """Upsert *meta* into the shared metadata table, by ``meta.name``.
 
@@ -1959,28 +1966,24 @@ class SearchStore:
                 raise StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S) from e
         try:
             db = self._require_connected()
-            all_names: list[str] = await list_all_table_names(db)
-            if _META_TABLE not in all_names:
-                table = await db.create_table(_META_TABLE, schema=self._meta_schema())
-            else:
-                table = await db.open_table(_META_TABLE)
-                # Upsert = delete existing row by name, then insert.
-                # name is validated against _COLLECTION_RE (alphanumeric + underscore/dash),
-                # so it is safe to use directly in the SQL filter expression.
-                rows = await table.query().to_list()
-                existing = next((r for r in rows if r["name"] == meta.name), None)
-                if existing is not None:
-                    existing_ns = existing.get("namespace") or DEFAULT_NAMESPACE
-                    if existing_ns != meta.namespace:
-                        logger.error(
-                            "update_collection_meta: name %r is registered under namespace %r, "
-                            "refusing to overwrite with namespace %r",
-                            meta.name, existing_ns, meta.namespace,
-                        )
-                        raise ValueError(
-                            f"Collection {meta.name!r} belongs to namespace {existing_ns!r}; "
-                            f"cannot reassign to {meta.namespace!r}"
-                        )
+            table = await self._open_or_create_meta_table(db)
+            # Upsert = delete existing row by name, then insert.
+            # name is validated against _COLLECTION_RE (alphanumeric + underscore/dash),
+            # so it is safe to use directly in the SQL filter expression.
+            rows = await table.query().to_list()
+            existing = next((r for r in rows if r["name"] == meta.name), None)
+            if existing is not None:
+                existing_ns = existing.get("namespace") or DEFAULT_NAMESPACE
+                if existing_ns != meta.namespace:
+                    logger.error(
+                        "update_collection_meta: name %r is registered under namespace %r, "
+                        "refusing to overwrite with namespace %r",
+                        meta.name, existing_ns, meta.namespace,
+                    )
+                    raise ValueError(
+                        f"Collection {meta.name!r} belongs to namespace {existing_ns!r}; "
+                        f"cannot reassign to {meta.namespace!r}"
+                    )
 
             description_embedding_json = (
                 json.dumps(meta.description_embedding) if meta.description_embedding is not None else ""
@@ -2190,11 +2193,7 @@ class SearchStore:
             raise ValueError(f"collection {collection!r} != meta.name {meta.name!r}")
         _validate_namespace(meta.namespace)
         self._validate_collection(meta.name)
-        all_names: list[str] = await list_all_table_names(db)
-        if _META_TABLE not in all_names:
-            table = await db.create_table(_META_TABLE, schema=self._meta_schema())
-        else:
-            table = await db.open_table(_META_TABLE)
+        table = await self._open_or_create_meta_table(db)
 
         description_embedding_json = (
             json.dumps(meta.description_embedding) if meta.description_embedding is not None else ""

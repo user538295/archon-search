@@ -307,9 +307,12 @@ def remember_folder_names(config: SearchConfig) -> None:
 
 
 def record_folder_names(db_path: str | Path, names: dict[str, str]) -> None:
-    """Merge ``names`` ({resolved path: name}) into the name record; drops nothing."""
+    """Merge ``names`` ({resolved path: name}) into the name record; drops nothing, and writes only a change."""
     db_dir = _db_dir(db_path)
-    _write_folder_names(db_dir, _read_name_map(db_dir / _FOLDER_NAMES_FILE) | names)
+    record = _read_name_map(db_dir / _FOLDER_NAMES_FILE)
+    merged = record | names
+    if merged != record:
+        _write_folder_names(db_dir, merged)
 
 
 def forget_folder_name(db_path: str | Path, resolved_path: str) -> None:

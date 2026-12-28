@@ -9,7 +9,8 @@ On timeout it builds a 503 with a ``Retry-After`` header and the body
 (:data:`STORE_BUSY_DETAIL`: the lock holder may be any write — an ingest, a DELETE, a job's creation, a reindex —
 so the detail names none of them):
 every caller but POST /collections/ returns that response unchanged, while
-POST /collections/ rolls back its config entry and stub meta row and answers with its own
+POST /collections/ rolls back its config entry and folder name record (it has written no stub meta row yet: it takes
+the lock first) and answers with its own
 body ``{"detail": "store busy; retry in N seconds"}`` (N = the same ``Retry-After`` value).
 :func:`store_busy_503` also builds DELETE /collections/{name}'s 503 refusal while a job — or a write that creates no job,
 registered in ``SearchStore.collection_writer`` (:data:`COLLECTION_WRITER_IN_PROGRESS_DETAIL`) — may still be writing to
