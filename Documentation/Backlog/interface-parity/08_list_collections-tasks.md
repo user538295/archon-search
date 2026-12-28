@@ -222,7 +222,7 @@ flowchart LR
         - #integration_test — `test_add_concurrent_distinctOrRefused` — `a/docs` with `b/docs` both accepted, same path twice one refused
         - #integration_test — `test_add_nameIngestedMeanwhile_409` — a `POST /ingest` storing the name between the first read and the stub write: `409`, its metadata row unchanged, config and record rolled back
         - #integration_test — `test_add_clearsStaleProgress_andRollbackForgets` — no old `failed`; a failed add leaves no record
-- [ ] **T-3** — e2e: add `b/docs` beside a never-stored `a/docs`, restart and sync, and check both names; set the app's config path so the add is persisted and keep `a/docs` empty or nonexistent #tester-role
+- [x] **T-3** — e2e: add `b/docs` beside a never-stored `a/docs`, restart and sync, and check both names; set the app's config path so the add is persisted and keep `a/docs` empty or nonexistent #tester-role
     - — · 3.0h
     - needs BE-9, BE-11 · completes S26
     - Tests
