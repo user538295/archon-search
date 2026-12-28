@@ -1077,6 +1077,16 @@ class TestManifestRemoveEntry:
         # Must not raise
         manifest_remove_entry(nonexistent, "sessions")
 
+    def test_manifest_remove_entry_keeps_other_entries_as_read(self, tmp_path: Path) -> None:
+        from archon_search.sync import manifest_remove_entry
+
+        manifest_path = tmp_path / "sync_manifest.json"
+        manifest_path.write_text(json.dumps({"sessions": "/s", "odd": 1, "nested": {"a": None}}))
+
+        manifest_remove_entry(manifest_path, "sessions")
+
+        assert json.loads(manifest_path.read_text()) == {"odd": 1, "nested": {"a": None}}
+
     def test_manifest_remove_entry_swallows_oserror(self, tmp_path: Path) -> None:
         from archon_search.sync import manifest_remove_entry
 

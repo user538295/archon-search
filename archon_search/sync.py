@@ -208,13 +208,14 @@ def _name_resolved(resolved_paths: list[str], db_dir: Path) -> dict[str, str]:
         return {}
     recorded = _read_name_map(db_dir / _FOLDER_NAMES_FILE)
     manifest_names: dict[str, str] = {}
-    for name, path in _read_name_map(db_dir / _MANIFEST_FILE).items():
+    manifest_path = sync_manifest_path(db_dir)
+    for name, path in _read_name_map(manifest_path).items():
         if name == _LEGACY_COLLECTION:
             continue
         try:
             resolved = str(Path(path).expanduser().resolve())
         except (OSError, RuntimeError, ValueError) as exc:  # an unknown ``~user``, a NUL byte
-            _warn_bad_name_file(db_dir / _MANIFEST_FILE, "Ignoring the path of %r in the sync manifest: %s", name, exc)
+            _warn_bad_name_file(manifest_path, "Ignoring the path of %r in the sync manifest: %s", name, exc)
             continue
         manifest_names.setdefault(resolved, name)
 
@@ -344,16 +345,27 @@ def manifest_lookup_by_path(manifest_path: Path, resolved_path: str) -> str | No
     return None
 
 
+def sync_manifest_path(db_path: str | Path) -> Path:
+    """Return the path of the folder sync's manifest, ``{collection_name: path}``, of the store at ``db_path``."""
+    return _db_dir(db_path) / _MANIFEST_FILE
+
+
 def manifest_remove_entry(manifest_path: Path, col_name: str) -> None:
-    """Remove col_name from manifest JSON. Best-effort — silently ignores all errors."""
-    if not manifest_path.exists():
-        return
+    """Remove col_name from manifest JSON. Best-effort: a failed write is logged, never raised.
+
+    A manifest that is absent, unreadable or holds no JSON object is left as it is. Every other entry is kept as read.
+    """
     try:
         data = json.loads(manifest_path.read_text())
-        data.pop(col_name, None)
+    except (OSError, ValueError):  # ValueError covers undecodable bytes and corrupt JSON
+        return
+    if not isinstance(data, dict) or col_name not in data:
+        return
+    del data[col_name]
+    try:
         atomic_write_json(manifest_path, data)
-    except (json.JSONDecodeError, OSError):
-        pass
+    except OSError as exc:
+        logger.warning("Could not write %s: %s", manifest_path, exc)
 
 
 class SearchCollectionSync:
@@ -417,7 +429,7 @@ class SearchCollectionSync:
 
         result = SyncResult()
         store = self._pipeline.store
-        manifest_path = store._db_path / _MANIFEST_FILE
+        manifest_path = sync_manifest_path(store._db_path)
 
         # Crash recovery: reset stale IN_PROGRESS → PENDING
         self._reset_stale_in_progress()

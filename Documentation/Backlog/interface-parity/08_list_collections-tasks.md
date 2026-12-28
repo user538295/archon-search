@@ -230,7 +230,7 @@ flowchart LR
 
 ### Phase 5 · Delete a collection and the others keep their names and documents *(`DELETE`, re-add, a delete during a sync)*
 
-- [ ] **BE-12** — `DELETE /collections/{name}` removes recorded progress (best-effort) after the removal succeeded (both success exits), and forgets the folder name on every exit that leaves the config entry removed (success, and the `500` after the table was dropped), and removes its sync manifest entry with `manifest_remove_entry` (hardened to ignore an undecodable or non-object manifest, so it never fails the delete), only when the config no longer holds the path; a rolled-back delete keeps all of them; regenerate the OpenAPI files if the `DELETE` docstring changes #backend-role
+- [x] **BE-12** — `DELETE /collections/{name}` removes recorded progress (best-effort) after the removal succeeded (both success exits), and forgets the folder name on every exit that leaves the config entry removed (success, and the `500` after the table was dropped), and removes its sync manifest entry with `manifest_remove_entry` (hardened to ignore an undecodable or non-object manifest, so it never fails the delete), only when the config no longer holds the path; a rolled-back delete keeps all of them; regenerate the OpenAPI files if the `DELETE` docstring changes #backend-role
     - Interface Adapter · 4.0h
     - needs BE-9, BE-11 · completes S16, S28
     - Tests

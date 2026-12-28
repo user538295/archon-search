@@ -100,7 +100,7 @@ Per-call-site `OSError` handling is deliberate, not uniform:
 | Site | On `OSError` |
 |------|--------------|
 | `sync._write_manifest` + progress writes invoked through sync | **Swallowed** by `sync.py::_safe_state_update` (`except Exception`); partial state is recoverable on the next sync pass. |
-| `sync.manifest_remove_entry` | **Swallowed** by its own local `except (json.JSONDecodeError, OSError): pass`. |
+| `sync.manifest_remove_entry` | **Swallowed** by its own local `except OSError`, logged as a WARNING. An absent, unreadable or non-object manifest is left as it is (no write). |
 | `key_manager._generate_and_write` | **Propagates** — fatal at startup; the operator must intervene. Concurrent-bootstrap `FileExistsError` is recovered (the other writer won the race). |
 | `key_manager._write_key_file` (rotation) | `DurabilityUnconfirmedError` is logged as a WARNING and treated as written. Any other `OSError` (directory creation included) is logged with its traceback and raised as `KeyFileWriteError` (`ROTATE_WRITE_FAILED_DETAIL`); `keys.json` is not touched. |
 | `key_manager.KeyStore._write` | `DurabilityUnconfirmedError` is logged as a WARNING and the mutation succeeds. Any other `OSError` propagates: inside a rotation it becomes `RotationIncompleteError` (`ROTATE_KEYS_JSON_FAILED_DETAIL`); from `POST /keys` / `DELETE /keys/{key_id}` the JSON `500` `key creation failed; see the server log for details` / `key revocation failed; see the server log for details` (`CREATE_KEY_FAILED_DETAIL`, `REVOKE_KEY_FAILED_DETAIL`), from MCP `create_key` / `revoke_key` `internal_error` with the same text; from the startup write of the TOML records it fails the lifespan, so the server does not start. |

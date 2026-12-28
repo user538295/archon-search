@@ -115,7 +115,9 @@ from archon_search.sync import (
     added_collection_name,
     configured_collection_paths,
     forget_folder_name,
+    manifest_remove_entry,
     record_folder_names,
+    sync_manifest_path,
 )
 from archon_search.types import (
     DescriptionJob,
@@ -249,6 +251,18 @@ def _save_config_after_rollback(config: SearchConfig, request: Request, reason: 
         logger.exception("Failed to rollback config after %s", reason)
 
 
+def _forget_unconfigured_folder(config: SearchConfig, resolved: str) -> bool:
+    """Forget the folder name of *resolved* unless the config holds that path; return whether it does not.
+
+    *resolved* is ``""`` for a collection with no configured folder, which has no name to forget.
+    """
+    if resolved in _registered_paths(config):
+        return False
+    if resolved:
+        forget_folder_name(config.db_path, resolved)
+    return True
+
+
 def _rollback_config_entry(config: SearchConfig, request: Request, resolved: str, reason: str) -> None:
     """Undo add_collection's config entry and folder name record.
 
@@ -257,8 +271,7 @@ def _rollback_config_entry(config: SearchConfig, request: Request, resolved: str
     """
     if resolved in config.collections:
         config.collections.remove(resolved)
-    if resolved not in _registered_paths(config):
-        forget_folder_name(config.db_path, resolved)
+    _forget_unconfigured_folder(config, resolved)
     _save_config_after_rollback(config, request, reason)
 
 
@@ -286,6 +299,19 @@ def _clear_recorded_progress(state_store: IndexingStateStore, name: str) -> None
         state_store.remove_collection(name)
     except Exception:
         logger.warning("Could not clear the recorded progress of collection %s", name, exc_info=True)
+
+
+def _forget_deleted_folder(config: SearchConfig, name: str, resolved: str) -> None:
+    """Forget the folder name and sync manifest entry of the deleted collection *name*, unless *resolved* is configured.
+
+    Left in place they would let the next sync drop content added under *name*. Best-effort: a failure is logged,
+    never raised.
+    """
+    try:
+        if _forget_unconfigured_folder(config, resolved):
+            manifest_remove_entry(sync_manifest_path(config.db_path), name)
+    except Exception:
+        logger.warning("Could not forget the folder of deleted collection %s", name, exc_info=True)
 
 
 def _collection_drop_failed_response() -> JSONResponse:
@@ -688,6 +714,7 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
         return lock_result
 
     collection_gone = False
+    config_removed = False
     try:
         if meta is None and search_store is not None:
             # Read the row again under the lock: a first ingest that held the lock while this DELETE waited may have
@@ -727,6 +754,7 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
         persist_error = _persist_config_or_500(config, request, restore_config_lists)
         if persist_error is not None:
             return persist_error
+        config_removed = True
 
         # Config-only collection (no meta row): nothing exists in the store to drop
         # (drop_collection/delete_collection_meta would fail).
@@ -736,6 +764,7 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
                 # Auxiliary (best-effort, never fails the DELETE): a retry of a failed first ingest would create the
                 # collection's table and meta row.
                 job_store.cancel_ingest_retries(name)
+            _clear_recorded_progress(request.app.state.state_store, name)
             return DeleteResponse(name=name, deleted=True)
 
         if search_store is not None:
@@ -749,6 +778,7 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
             except Exception:
                 logger.exception("Failed to drop collection %s; rolling back the config change", name)
                 restore_config_lists()
+                config_removed = False
                 _save_config_after_rollback(config, request, "collection drop failure")
                 return _collection_drop_failed_response()
             collection_gone = True
@@ -760,7 +790,12 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
             except Exception:
                 logger.exception("Failed to delete the meta row of dropped collection %s", name)
                 return _collection_drop_failed_response()
+        _clear_recorded_progress(request.app.state.state_store, name)
     finally:
+        # Every exit that leaves the config entry removed: success, the 500 after the table was dropped, and a
+        # cancellation during the drop.
+        if config_removed:
+            _forget_deleted_folder(config, name, resolved)
         if isinstance(lock_result, asyncio.Lock) and lock_result.locked():
             lock_result.release()
         if collection_gone and search_store is not None:
