@@ -4,7 +4,7 @@
   "name": "S7 Keys on one shared service",
   "description": "Key create, list, revoke and rotate move onto one KeysService shared by REST, MCP and the CLI, with a default-key revoke guard, fixed error texts, ISO dates, CLI --admin and --json, and a revocation pin on all three interfaces.",
   "effort": "Five new error kinds in every REST error table, a new service with a default-key guard under the rotation lock, three adapters rewritten, a CLI refactor that breaks many old tests, both OpenAPI snapshots, parity tables and a smoke module. Risk: lock ordering and text pins.",
-  "status": "estimated",
+  "status": "delivered",
   "storyPoints": 20,
   "updatedStoryPoints": null,
   "estimatedAt": "2026-12-19",
@@ -21,23 +21,23 @@
     "estimatedHours": 151.5
   },
   "git": {
-    "commits": 0,
-    "linesAdded": 0,
-    "linesRemoved": 0
+    "commits": 40,
+    "linesAdded": 11376,
+    "linesRemoved": 1577
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 4,
-    "agentTimeMinutes": 109,
+    "sessions": 5,
+    "agentTimeMinutes": 286,
     "tokens": {
-      "input": 112879,
-      "output": 1361375,
-      "reasoning": 595709,
-      "cacheRead": 190224170,
-      "cacheWrite": 5913570,
-      "total": 197611994
+      "input": 1273369,
+      "output": 2880764,
+      "reasoning": 1230536,
+      "cacheRead": 466522750,
+      "cacheWrite": 13318329,
+      "total": 483995212
     },
-    "costUsd": 72.78
+    "costUsd": 160.44
   },
   "sources": {
     "docs": [
@@ -108,7 +108,48 @@
       "tests/test_mcp_tool_count_docs.py",
       "archon_search/cli/collection.py"
     ],
-    "commits": [],
+    "commits": [
+      "d062d1bb4c75055ef8b5525d3135b8b267d8029f",
+      "7abf5713b08caf875a2027aa5e618eb3791b200f",
+      "28f3a4389ddbe05fa903d298b8463f889aeb5830",
+      "082b533bc33e4bd48d46ae1e191f46af2f4bf9c3",
+      "ab001f0c39d29268c5e553183edcc21fa94a5681",
+      "d13b7cf0af51a38b2aec5d2f75b5c1c42eb6f482",
+      "501edb6ea79d2f51984d36a7c7853d257b31d8ea",
+      "1f12eadfa4a6f83b3e92fce0bb0efa22aac4c297",
+      "035483f2dfd96a14e3069bc955c5b1a36948f82b",
+      "e811e2d6dcaf63376fa8201af83c722458513207",
+      "525cc0d1d1cface09f270edfc204f946982c685f",
+      "78a1173e9079ad7b5ba3d928cf85ee8aaada75f0",
+      "c4093faf16f5110ef74ced3b675559863284684b",
+      "cf385aabf724acf9d762e9dbfb8522d83898ed4e",
+      "e729d7180b35d4cbfb72cac437470c2cca1d62b7",
+      "089428fdd897f8f5a111fe1bd962d6f97dcb3834",
+      "d41fecf220db7d032be0cafa6f15a1ad10a3e62d",
+      "542be55003c9d0495f2c3c9695cfc2e4611066df",
+      "cc6368e47110c9160c8a8257ce3d4d2f3fbd7ef4",
+      "a463f68791c2a24c5923fe59133cbc8be8a93f1e",
+      "43438f9b1e968df92016d69e36f79e5a388cc68b",
+      "cf5397d93c5b0c17db8eacc628cf6eb868076be4",
+      "677ca59b4e748732cd276cc848be04d6a4898381",
+      "32a07d7aa832e2ff3c66aafeeeee20ea135062ed",
+      "470ee492ee4ae619a0a6b49e29df2374c3bafc15",
+      "f56114ca3c24043cbd21d4fb637ab6bd57581efd",
+      "e81ea40c439b5fc42a553b044bcf1d800d8c223d",
+      "c133f853ea56c35e473d6d31fbfaf5bf397b1215",
+      "1fff11f42fa40f72962c473ab94bae4464c7a10b",
+      "ae529adeb3ec5eba803b7a1e5fa5e4a080868b00",
+      "e7e55040ccf7d10eaf79b13a3d3f9b36b0baf524",
+      "0eb4b2f09296b0e92748b51134ee35fb3ed981db",
+      "9b189db0e8339257e29911bb0f6913d48bf37b1f",
+      "1d1be4931901d9d5df8589a06e5e00a662c0cc72",
+      "9038932692513bc46a99974e9e15880048f97621",
+      "6e2b8f58c09367e104a5eb58c66b463e65502564",
+      "7c464ddfa9e605915ba3386765eb6f8e8d16fdec",
+      "4195029624b0b19012ea0f72548264d3b05793d4",
+      "93ee8aa4b39f8d143fc092c4b66ae1032ec514a2",
+      "c40c4f89b95db61d032bd5c0a7b8becb95848a6d"
+    ],
     "sessions": [
       {
         "harness": "omp",
@@ -293,18 +334,112 @@
             "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
             "reason": "writes Documentation/Backlog/interface-parity/07_keys-tasks.md",
             "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-19T20:51:13+00:00",
+            "text": "## Commit Request The user ran `/commit` Commit the changes",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-brief.md, Documentation/Backlog/interface-parity/07_keys-tasks.md, Documentation/Backlog/interface-parity/07_keys-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-19T21:24:13+00:00",
+            "text": "## Commit Request The user ran `/commit` with: all Commit th",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-brief.md, Documentation/Backlog/interface-parity/07_keys-team-plan.md",
+            "share": 1.0
           }
         ],
-        "agentTimeMinutes": 31,
+        "agentTimeMinutes": 33,
         "tokens": {
-          "input": 34628,
-          "output": 536836,
-          "reasoning": 191426,
-          "cacheRead": 25746395,
-          "cacheWrite": 1914669,
-          "total": 28232528
+          "input": 37242,
+          "output": 545745,
+          "reasoning": 193687,
+          "cacheRead": 32796036,
+          "cacheWrite": 2002230,
+          "total": 35381253
         },
-        "costUsd": 9.14
+        "costUsd": 10.29
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-4-5",
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-5",
+          "mistral/deepseek-v4-1-flash-1017",
+          "ollama-cloud/glm-5.3-flash",
+          "ollama-cloud/muse-spark-open",
+          "openai-codex/gpt-5.6-luna",
+          "openai-codex/gpt-6.2-astra",
+          "openai/gpt-oss-120b",
+          "thinkingmachines/Inkling-2-Mini"
+        ],
+        "id": "01a29908-c288-75b7-9891-e590ffde652b",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-21T14-36-57-864Z_01a29908-c288-75b7-9891-e590ffde652b.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-21_14-36-57_01a29908-c288-75b7-9891-e590ffde652b.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-21T14:37:44+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-21T14:56:06+00:00",
+            "text": "please stop",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-21T16:55:04+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/07_keys-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-21T18:54:28+00:00",
+            "text": "[IMPORTANT: User invoked the \"status-report\" skill; follow i",
+            "reason": "follows prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-12-21T18:54:53+00:00",
+            "text": "all of the testing even the manual ones, you have to do",
+            "reason": "follows prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 6,
+            "at": "2026-12-21T18:56:20+00:00",
+            "text": "you must not replace the autommted tests with manual tests.",
+            "reason": "follows prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 7,
+            "at": "2026-12-21T18:59:23+00:00",
+            "text": "I don't see that status-report",
+            "reason": "made 7 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 175,
+        "tokens": {
+          "input": 1157876,
+          "output": 1510480,
+          "reasoning": 632566,
+          "cacheRead": 269248939,
+          "cacheWrite": 7317198,
+          "total": 279234493
+        },
+        "costUsd": 86.51
       }
     ]
   }

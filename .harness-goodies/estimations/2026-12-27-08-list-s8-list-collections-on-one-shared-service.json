@@ -3,10 +3,10 @@
   "id": "08-LIST",
   "name": "S8 List collections on one shared service",
   "description": "List collections moves onto one service behind REST, MCP and CLI with one entry shape, configured folders, searchable flag, indexed status and live counts. Folder names become sticky: saved on first sight, used by sync and all routes, seeded from the sync record.",
-  "effort": "One new service, two thin adapters, CLI rows and JSON, parity and wide docs. Sticky folder names add a name record, upgrade seeding, writes at startup, add and delete, and a name-aware write check in sync and watcher. Many existing MCP and naming tests change. Risk: data loss on naming mistakes.",
-  "status": "estimated",
+  "effort": "One new service, two thin adapters, CLI rows and JSON, parity guards and wide docs. Sticky folder names added a name record, upgrade seeding, writes at startup, add and delete, and a name-aware write check in sync and watcher. Races and data loss risks drove repeated review fixes.",
+  "status": "delivered",
   "storyPoints": 13,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 13,
   "estimatedAt": "2026-12-28",
   "estimatedBy": {
     "harness": "omp",
@@ -15,30 +15,36 @@
       "openai-codex/gpt-5.6-luna"
     ]
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
   "plan": {
-    "phases": 5,
+    "phases": 7,
     "tasks": 19,
     "estimatedHours": 89.0
   },
   "git": {
-    "commits": 0,
-    "linesAdded": 0,
-    "linesRemoved": 0
+    "commits": 20,
+    "linesAdded": 7056,
+    "linesRemoved": 1242
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 4,
-    "agentTimeMinutes": 59,
+    "sessions": 6,
+    "agentTimeMinutes": 290,
     "tokens": {
-      "input": 64166,
-      "output": 695226,
-      "reasoning": 338722,
-      "cacheRead": 106116592,
-      "cacheWrite": 4782401,
-      "total": 111658385
+      "input": 427726,
+      "output": 2554897,
+      "reasoning": 1423227,
+      "cacheRead": 443948545,
+      "cacheWrite": 13630315,
+      "total": 460561483
     },
-    "costUsd": 48.58
+    "costUsd": 188.27
   },
   "sources": {
     "docs": [
@@ -76,9 +82,16 @@
       "tests/parity/test_parity.py",
       "tests/parity/field_registry.py",
       "tests/parity/field_parity.py",
+      "tests/parity/test_field_parity.py",
       "tests/test_adapter_thinness.py",
       "archon_search/cli/collection.py",
       "archon_search/cli/_helpers.py",
+      "tests/test_cli_collection.py",
+      "tests/cli/test_collection_list_info_210.py",
+      "tests/services/test_route_service.py",
+      "tests/test_watch_sync_guard.py",
+      "tests/server/test_mcp_update_collection.py",
+      "archon_search/install/installer.py",
       "archon_search/store.py",
       "archon_search/cli/ingest.py",
       "archon_search/collection_meta.py",
@@ -94,14 +107,33 @@
       "tsp_contract/08_list_collections-c5-rest-collections.openapi.yaml",
       "tsp_contract/08_list_collections-c6-mcp-list-collections-tool.tsp",
       "tsp_contract/08_list_collections-c7-cli-collection-list.tsp",
-      "tests/test_cli_collection.py",
-      "tests/cli/test_collection_list_info_210.py",
       "tests/contract/openapi_snapshot.json",
       "tests/server/openapi_snapshot.json",
       "tests/integration/conftest.py",
       "tests/_cli_testclient_bridge.py"
     ],
-    "commits": [],
+    "commits": [
+      "b3cd6cf36ab0068b48c8736e8aa9599d72693b55",
+      "61c1faf6ceeb5a82ae4c50df3e7df71bfb60b51f",
+      "3f10bf1cbf7b0d38673baf4d3f742b93ba6a8669",
+      "80b33fee9fca81ceeee812e6cea32eab5cb6cee4",
+      "9994accc1ab8d7b3407a264452cc640e880c45d5",
+      "aac9a5327f26ee4e6773b1b5c697e1e4ce8165d3",
+      "3fbc722782285460dcf38ee8b2e6ad2d3f200bc5",
+      "925803e344db4fe351408ddec03f26390971f758",
+      "4e51cc22c4ce69406301f09878845da90d7e55cb",
+      "65a55db57b03dddd27ec55dd47d04f31b13914ac",
+      "04a55419d56b27b9be2cf0dc54759d17b42c50c8",
+      "722ce738df8da1a78c9c7218df41409484f95d6d",
+      "cda949b1d34e95bdbb0f9aa9ee724c132de5fd75",
+      "497d13bb43cb78ad185b0acaf3b44c6c28f7d919",
+      "8b84c29cfe8e54abfc84e69a36c12064970e4118",
+      "261a5706b72e227f278db7f4b557a5c10eae0c4e",
+      "efde9d0f58b7b7454e679a9bb4bccf9621576c31",
+      "a494f6dd51ed2ae07a8fd092fb03f2d5b34cbdd6",
+      "d1da2f2d3126ca0f6f1dd8cfd879ca9db709e913",
+      "51fc0f557c993aeb78f9a871abf6bec3c54e8f89"
+    ],
     "sessions": [
       {
         "harness": "omp",
@@ -240,6 +272,7 @@
       {
         "harness": "omp",
         "models": [
+          "anthropic/claude-opus-5-5",
           "anthropic/claude-sonnet-5-6",
           "openai-codex/gpt-5.6-luna"
         ],
@@ -253,18 +286,127 @@
             "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
             "reason": "writes Documentation/Backlog/interface-parity/08_list_collections-tasks.md",
             "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-28T09:44:34+00:00",
+            "text": "[IMPORTANT: User invoked the \"options\" skill; follow its ins",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-28T10:02:01+00:00",
+            "text": "A",
+            "reason": "follows prompt 1",
+            "share": 1.0
           }
         ],
-        "agentTimeMinutes": 6,
+        "agentTimeMinutes": 46,
         "tokens": {
-          "input": 9792,
-          "output": 76059,
-          "reasoning": 32470,
-          "cacheRead": 5655504,
-          "cacheWrite": 528115,
-          "total": 6269470
+          "input": 25345,
+          "output": 549067,
+          "reasoning": 393052,
+          "cacheRead": 106925334,
+          "cacheWrite": 2292955,
+          "total": 109792701
         },
-        "costUsd": 3.45
+        "costUsd": 45.49
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2bc1f-7c35-74c9-bca4-b60948d46ed9",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-28T10-08-29-749Z_01a2bc1f-7c35-74c9-bca4-b60948d46ed9.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-28_10-08-29_01a2bc1f-7c35-74c9-bca4-b60948d46ed9.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-28T10:08:44+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "names Documentation/Backlog/interface-parity/08_list_collections-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-28T11:11:00+00:00",
+            "text": "[IMPORTANT: User invoked the \"session-log\" skill; follow its",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-28T11:11:18+00:00",
+            "text": "continue",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-28T11:11:53+00:00",
+            "text": "## Commit Request The user ran `/commit` Commit the changes",
+            "reason": "names Documentation/Backlog/interface-parity/08_list_collections-brief.md, Documentation/Backlog/interface-parity/08_list_collections-tasks.md, Documentation/Backlog/interface-parity/08_list_collections-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-12-28T11:14:23+00:00",
+            "text": "A",
+            "reason": "made 1 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 21,
+        "tokens": {
+          "input": 11950,
+          "output": 225102,
+          "reasoning": 155357,
+          "cacheRead": 39023389,
+          "cacheWrite": 1199982,
+          "total": 40460423
+        },
+        "costUsd": 17.83
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2bc5c-462e-77cb-8c3e-df0eeee7ff57",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-28T11-14-53-614Z_01a2bc5c-462e-77cb-8c3e-df0eeee7ff57.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-28_11-14-53_01a2bc5c-462e-77cb-8c3e-df0eeee7ff57.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-28T11:17:01+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/08_list_collections-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-28T16:19:39+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 170,
+        "tokens": {
+          "input": 336057,
+          "output": 1161561,
+          "reasoning": 568566,
+          "cacheRead": 197538734,
+          "cacheWrite": 5883092,
+          "total": 204919444
+        },
+        "costUsd": 79.82
       }
     ]
   }
