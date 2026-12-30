@@ -1,0 +1,306 @@
+{
+  "version": 1,
+  "id": "09-INFO",
+  "name": "S9 Collection info on one shared service",
+  "description": "Single-collection detail moves into the shared service: REST keeps its wire, the MCP read and edit tools answer the REST fields, the all-collection metadata tool and the router HTTP fetch are deleted, and CLI info gains JSON output, more rows, safe names and clean error lines.",
+  "effort": "Service detail lookup moved out of a REST route, MCP tools reshaped with a wire break, one tool and a router fetch path deleted, one CLI command extended, parity and thinness guards, many test and doc updates. No storage or migration. Visibility and an unchanged REST wire were the risk.",
+  "status": "delivered",
+  "storyPoints": 13,
+  "updatedStoryPoints": 13,
+  "estimatedAt": "2026-12-30",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "plan": {
+    "phases": 6,
+    "tasks": 16,
+    "estimatedHours": 65.0
+  },
+  "git": {
+    "commits": 17,
+    "linesAdded": 3610,
+    "linesRemoved": 1550
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 4,
+    "agentTimeMinutes": 211,
+    "tokens": {
+      "input": 293393,
+      "output": 1510963,
+      "reasoning": 626793,
+      "cacheRead": 252438055,
+      "cacheWrite": 9287772,
+      "total": 263530183
+    },
+    "costUsd": 100.93
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/09_collection_info-brief.md",
+      "Documentation/Backlog/interface-parity/09_collection_info-team-plan.md",
+      "Documentation/Backlog/interface-parity/09_collection_info-tasks.md"
+    ],
+    "files": [
+      "archon_search/services/collections_service.py",
+      "archon_search/server/schemas.py",
+      "archon_search/server/routes_collections.py",
+      "tests/test_be26_description_read_exposure.py",
+      "archon_search/server/mcp.py",
+      "tests/test_mcp.py",
+      "tests/server/test_mcp_error_responses.py",
+      "tests/server/test_mcp_namespace_propagation_be5.py",
+      "tests/server/test_mcp_fail_closed.py",
+      "tests/server/test_no_internal_error_leak_mcp.py",
+      "tests/integration/test_be26_mcp_description_fields.py",
+      "tests/integration/test_lcd_t5_first_description_e2e.py",
+      "tests/integration/test_lcd_t9_manual_description_e2e.py",
+      "tests/parity/registry.py",
+      "tests/parity/test_parity.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/field_parity.py",
+      "tests/parity/test_field_parity.py",
+      "tests/test_adapter_thinness.py",
+      "tests/test_layer_import_boundary.py",
+      "archon_search/cli/collection.py",
+      "tests/integration/test_mcp_roundtrip_t2.py",
+      "tests/integration/test_list_collections_e2e.py",
+      "tests/integration/test_collections_rest_list.py",
+      "archon_search/server/mcp_schemas.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/server/test_mcp_description_tools.py",
+      "tests/test_mcp_schemas.py",
+      "tests/integration/test_collection_clash_names.py",
+      "tests/integration/test_lcd_be32_mcp_description_tools.py",
+      "tests/cli/test_collection_list_info_210.py",
+      "tests/test_cli_collection.py",
+      "archon_search/cli/_helpers.py",
+      "tests/test_cli_collection_describe.py",
+      "tests/test_cli_collection_description.py",
+      "archon_search/router.py",
+      "archon_search/services/route_service.py",
+      "archon_search/services/explain_service.py",
+      "archon_search/eval/runner.py",
+      "tests/test_router.py",
+      "tests/integration/test_routing_integration.py",
+      "tests/integration/test_http_multi_collection.py",
+      "tests/benchmark_routing_latency.py",
+      "tests/test_collection_meta.py",
+      "tests/test_routes_route_characterization.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "tests/test_readme_contract.py",
+      "tests/test_mcp_export.py",
+      "tests/server/test_mcp_explain.py",
+      "tests/integration/test_mcp_slice1_be3.py",
+      "tests/smoke/test_job_resume_cancel.py",
+      "tests/integration/test_mcp_error_result_schema.py",
+      "tests/integration/test_mcp_slice2_be7.py",
+      "tests/integration/test_mcp_smoke_t1.py",
+      "tests/smoke/test_cli.py",
+      "tests/smoke/docker/test_docker_cli.py",
+      "archon_search/sync.py",
+      "archon_search/store.py",
+      "archon_search/services/container.py",
+      "archon_search/description_change.py",
+      "archon_search/collection_meta.py",
+      "archon_search/progress.py",
+      "archon_search/config.py",
+      "tsp_contract/09_collection_info-c1-collection-detail.tsp",
+      "tsp_contract/08_list_collections-c2-collection-entry.tsp",
+      "tsp_contract/09_collection_info-c2-collection-detail-service.tsp",
+      "tsp_contract/08_list_collections-c5-rest-collections.tsp",
+      "tsp_contract/08_list_collections-c5-rest-collections.openapi.yaml",
+      "tsp_contract/09_collection_info-c4-mcp-collection-tools.tsp",
+      "tsp_contract/09_collection_info-c5-cli-collection-info.tsp",
+      "tests/services/test_route_service.py",
+      "tests/integration/test_route_service_real_app.py",
+      "tests/integration/conftest.py",
+      "tests/_cli_testclient_bridge.py",
+      "scripts/publish_release_notes.sh",
+      ".github/scripts/publish_release_notes.py"
+    ],
+    "commits": [
+      "ad2f9ea1671973f1253fe454d6b523369c77568d",
+      "35388aeab18a90f040a36d4c4902316fe9184f5c",
+      "24020ad32ec3b02725490fd8a4270f9615f5d962",
+      "c7aa6b81bee3db50876be792897846321040b044",
+      "a3d74eb0628967e511ea2c4d4559578b99d59599",
+      "285cb8aeb3f9c5cc192d43969f82e53ddc00b03b",
+      "a53a0dd795e2f76b832ba5a468f13e0dbf24f334",
+      "33e414bb998cc30d381c492413545b350d9aff12",
+      "3b0980b904d7a6fcfead10f8479c476b29219f66",
+      "777520c9f9b39df52063dd90067c34e3b2817537",
+      "1f23ecfa101bedf515c721bf813ef981950bef45",
+      "807d4b5747b47f27b05c442fcca6d4665159eec7",
+      "344e826f0083d9cd6468ce7797a6774a015a661e",
+      "8af8892cfbe35011e1ad96dd25b9384c02944efa",
+      "378eea123d0913cea8432afb9ef4489fd24a21b9",
+      "7daade33a075f59b92a6972eea705004bb315a73",
+      "37b7c79501812533c11b556f37aea1bc87788931"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c6c0-910f-76f0-b53a-1886f44d1d91",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T11-40-38-543Z_01a2c6c0-910f-76f0-b53a-1886f44d1d91.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_11-40-38_01a2c6c0-910f-76f0-b53a-1886f44d1d91.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T11:41:04+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-30T12:21:07+00:00",
+            "text": "1A, 2A",
+            "reason": "writes Documentation/Backlog/interface-parity/09_collection_info-brief.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 6,
+        "tokens": {
+          "input": 8403,
+          "output": 61387,
+          "reasoning": 19561,
+          "cacheRead": 4738451,
+          "cacheWrite": 432560,
+          "total": 5240801
+        },
+        "costUsd": 1.48
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c6f7-bf2a-75ee-a0b1-0edaa477937f",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T12-40-54-826Z_01a2c6f7-bf2a-75ee-a0b1-0edaa477937f.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_12-40-54_01a2c6f7-bf2a-75ee-a0b1-0edaa477937f.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T12:41:02+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "names Documentation/Backlog/interface-parity/09_collection_info-brief.md; writes Documentation/Backlog/interface-parity/09_collection_info-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-30T12:57:15+00:00",
+            "text": "A to all",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 12,
+        "tokens": {
+          "input": 24489,
+          "output": 198004,
+          "reasoning": 69426,
+          "cacheRead": 17791958,
+          "cacheWrite": 1487550,
+          "total": 19502001
+        },
+        "costUsd": 9.74
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "mistral/deepseek-v4-1-flash-1017",
+          "openai-codex/gpt-5.6-luna",
+          "openai-codex/gpt-6.1-terra"
+        ],
+        "id": "01a2c70c-3394-74e0-be4a-d868931d3bf5",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T13-03-15-348Z_01a2c70c-3394-74e0-be4a-d868931d3bf5.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_13-03-15_01a2c70c-3394-74e0-be4a-d868931d3bf5.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T13:04:04+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "names Documentation/Backlog/interface-parity/09_collection_info-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-30T15:36:37+00:00",
+            "text": "/create-tasks Documentation/Backlog/interface-parity/09_coll",
+            "reason": "names Documentation/Backlog/interface-parity/09_collection_info-team-plan.md; writes Documentation/Backlog/interface-parity/09_collection_info-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-30T16:31:06+00:00",
+            "text": "is there any open question?",
+            "reason": "follows prompt 2",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 52,
+        "tokens": {
+          "input": 51659,
+          "output": 848369,
+          "reasoning": 414163,
+          "cacheRead": 172475682,
+          "cacheWrite": 4654115,
+          "total": 178029825
+        },
+        "costUsd": 66.99
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c7ca-d53d-726b-b5c4-a5fb7fdb95d9",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T16-31-28-573Z_01a2c7ca-d53d-726b-b5c4-a5fb7fdb95d9.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_16-31-28_01a2c7ca-d53d-726b-b5c4-a5fb7fdb95d9.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T16:32:05+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/09_collection_info-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 141,
+        "tokens": {
+          "input": 208842,
+          "output": 403203,
+          "reasoning": 123643,
+          "cacheRead": 57431964,
+          "cacheWrite": 2713547,
+          "total": 60757556
+        },
+        "costUsd": 22.72
+      }
+    ]
+  }
+}

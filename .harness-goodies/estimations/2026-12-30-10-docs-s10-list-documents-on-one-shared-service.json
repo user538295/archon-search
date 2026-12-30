@@ -1,0 +1,318 @@
+{
+  "version": 1,
+  "id": "10-DOCS",
+  "name": "S10 List documents on one shared service",
+  "description": "Document listing moves onto one shared service behind REST and MCP, fixes silently dropped documents in larger collections, orders by file path with an opaque next-page marker, makes MCP answer like REST, and adds a CLI document list command.",
+  "effort": "A new shared list service, an uncapped store scan that fixes truncation, a new marker format, breaking MCP answer and argument changes, a new CLI command, parity guards, end-to-end and manual checks, and a wide documentation sweep. No schema change or migration.",
+  "status": "delivered",
+  "storyPoints": 8,
+  "updatedStoryPoints": 8,
+  "estimatedAt": "2026-12-30",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "mistral/deepseek-v4-1-flash-1017",
+      "openai-codex/gpt-5.6-luna",
+      "openai-codex/gpt-6.1-terra"
+    ]
+  },
+  "plan": {
+    "phases": 4,
+    "tasks": 7,
+    "estimatedHours": 38.0
+  },
+  "git": {
+    "commits": 7,
+    "linesAdded": 3402,
+    "linesRemoved": 1094
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 6,
+    "agentTimeMinutes": 121,
+    "tokens": {
+      "input": 106463,
+      "output": 1191874,
+      "reasoning": 569582,
+      "cacheRead": 192854247,
+      "cacheWrite": 7511649,
+      "total": 201664233
+    },
+    "costUsd": 82.57
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/10_list_documents-brief.md",
+      "Documentation/Backlog/interface-parity/10_list_documents-team-plan.md",
+      "Documentation/Backlog/interface-parity/10_list_documents-tasks.md"
+    ],
+    "files": [
+      "archon_search/services/jobs_command.py",
+      "archon_search/server/mcp.py",
+      "archon_search/store.py",
+      "archon_search/acl.py",
+      "archon_search/services/container.py",
+      "archon_search/pipeline.py",
+      "archon_search/server/schemas.py",
+      "archon_search/server/routes_collections.py",
+      "tests/server/openapi_snapshot.json",
+      "tests/contract/openapi_snapshot.json",
+      "archon_search/server/mcp_schemas.py",
+      "tests/integration/test_mcp_smoke_t1.py",
+      "tests/integration/test_mcp_namespace_propagation_be5.py",
+      "archon_search/cli/jobs_cmd.py",
+      "archon_search/cli/main.py",
+      "archon_search/cli/collection.py",
+      "archon_search/cli/_helpers.py",
+      "tests/parity/registry.py",
+      "tests/parity/test_parity.py",
+      "tests/cli/test_main.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/field_parity.py",
+      "tests/test_adapter_thinness.py",
+      "archon_search/_types.py",
+      "archon_search/services/collections_service.py",
+      "archon_search/sync.py",
+      "tests/services/test_jobs_command.py",
+      "tests/services/test_jobs_service.py",
+      "tests/server/test_mcp_jobs_service.py",
+      "tests/integration/test_jobs_service_store.py",
+      "tsp_contract/10_list_documents-c1-document-page.tsp",
+      "tsp_contract/10_list_documents-c2-documents-service.tsp",
+      "tsp_contract/10_list_documents-c3-rest-documents.tsp",
+      "tsp_contract/10_list_documents-c3-rest-documents.openapi.yaml",
+      "tsp_contract/10_list_documents-c4-mcp-list-documents-tool.tsp",
+      "tsp_contract/10_list_documents-c5-cli-document-list.tsp",
+      "tests/test_layer_import_boundary.py",
+      "tests/test_store.py",
+      "tests/test_store_acl.py",
+      "tests/test_e2a_be1_store_schema.py",
+      "tests/pipeline/test_pipeline_ingest.py",
+      "tests/pipeline/test_pipeline_search.py",
+      "tests/pipeline/test_pipeline_ingest_limits.py",
+      "tests/integration/test_e0c_t2_list_documents_e2e.py",
+      "tests/integration/test_e0c_be6_list_documents_endpoint.py",
+      "tests/integration/test_acl_hidden_documents_and_graph.py",
+      "tests/test_mcp.py",
+      "tests/test_mcp_schemas.py",
+      "tests/test_e2a_be12_mcp_scope_filter.py",
+      "tests/server/test_mcp_error_responses.py",
+      "tests/server/test_mcp_fail_closed.py",
+      "tests/server/test_mcp_namespace_propagation_be5.py",
+      "tests/server/test_no_internal_error_leak_mcp.py",
+      "tests/integration/test_mcp_error_result_schema.py",
+      "tests/integration/conftest.py",
+      "tests/_cli_testclient_bridge.py",
+      "tests/integration/test_list_collections_e2e.py"
+    ],
+    "commits": [
+      "ab33fb7e77f9cd643211c91e4f743585db063fbb",
+      "380144662847109b9c2da53b63a7e834ef4bf1c5",
+      "cba53ca258eaa8042d7004b31936ce805b00d6c9",
+      "42bd60141974489df5ec30ac432e763c6e6ba09d",
+      "41c8a76ef0a30195979fb09d5b1ed7a7668fefa1",
+      "2cd23bb0f18f75cfb454db0cc642d38b33569078",
+      "87c5812c41a9661075817030160eafa0ddc6526d"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c822-77e1-75a0-898c-95e3635dd2b5",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T18-07-11-841Z_01a2c822-77e1-75a0-898c-95e3635dd2b5.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_18-07-11_01a2c822-77e1-75a0-898c-95e3635dd2b5.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T18:07:33+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-30T18:37:53+00:00",
+            "text": "Q1A, Q2A, Q3B",
+            "reason": "writes Documentation/Backlog/interface-parity/10_list_documents-brief.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 5,
+        "tokens": {
+          "input": 6635,
+          "output": 51672,
+          "reasoning": 18792,
+          "cacheRead": 3599582,
+          "cacheWrite": 288908,
+          "total": 3946797
+        },
+        "costUsd": 1.12
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c842-0ca4-7725-bffe-32ad8ffb2580",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T18-41-41-540Z_01a2c842-0ca4-7725-bffe-32ad8ffb2580.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_18-41-41_01a2c842-0ca4-7725-bffe-32ad8ffb2580.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T18:41:42+00:00",
+            "text": "/plan-maker-for-team Documentation/Backlog/interface-parity/",
+            "reason": "names Documentation/Backlog/interface-parity/10_list_documents-brief.md; writes Documentation/Backlog/interface-parity/10_list_documents-team-plan.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 10,
+        "tokens": {
+          "input": 5122,
+          "output": 163785,
+          "reasoning": 46998,
+          "cacheRead": 13403910,
+          "cacheWrite": 1229262,
+          "total": 14802079
+        },
+        "costUsd": 7.9
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c853-2892-7287-9d73-4c701d4e9330",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T19-00-22-802Z_01a2c853-2892-7287-9d73-4c701d4e9330.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_19-00-22_01a2c853-2892-7287-9d73-4c701d4e9330.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T19:00:46+00:00",
+            "text": "[IMPORTANT: User invoked the \"iterative-review\" skill; follo",
+            "reason": "names Documentation/Backlog/interface-parity/10_list_documents-team-plan.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 28,
+        "tokens": {
+          "input": 21398,
+          "output": 405018,
+          "reasoning": 252935,
+          "cacheRead": 90694980,
+          "cacheWrite": 2042920,
+          "total": 93164316
+        },
+        "costUsd": 37.52
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "mistral/deepseek-v4-1-flash-1017",
+          "openai-codex/gpt-5.6-luna",
+          "openai-codex/gpt-6.1-terra"
+        ],
+        "id": "01a2c892-c411-7274-9673-c7b5d1f327c7",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T20-09-51-377Z_01a2c892-c411-7274-9673-c7b5d1f327c7.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_20-09-51_01a2c892-c411-7274-9673-c7b5d1f327c7.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T20:10:25+00:00",
+            "text": "/create-tasks Documentation/Backlog/interface-parity/10_list",
+            "reason": "names Documentation/Backlog/interface-parity/10_list_documents-team-plan.md; writes Documentation/Backlog/interface-parity/10_list_documents-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 18,
+        "tokens": {
+          "input": 8989,
+          "output": 193959,
+          "reasoning": 122312,
+          "cacheRead": 42946921,
+          "cacheWrite": 1272686,
+          "total": 44422555
+        },
+        "costUsd": 18.54
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2c8a9-fb10-71b1-8b48-4ab2b3b6d739",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T20-35-12-784Z_01a2c8a9-fb10-71b1-8b48-4ab2b3b6d739.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_20-35-12_01a2c8a9-fb10-71b1-8b48-4ab2b3b6d739.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T20:35:33+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/10_list_documents-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 57,
+        "tokens": {
+          "input": 56511,
+          "output": 321891,
+          "reasoning": 117606,
+          "cacheRead": 39597805,
+          "cacheWrite": 2399423,
+          "total": 42375630
+        },
+        "costUsd": 16.86
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "mistral/deepseek-v4-1-flash-1017",
+          "openai-codex/gpt-5.6-luna",
+          "openai-codex/gpt-6.1-terra"
+        ],
+        "id": "01a2c8da-dece-7398-9664-1625b1246bd2",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-30T21-28-36-814Z_01a2c8da-dece-7398-9664-1625b1246bd2.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-30_21-28-36_01a2c8da-dece-7398-9664-1625b1246bd2.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-30T21:28:43+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "made 1 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 3,
+        "tokens": {
+          "input": 7808,
+          "output": 55549,
+          "reasoning": 10939,
+          "cacheRead": 2611049,
+          "cacheWrite": 278450,
+          "total": 2952856
+        },
+        "costUsd": 0.63
+      }
+    ]
+  }
+}
