@@ -96,13 +96,9 @@ def _build_router(
 ) -> MultiCollectionRouter:
     """Build a MultiCollectionRouter from config. Extracted for test injection.
 
-    ``initial_metadata`` seeds the router's collection cache so it ranks over the
-    caller's namespace-scoped meta rows directly instead of issuing a self-call
-    HTTP fetch (which posts to the bare REST root, not ``/mcp``, and returns []).
+    ``initial_metadata`` is what the router ranks over: the caller's namespace-scoped meta rows.
     """
-    search_url = f"http://{config.host}:{config.port}"
     return MultiCollectionRouter(
-        search_url=search_url,
         embedder=embedder,
         shortlist_size=shortlist_size,
         confidence_threshold=config.routing_confidence_threshold,

@@ -98,10 +98,10 @@ def test_route_service_real_app_pinned_namespace_hybrid_and_two_routers(
         assert [args[1] for args, _kwargs, _router in built] == [config.routing_shortlist_size, _SLOTS]
 
 
-def test_route_service_real_app_other_namespace_sees_nothing_and_makes_no_self_http_fetch(
+def test_route_service_real_app_other_namespace_sees_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """S9, S23: an empty namespace seeds an empty list, so the router never fetches metadata over HTTP."""
+    """S9, S23: an empty namespace seeds an empty list, and the router gets nothing else."""
     with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
         _ingest_all(client, api_key, tmp_path)
         config = client.app.state.config

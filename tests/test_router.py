@@ -1,13 +1,12 @@
 """Tests for MultiCollectionRouter ."""
 from __future__ import annotations
 
-import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
 from archon_search.collection_meta import CollectionMeta
-from archon_search.router import _ROUTING_FIELDS, MultiCollectionRouter
+from archon_search.router import MultiCollectionRouter
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -29,7 +28,6 @@ def _router(
     description_weight: float = 0.3,
 ) -> MultiCollectionRouter:
     return MultiCollectionRouter(
-        search_url="http://localhost:9999",
         embedder=embedder or _make_embedder(),
         shortlist_size=shortlist_size,
         confidence_threshold=confidence_threshold,
@@ -153,25 +151,6 @@ def test_router_does_not_match_none_active_embedding_model() -> None:
     assert scored[0][1] is None, "None active_embedding_model must not match any real model name"
 
 
-# ---------------------------------------------------------------------------
-# fetch_metadata() timeout test
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_router_fetch_metadata_timeout_returns_empty() -> None:
-    import httpx
-
-    router = _router()
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(side_effect=httpx.TimeoutException("timed out"))
-
-        result = await router.fetch_metadata()
-
-    assert result == []
 
 
 # ---------------------------------------------------------------------------
@@ -187,13 +166,12 @@ async def test_tier1_skips_decomposer_searches_all() -> None:
     Collections with no centroid bypass the gate, so both are routable.
     """
     embedder = _make_embedder(vector=[1.0, 0.0])
-    router = _router(shortlist_size=5, embedder=embedder)
     routable = [
         _meta("col-a"),
         _meta("col-b"),
     ]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=routable)):
-        result = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
+    router = _router(shortlist_size=5, embedder=embedder, initial_metadata=routable)
+    result = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
 
     assert result is None
     assert router._decomposer_was_invoked is False
@@ -209,11 +187,10 @@ async def test_tier2_skips_centroid_preranking() -> None:
     Collections with no centroid bypass the gate, so all are routable.
     """
     embedder = _make_embedder(vector=[1.0, 0.0])
-    router = _router(shortlist_size=5, embedder=embedder)
     # 4 routable collections (shortlist_size=5, so 4 falls in Tier 2)
     routable = [_meta(f"col-{i}") for i in range(4)]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=routable)):
-        result = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
+    router = _router(shortlist_size=5, embedder=embedder, initial_metadata=routable)
+    result = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
 
     assert result is not None
     assert "<search_collections>" in result
@@ -225,11 +202,10 @@ async def test_tier2_skips_centroid_preranking() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_metadata_empty_returns_empty_routable_names() -> None:
-    """fetch_metadata returns [] → get_pre_context returns None, _last_routable_names=[]."""
-    router = _router()
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=[])):
-        result = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
+async def test_empty_metadata_returns_empty_routable_names() -> None:
+    """An empty seeded list → get_pre_context returns None, _last_routable_names=[]."""
+    router = _router(initial_metadata=[])
+    result = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
 
     assert result is None
     assert router._last_routable_names == []
@@ -244,7 +220,6 @@ async def test_fetch_metadata_empty_returns_empty_routable_names() -> None:
 async def test_tier3_centroid_preranking_called() -> None:
     """n_routable > shortlist_size: rank() called, _last_routable_names narrowed to shortlist."""
     embedder = _make_embedder(vector=[1.0, 0.0])
-    router = _router(shortlist_size=3, embedder=embedder)
     # 4 routable → exceeds shortlist_size=3 → Tier 3
     routable = [
         _meta("col-a", centroid=[1.0, 0.0]),  # most similar to [1,0]
@@ -252,8 +227,8 @@ async def test_tier3_centroid_preranking_called() -> None:
         _meta("col-c", centroid=[0.5, 0.5]),
         _meta("col-d", centroid=[0.3, 0.7]),
     ]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=routable)):
-        result = await router.get_pre_context("test query", pinned_names=[], available_slots=2)
+    router = _router(shortlist_size=3, embedder=embedder, initial_metadata=routable)
+    result = await router.get_pre_context("test query", pinned_names=[], available_slots=2)
 
     assert result is not None
     assert "<search_collections>" in result
@@ -273,15 +248,14 @@ async def test_tier3_centroid_preranking_called() -> None:
 
 @pytest.mark.asyncio
 async def test_select_embeds_and_ranks() -> None:
-    """select() embeds query, fetches metadata, ranks, and returns shortlist."""
+    """select() embeds the query, ranks the seeded metadata, and returns shortlist."""
     embedder = _make_embedder(vector=[1.0, 0.0])
-    router = _router(shortlist_size=5, confidence_threshold=0.0, embedder=embedder)
     collections = [
         _meta("col-a", centroid=[1.0, 0.0]),
         _meta("col-b", centroid=[0.0, 1.0]),
     ]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=collections)):
-        result = await router.select("test query")
+    router = _router(shortlist_size=5, confidence_threshold=0.0, embedder=embedder, initial_metadata=collections)
+    result = await router.select("test query")
 
     embedder.embed_one.assert_awaited_once_with("test query")
     assert len(result) == 2
@@ -294,26 +268,8 @@ async def test_select_embeds_and_ranks() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_metadata_cached_on_second_call() -> None:
-    """fetch_metadata() is cached — HTTP called only once."""
-    router = _router()
-
-    # Manually set the cache to simulate a successful first fetch
-    router._cached_metadata = [_meta("col-a")]
-
-    # Second call should return cache without HTTP
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        result = await router.fetch_metadata()
-        mock_client_cls.assert_not_called()
-
-    assert len(result) == 1
-    assert result[0].name == "col-a"
-
-
-@pytest.mark.asyncio
 async def test_get_pre_context_splits_pinned_from_routable() -> None:
     """Pinned collections are excluded from routable_meta and the block."""
-    router = _router(shortlist_size=5)
     all_meta = [
         _meta("pinned-col"),
         _meta("routable-a"),
@@ -321,8 +277,8 @@ async def test_get_pre_context_splits_pinned_from_routable() -> None:
         _meta("routable-c"),
         _meta("routable-d"),  # 4 routable → Tier 2
     ]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=all_meta)):
-        result = await router.get_pre_context("query", pinned_names=["pinned-col"], available_slots=3)
+    router = _router(shortlist_size=5, initial_metadata=all_meta)
+    result = await router.get_pre_context("query", pinned_names=["pinned-col"], available_slots=3)
 
     # 4 routable (Tier 2) → block returned
     assert result is not None
@@ -334,10 +290,9 @@ async def test_get_pre_context_splits_pinned_from_routable() -> None:
 @pytest.mark.asyncio
 async def test_get_pre_context_slot_exhaustion_returns_none() -> None:
     """available_slots <= 0 → slot exhaustion shortcut, returns None."""
-    router = _router(shortlist_size=5)
     routable = [_meta(f"col-{i}") for i in range(4)]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=routable)):
-        result = await router.get_pre_context("query", pinned_names=[], available_slots=0)
+    router = _router(shortlist_size=5, initial_metadata=routable)
+    result = await router.get_pre_context("query", pinned_names=[], available_slots=0)
 
     assert result is None
     assert router._decomposer_was_invoked is False
@@ -356,98 +311,56 @@ def test_rank_all_none_centroid_bypasses_confidence_gate() -> None:
     assert len(result) == 3
 
 
-# ---------------------------------------------------------------------------
-# invalidate() / initial_metadata tests (Task 2.1)
-# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_router_noSeed_emptyShortlist() -> None:
+    """No seeded metadata: empty results, nothing embedded, no HTTP client built or called."""
+    embedder = _make_embedder()
+    router = _router(embedder=embedder)
 
+    with patch("httpx.AsyncClient") as mock_client_cls:
+        shortlist = await router.select("test query")
+        block = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
 
-def test_invalidate_clears_cached_metadata() -> None:
-    """invalidate() resets a populated cache back to None."""
-    router = _router()
-    router._cached_metadata = [_meta("col-a")]
-    router.invalidate()
-    assert router._cached_metadata is None
-
-
-def test_invalidate_is_idempotent() -> None:
-    """invalidate() is safe to call repeatedly on an already-empty cache."""
-    router = _router()
-    assert router._cached_metadata is None
-    router.invalidate()
-    router.invalidate()
-    assert router._cached_metadata is None
+    mock_client_cls.assert_not_called()
+    embedder.embed_one.assert_not_awaited()
+    assert shortlist == []
+    assert block is None
+    assert router.last_routable_names == []
 
 
 @pytest.mark.asyncio
-async def test_invalidate_triggers_refetch_with_fresh_data() -> None:
-    """After invalidate(), the next fetch_metadata() issues a real HTTP fetch and
-    returns fresh post-invalidation data, replacing the stale seeded cache."""
-    router = _router(initial_metadata=[_meta("stale-col")])
+async def test_router_seeded_sameRankingTiers() -> None:
+    """Fixed metadata gives a fixed ranking, shortlist and decomposer tier."""
+    metadata = [
+        _meta("unscored"),
+        _meta("far", centroid=[0.0, 1.0]),
+        _meta("near", centroid=[1.0, 0.0]),
+        _meta("other-model", centroid=[1.0, 0.0], active_embedding_model="model-b"),
+        _meta("mid", centroid=[1.0, 1.0]),
+    ]
+    expected = ["near", "mid", "far", "other-model"]
+    router = _router(shortlist_size=4, confidence_threshold=0.0, initial_metadata=metadata)
 
-    # Before-state anchor: the populated cache is served without any HTTP.
-    with patch("httpx.AsyncClient") as no_http_cls:
-        before = await router.fetch_metadata()
-        no_http_cls.assert_not_called()
-    assert [m.name for m in before] == ["stale-col"]
+    shortlist = await router.select("test query")
+    block = await router.get_pre_context("test query", pinned_names=[], available_slots=2)
 
-    router.invalidate()
-    assert router._cached_metadata is None
+    assert [m.name for m in shortlist] == expected
+    assert router.last_routable_names == expected
+    assert router.decomposer_was_invoked is True
+    assert block is not None
+    assert [line.split(":")[0][2:] for line in block.splitlines() if line.startswith("- ")] == expected
 
-    # A successful JSON-RPC envelope: list[dict] serialised as one TextContent block.
-    fresh_payload = json.dumps([{"name": "fresh-col", "active_embedding_model": "model-a"}])
-    response = MagicMock()
-    response.raise_for_status = MagicMock(return_value=None)
-    response.json = MagicMock(
-        return_value={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {"content": [{"type": "text", "text": fresh_payload}]},
-        }
-    )
 
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(return_value=response)
-
-        result = await router.fetch_metadata()
-
-        # (a) an actual HTTP fetch occurred this time
-        mock_client_cls.assert_called()
-        mock_client.post.assert_awaited_once()
-
-    # (b) fresh data is returned, not the stale seeded data
-    assert [m.name for m in result] == ["fresh-col"]
-    # (c) the cache now holds the fresh list
-    assert router._cached_metadata == result
-    assert [m.name for m in router._cached_metadata] == ["fresh-col"]
+# ---------------------------------------------------------------------------
+# initial_metadata tests
+# ---------------------------------------------------------------------------
 
 
 def test_initial_metadata_populates_cache() -> None:
-    """initial_metadata seeds the cache without any fetch."""
+    """initial_metadata seeds the router's list."""
     some_meta = _meta("col-a")
     router = _router(initial_metadata=[some_meta])
     assert router._cached_metadata == [some_meta]
-
-
-def test_initial_metadata_none_leaves_cache_empty() -> None:
-    """Omitting initial_metadata (None) leaves the cache as None."""
-    router = _router(initial_metadata=None)
-    assert router._cached_metadata is None
-
-
-@pytest.mark.asyncio
-async def test_initial_metadata_empty_list_marks_cache_populated() -> None:
-    """An empty list is a populated cache (distinct from None): fetch_metadata returns [] without HTTP."""
-    router = _router(initial_metadata=[])
-    assert router._cached_metadata == []
-
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        result = await router.fetch_metadata()
-        mock_client_cls.assert_not_called()
-
-    assert result == []
 
 
 def test_initial_metadata_is_copied() -> None:
@@ -459,36 +372,18 @@ def test_initial_metadata_is_copied() -> None:
 
 
 @pytest.mark.asyncio
-async def test_select_uses_initial_metadata_without_http() -> None:
-    """select() uses initial_metadata cache without triggering an HTTP fetch."""
-    embedder = _make_embedder(vector=[1.0, 0.0])
-    router = _router(
-        confidence_threshold=0.0,
-        embedder=embedder,
-        initial_metadata=[_meta("col-a", centroid=[1.0, 0.0])],
-    )
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        result = await router.select("test query")
-        mock_client_cls.assert_not_called()
-
-    assert [m.name for m in result] == ["col-a"]
-    embedder.embed_one.assert_awaited_once_with("test query")
-
-
-@pytest.mark.asyncio
 async def test_tier3_confidence_gate_failure_returns_none() -> None:
     """Tier 3: rank() returns [] (confidence gate failed) → get_pre_context returns None."""
     embedder = _make_embedder(vector=[1.0, 0.0])
     # shortlist_size=2; need 4 routable (> 3 so NOT Tier 1; > shortlist_size=2 so Tier 3)
-    router = _router(shortlist_size=2, confidence_threshold=0.99, embedder=embedder)
     routable = [
         _meta("col-a", centroid=[0.1, 0.9]),  # sim to [1,0] ≈ 0.11
         _meta("col-b", centroid=[0.2, 0.8]),  # sim ≈ 0.24
         _meta("col-c", centroid=[0.3, 0.7]),  # sim ≈ 0.39
         _meta("col-d", centroid=[0.4, 0.6]),  # sim ≈ 0.55 — all below 0.99 threshold
     ]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=routable)):
-        result = await router.get_pre_context("query", pinned_names=[], available_slots=2)
+    router = _router(shortlist_size=2, confidence_threshold=0.99, embedder=embedder, initial_metadata=routable)
+    result = await router.get_pre_context("query", pinned_names=[], available_slots=2)
 
     assert result is None
     assert router._decomposer_was_invoked is False
@@ -499,13 +394,12 @@ async def test_tier3_confidence_gate_failure_returns_none() -> None:
 async def test_tier1_confidence_gate_filters_routable_names() -> None:
     """S503: <=3 routable with all scores below threshold → _last_routable_names=[]."""
     embedder = _make_embedder(vector=[1.0, 0.0])
-    router = _router(shortlist_size=5, confidence_threshold=1.0, embedder=embedder)
     routable = [
         _meta("s503_a", centroid=[0.5, 0.5]),  # sim ~0.707 < 1.0
         _meta("s503_b", centroid=[0.3, 0.7]),  # sim ~0.39 < 1.0
     ]
-    with patch.object(router, "fetch_metadata", new=AsyncMock(return_value=routable)):
-        result = await router.get_pre_context("query", pinned_names=[], available_slots=3)
+    router = _router(shortlist_size=5, confidence_threshold=1.0, embedder=embedder, initial_metadata=routable)
+    result = await router.get_pre_context("query", pinned_names=[], available_slots=3)
 
     assert result is None
     assert router._last_routable_names == []
@@ -741,7 +635,7 @@ def test_rank_with_scores_records_route_stage() -> None:
     assert recorder.stage_timings_ms["route"] >= 0.0
 
 
-def test_eval_runner_no_direct_cached_metadata_write() -> None:
+def test_eval_runner_no_direct_metadata_write() -> None:
     """Source-level guard: no code under archon_search/ (excluding router.py)
     assigns to the private _cached_metadata field.
 
@@ -778,8 +672,7 @@ def test_eval_runner_no_direct_cached_metadata_write() -> None:
 
 @pytest.mark.asyncio
 async def test_run_router_for_query_uses_initial_metadata() -> None:
-    """_run_router_for_query seeds the router via initial_metadata and triggers
-    no HTTP fetch when ranking the injected collections."""
+    """_run_router_for_query seeds the router via initial_metadata and ranks the injected collections."""
     from archon_search.eval.runner import _run_router_for_query
 
     embedder = _make_embedder(vector=[1.0, 0.0])
@@ -796,9 +689,7 @@ async def test_run_router_for_query_uses_initial_metadata() -> None:
         _meta("col-b", centroid=[0.0, 1.0], active_embedding_model="model-a"),
     ]
 
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        shortlist = await _run_router_for_query(pipeline, "test query", collection_metas)
-        mock_client_cls.assert_not_called()
+    shortlist = await _run_router_for_query(pipeline, "test query", collection_metas)
 
     assert shortlist, "expected a non-empty shortlist from the injected metadata"
     # col-a's centroid aligns with the query vector (sim 1.0); col-b is
@@ -808,141 +699,6 @@ async def test_run_router_for_query_uses_initial_metadata() -> None:
     embedder.embed_one.assert_awaited_once_with("test query")
 
 
-# ---------------------------------------------------------------------------
-# Task 4.1 — description_embedding in _ROUTING_FIELDS and fetch_metadata
-# ---------------------------------------------------------------------------
-
-
-def test_routing_fields_includes_description_embedding() -> None:
-    """_ROUTING_FIELDS must contain 'description_embedding' so it is passed to CollectionMeta."""
-    from archon_search.router import _ROUTING_FIELDS
-
-    assert "description_embedding" in _ROUTING_FIELDS
-
-
-@pytest.mark.asyncio
-async def test_fetch_metadata_deserializes_description_embedding() -> None:
-    """fetch_metadata returns CollectionMeta with description_embedding populated from response."""
-    router = _router()
-
-    payload = json.dumps([
-        {"name": "col-a", "active_embedding_model": "model-a", "description_embedding": [0.1, 0.2]}
-    ])
-    response = MagicMock()
-    response.raise_for_status = MagicMock(return_value=None)
-    response.json = MagicMock(
-        return_value={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {"content": [{"type": "text", "text": payload}]},
-        }
-    )
-
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(return_value=response)
-
-        result = await router.fetch_metadata()
-
-    assert len(result) == 1
-    assert result[0].description_embedding == [0.1, 0.2]
-
-
-@pytest.mark.asyncio
-async def test_fetch_metadata_missing_description_embedding_yields_none() -> None:
-    """fetch_metadata silently yields description_embedding=None when field is absent in response."""
-    router = _router()
-
-    payload = json.dumps([{"name": "col-a", "active_embedding_model": "model-a"}])
-    response = MagicMock()
-    response.raise_for_status = MagicMock(return_value=None)
-    response.json = MagicMock(
-        return_value={
-            "jsonrpc": "2.0",
-            "id": 1,
-            "result": {"content": [{"type": "text", "text": payload}]},
-        }
-    )
-
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(return_value=response)
-
-        result = await router.fetch_metadata()
-
-    assert len(result) == 1
-    assert result[0].description_embedding is None
-
-
-@pytest.mark.asyncio
-async def test_fetch_metadata_passes_include_flag_under_hybrid() -> None:
-    """When _strategy == 'hybrid', fetch_metadata sends include_description_embedding: True."""
-    router = _router()
-    router._strategy = "hybrid"  # Task 4.2 will add this via __init__; manually set for now
-
-    captured_payloads: list[dict] = []
-
-    async def _capture_post(url: str, **kwargs: object) -> MagicMock:
-        captured_payloads.append(kwargs.get("json", {}))  # type: ignore[arg-type]
-        payload = json.dumps([{"name": "col-a", "active_embedding_model": "model-a"}])
-        resp = MagicMock()
-        resp.raise_for_status = MagicMock(return_value=None)
-        resp.json = MagicMock(
-            return_value={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": {"content": [{"type": "text", "text": payload}]},
-            }
-        )
-        return resp
-
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(side_effect=_capture_post)
-
-        await router.fetch_metadata()
-
-    assert len(captured_payloads) == 1
-    assert captured_payloads[0]["params"]["arguments"] == {"include_description_embedding": True}
-
-
-@pytest.mark.asyncio
-async def test_fetch_metadata_omits_include_flag_under_centroid() -> None:
-    """Without _strategy set (default centroid), fetch_metadata sends empty arguments dict."""
-    router = _router(strategy="centroid")  # explicit centroid strategy
-
-    captured_payloads: list[dict] = []
-
-    async def _capture_post(url: str, **kwargs: object) -> MagicMock:
-        captured_payloads.append(kwargs.get("json", {}))  # type: ignore[arg-type]
-        payload = json.dumps([{"name": "col-a", "active_embedding_model": "model-a"}])
-        resp = MagicMock()
-        resp.raise_for_status = MagicMock(return_value=None)
-        resp.json = MagicMock(
-            return_value={
-                "jsonrpc": "2.0",
-                "id": 1,
-                "result": {"content": [{"type": "text", "text": payload}]},
-            }
-        )
-        return resp
-
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(side_effect=_capture_post)
-
-        await router.fetch_metadata()
-
-    assert len(captured_payloads) == 1
-    assert captured_payloads[0]["params"]["arguments"] == {}
 
 
 # ---------------------------------------------------------------------------
@@ -1219,37 +975,3 @@ def test_blank_description_reads_as_no_description(description: str | None) -> N
 
     assert "- col-0: (no description)" in block
 
-
-@pytest.mark.asyncio
-async def test_router_ignores_new_metadata_fields() -> None:
-    """Adding fields to the metadata payload never reaches the router's view of a collection."""
-    router = _router()
-    payload = json.dumps([
-        {
-            "name": "col-a",
-            "active_embedding_model": "model-a",
-            "description": "text",
-            "description_source": "manual",
-            "description_status": "failed",
-        }
-    ])
-    response = MagicMock()
-    response.raise_for_status = MagicMock(return_value=None)
-    response.json = MagicMock(
-        return_value={"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": payload}]}}
-    )
-
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        mock_client = AsyncMock()
-        mock_client_cls.return_value.__aenter__ = AsyncMock(return_value=mock_client)
-        mock_client_cls.return_value.__aexit__ = AsyncMock(return_value=False)
-        mock_client.post = AsyncMock(return_value=response)
-
-        result = await router.fetch_metadata()
-
-    assert [m.name for m in result] == ["col-a"]
-    assert result[0].description == "text"
-    assert result[0].description_source is None
-    assert result[0].description_status is None
-    assert "description_source" not in _ROUTING_FIELDS
-    assert "description_status" not in _ROUTING_FIELDS

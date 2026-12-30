@@ -258,9 +258,8 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
     triggered here with only 2 collections. The hybrid scoring path is verified by calling
     router.rank() directly with real metadata.
 
-    MultiCollectionRouter.fetch_metadata() makes an HTTP call to the MCP endpoint which
-    is unreachable in TestClient ASGI transport. We pre-seed the router with
-    initial_metadata from the real store to avoid the network hop.
+    MultiCollectionRouter ranks only what its caller seeds: we pass initial_metadata
+    from the real store.
 
     Note: cfg.routing_strategy is NOT set here because _build_router is fully replaced by
     the patch — the config's routing_strategy field is never read by RouteService
@@ -282,8 +281,7 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
         ingest_file_via_path(client, col_a, str(doc_a), api_key=api_key)
         ingest_file_via_path(client, col_b, str(doc_b), api_key=api_key)
 
-        # Fetch real metadata from store so we can pre-seed the router with initial_metadata,
-        # bypassing the MCP HTTP call that fetch_metadata() would otherwise make.
+        # Fetch real metadata from the store to seed the router with initial_metadata.
         store = client.app.state.search_store
 
         async def _get_meta():
@@ -293,15 +291,14 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
         embedder = client.app.state.embedder
 
         def _patched_build_router(config, shortlist_size, embedder=None, initial_metadata=None):
-            """Build a hybrid router pre-seeded with real metadata to bypass HTTP fetch."""
+            """Build a hybrid router seeded with real metadata."""
             embedder_to_use = embedder or client.app.state.embedder
             return MultiCollectionRouter(
-                search_url=f"http://{config.host}:{config.port}",
                 embedder=embedder_to_use,
                 shortlist_size=shortlist_size,
                 confidence_threshold=0.0,  # bypass gate; stub embedder yields zero vectors
                 embedding_model=config.embedding_model,
-                initial_metadata=all_meta,  # pre-seeded; no HTTP call
+                initial_metadata=all_meta,
                 strategy="hybrid",
                 description_weight=config.routing_description_weight,
             )
@@ -347,7 +344,6 @@ def test_post_route_hybrid_strategy_returns_200_and_uses_blended_ranking(
         # calling router.rank() with a real embedding vector and real metadata.
         # This exercises the blending branch even though Tier 1 bypasses it on /route.
         hybrid_router = MultiCollectionRouter(
-            search_url=f"http://{cfg.host}:{cfg.port}",
             embedder=embedder,
             shortlist_size=cfg.routing_shortlist_size,
             confidence_threshold=0.0,  # no confidence gate — return all scored collections

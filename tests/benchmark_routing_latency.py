@@ -12,10 +12,9 @@ Targets: p50 ≤ 30ms, p95 ≤ 150ms over localhost.
 If p95 > 150ms, consider co-located embedder mode (the host application embeds locally and passes
 the vector to POST /route) and record the decision in Documentation/ADRs/.
 
-There is deliberately no in-process comparison: ``MultiCollectionRouter`` only has collection
-metadata when the server seeds it from its LanceDB store (one process owns that store), and its
-own metadata fetch POSTs unauthenticated JSON-RPC to the server root, which answers 401 (no key)
-or 404 (key), so an in-process run measured an empty router and reported a meaningless overhead.
+There is deliberately no in-process comparison: ``MultiCollectionRouter`` ranks only the collection
+metadata its caller seeds, and in production the server seeds it from its LanceDB store (one process
+owns that store).
 """
 from __future__ import annotations
 

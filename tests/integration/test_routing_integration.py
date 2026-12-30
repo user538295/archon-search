@@ -63,11 +63,10 @@ def _make_router(
     strategy: str = "centroid",
     embedding_model: str = "mock-embedder",
 ) -> MultiCollectionRouter:
-    """Build a MultiCollectionRouter with pre-loaded metadata (no HTTP fetch)."""
+    """Build a MultiCollectionRouter with pre-loaded metadata from a seeded list."""
     embedder = MagicMock()
     embedder.embed_one = AsyncMock(return_value=_STUB_VEC)
     return MultiCollectionRouter(
-        search_url="http://localhost:9999",  # not used — initial_metadata bypasses fetch
         embedder=embedder,
         shortlist_size=10,
         confidence_threshold=_CONFIDENCE_THRESHOLD,

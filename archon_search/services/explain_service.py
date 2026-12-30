@@ -86,9 +86,6 @@ _ENDPOINT: Final = EndpointKind.explain
 # The ``collection`` of a fan-out outcome and the label of its stage-timings record: the call explains no single collection.
 _FANOUT_COLLECTION: Final = ""
 
-# ``MultiCollectionRouter`` needs a search URL only to fetch metadata over HTTP; ``rank_with_scores`` never does.
-_ROUTER_SEARCH_URL: Final = ""
-
 
 @dataclass(frozen=True, slots=True)
 class ExplainHit:
@@ -327,7 +324,6 @@ class ExplainService:
             embedder = self._pipeline.global_embedder
             vector = await embedder.embed_one(query)
             router = MultiCollectionRouter(
-                search_url=_ROUTER_SEARCH_URL,
                 embedder=embedder,
                 shortlist_size=self._config.routing_shortlist_size,
                 confidence_threshold=self._config.routing_confidence_threshold,

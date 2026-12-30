@@ -1,6 +1,5 @@
 """Tests for CollectionMeta dataclass."""
 from archon_search.collection_meta import CollectionMeta
-from archon_search.router import _ROUTING_FIELDS
 
 
 def test_description_embedding_default_none():
@@ -26,11 +25,6 @@ def test_mutations_since_recompute_defaults_to_zero():
 def test_needs_recompute_defaults_to_false():
     meta = CollectionMeta(name="x")
     assert meta.needs_recompute is False
-
-
-def test_b5_internal_fields_excluded_from_routing():
-    for field in ("centroid_sum", "mutations_since_recompute", "needs_recompute"):
-        assert field not in _ROUTING_FIELDS
 
 
 def test_active_embedding_model_defaults_to_empty_string():

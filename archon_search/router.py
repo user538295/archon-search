@@ -1,12 +1,8 @@
 """MultiCollectionRouter — centroid pre-ranking for RAG collection selection."""
 from __future__ import annotations
 
-import json
-import logging
 import math
-from typing import TYPE_CHECKING, Any, Literal
-
-import httpx
+from typing import TYPE_CHECKING, Literal
 
 from archon_search.collection_meta import CollectionMeta
 from archon_search.constants import DEFAULT_ROUTING_DESCRIPTION_WEIGHT
@@ -14,14 +10,6 @@ from archon_search.observability import record_stage
 
 if TYPE_CHECKING:
     from archon_search.embedder import Embedder
-
-logger = logging.getLogger(__name__)
-
-_FETCH_TIMEOUT = 10.0
-
-# Fields used by the router — avoids issues with datetime deserialization
-_ROUTING_FIELDS = {"name", "description", "centroid", "active_embedding_model", "doc_count", "chunk_count", "description_embedding"}
-
 
 _NO_DESCRIPTION = "(no description)"
 
@@ -49,11 +37,13 @@ def _cosine_similarity(a: list[float], b: list[float]) -> float:
 
 
 class MultiCollectionRouter:
-    """Routes a query to relevant RAG collections via centroid similarity pre-ranking."""
+    """Routes a query to relevant RAG collections via centroid similarity pre-ranking.
+
+    ``select`` and ``get_pre_context`` rank over ``initial_metadata``; without it they see no collections.
+    """
 
     def __init__(
         self,
-        search_url: str,
         embedder: Embedder,
         shortlist_size: int,
         confidence_threshold: float,
@@ -62,7 +52,6 @@ class MultiCollectionRouter:
         strategy: Literal["centroid", "hybrid"] = "centroid",
         description_weight: float = DEFAULT_ROUTING_DESCRIPTION_WEIGHT,
     ) -> None:
-        self._search_url = search_url
         self._embedder = embedder
         self._shortlist_size = shortlist_size
         self._confidence_threshold = confidence_threshold
@@ -70,9 +59,7 @@ class MultiCollectionRouter:
         self._strategy = strategy
         self._description_weight = description_weight
 
-        self._cached_metadata: list[CollectionMeta] | None = (
-            list(initial_metadata) if initial_metadata is not None else None
-        )
+        self._cached_metadata: list[CollectionMeta] = list(initial_metadata or ())
         self._last_routable_names: list[str] = []
         self._decomposer_was_invoked: bool = False
 
@@ -85,81 +72,6 @@ class MultiCollectionRouter:
     def decomposer_was_invoked(self) -> bool:
         """Whether the decomposer was invoked in the last get_pre_context() call."""
         return self._decomposer_was_invoked
-
-    def invalidate(self) -> None:
-        """Clear cached metadata. Idempotent; safe on an already-empty cache.
-
-        TOCTOU: if fetch_metadata() is in flight when this is called, the
-        completed fetch may re-populate the cache with pre-mutation data.
-        Callers must ensure the mutation completes before calling invalidate().
-        """
-        self._cached_metadata = None
-
-    async def fetch_metadata(self) -> list[CollectionMeta]:
-        """Fetch collection metadata via JSON-RPC; result is cached.
-
-        Returns [] on timeout (with a debug-level warning).
-        """
-        if self._cached_metadata is not None:
-            return self._cached_metadata
-
-        arguments: dict[str, Any] = {}
-        if self._strategy == "hybrid":
-            arguments["include_description_embedding"] = True
-        payload = {
-            "jsonrpc": "2.0",
-            "method": "tools/call",
-            "params": {"name": "get_collections_meta", "arguments": arguments},
-            "id": 1,
-        }
-        try:
-            async with httpx.AsyncClient(timeout=_FETCH_TIMEOUT) as client:
-                response = await client.post(self._search_url, json=payload)
-                response.raise_for_status()
-                data: dict[str, Any] = response.json()
-        except httpx.TimeoutException:
-            logger.debug("fetch_metadata: timed out fetching collection metadata")
-            return []
-        except httpx.HTTPStatusError as exc:
-            logger.debug("fetch_metadata: HTTP error %s", exc.response.status_code)
-            return []
-        except httpx.HTTPError as exc:
-            logger.debug("fetch_metadata: HTTP error: %s", exc)
-            return []
-        except json.JSONDecodeError as exc:
-            logger.debug("fetch_metadata: JSON decode error: %s", exc)
-            return []
-
-        if "error" in data:
-            logger.debug("fetch_metadata: JSON-RPC error: %s", data["error"])
-            return []
-
-        # FastMCP serialises list[dict] as a single TextContent block whose
-        # .text field is the entire list JSON-encoded.
-        content_blocks: list[dict[str, Any]] = (
-            data.get("result", {}).get("content", [])
-        )
-        if not content_blocks:
-            return []
-
-        first_block = content_blocks[0]
-        if first_block.get("type") != "text":
-            logger.debug("fetch_metadata: unexpected content block type: %s", first_block.get("type"))
-            return []
-
-        try:
-            raw_collections: list[dict[str, Any]] = json.loads(first_block["text"])
-        except (json.JSONDecodeError, KeyError) as exc:
-            logger.debug("fetch_metadata: failed to parse text block: %s", exc)
-            return []
-
-        result = [
-            CollectionMeta(**{k: v for k, v in col.items() if k in _ROUTING_FIELDS})
-            for col in raw_collections
-            if isinstance(col, dict) and "name" in col
-        ]
-        self._cached_metadata = result
-        return result
 
     def _score_collections(
         self,
@@ -251,12 +163,11 @@ class MultiCollectionRouter:
         return self._score_collections(query_embedding, collections)
 
     async def select(self, query: str) -> list[CollectionMeta]:
-        """Embed query, fetch metadata, rank, and return shortlist."""
-        metadata = await self.fetch_metadata()
-        if not metadata:
+        """Embed query, rank the seeded metadata, and return shortlist."""
+        if not self._cached_metadata:
             return []
         vector = await self._embedder.embed_one(query)
-        return self.rank(vector, metadata)
+        return self.rank(vector, self._cached_metadata)
 
     async def get_pre_context(
         self, query: str, pinned_names: list[str], available_slots: int
@@ -266,7 +177,7 @@ class MultiCollectionRouter:
         Sets _last_routable_names and _decomposer_was_invoked as a side-effect.
         Returns None when the decomposer should not be involved, the block otherwise.
         """
-        all_meta = await self.fetch_metadata()
+        all_meta = self._cached_metadata
 
         pinned_set = set(pinned_names)
         routable_meta = [m for m in all_meta if m.name not in pinned_set]

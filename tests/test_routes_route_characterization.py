@@ -305,12 +305,11 @@ def test_route_builds_one_router_seeded_with_the_namespace_meta_and_keeps_pinned
     assert fake.get_pre_context_calls[1]["available_slots"] == 2
 
 
-def test_route_an_empty_namespace_seeds_an_empty_list_and_makes_no_self_http_fetch() -> None:
-    """The real router, seeded with ``[]``, answers empty and null without the self-HTTP metadata fetch."""
+def test_route_an_empty_namespace_answers_empty() -> None:
+    """The real router, seeded with ``[]``, answers empty and null."""
     app = _make_app(all_meta=[CollectionMeta(name="foreign", namespace="someone-else")], embedder=MagicMock())
 
-    with patch("archon_search.router.httpx.AsyncClient", side_effect=AssertionError("self-HTTP fetch")) as http:
-        resp = _post(app, {"query": "hello"})
+    resp = _post(app, {"query": "hello"})
 
     assert resp.status_code == 200
     assert resp.json() == {
@@ -319,7 +318,6 @@ def test_route_an_empty_namespace_seeds_an_empty_list_and_makes_no_self_http_fet
         "routable_names": [],
         "decomposer_invoked": False,
     }
-    http.assert_not_called()
 
 
 def test_route_passes_the_seeded_empty_list_not_none_to_the_router() -> None:
