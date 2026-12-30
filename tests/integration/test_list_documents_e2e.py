@@ -3,7 +3,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -66,26 +67,31 @@ def _seed(client: TestClient, collection: str, chunks: list[ChunkRecord], *, nam
     client.portal.call(seed)
 
 
+@dataclass(frozen=True)
+class _Caller:
+    """One key's view of the app on the three interfaces."""
+
+    client: TestClient
+    cli: CliBridge
+    key: str
+    session: str
+
+
 def _page_everywhere(
-    client: TestClient,
-    cli: CliBridge,
-    key: str,
-    session: str,
-    collection: str,
-    *,
-    limit: int | None = None,
-    cursor: str | None = None,
+    caller: _Caller, collection: str, *, limit: int | None = None, cursor: str | None = None
 ) -> dict[str, Any]:
     """One page, after checking that REST, MCP and ``document list --json`` answer it identically."""
     options = {name: value for name, value in (("limit", limit), ("cursor", cursor)) if value is not None}
-    rest = client.get(
-        f"/collections/{collection}/documents", params=options, headers={"Authorization": f"Bearer {key}"}
+    rest = caller.client.get(
+        f"/collections/{collection}/documents", params=options, headers={"Authorization": f"Bearer {caller.key}"}
     )
     assert rest.status_code == 200, rest.text
-    tool = _mcp_call_tool(client, key, session, "list_documents", {"collection": collection, **options})["result"]
+    tool = _mcp_call_tool(
+        caller.client, caller.key, caller.session, "list_documents", {"collection": collection, **options}
+    )["result"]
     assert not tool.get("isError"), tool
     args = [part for name, value in options.items() for part in (f"--{name}", str(value))]
-    printed = cli.invoke(document, ["list", collection, "--json", *args], token=key)
+    printed = caller.cli.invoke(document, ["list", collection, "--json", *args], token=caller.key)
     assert printed.exit_code == 0, printed.output
     page = rest.json()
     assert tool["structuredContent"] == page
@@ -93,15 +99,13 @@ def _page_everywhere(
     return page
 
 
-def _walk(
-    client: TestClient, cli: CliBridge, key: str, session: str, collection: str, *, limit: int
-) -> tuple[list[dict[str, Any]], int]:
+def _walk(caller: _Caller, collection: str, *, limit: int) -> tuple[list[dict[str, Any]], int]:
     """Every item and the common ``total``, following ``next_cursor`` to the end on all three interfaces."""
     items: list[dict[str, Any]] = []
     totals: set[int] = set()
     cursor = None
     while True:
-        page = _page_everywhere(client, cli, key, session, collection, limit=limit, cursor=cursor)
+        page = _page_everywhere(caller, collection, limit=limit, cursor=cursor)
         items += page["items"]
         totals.add(page["total"])
         cursor = page["next_cursor"]
@@ -121,8 +125,10 @@ def test_documents_walkIsCompleteAndEqual(tmp_path: Path, monkeypatch: pytest.Mo
         _seed(client, "walked", [chunk for path in reversed(paths) for chunk in _chunks(path, counts[path])])
         session = _mcp_initialize(client, key)
         with cli_against_app(client, key, monkeypatch) as cli:
-            items, total = _walk(client, cli, key, session, "walked", limit=2)
-            whole = _page_everywhere(client, cli, key, session, "walked")
+            caller = _Caller(client, cli, key, session)
+            items, total = _walk(caller, "walked", limit=2)
+            whole = _page_everywhere(caller, "walked")
+            first = _page_everywhere(caller, "walked", limit=2)
             first_text = cli.invoke(document, ["list", "walked", "--limit", "2"])
             whole_text = cli.invoke(document, ["list", "walked"])
 
@@ -133,7 +139,9 @@ def test_documents_walkIsCompleteAndEqual(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert first_text.exit_code == 0, first_text.output
     assert "Showing 2 of 7 documents." in first_text.stdout
-    assert "Next page: --cursor d1." in first_text.stdout
+    first_lines = first_text.stdout.splitlines()
+    assert [line.split()[0] for line in first_lines if line.endswith(".md")] == [item["doc_id"] for item in items[:2]]
+    assert f"Next page: --cursor {first['next_cursor']}" in first_lines
     assert whole_text.exit_code == 0, whole_text.output
     assert "Showing 7 of 7 documents." in whole_text.stdout
     assert "Next page:" not in whole_text.stdout
@@ -152,27 +160,29 @@ def test_documents_realIngestFields(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     scoped_file.write_text("# Scoped\n\nA short note about retrieval.\n", encoding="utf-8")
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _config, key):
         session = _mcp_initialize(client, key)
-        ingested: dict[str, int] = {}
+        ingested: dict[str, tuple[str, int]] = {}
+        before = datetime.now(UTC)
         for path, scopes in ((long_file, None), (scoped_file, ["user:alice", "team:red"])):
             arguments: dict[str, Any] = {"path": str(path), "collection": "real"}
             if scopes is not None:
                 arguments["chunk_scopes"] = scopes
             result = _mcp_call_tool(client, key, session, "ingest_file", arguments)["result"]
             assert not result.get("isError"), result
-            ingested[str(path)] = result["structuredContent"]["chunk_count"]
+            answer = result["structuredContent"]
+            ingested[str(path)] = answer["doc_id"], answer["chunks_created"]
+        after = datetime.now(UTC)
         with cli_against_app(client, key, monkeypatch) as cli:
-            items, total = _walk(client, cli, key, session, "real", limit=1)
+            items, total = _walk(_Caller(client, cli, key, session), "real", limit=1)
             text = cli.invoke(document, ["list", "real"])
 
     assert total == 2
     assert [item["source_path"] for item in items] == [str(long_file), str(scoped_file)]
     long_item, scoped_item = items
-    assert ingested[str(long_file)] > 1, "the long file must have several chunks"
+    assert ingested[str(long_file)][1] > 1, "the long file must have several chunks"
     for item in items:
         assert set(item) == {"doc_id", "source_path", "chunk_count", "indexed_at", "scopes"}
-        assert len(item["doc_id"]) == 64
-        assert item["chunk_count"] == ingested[item["source_path"]]
-        assert datetime.fromisoformat(item["indexed_at"]).tzinfo is not None
+        assert (item["doc_id"], item["chunk_count"]) == ingested[item["source_path"]]
+        assert before <= datetime.fromisoformat(item["indexed_at"]) <= after
     assert long_item["scopes"] == []
     assert sorted(scoped_item["scopes"]) == ["team:red", "user:alice"]
     assert text.exit_code == 0, text.output
@@ -201,8 +211,9 @@ def test_documents_visibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
         config.collections = [str(never_synced.resolve())]
         session, team_session = _mcp_initialize(client, key), _mcp_initialize(client, _OTHER_KEY)
         with cli_against_app(client, key, monkeypatch) as cli:
-            items, total = _walk(client, cli, key, session, "mixed", limit=1)
-            empty = _page_everywhere(client, cli, key, session, "later")
+            items, total = _walk(_Caller(client, cli, key, session), "mixed", limit=1)
+            empty = _page_everywhere(_Caller(client, cli, key, session), "later")
+            theirs = _page_everywhere(_Caller(client, cli, _OTHER_KEY, team_session), "theirs")
             empty_text = cli.invoke(document, ["list", "later"])
             for name, token, mcp_session in (
                 ("nowhere", key, session),
@@ -217,6 +228,7 @@ def test_documents_visibility(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
                 assert (printed.exit_code, printed.stdout) == (1, ""), f"{name}: {printed.output}"
                 assert f"Collection '{name}' not found." in printed.stderr
 
+    assert (theirs["total"], [item["source_path"] for item in theirs["items"]]) == (1, ["/corpus/theirs.md"])
     assert total == 2
     assert [(item["source_path"], item["chunk_count"], item["scopes"]) for item in items] == [
         (open_path, 3, []),

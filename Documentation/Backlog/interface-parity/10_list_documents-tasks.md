@@ -119,7 +119,7 @@ flowchart LR
         - #unit_test — `test_documentsListFields_matchAcrossInterfaces` — REST, MCP and CLI request fields; REST and MCP response fields
         - #unit_test — `test_documentAdapters_areThin` — no store read, metadata read, visibility, name validation or default namespace or collection in either adapter
 
-- [ ] **T-1** — Prove the list on all three interfaces, in `tests/integration/test_list_documents_e2e.py` and `tests/integration/test_list_documents_manual_checklist.md`; many chunks per document need their own seeding helper #tester-role
+- [x] **T-1** — Prove the list on all three interfaces, in `tests/integration/test_list_documents_e2e.py` and `tests/integration/test_list_documents_manual_checklist.md`; many chunks per document need their own seeding helper #tester-role
     - — · 6.0h
     - needs FE-1 · completes S1, S2, S3, S4, S8, S11, S12, S14, S22
     - For S11, a folder that exists at startup is ingested by the startup sync: use a path that does not exist, or set it after startup.
