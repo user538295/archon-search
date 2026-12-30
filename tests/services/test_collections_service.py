@@ -19,6 +19,7 @@ from archon_search.progress import (
 )
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collections_service import (
+    CollectionDetailRecord,
     CollectionRecord,
     CollectionsService,
     CollectionStatus,
@@ -36,7 +37,7 @@ STAMP = datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC)
 
 
 class _Store:
-    """In-memory stand-in for the three store reads the list makes; records every count call."""
+    """In-memory stand-in for the store reads of the list and the detail; records every call for one collection."""
 
     def __init__(
         self,
@@ -47,6 +48,8 @@ class _Store:
         fail_chunks: frozenset[str] = frozenset(),
         fail_docs: frozenset[str] = frozenset(),
         fail_meta: bool = False,
+        acl: dict[str, tuple[int, int]] | None = None,
+        fail_acl: frozenset[str] = frozenset(),
     ) -> None:
         self.rows = rows
         self.chunks = chunks or {}
@@ -56,8 +59,26 @@ class _Store:
         self.fail_meta = fail_meta
         self.chunk_calls: list[tuple[str, str]] = []
         self.doc_calls: list[str] = []
+        self.acl = acl or {}
+        self.fail_acl = fail_acl
+        self.acl_calls: list[str] = []
+        self.meta_calls: list[tuple[str, str]] = []
+        self.all_meta_calls = 0
+
+    async def get_collection_meta(self, name: str, namespace: str) -> CollectionMeta | None:
+        self.meta_calls.append((name, namespace))
+        if self.fail_meta:
+            raise OSError("/secret/lancedb/path")
+        return next((r for r in self.rows if r.name == name and r.namespace == namespace), None)
+
+    async def get_acl_stats(self, collection: str) -> tuple[int, int]:
+        self.acl_calls.append(collection)
+        if collection in self.fail_acl:
+            raise OSError("acl read failed")
+        return self.acl.get(collection, (0, 0))
 
     async def get_all_collections_meta(self) -> list[CollectionMeta]:
+        self.all_meta_calls += 1
         if self.fail_meta:
             raise OSError("/secret/lancedb/path")
         return list(self.rows)
@@ -361,3 +382,203 @@ async def test_factory_fromStateReadsTheStateAfreshOnEveryCall() -> None:
     assert first is not second
     assert list(await _list(first)) == ["old"]
     assert list(await _list(second)) == ["new"]
+
+
+async def test_detail_visibility_followsListRule(tmp_path: Path) -> None:
+    rows = [
+        CollectionMeta(
+            name="stored",
+            reindex_job_id="job-1",
+            centroid=[0.1],
+            default_ttl_seconds=60,
+            schema_version=3,
+            last_indexed=STAMP,
+        ),
+        CollectionMeta(name="theirs", namespace="alice"),
+    ]
+    store = _Store(rows, chunks={"stored": 4}, docs={"stored": 2}, acl={"stored": (1, 3)})
+    service = CollectionsService(store, _config(tmp_path, tmp_path / "cfg", tmp_path / "theirs"), _state_store(tmp_path))
+
+    stored = await service.detail(DEFAULT, "stored")
+
+    assert stored == CollectionDetailRecord(
+        name="stored",
+        path="",
+        namespace="default",
+        description="",
+        description_source=None,
+        description_status=None,
+        doc_count=2,
+        chunk_count=4,
+        status=CollectionStatus.INDEXED,
+        searchable=True,
+        active_embedding_model="global-model",
+        pending_embedding_model=None,
+        needs_reindex=False,
+        last_indexed="2026-01-02T03:04:05+00:00",
+        last_described=None,
+        reindex_job_id="job-1",
+        centroid_present=True,
+        acl_protected_count=1,
+        acl_open_count=3,
+        default_ttl_seconds=60,
+        schema_version=3,
+    )
+
+    store.chunk_calls.clear()
+    store.doc_calls.clear()
+    store.acl_calls.clear()
+    configured = await service.detail(DEFAULT, "cfg")
+    assert configured is not None
+    assert (configured.path, configured.searchable, configured.status) == (
+        str(tmp_path / "cfg"),
+        False,
+        CollectionStatus.NOT_YET_INDEXED,
+    )
+    assert (configured.reindex_job_id, configured.centroid_present, configured.default_ttl_seconds) == (None, False, None)
+    assert (configured.acl_protected_count, configured.acl_open_count, configured.schema_version) == (0, 0, 0)
+    assert (store.chunk_calls, store.doc_calls, store.acl_calls) == ([], [], [])
+
+    # Another namespace's row hides the name, also when a configured folder has it; so does the non-default namespace.
+    assert await service.detail(DEFAULT, "theirs") is None
+    assert await service.detail(ALICE, "cfg") is None
+    assert await service.detail(ALICE, "stored") is None
+    assert await service.detail(DEFAULT, "unknown") is None
+    theirs = await service.detail(ALICE, "theirs")
+    assert theirs is not None
+    assert (theirs.namespace, theirs.path) == ("alice", str(tmp_path / "theirs"))
+
+
+@pytest.mark.parametrize("name", ["bad name", "a/b", "x" * 65, ""])
+async def test_detail_visibility_followsListRule_invalidName(tmp_path: Path, name: str) -> None:
+    store = _Store([])
+    service = CollectionsService(store, _config(tmp_path), _state_store(tmp_path))
+
+    assert await service.detail(DEFAULT, name) is None
+
+    assert (store.meta_calls, store.all_meta_calls, store.chunk_calls, store.doc_calls, store.acl_calls) == (
+        [],
+        0,
+        [],
+        [],
+        [],
+    )
+
+
+async def test_detail_visibility_followsListRule_invalidNamedConfiguredFolder(tmp_path: Path) -> None:
+    long_name = "x" * 65
+    store = _Store([])
+    service = CollectionsService(store, _config(tmp_path, tmp_path / long_name), _state_store(tmp_path))
+
+    record = await service.detail(DEFAULT, long_name)
+
+    assert record is not None
+    assert (record.path, record.searchable) == (str(tmp_path / long_name), False)
+    assert (store.meta_calls, store.all_meta_calls) == ([], 0)
+
+
+async def test_detail_visibility_followsListRule_metadataFailure(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    service = CollectionsService(_Store([], fail_meta=True), _config(tmp_path), _state_store(tmp_path))
+
+    with (
+        caplog.at_level(logging.ERROR, logger="archon_search.services.collections_service"),
+        pytest.raises(ServiceError) as caught,
+    ):
+        await service.detail(DEFAULT, "one")
+
+    assert caught.value.kind == ServiceErrorKind.METADATA_STORE_ERROR
+    assert "secret" not in caught.value.detail
+    assert any(r.levelno == logging.ERROR and r.exc_info for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("failing", "expected"),
+    [
+        ("fail_chunks", (0, 2, 1, 3)),
+        ("fail_docs", (4, 0, 1, 3)),
+        ("fail_acl", (4, 2, 0, 0)),
+        ("state", (4, 2, 1, 3)),
+    ],
+)
+async def test_detail_countAclStateFailures_fallBack(
+    tmp_path: Path, failing: str, expected: tuple[int, int, int, int]
+) -> None:
+    state_store = _state_store(tmp_path)
+    if failing == "state":
+        (tmp_path / "state").mkdir()
+        (tmp_path / "state" / ".indexing_state.json").write_bytes(b"{not json")
+    failures = {} if failing == "state" else {failing: frozenset({"one"})}
+    store = _Store(
+        [CollectionMeta(name="one", chunk_count=9)],
+        chunks={"one": 4},
+        docs={"one": 2},
+        acl={"one": (1, 3)},
+        **failures,
+    )
+
+    record = await CollectionsService(store, _config(tmp_path), state_store).detail(DEFAULT, "one")
+
+    assert record is not None
+    assert (record.chunk_count, record.doc_count, record.acl_protected_count, record.acl_open_count) == expected
+    assert record.status == CollectionStatus.INDEXED
+
+
+async def test_detail_ownershipError_skipsAclStats(tmp_path: Path) -> None:
+    class _Recreated(_Store):
+        async def count_chunks(self, collection: str, namespace: str) -> int:
+            raise CollectionOwnershipError(collection, namespace)
+
+    row = CollectionMeta(name="moved", chunk_count=5, last_indexed=STAMP)
+    store = _Recreated([row], docs={"moved": 8}, acl={"moved": (2, 2)})
+
+    service = CollectionsService(store, _config(tmp_path), _state_store(tmp_path))
+    for record in (
+        await service.detail(DEFAULT, "moved"),
+        await service.detail_of("moved", row, lifecycle_overlay=True),
+    ):
+        assert record is not None
+        assert (record.doc_count, record.chunk_count, record.acl_protected_count, record.acl_open_count) == (0, 0, 0, 0)
+    assert store.acl_calls == []
+    assert store.doc_calls == []
+
+
+async def test_detail_countsOneCollection_readsStateOnce(tmp_path: Path) -> None:
+    store = _Store([CollectionMeta(name="one"), CollectionMeta(name="two"), CollectionMeta(name="three")])
+    state_store = _state_store(tmp_path, one=IndexingStatus.DONE)
+    service = CollectionsService(store, _config(tmp_path, tmp_path / "cfg"), state_store)
+
+    record = await service.detail(DEFAULT, "one")
+
+    assert record is not None
+    assert record.status == CollectionStatus.DONE
+    assert state_store.reads == 1
+    assert store.chunk_calls == [("one", "default")]
+    assert store.doc_calls == ["one"]
+    assert store.acl_calls == ["one"]
+
+
+@pytest.mark.parametrize("overlaid", ["pending", "failed"])
+async def test_detailOf_noVisibilityCheck_overlayPerCall(tmp_path: Path, overlaid: str) -> None:
+    overlay = SimpleNamespace(overlay_status=lambda collection, stored: overlaid)
+    generated = CollectionMeta(name="gen", description_source="generated", description_status="ok")
+    manual = CollectionMeta(name="man", description_source="manual", description_status="ok")
+    store = _Store([], chunks={"gen": 2}, docs={"gen": 1})
+    service = CollectionsService(
+        store, _config(tmp_path, tmp_path / "gen"), _state_store(tmp_path), description_lifecycle=overlay
+    )
+
+    shown = await service.detail_of("gen", generated, lifecycle_overlay=True)
+    stored = await service.detail_of("gen", generated, lifecycle_overlay=False)
+    by_hand = await service.detail_of("man", manual, lifecycle_overlay=True)
+
+    assert (shown.description_status, stored.description_status, by_hand.description_status) == (overlaid, "ok", "ok")
+    assert (shown.path, shown.chunk_count, shown.doc_count, shown.searchable) == (str(tmp_path / "gen"), 2, 1, True)
+    assert (store.meta_calls, store.all_meta_calls) == ([], 0)
+
+    # The read of one collection always takes the overlay.
+    store.rows = [generated]
+    read = await service.detail(DEFAULT, "gen")
+    assert read is not None
+    assert read.description_status == overlaid

@@ -88,7 +88,7 @@ flowchart LR
 
 ### Phase 1 · Read one collection with the same fields on REST, MCP and `--json` *(walking skeleton: one service lookup, three interfaces)*
 
-- [ ] **BE-1** — `CollectionsService.detail` and `detail_of` in [collections_service.py](../../../archon_search/services/collections_service.py), returning a transport-free detail record built on `build_collection_record`: visibility through `lookup_visible` with the configured folder, `ServiceError` `METADATA_STORE_ERROR` (logged) on a metadata read failure, best-effort counts, ACL counts and indexing state, `lifecycle_overlay` chosen per call; the shared count reports `CollectionOwnershipError`, and then `get_acl_stats` is not called and both ACL counts are 0 #backend-role
+- [x] **BE-1** — `CollectionsService.detail` and `detail_of` in [collections_service.py](../../../archon_search/services/collections_service.py), returning a transport-free detail record built on `build_collection_record`: visibility through `lookup_visible` with the configured folder, `ServiceError` `METADATA_STORE_ERROR` (logged) on a metadata read failure, best-effort counts, ACL counts and indexing state, `lifecycle_overlay` chosen per call; the shared count reports `CollectionOwnershipError`, and then `get_acl_stats` is not called and both ACL counts are 0 #backend-role
     - Use Case · 6.0h
     - needs K1 · completes C1, C2, S6, S9, S10, S12, S26, S27
     - Tests

@@ -1,4 +1,4 @@
-"""The one collection list of every interface, and the rules its entries follow.
+"""The one collection list and detail of every interface, and the rules their entries follow.
 
 :class:`CollectionsService` merges the stored collections of the caller's namespace with the configured folders.  The
 membership rule (:func:`is_visible`), the count and status rule (:func:`collection_counts`, :func:`collection_status`)
@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final
 
@@ -59,6 +59,8 @@ class CollectionCounts:
     doc_count: int = 0
     chunk_count: int = 0
     has_content: bool = False
+    owned_elsewhere: bool = False
+    """The count was refused: another namespace owns the name by now, so nothing of its table may be read."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -80,6 +82,18 @@ class CollectionRecord:
     needs_reindex: bool
     last_indexed: str | None
     last_described: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionDetailRecord(CollectionRecord):
+    """One collection's detail: its entry and six more fields, the same on every interface."""
+
+    reindex_job_id: str | None
+    centroid_present: bool
+    acl_protected_count: int
+    acl_open_count: int
+    default_ttl_seconds: int | None
+    schema_version: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,7 +162,7 @@ async def _count(store: SearchStore, name: str, meta: CollectionMeta | None) -> 
         has_content = chunk_count > 0
     except CollectionOwnershipError:
         # Re-created by another namespace since the metadata read: counting its documents would leak them.
-        return CollectionCounts(), None
+        return CollectionCounts(owned_elsewhere=True), None
     except Exception as exc:  # noqa: BLE001 — a count is best-effort data; any store failure shows 0
         failure = exc
         chunk_count = 0
@@ -236,7 +250,7 @@ def _timestamp(value: datetime | None) -> str | None:
 
 
 class CollectionsService:
-    """Lists the collections a caller sees."""
+    """Lists the collections a caller sees, and gives the detail of one."""
 
     def __init__(
         self,
@@ -264,7 +278,7 @@ class CollectionsService:
 
         own_rows = {row.name: row for row in rows if row.namespace == caller.namespace}
         stored_names = {row.name for row in rows}
-        paths = configured_collection_paths(self._config) if self._config is not None else {}
+        paths = self._configured_paths()
         names = [
             name
             for name in sorted(own_rows.keys() | paths.keys())
@@ -278,10 +292,69 @@ class CollectionsService:
 
         return CollectionsListOutcome(items=await self._records(names, own_rows, paths))
 
+    async def detail(self, caller: AuthIdentity, name: str) -> CollectionDetailRecord | None:
+        """The detail of *name*, or ``None`` when *caller* does not see it; each adapter words its own "not found".
+
+        A name that cannot be stored is not sent to the store. Raises ``ServiceError(METADATA_STORE_ERROR)`` when the
+        metadata cannot be read.
+        """
+        paths = self._configured_paths()
+        try:
+            visible, meta = await lookup_visible(self._search_store, name, caller.namespace, configured=name in paths)
+        except Exception as exc:
+            logger.exception("Reading the metadata of collection %r failed", name)
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        if not visible:
+            return None
+        return await self._detail(name, paths.get(name, ""), meta, self._description_lifecycle)
+
+    async def detail_of(self, name: str, row: CollectionMeta, *, lifecycle_overlay: bool) -> CollectionDetailRecord:
+        """The detail of *name* for a caller that already authorised *row*, its row there: no visibility check.
+
+        Without *lifecycle_overlay* ``description_status`` is the stored one. A failed count, ACL or indexing-state read
+        does not fail the call.
+        """
+        overlay = self._description_lifecycle if lifecycle_overlay else None
+        return await self._detail(name, self._configured_paths().get(name, ""), row, overlay)
+
+    async def _detail(
+        self, name: str, path: str, meta: CollectionMeta | None, overlay: DescriptionStatusOverlay | None
+    ) -> CollectionDetailRecord:
+        """The detail of *name*, which the caller may see; *meta* is its row in the caller's namespace, if any."""
+        recorded = await recorded_statuses(self._state_store)
+        counts = await collection_counts(self._search_store, name, meta)
+        record = build_collection_record(
+            name,
+            path=path,
+            meta=meta,
+            counts=counts,
+            recorded=recorded.get(name),
+            config=self._config,
+            overlay=overlay,
+        )
+        acl_protected, acl_open = 0, 0
+        if meta is not None and not counts.owned_elsewhere:
+            try:
+                acl_protected, acl_open = await self._search_store.get_acl_stats(name)
+            except Exception:  # a count is best-effort data; any store failure shows 0
+                logger.warning("Reading the ACL counts of collection %r failed", name, exc_info=True)
+        return CollectionDetailRecord(
+            **{field.name: getattr(record, field.name) for field in fields(record)},
+            reindex_job_id=None if meta is None else meta.reindex_job_id,
+            centroid_present=meta is not None and bool(meta.centroid),
+            acl_protected_count=acl_protected,
+            acl_open_count=acl_open,
+            default_ttl_seconds=None if meta is None else meta.default_ttl_seconds,
+            schema_version=0 if meta is None else meta.schema_version,
+        )
+
     async def entry(self, name: str, *, path: str, meta: CollectionMeta | None) -> CollectionRecord:
         """The entry of one collection the caller may see; *meta* is its row in the caller's namespace, if any."""
         (record,) = await self._records([name], {} if meta is None else {name: meta}, {name: path})
         return record
+
+    def _configured_paths(self) -> Mapping[str, str]:
+        return configured_collection_paths(self._config) if self._config is not None else {}
 
     async def _records(
         self, names: Sequence[str], own_rows: Mapping[str, CollectionMeta], paths: Mapping[str, str]
