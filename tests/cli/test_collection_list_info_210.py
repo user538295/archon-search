@@ -209,3 +209,36 @@ def test_info_server_not_running() -> None:
 
     assert result.exit_code == 1
     assert "not running" in result.output.lower()
+
+
+_S9_ROW_FIELDS = ("path", "status", "searchable", "last_described", "acl_protected_count", "acl_open_count")
+
+
+def test_infoRows_showStatusSearchableAcl() -> None:
+    """S21: status, searchable and ACL counts print; path and last_described only when there is one."""
+    rows = {"status": "indexed", "searchable": False, "acl_protected_count": 2, "acl_open_count": 0}
+    lines = _info_output(path="/data/my-col", last_described="2026-01-15T10:00:00+00:00", **rows).splitlines()
+    for line in (
+        "path: /data/my-col", "status: indexed", "searchable: False",
+        "last_described: 2026-01-15T10:00:00+00:00", "acl_protected_count: 2", "acl_open_count: 0",
+    ):
+        assert line in lines
+    empty = _info_output(path="", last_described=None, **rows)
+    assert "\npath:" not in empty
+    assert "last_described" not in empty
+    assert "searchable: False" in empty.splitlines()
+
+
+def test_infoRows_oldServerBody_noNoneRows() -> None:
+    """A pre-S8 server sends none of the six added fields: no row for any of them."""
+    shown = [line.split(":", 1)[0] for line in _info_output().splitlines()]
+    assert "name" in shown
+    assert not set(shown) & set(_S9_ROW_FIELDS)
+
+
+def test_infoRows_cleanControlCharacters() -> None:
+    """A path or description with control characters stays on its own row."""
+    lines = _info_output(path="/data/a\nsearchable: True\x1b[2J", description="x\r\nstatus: forged").splitlines()
+    assert "path: /data/a searchable: True [2J" in lines
+    assert "description: x  status: forged" in lines
+    assert not any(line.startswith(("searchable:", "status:", "\x1b")) for line in lines)

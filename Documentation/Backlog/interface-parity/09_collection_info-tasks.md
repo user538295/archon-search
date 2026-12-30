@@ -155,7 +155,7 @@ flowchart LR
 
 ### Phase 3 · Find out from the CLI why a collection does not answer, without ever seeing another one
 
-- [ ] **FE-2** — `collection info` text rows in [collection.py](../../../archon_search/cli/collection.py): add `path`, `status`, `searchable`, `last_described`, `acl_protected_count` and `acl_open_count`; empty `path` and `last_described` are left out, as is any of the six a pre-S8 server does not send; every value stays cleaned; the old-shape body is `_info_output` in [test_collection_list_info_210.py](../../../tests/cli/test_collection_list_info_210.py), while the mocks in [test_cli_collection.py](../../../tests/test_cli_collection.py) already send `path`, `status` and ACL counts and will print the new rows #frontend-role
+- [x] **FE-2** — `collection info` text rows in [collection.py](../../../archon_search/cli/collection.py): add `path`, `status`, `searchable`, `last_described`, `acl_protected_count` and `acl_open_count`; empty `path` and `last_described` are left out, as is any of the six a pre-S8 server does not send; every value stays cleaned; the old-shape body is `_info_output` in [test_collection_list_info_210.py](../../../tests/cli/test_collection_list_info_210.py), while the mocks in [test_cli_collection.py](../../../tests/test_cli_collection.py) already send `path`, `status` and ACL counts and will print the new rows #frontend-role
     - Presentation · 2.0h
     - needs FE-1 · completes C5, S21
     - Tests

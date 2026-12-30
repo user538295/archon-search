@@ -49,6 +49,8 @@ logger = logging.getLogger(__name__)
 _INFO_OMIT_WHEN_EMPTY = frozenset({
     "pending_embedding_model", "reindex_job_id", "description",
     "description_source", "description_status",
+    # The six rows a pre-S8 server does not send; path and last_described are also empty for many collections.
+    "path", "status", "searchable", "last_described", "acl_protected_count", "acl_open_count",
 })
 
 # The ``code`` of the 503 the server answers when the collection lock is not free in time.
@@ -266,10 +268,10 @@ def info(collection_name: str, api_url: str, api_key: str | None, as_json: bool)
         return
     fields = [
         "name", "description", "description_source", "description_status",
-        "namespace", "doc_count", "chunk_count",
+        "namespace", "path", "status", "searchable", "doc_count", "chunk_count",
         "active_embedding_model", "pending_embedding_model", "needs_reindex",
-        "reindex_job_id", "last_indexed", "default_ttl_seconds", "schema_version",
-        "centroid_present",
+        "reindex_job_id", "last_indexed", "last_described", "default_ttl_seconds", "schema_version",
+        "centroid_present", "acl_protected_count", "acl_open_count",
     ]
     for field in fields:
         val = data.get(field)

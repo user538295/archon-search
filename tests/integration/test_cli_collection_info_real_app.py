@@ -23,3 +23,17 @@ def test_infoJson_throughApp_matchesRest(tmp_path: Path, monkeypatch: pytest.Mon
     assert rest.status_code == 200, rest.text
     assert shown.exit_code == 0, shown.output
     assert shown.stdout == json.dumps(rest.json(), indent=2, sort_keys=True) + "\n"
+
+
+def test_infoText_throughApp_unsearchableFolder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = str(tmp_path / "corpora" / "wrong")
+    with make_real_app(tmp_path, monkeypatch) as (client, config, key):
+        config.collections = [folder]
+        with cli_against_app(client, key, monkeypatch) as cli:
+            shown = cli.invoke(collection, ["info", "wrong"])
+
+    assert shown.exit_code == 0, shown.output
+    lines = shown.stdout.splitlines()
+    assert "searchable: False" in lines
+    assert "status: not_yet_indexed" in lines
+    assert f"path: {folder}" in lines
