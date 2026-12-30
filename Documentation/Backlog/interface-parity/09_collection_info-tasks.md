@@ -146,7 +146,7 @@ flowchart LR
         - #integration_test — `test_mcpEdits_unidentifiedCall_nothingRead` — refused before any store call
         - #integration_test — `test_mcpEdits_refusalsUnchanged` — same codes and texts, nothing written
         - #integration_test — `test_mcpEdits_countFailureAfterWrite_succeed` — success with 0 counts
-- [ ] **T-2** — e2e: an agent edits a collection and each answer equals the following REST `GET`, in `test_collection_info_e2e.py` #tester-role
+- [x] **T-2** — e2e: an agent edits a collection and each answer equals the following REST `GET`, in `test_collection_info_e2e.py` #tester-role
     - — · 3.0h
     - needs BE-5 · completes S13, S14, S15
     - Tests

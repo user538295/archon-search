@@ -237,3 +237,63 @@ def test_e2e_detailLiveCounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -
                 assert client.post("/maintenance/trigger", headers=_auth(key)).status_code == 202
                 time.sleep(_EXPIRY_POLL_SECONDS)
             assert counts() == (1, 1, 1)
+
+
+def _edit_then_get(client: TestClient, key: str, session: str, tool: str, **arguments: str) -> dict[str, Any]:
+    """The answer of one MCP edit, after checking that the following REST ``GET`` answers the same."""
+    name = arguments["collection_name"]
+    answer = _extract_tool_text(_mcp_call_tool(client, key, session, tool, arguments), tool)
+    response = client.get(f"/collections/{name}", headers=_auth(key))
+    assert response.status_code == 200, f"{tool}: {response.text}"
+    assert answer == response.json(), tool
+    return answer
+
+
+def _add_collection(client: TestClient, key: str, folder: str) -> None:
+    posted = client.post("/collections/", json={"path": folder}, headers=_auth(key))
+    assert posted.status_code == 202, posted.text
+    wait_for_job_done(client, posted.json()["job_id"], what="the first ingest of the added collection")
+
+
+def test_e2e_updateAnswerEqualsGet(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = _folder(tmp_path, "added")
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _config, key):
+        _add_collection(client, key, folder)
+        session = _mcp_initialize(client, key)
+        original = client.get("/collections/added", headers=_auth(key)).json()["active_embedding_model"]
+        # Same dimension as the default model, so the stored vectors allow the switch.
+        other = "sentence-transformers/all-MiniLM-L6-v2"
+        assert original != other
+
+        def update(model: str) -> tuple[str, str | None, bool]:
+            answer = _edit_then_get(
+                client, key, session, "update_collection", collection_name="added", embedding_model=model
+            )
+            return answer["active_embedding_model"], answer["pending_embedding_model"], answer["needs_reindex"]
+
+        assert update(other) == (original, other, True)
+        assert update(original) == (original, None, False)
+
+
+def test_e2e_setThenClearDescription(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = _folder(tmp_path, "added")
+    text = "Hand written note about the added documents."
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _config, key):
+        _add_collection(client, key, folder)
+        session = _mcp_initialize(client, key)
+
+        described = _edit_then_get(
+            client, key, session, "set_collection_description", collection_name="added", description=text
+        )
+        assert (described["description"], described["description_source"], described["description_status"]) == (
+            text,
+            "manual",
+            "ok",
+        )
+
+        cleared = _edit_then_get(client, key, session, "clear_collection_description", collection_name="added")
+        assert (cleared["description"], cleared["description_source"], cleared["description_status"]) == (
+            "",
+            None,
+            None,
+        )
