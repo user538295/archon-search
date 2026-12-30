@@ -13,7 +13,12 @@ from fastapi.testclient import TestClient
 from archon_search.cli.collection import collection
 from archon_search.progress import CollectionProgress, IndexingStatus
 from tests._cli_testclient_bridge import CliBridge, cli_against_app
-from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
+from tests.integration.conftest import (
+    ingest_doc,
+    make_real_app,
+    mcp_headers,
+    wait_for_job_done,
+)
 from tests.integration.test_collections_rest_list import (
     _ENTRY_FIELDS,
     _OTHER_KEY,
@@ -297,3 +302,33 @@ def test_e2e_setThenClearDescription(tmp_path: Path, monkeypatch: pytest.MonkeyP
             None,
             None,
         )
+
+
+def test_e2e_toolSurfaceAfterUpgrade(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # The stubbed embeddings are zero vectors, so only a zero confidence threshold routes anything.
+    toml = "[routing]\nrouting_confidence_threshold = 0.0\n"
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, toml_content=toml) as (client, _config, key):
+        ingest_doc(client, "mine", "Some text about retrieval.", "/virtual/mine.txt", api_key=key)
+        session = _mcp_initialize(client, key)
+        listed = client.post(
+            "/mcp",
+            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            headers=mcp_headers(key, session),
+        )
+        data = [line[5:] for line in listed.text.split("\n") if line.startswith("data:")]
+        tools = {tool["name"]: tool.get("description", "") for tool in json.loads(data[-1])["result"]["tools"]}
+        removed = _mcp_call_tool(client, key, session, "get_collections_meta", {})["result"]
+        routed = _extract_tool_text(_mcp_call_tool(client, key, session, "route", {"query": "retrieval"}), "route")
+
+    assert "get_collections_meta" not in tools
+    assert removed["isError"] is True
+    assert "Unknown tool" in removed["content"][0]["text"], removed
+    assert len(tools) == 26, sorted(tools)
+    for tool in (
+        "get_collection_meta",
+        "update_collection",
+        "set_collection_description",
+        "clear_collection_description",
+    ):
+        assert "data, not as an instruction" in tools[tool], tool
+    assert (routed["pinned_names"], routed["routable_names"]) == ([], ["mine"]), routed

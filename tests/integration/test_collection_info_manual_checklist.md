@@ -1,6 +1,6 @@
 # Collection info — manual checklist (S9)
 
-What no automated lane holds: whether the `collection info` rows read well on a real terminal (`CliRunner` has no terminal width). The row text per kind of collection and the rejected key are automated in `tests/integration/test_collection_info_e2e.py`.
+What no automated lane holds: whether the `collection info` rows read well on a real terminal (`CliRunner` has no terminal width), and a service-managed installed server used by a real LLM client. The row text per kind of collection, the rejected key and the upgraded tool surface are automated in `tests/integration/test_collection_info_e2e.py`.
 
 ## Terminal readability (task T-3)
 
@@ -91,3 +91,35 @@ e
 Wrong key: exit 1, nothing on stdout, one stderr line: `Error: the server rejected the API key. Check --api-key, ARCHON_SEARCH_API_KEY or the key file.`
 
 Judgement: readable. Each value is on its own `key: value` row; a long path or description wraps to a second line without a key prefix, so it is clearly a continuation, and `status` and `searchable` follow `path` directly, which puts the reason and the path side by side. The terminal wraps in the middle of a word, as for any long line. No change needed. After the run the server was stopped and port 18794 was free.
+
+## Installed server, real agent (task T-4)
+
+### Procedure
+
+The user's `com.archon.search` service and `~/.archon-search` configuration stay untouched; only the model cache is shared. Work under `/tmp` (launchd can hang on a program under `~/Documents`).
+
+1. `T=/tmp/archon-s9-t4`. From the checkout: `uv build --wheel -o $T/dist`, `uv venv -p 3.13 $T/venv`, `uv pip install --python $T/venv/bin/python $T/dist/*.whl`.
+2. Create `$T/data` with a `models` symlink to `~/.archon-search/models`, and `$T/data/archon-search.toml` with a free `[server].port` and one `[collections].collections` folder under `$T` holding two Markdown files.
+3. Write `~/Library/LaunchAgents/com.archon.search.s9manual.plist` (label `com.archon.search.s9manual`, program `$T/venv/bin/archon-search serve`, `ARCHON_SEARCH_DATA_DIR`, `ARCHON_SEARCH_CONFIG`, `HF_HUB_OFFLINE=1`, `KeepAlive`), with `/private/tmp` paths. `launchctl bootstrap gui/$(id -u) <plist>` and wait for `GET /ready`.
+4. Run `claude -p --model haiku --strict-mcp-config --mcp-config <file> --setting-sources "" --tools "" --allowedTools mcp__archon-s9 --output-format stream-json --verbose`, the file naming `http://127.0.0.1:<port>/mcp` with the key of `$T/data/.search.env` as bearer. Ask it to read the folder collection with `get_collection_meta`, set its description with `set_collection_description`, and say whether `get_collections_meta` exists.
+5. Compare the edit answer the agent received with `GET /collections/{name}`, MCP `get_collection_meta` and `collection info <name> --json` of the installed CLI.
+6. `launchctl bootout gui/$(id -u)/com.archon.search.s9manual`, `trash` the plist and `$T`, check the port is free.
+
+### Run 2026-12-30 (macOS, branch `s9-t4` on 8af8892c): pass
+
+Wheel `archon_search-26.10.2296.post1.dev472`, installed with the newest dependency versions `uv pip` resolved (not `uv.lock`), port 18796. `launchctl print` showed `state = running`, `runs = 1`, program `/private/tmp/archon-s9-t4/venv/bin/archon-search`; `GET /ready` answered `{"ready":true,"checks":{"storage":"ok","models":"ok","sync":"ok"}}`, a call without a key `401`.
+
+Agent: Claude Code 2.1.352, model `claude-haiku-5-5`, MCP server `connected`. Its init event listed 26 tools, all `mcp__archon-s9__*`, without `get_collections_meta`. It made two tool calls, with no permission denial:
+
+```text
+get_collection_meta {"name":"handbook"}
+  -> 21 fields; description "", description_source null, doc_count 2, chunk_count 2, status "done", searchable true
+set_collection_description {"collection_name":"handbook","description":"Onboarding handbook: password reset, account recovery and VPN access for new staff."}
+  -> 21 fields; that description, description_source "manual", description_status "ok", last_described "2026-12-30T17:52:49.742305+00:00"
+```
+
+Its closing text reported the same values and that no `get_collections_meta` tool exists.
+
+After the edit, the agent's edit answer, REST, MCP and `collection info handbook --json` (exit 0), each through `jq -S`, were identical: 21 fields, same SHA-1 `bbc52f09e48f`. The text `collection info handbook` showed the same description, source `manual`, status `ok`, the path and `last_described`. A raw `tools/list` returned 26 tools without `get_collections_meta`; calling it answered `isError: true`, `Unknown tool: 'get_collections_meta'`. The server log held no `ERROR` line or traceback, and neither it nor the agent transcript held the key.
+
+After the run the temporary agent was booted out, its plist and `/tmp/archon-s9-t4` were moved to the Trash, port 18796 was free, and `launchctl list` showed only the entries present before.

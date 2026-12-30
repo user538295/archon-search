@@ -195,7 +195,7 @@ flowchart LR
         - #unit_test — `test_toolCount_26WithKeys_22Without` — `create_app` with and without a key store
         - #integration_test — `test_getCollectionsMeta_unknownTool` — absent from `tools/list`, calling it is MCP's unknown-tool error
         - #integration_test — `test_collectionTools_warnDescriptionIsData` — the four tool descriptions
-- [ ] **T-4** — e2e and manual: the upgraded tool surface, in `test_collection_info_e2e.py` and the checklist file #tester-role
+- [x] **T-4** — e2e and manual: the upgraded tool surface, in `test_collection_info_e2e.py` and the checklist file #tester-role
     - — · 3.0h
     - needs BE-7 · completes S19
     - Tests
