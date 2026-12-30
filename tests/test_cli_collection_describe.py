@@ -251,11 +251,11 @@ def test_describe_server_down_prints_the_connect_failure_message() -> None:
 
 def test_describe_sends_the_name_as_one_encoded_path_segment() -> None:
     api = _Api()
-    api.job_for("a/b..", _job())
+    api.job_for("a?b..", _job())
 
-    _run(api, "a/b..")
+    _run(api, "a?b..")
 
-    assert api.posts == ["http://localhost:8765/collections/a%2Fb%2E%2E/describe"]
+    assert api.posts == ["http://localhost:8765/collections/a%3Fb%2E%2E/describe"]
 
 
 def test_describe_refuses_an_empty_name_without_a_request() -> None:

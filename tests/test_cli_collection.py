@@ -1022,17 +1022,15 @@ def test_info_http_error_exits_1() -> None:
 
 
 def test_info_non_200_exits_1() -> None:
-    """info exits 1 with 'server returned 500' for unexpected status codes (brief 350)."""
-    mock_resp = MagicMock()
-    mock_resp.status_code = 500
-    mock_resp.text = "Internal Server Error"
+    """info exits 1 with the server's words for unexpected status codes (brief 350)."""
+    mock_resp = httpx.Response(500, text="Internal Server Error")
 
     with patch("archon_search.cli.collection.httpx.get", return_value=mock_resp):
         runner = CliRunner()
         result = runner.invoke(collection, ["info", "mycol", "--api-key", "testkey"])
 
     assert result.exit_code == 1
-    assert "server returned 500" in result.output
+    assert "Error: Internal Server Error" in result.output
 
 
 def test_info_404_exits_1() -> None:

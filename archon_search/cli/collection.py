@@ -251,15 +251,15 @@ def info(collection_name: str, api_url: str, api_key: str | None, as_json: bool)
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}"}
     base_url = api_url.rstrip("/")
-    url = f"{base_url}/collections/{collection_name}"
+    url = f"{base_url}/collections/{_collection_segment(collection_name, not_found='Collection')}"
     resp = _send_or_exit(base_url, lambda: httpx.get(url, headers=headers))
 
     if resp.status_code == 404:
-        click.echo(f"Collection '{collection_name}' not found.", err=True)
+        click.echo(f"Collection '{_clean(collection_name)}' not found.", err=True)
         raise SystemExit(1)
 
     if resp.status_code != 200:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
     data = _object_body_or_exit(resp)
@@ -304,16 +304,21 @@ def _description_error(name: str, resp: httpx.Response) -> str:
     return f"Error: server returned {resp.status_code}: {_clean(resp.text)}"
 
 
-def _collection_segment(name: str) -> str:
-    """The collection name as ONE URL path segment, or exit 1 for an empty name.
+def _collection_segment(name: str, *, not_found: str = "Error: collection") -> str:
+    """The collection name as ONE URL path segment, or exit 1 for an empty name or a name holding ``/``.
 
-    ``quote`` leaves ``.`` alone and httpx drops dot segments from the path, so the dots are encoded too, and a name
-    holding ``#``, ``?``, ``/`` or only dots can never reach another route (the clear is a DELETE).
+    The server decodes ``%2F`` before routing, so no encoding keeps a ``/`` inside one segment: such a name is refused
+    as not found (the line starts with *not_found*). ``quote`` leaves ``.`` alone and httpx drops dot segments from the
+    path, so the dots are encoded too, and a name holding ``#``, ``?`` or only dots can never reach another route (the
+    clear is a DELETE). A non-UTF-8 byte of argv is sent as ``?``, which no collection name holds.
     """
     if not name:
         click.echo("Error: the collection name cannot be empty.", err=True)
         raise SystemExit(1)
-    return quote(name, safe="").replace(".", "%2E")
+    if "/" in name:
+        click.echo(f"{not_found} '{_clean(name)}' not found.", err=True)
+        raise SystemExit(1)
+    return quote(name, safe="", errors="replace").replace(".", "%2E")
 
 
 def _call_description_route(

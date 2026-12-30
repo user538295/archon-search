@@ -307,9 +307,9 @@ def test_503_that_is_not_store_busy_is_not_reported_as_a_write_in_progress(run: 
     assert _BEL not in result.stderr
 
 
-@pytest.mark.parametrize("name", ["docs#x", "docs?x", "a/b", "docs/..", "my docs", ".", "..", "./."])
+@pytest.mark.parametrize("name", ["docs#x", "docs?x", "my docs", ".", ".."])
 def test_the_collection_name_is_one_path_segment_of_the_request_url(name: str) -> None:
-    """A name with ``#``, ``?``, ``/`` or dots must not turn the destructive DELETE into a request for another route:
+    """A name with ``#``, ``?`` or dots must not turn the destructive DELETE into a request for another route:
     the path httpx actually sends (after its own dot-segment removal) is still ``/collections/<one segment>/description``."""
     _, put_call = _set(name, _TEXT)
     _, delete_call = _clear(name)
@@ -322,6 +322,20 @@ def test_the_collection_name_is_one_path_segment_of_the_request_url(name: str) -
         assert len(segments) == 4, path
         assert "#" not in path
         assert "?" not in path
+
+
+@pytest.mark.parametrize("name", ["a/b", "docs/..", "./."])
+def test_a_name_holding_a_slash_is_refused_without_a_request(name: str) -> None:
+    with patch(_PUT) as put, patch(_DELETE) as delete:
+        results = [
+            CliRunner().invoke(collection, ["clear-description", name, "--api-key", _KEY]),
+            CliRunner().invoke(collection, ["set-description", name, _TEXT, "--api-key", _KEY]),
+        ]
+
+    for result in results:
+        assert (result.exit_code, result.stderr) == (1, f"Error: collection '{name}' not found.\n")
+    put.assert_not_called()
+    delete.assert_not_called()
 
 
 def test_an_empty_collection_name_makes_no_request() -> None:

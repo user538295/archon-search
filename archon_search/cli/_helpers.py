@@ -130,8 +130,9 @@ def _clean(value: str) -> str:
     Applied to stdout; the ``err=True`` error paths are each followed by
     ``SystemExit(1)``, so no row can follow them, and an operator debugging a
     failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
-    the error text of ``collection list``, ``collection set-description`` /
-    ``clear-description`` / ``describe`` and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
+    the error text of ``collection list``, ``collection info``, ``collection set-description`` /
+    ``clear-description`` / ``describe`` (their not-found lines clean the name too), the transport error of
+    ``_send_or_exit``, and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
     the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
     server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
     (its progress and interrupt lines are not errors: they go to stdout, or to its ``echo`` callable).
@@ -208,8 +209,8 @@ def _send_or_exit(base_url: str, send: Callable[[], httpx.Response]) -> httpx.Re
     except _CONNECT_FAIL:
         click.echo(_server_connect_fail_msg(base_url), err=True)
         raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:  # InvalidURL (a bad --api-url) is not an HTTPError
+        click.echo(f"Error contacting server: {_clean(str(exc))}", err=True)
         raise SystemExit(1)
 
 

@@ -28,9 +28,9 @@ def test_infoJson_printsRestBody() -> None:
 @pytest.mark.parametrize(
     ("response", "expected_error"),
     [
-        (httpx.Response(401), "server returned 401"),
+        (httpx.Response(401), "Error: the server rejected the API key."),
         (httpx.Response(404, json={"detail": "Collection not found"}), "Collection 'docs' not found."),
-        (httpx.Response(503, json={"detail": "service unavailable"}), "server returned 503"),
+        (httpx.Response(503, json={"detail": "service unavailable"}), "Error: service unavailable"),
         (httpx.Response(200, json=["docs"]), "expected a JSON object"),
     ],
     ids=["401", "404", "503", "non-object"],
