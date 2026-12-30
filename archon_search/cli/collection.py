@@ -23,6 +23,7 @@ from archon_search.cli._helpers import (
     _json_body,
     _json_payload,
     _list_of_objects_body_or_exit,
+    _object_body_or_exit,
     _poll_job,
     _poll_job_to_end,
     _resolve_api_key,
@@ -242,20 +243,14 @@ def remove(name: str, api_url: str, api_key: str | None) -> None:
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
-def info(collection_name: str, api_url: str, api_key: str | None) -> None:
+@click.option("--json", "as_json", is_flag=True, default=False, help="Print the REST body as JSON.")
+def info(collection_name: str, api_url: str, api_key: str | None, as_json: bool) -> None:
     """Show details for a collection (proxies GET /collections/{name}; requires server running)."""
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}"}
-    url = f"{api_url.rstrip('/')}/collections/{collection_name}"
-
-    try:
-        resp = httpx.get(url, headers=headers)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(api_url.rstrip('/')), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
+    base_url = api_url.rstrip("/")
+    url = f"{base_url}/collections/{collection_name}"
+    resp = _send_or_exit(base_url, lambda: httpx.get(url, headers=headers))
 
     if resp.status_code == 404:
         click.echo(f"Collection '{collection_name}' not found.", err=True)
@@ -265,7 +260,10 @@ def info(collection_name: str, api_url: str, api_key: str | None) -> None:
         click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
         raise SystemExit(1)
 
-    data = resp.json()
+    data = _object_body_or_exit(resp)
+    if as_json:
+        _echo_json(data)
+        return
     fields = [
         "name", "description", "description_source", "description_status",
         "namespace", "doc_count", "chunk_count",

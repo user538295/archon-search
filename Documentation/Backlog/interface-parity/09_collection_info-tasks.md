@@ -120,7 +120,7 @@ flowchart LR
         - #unit_test — `test_detailRow_namesBothServiceMethods` — registry pin
         - #unit_test — `test_detailFields_matchAcrossRestMcp` — every field claimed on REST and MCP, no waiver
         - #unit_test — `test_detailAdapters_areThin` — a banned name in either body fails the guard
-- [ ] **FE-1** — `collection info --json` in [collection.py](../../../archon_search/cli/collection.py): send through `_send_or_exit`, check the shape with `_object_body_or_exit`, print with `_echo_json`; stdout is only the REST body; same exit codes as text mode; existing `info` tests stay green #frontend-role
+- [x] **FE-1** — `collection info --json` in [collection.py](../../../archon_search/cli/collection.py): send through `_send_or_exit`, check the shape with `_object_body_or_exit`, print with `_echo_json`; stdout is only the REST body; same exit codes as text mode; existing `info` tests stay green #frontend-role
     - Presentation · 2.0h
     - needs K1 · completes C5, S22
     - Tests
