@@ -127,7 +127,7 @@ flowchart LR
         - #unit_test — `test_infoJson_printsRestBody` — indent 2, sorted keys, nothing else on stdout
         - #unit_test — `test_infoJson_failure_stderrExit1` — 401, 404, 503 and a non-object body
         - #integration_test — `test_infoJson_throughApp_matchesRest` — through `cli_against_app`
-- [ ] **T-1** — e2e: one detail, three interfaces, in the slice's one new e2e file `test_collection_info_e2e.py` under [tests/integration](../../../tests/integration), reusing `make_real_app`, `cli_against_app`, the MCP helpers of [test_mcp_roundtrip_t2.py](../../../tests/integration/test_mcp_roundtrip_t2.py), the builders of [test_list_collections_e2e.py](../../../tests/integration/test_list_collections_e2e.py), and `_folder`, `_store_row`, `_by_name` and `_auth` of [test_collections_rest_list.py](../../../tests/integration/test_collections_rest_list.py) #tester-role
+- [x] **T-1** — e2e: one detail, three interfaces, in the slice's one new e2e file `test_collection_info_e2e.py` under [tests/integration](../../../tests/integration), reusing `make_real_app`, `cli_against_app`, the MCP helpers of [test_mcp_roundtrip_t2.py](../../../tests/integration/test_mcp_roundtrip_t2.py), the builders of [test_list_collections_e2e.py](../../../tests/integration/test_list_collections_e2e.py), and `_folder`, `_store_row`, `_by_name` and `_auth` of [test_collections_rest_list.py](../../../tests/integration/test_collections_rest_list.py) #tester-role
     - — · 5.0h
     - needs BE-3, FE-1 · completes S1, S2, S3, S4, S9
     - Tests

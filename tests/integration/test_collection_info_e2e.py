@@ -1,18 +1,46 @@
 """End to end: the detail of one collection (S9), through the interfaces of a real app."""
 from __future__ import annotations
 
+import json
+import time
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 import pytest
+from fastapi.testclient import TestClient
 
 from archon_search.cli.collection import collection
-from tests._cli_testclient_bridge import cli_against_app
-from tests.integration.conftest import ingest_doc, make_real_app
-from tests.integration.test_collections_rest_list import _auth, _folder
+from archon_search.progress import CollectionProgress, IndexingStatus
+from tests._cli_testclient_bridge import CliBridge, cli_against_app
+from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
+from tests.integration.test_collections_rest_list import (
+    _ENTRY_FIELDS,
+    _OTHER_KEY,
+    _auth,
+    _by_name,
+    _folder,
+    _store_row,
+)
+from tests.integration.test_mcp_roundtrip_t2 import (
+    _extract_tool_text,
+    _mcp_call_tool,
+    _mcp_initialize,
+)
 
 pytestmark = pytest.mark.integration
 
 _REJECTED_KEY = "0" * 64
+_EXPIRY_WAIT_SECONDS = 30.0
+_EXPIRY_POLL_SECONDS = 0.2
+_DETAIL_FIELDS = _ENTRY_FIELDS | {
+    "reindex_job_id",
+    "centroid_present",
+    "acl_protected_count",
+    "acl_open_count",
+    "default_ttl_seconds",
+    "schema_version",
+}
 
 
 def _rows(stdout: str) -> dict[str, str]:
@@ -71,3 +99,141 @@ def test_e2e_infoRejectedKey_exit1(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     (line,) = shown.stderr.splitlines()
     assert line.startswith("Error: ")
     assert "API key" in line
+
+
+def _detail_everywhere(client: TestClient, cli: CliBridge, key: str, session: str, name: str) -> dict[str, Any]:
+    """The detail of *name*, after checking that REST, MCP and ``collection info --json`` answer it identically."""
+    response = client.get(f"/collections/{name}", headers=_auth(key))
+    assert response.status_code == 200, f"{name}: {response.text}"
+    rest = response.json()
+    assert set(rest) == _DETAIL_FIELDS, name
+    assert _extract_tool_text(_mcp_call_tool(client, key, session, "get_collection_meta", {"name": name}), name) == rest
+    printed = cli.invoke(collection, ["info", name, "--json"], token=key)
+    assert (printed.exit_code, printed.stderr) == (0, ""), f"{name}: {printed.output}"
+    assert json.loads(printed.stdout) == rest, name
+    return rest
+
+
+def _assert_not_found_everywhere(client: TestClient, cli: CliBridge, key: str, session: str, name: str) -> None:
+    response = client.get(f"/collections/{name}", headers=_auth(key))
+    assert response.status_code == 404, f"{name}: {response.text}"
+    tool = _extract_tool_text(_mcp_call_tool(client, key, session, "get_collection_meta", {"name": name}), name)
+    assert tool == {"error": f"Collection '{name}' not found", "code": "not_found"}
+    printed = cli.invoke(collection, ["info", name, "--json"], token=key)
+    assert (printed.exit_code, printed.stdout) == (1, ""), printed.output
+    assert printed.stderr == f"Collection '{name}' not found.\n"
+
+
+def test_e2e_detailEqualOnAllThreeInterfaces(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    synced, added, plain = (_folder(tmp_path, name) for name in ("synced", "added", "plain"))
+    with make_real_app(
+        tmp_path, monkeypatch, mcp_enabled=True, toml_content=f'[collections]\ncollections = ["{synced}"]\n'
+    ) as (client, config, key):
+        posted = client.post("/collections/", json={"path": added}, headers=_auth(key))
+        assert posted.status_code == 202, posted.text
+        wait_for_job_done(client, posted.json()["job_id"], what="the first ingest of the added collection")
+        ingest_doc(client, "direct", "Some text about retrieval.", "/virtual/direct.txt", api_key=key)
+        _store_row(
+            client,
+            "broken",
+            description="Stale notes.",
+            description_status="failed",
+            last_described=datetime(2026, 1, 2, 3, 4, 5, tzinfo=UTC),
+        )
+        client.app.state.state_store.update_collection("broken", CollectionProgress(status=IndexingStatus.FAILED))
+        config.collections = [synced, added, plain]
+        session = _mcp_initialize(client, key)
+
+        entries = _by_name(client, key)
+        assert set(entries) == {"added", "broken", "direct", "plain", "synced"}
+        with cli_against_app(client, key, monkeypatch) as cli:
+            details = {name: _detail_everywhere(client, cli, key, session, name) for name in entries}
+
+    for name, entry in entries.items():
+        assert {field: details[name][field] for field in _ENTRY_FIELDS} == entry, name
+    assert (details["synced"]["path"], details["synced"]["status"]) == (synced, "done")
+    assert (details["added"]["path"], details["added"]["searchable"]) == (added, True)
+    assert (details["direct"]["path"], details["direct"]["doc_count"]) == ("", 1)
+    assert details["direct"]["acl_open_count"] == details["direct"]["chunk_count"] >= 1
+    assert (details["plain"]["searchable"], details["plain"]["schema_version"]) == (False, 0)
+    assert (details["broken"]["status"], details["broken"]["description_status"]) == ("failed", "failed")
+
+
+def test_e2e_neverSyncedAndForeignNamespace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fresh = _folder(tmp_path, "fresh")
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, namespaces={_OTHER_KEY: "team"}) as (client, config, key):
+        config.collections = [fresh]
+        ingest_doc(client, "mine", "Some text about retrieval.", "/virtual/mine.txt", api_key=key)
+        _store_row(client, "shared", description="default row")
+        store = client.app.state.search_store
+
+        async def add_team_row() -> None:
+            # Every write path refuses a second owner of a name, so the other namespace's row goes into the table.
+            table = await store._require_connected().open_table("_archon_collection_meta")
+            (row,) = [row for row in await table.query().to_list() if row["name"] == "shared"]
+            await table.add([{**row, "namespace": "team", "description": "team row"}])
+
+        client.portal.call(add_team_row)
+        session, team_session = _mcp_initialize(client, key), _mcp_initialize(client, _OTHER_KEY)
+        with cli_against_app(client, key, monkeypatch) as cli:
+            never_synced = _detail_everywhere(client, cli, key, session, "fresh")
+            own = _detail_everywhere(client, cli, key, session, "shared")
+            team = _detail_everywhere(client, cli, _OTHER_KEY, team_session, "shared")
+            for name in ("fresh", "mine"):
+                _assert_not_found_everywhere(client, cli, _OTHER_KEY, team_session, name)
+
+    expected = {
+        "path": fresh,
+        "namespace": "default",
+        "searchable": False,
+        "status": "not_yet_indexed",
+        "description": "",
+        "doc_count": 0,
+        "chunk_count": 0,
+        "acl_protected_count": 0,
+        "acl_open_count": 0,
+    }
+    assert {field: never_synced[field] for field in expected} == expected
+    assert (own["namespace"], own["description"]) == ("default", "default row")
+    assert (team["namespace"], team["description"]) == ("team", "team row")
+
+
+def test_e2e_detailLiveCounts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, maintenance_enabled=True) as (client, _config, key):
+        for stem in ("kept", "removed"):
+            ingest_doc(client, "live", f"The {stem} document about retrieval.", f"/virtual/{stem}.txt", api_key=key)
+        short_lived = client.post(
+            "/ingest",
+            json={
+                "collection": "live",
+                "documents": [{"text": "A short lived document.", "source_path": "/virtual/short.txt"}],
+                "chunk_ttl_seconds": 1,
+            },
+            headers=_auth(key),
+        )
+        assert short_lived.status_code == 202, short_lived.text
+        wait_for_job_done(client, short_lived.json()["job_id"], what="the ingest of the expiring document")
+        session = _mcp_initialize(client, key)
+        with cli_against_app(client, key, monkeypatch) as cli:
+
+            def counts() -> tuple[int, int, int]:
+                detail = _detail_everywhere(client, cli, key, session, "live")
+                return detail["doc_count"], detail["chunk_count"], detail["acl_open_count"]
+
+            assert counts() == (3, 3, 3)
+
+            documents = client.get("/collections/live/documents", headers=_auth(key)).json()["items"]
+            (removed,) = [doc["doc_id"] for doc in documents if doc["source_path"].endswith("removed.txt")]
+            deleted = _mcp_call_tool(
+                client, key, session, "delete_document", {"doc_id": removed, "collection": "live"}
+            )["result"]
+            assert deleted["structuredContent"] == {"deleted": 1}, deleted
+            assert counts() == (2, 2, 2)
+
+            # The maintenance pass prunes the chunk once its one second has passed; a pass before that is a no-op.
+            deadline = time.monotonic() + _EXPIRY_WAIT_SECONDS
+            while _by_name(client, key)["live"]["doc_count"] != 1:
+                assert time.monotonic() < deadline, "the expired document was never pruned"
+                assert client.post("/maintenance/trigger", headers=_auth(key)).status_code == 202
+                time.sleep(_EXPIRY_POLL_SECONDS)
+            assert counts() == (1, 1, 1)
