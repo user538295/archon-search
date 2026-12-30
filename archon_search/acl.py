@@ -270,7 +270,7 @@ class ChunkVisibility:
 
     Derived from the stored per-chunk ``acl`` with the same rule search applies
     (``is_acl_allowed``), for surfaces that expose derived data instead of chunks —
-    the document list and the graph (entities, edges, ``source_chunk_ids``, symbols).
+    the graph (entities, edges, ``source_chunk_ids``, symbols).
     Only the hidden side is stored: an id this object has never heard of (a mention
     whose chunk was deleted, a node with no chunk at all) carries no ACL and is visible.
 

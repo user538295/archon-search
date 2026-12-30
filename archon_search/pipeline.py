@@ -30,7 +30,6 @@ from archon_search._types import (
     PATH_DENIED_DETAIL,
     ChunkRecord,
     CollectionInfo,
-    DocumentInfo,
     ExcludedCollection,
     FanoutTimings,
     IngestedBy,
@@ -4004,27 +4003,6 @@ class SearchPipeline:
 
     async def get_collection_meta(self, name: str, namespace: str = DEFAULT_NAMESPACE) -> CollectionMeta | None:
         return await self.store.get_collection_meta(name, namespace=namespace)
-
-    async def list_documents(
-        self,
-        collection: str,
-        limit: int = 100,
-        cursor: str | None = None,
-        namespace: str = DEFAULT_NAMESPACE,
-    ) -> tuple[list[DocumentInfo], str | None, int]:
-        """List the documents of a collection visible to *namespace*, with cursor-based pagination.
-
-        Returns ``(items, next_cursor, total)`` — delegates to
-        :meth:`SearchStore.list_documents` after validating namespace access; documents
-        whose chunks are all hidden from *namespace* by the chunk ACL are omitted
-        (``total`` counts visible documents only).
-        Returns ``([], None, 0)`` if the collection is not found in the given
-        namespace.
-        """
-        meta = await self.store.get_collection_meta(collection, namespace=namespace)
-        if meta is None:
-            return [], None, 0
-        return await self.store.list_documents(collection, limit, cursor=cursor, namespace=namespace)
 
     async def recompute_collection_meta(
         self,

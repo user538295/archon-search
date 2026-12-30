@@ -7,7 +7,6 @@ Tests:
 1. test_mcp_search_scope_filter_forwarded                    — scope_filter passed to pipeline.search
 2. test_mcp_search_with_context_scope_filter_forwarded       — scope_filter passed to pipeline.search_with_context
 3. test_mcp_explain_scope_filter_forwarded                   — scope_filter passed to pipeline.explain
-4. test_document_info_schema_includes_scopes                 — DocumentInfoSchema.from_result maps scopes
 5. test_mcp_search_with_scope_filter_returns_filtered_results — integration smoke test
 6. test_mcp_search_scope_filter_bare_wildcard_returns_error  — '*' → invalid_scope_filter
 7. test_mcp_search_scope_filter_leading_wildcard_returns_error — 'user:*alice' → invalid_scope_filter
@@ -156,40 +155,6 @@ def test_mcp_explain_scope_filter_forwarded() -> None:
     call_kwargs = pipeline.explain.call_args.kwargs
     assert call_kwargs.get("scope_filter") == "user:alice", (
         f"pipeline.explain must receive scope_filter='user:alice'; got: {call_kwargs!r}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# Unit test 4 — DocumentInfoSchema.from_result maps scopes
-# ---------------------------------------------------------------------------
-
-
-def test_document_info_schema_includes_scopes() -> None:
-    """DocumentInfoSchema.from_result populates scopes from DocumentInfo.scopes."""
-    from archon_search._types import DocumentInfo
-    from archon_search.server.mcp_schemas import DocumentInfoSchema
-
-    doc_with_scopes = DocumentInfo(
-        doc_id="abc123",
-        source_path="/tmp/test.md",
-        chunk_count=3,
-        indexed_at="2026-07-03T00:00:00Z",
-        scopes=["tag1", "tag2"],
-    )
-    schema = DocumentInfoSchema.from_result(doc_with_scopes)
-    assert schema.scopes == ["tag1", "tag2"], (
-        f"DocumentInfoSchema.scopes must equal ['tag1', 'tag2']; got: {schema.scopes!r}"
-    )
-
-    doc_no_scopes = DocumentInfo(
-        doc_id="def456",
-        source_path="/tmp/other.md",
-        chunk_count=1,
-        indexed_at="2026-07-03T00:00:00Z",
-    )
-    schema_no_scopes = DocumentInfoSchema.from_result(doc_no_scopes)
-    assert schema_no_scopes.scopes == [], (
-        f"DocumentInfoSchema.scopes must default to []; got: {schema_no_scopes.scopes!r}"
     )
 
 

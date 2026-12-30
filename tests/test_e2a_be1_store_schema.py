@@ -500,7 +500,7 @@ async def test_list_documents_scopes_are_set_union(tmp_path):
             },
         ])
 
-        items, _, _ = await store.list_documents("col", limit=10)
+        items = await store.list_documents("col", "default")
         assert len(items) == 1
         doc = items[0]
         assert doc.doc_id == doc_id
@@ -632,7 +632,7 @@ async def test_list_documents_on_pre_e2a_store_returns_empty_scopes(tmp_path):
     store = SearchStore(db_path)
     await store.connect()
     try:
-        items, _, _ = await store.list_documents("oldcol", limit=10)
+        items = await store.list_documents("oldcol", "default")
         assert len(items) == 1
         assert items[0].scopes == []  # pre-E2a: no scopes column → empty list
     finally:

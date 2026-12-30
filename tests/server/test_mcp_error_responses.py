@@ -114,11 +114,12 @@ async def test_get_collection_meta_exception_has_internal_error_code() -> None:
 
 @pytest.mark.asyncio
 async def test_list_documents_error_returns_structured_error() -> None:
-    """When pipeline.list_documents() raises, tool returns structured error dict."""
+    """When the store read raises unexpectedly, tool returns structured error dict."""
     pipeline = MagicMock()
-    pipeline.list_documents = AsyncMock(side_effect=RuntimeError("list error"))
+    pipeline.store.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.store.list_documents = AsyncMock(side_effect=RuntimeError("list error"))
     app = _make_app(pipeline)
-    result = await app.tools["list_documents"](collection=None)
+    result = await app.tools["list_documents"](collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "internal_error"
 

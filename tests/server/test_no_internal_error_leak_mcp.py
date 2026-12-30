@@ -64,7 +64,6 @@ from archon_search.server.mcp import (
     SCHEMA_VALIDATION_DETAIL,
 )
 from archon_search.server.mcp_schemas import (
-    DocumentInfoSchema,
     IngestResultSchema,
     McpSearchResultSchema,
 )
@@ -212,7 +211,7 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("ingest_directory", "ingest_directory", {"path": "/data", "collection": "col"}, "ingest_directory",
                   False, INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "list_documents", False,
+    _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "store.list_documents", True,
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, "delete_document",
                   False, INTERNAL_ERROR_DETAIL),
@@ -233,6 +232,8 @@ async def test_catch_all_internal_error_does_not_echo_exception(
 ) -> None:
     pipeline = mock_pipeline()
     raiser = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
+    if case.tool == "list_documents":
+        _setup_detail(pipeline)  # the chunk read is reached only for a stored collection
     owner = pipeline.store if case.raiser_attr.startswith("store.") else pipeline
     setattr(owner, case.raiser_attr.removeprefix("store."), raiser)
     extra: dict[str, Any] = {"config": _graph_config(), "graph_store": MagicMock()} if case.needs_graph else {}
@@ -412,7 +413,8 @@ def _setup_detail(pipeline: MagicMock) -> None:
 
 
 def _setup_documents(pipeline: MagicMock) -> None:
-    pipeline.list_documents = AsyncMock(return_value=([MagicMock()], None, 1))
+    _setup_detail(pipeline)
+    pipeline.store.list_documents = AsyncMock(return_value=[])
 
 
 def _setup_delete(pipeline: MagicMock) -> None:
@@ -472,7 +474,8 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                 lambda: patch.object(_mcp_module(), "render_collection_detail",
                                      MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("list_documents", "list_documents", {"collection": "col"}, _setup_documents,
-                _patch_from_result(DocumentInfoSchema)),
+                lambda: patch.object(_mcp_module(), "render_documents_list_outcome",
+                                     MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, _setup_delete,
                 lambda: patch.object(_mcp_module(), "DeleteDocumentSchema",
                                      MagicMock(side_effect=_schema_validation_error()))),

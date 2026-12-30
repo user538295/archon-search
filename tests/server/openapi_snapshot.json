@@ -965,7 +965,7 @@
         "type": "object"
       },
       "DocumentListResponse": {
-        "description": "Response for GET /collections/{name}/documents (E0c BE-6).\n\nMirrors the shape of ``JobListResponse`` \u2014 ``items`` contains the current\npage, ``next_cursor`` is the opaque cursor for the next page (``None`` on\nthe last page), and ``total`` is the full document count for the collection\nindependent of pagination.",
+        "description": "Response for GET /collections/{name}/documents (E0c BE-6).\n\nMirrors the shape of ``JobListResponse`` \u2014 ``items`` contains the current\npage, ``next_cursor`` is the opaque cursor for the next page (``None`` on\nthe last page), and ``total`` is the count of documents visible to the caller,\nindependent of pagination.",
         "properties": {
           "items": {
             "items": {
@@ -5423,7 +5423,7 @@
     },
     "/collections/{name}/documents": {
       "get": {
-        "description": "List documents in a collection with cursor-based pagination (E0c BE-6).\n\n- ``limit``: 1\u2013200, default 50.\n- ``cursor``: opaque cursor from the previous response's ``next_cursor``.\n  A cursor referencing a deleted document silently resumes from the next\n  sort position \u2014 no 4xx is raised.\n- Returns 404 when the collection does not exist in the caller's namespace.\n- Returns 422 when ``limit`` is outside [1, 200].",
+        "description": "List the documents of a collection, ordered by stored file path (document ID as tie-break).\n\n- ``limit``: 1\u2013200, default 50.\n- ``cursor``: the opaque ``next_cursor`` of the previous response. It is a position, so a marker whose document was\n  deleted resumes after it; anything that is not a marker is 422.\n- A configured folder never synced is an empty page in the default namespace.\n- Returns 404 when the caller cannot see the collection, 503 if it cannot be read.",
         "operationId": "list_collection_documents_collections__name__documents_get",
         "parameters": [
           {
@@ -5499,11 +5499,28 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a `cursor` the route rejects itself, with a string `detail` (`ErrorDetail`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/ErrorDetail"
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "The collection metadata or its chunks could not be read"
           }
         },
         "security": [

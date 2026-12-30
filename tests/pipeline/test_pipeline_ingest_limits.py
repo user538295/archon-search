@@ -39,7 +39,7 @@ async def test_directory_ingest_skips_credential_named_files(connected_store, co
     results = await pipeline.ingest_directory(tmp_path, col_name, embedder=pipeline._global_embedder, rebuild_fts=False)
 
     assert [r.status for r in results] == ["ok", "ok"]
-    documents, _, _ = await connected_store.list_documents(col_name)
+    documents = await connected_store.list_documents(col_name, "default")
     # ``deck.key`` is not a PEM (a Keynote deck uses the extension too): it is indexed; ``tls.key`` is a private key.
     assert sorted(Path(d.source_path).name for d in documents) == ["deck.key", "notes.md"]
 

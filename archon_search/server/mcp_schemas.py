@@ -19,7 +19,6 @@ from archon_search.server.schemas import AclGateSchema, ContextChunkSchema
 
 if TYPE_CHECKING:
     from archon_search._types import (
-        DocumentInfo,
         IngestResult,
         SearchResult,
     )
@@ -175,28 +174,6 @@ class IngestResultSchema(BaseModel):
             error=r.error,
             warnings=r.warnings,
             code=r.code,
-        )
-
-
-class DocumentInfoSchema(BaseModel):
-    """All public ``DocumentInfo`` fields."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    doc_id: str
-    source_path: str
-    chunk_count: int
-    indexed_at: str
-    scopes: list[str] = []
-
-    @classmethod
-    def from_result(cls, r: DocumentInfo) -> DocumentInfoSchema:
-        return cls(
-            doc_id=r.doc_id,
-            source_path=r.source_path,
-            chunk_count=r.chunk_count,
-            indexed_at=r.indexed_at,
-            scopes=r.scopes,
         )
 
 

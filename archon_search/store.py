@@ -133,6 +133,43 @@ def _sorted_chunk_ids(rows: pa.Table, *, open_only: bool) -> list[str]:
     return chunk_ids.take(pc.sort_indices(chunk_ids)).to_pylist()
 
 
+def _visible_documents(rows: pa.Table, namespace: str) -> list[DocumentInfo]:
+    """Group the chunk *rows* visible to *namespace* into one :class:`DocumentInfo` per ``doc_id``, in no order.
+
+    A null ``indexed_at`` counts as ``""``, as ``decode_row_common_fields`` reads it. A table without the ``scopes`` or
+    ``acl`` column has no tags and no hidden chunk.
+    """
+    names = rows.column_names
+    absent: list[None] = [None] * rows.num_rows
+    docs: dict[str, DocumentInfo] = {}
+    scopes: dict[str, set[str]] = {}
+    for doc_id, source_path, indexed_at, chunk_scopes, acl in zip(
+        rows.column("doc_id").to_pylist(),
+        rows.column("source_path").to_pylist(),
+        rows.column("indexed_at").to_pylist(),
+        rows.column("scopes").to_pylist() if "scopes" in names else absent,
+        rows.column("acl").to_pylist() if "acl" in names else absent,
+        strict=True,
+    ):
+        if not is_acl_allowed(acl, namespace):
+            continue
+        indexed_at = indexed_at or ""
+        doc = docs.get(doc_id)
+        if doc is None:
+            doc = docs[doc_id] = DocumentInfo(
+                doc_id=doc_id, source_path=source_path, chunk_count=0, indexed_at=indexed_at
+            )
+        else:
+            doc.source_path = min(doc.source_path, source_path)
+            doc.indexed_at = max(doc.indexed_at, indexed_at)
+        doc.chunk_count += 1
+        if chunk_scopes:
+            scopes.setdefault(doc_id, set()).update(chunk_scopes)
+    for doc_id, tags in scopes.items():
+        docs[doc_id].scopes = sorted(tags)
+    return list(docs.values())
+
+
 class FTSIndexNotFoundError(RuntimeError):
     """Raised by ``optimize_fts`` when the collection has no FTS index.
 
@@ -179,8 +216,6 @@ def is_valid_collection_name(name: str) -> bool:
 _RRF_K = 60
 
 _REINDEX_PROGRESS_INTERVAL = 200
-_LIST_DOCUMENTS_MAX_LIMIT = 1000
-_DOCS_PREFETCH_MULTIPLIER = 50
 
 # Mapping from ISO 639-1 codes (as produced by fasttext / stored in the language column)
 # to the capitalized full English names accepted by LanceDB's FTS(language=...) parameter.
@@ -3050,120 +3085,38 @@ class SearchStore:
     # List documents
     # ------------------------------------------------------------------
 
-    async def list_documents(
-        self, collection: str, limit: int = 100, cursor: str | None = None, namespace: str = DEFAULT_NAMESPACE
-    ) -> tuple[list[DocumentInfo], str | None, int]:
-        """List the documents of a collection visible to *namespace*, with stable cursor-based pagination.
+    async def list_documents(self, collection: str, namespace: str) -> list[DocumentInfo]:
+        """Every document of *collection* visible to *namespace*, in no particular order, from one uncapped scan.
 
         A document is visible when at least one of its chunks passes the chunk ACL for *namespace*
         (the rule search applies: ``is_acl_allowed``). A document all of whose chunks are hidden is
-        absent from the page and from *total* — its id and source path are never disclosed — and
-        ``chunk_count`` / ``scopes`` are computed over the visible chunks only.
+        absent — its id and source path are never disclosed. ``chunk_count``, ``scopes``, ``source_path`` (the
+        smallest) and ``indexed_at`` (the latest) are taken over the visible chunks only. Ordering and paging
+        belong to ``DocumentsService``.
 
-        Returns ``(items, next_cursor, total)`` where:
+        Returns:
+            The documents, or ``[]`` when the read worked and found none, or the collection has no table.
 
-        - *items* — up to *limit* visible documents sorted by ``doc_id`` ascending.
-        - *next_cursor* — the ``doc_id`` of the last item in this page, or
-          ``None`` if this is the last page.
-        - *total* — accurate count of the documents visible to *namespace* (via
-          :meth:`count_visible_documents`), independent of the current page.
-
-        If *cursor* is provided the result starts from the first document whose
-        ``doc_id`` sorts strictly after the cursor value (lexicographic order).
-        A cursor that references a deleted document silently resumes from its
-        sort position; no error is raised. Hidden documents never enter the ordering, so the
-        cursor stays stable whatever the ACLs are.
-
-        .. note::
-            The store pre-fetches at most ``limit * 50`` raw chunk rows before
-            filtering and aggregating to distinct documents.  For collections where documents
-            average more than 50 chunks, some documents near the pre-fetch
-            boundary may not appear in any page; chunks hidden from *namespace* consume the
-            window too.  This is an accepted v1 trade-off; see the project's
-            known-limitations documentation.
+        Raises:
+            StoreReadError: the table is there but cannot be opened, described or read; never an empty result.
+            CollectionOwnershipError: another namespace owns *collection*.
+            RuntimeError: if the store is not connected.
+            ValueError: if *collection* or *namespace* is invalid.
         """
         self._validate_collection(collection)
-        limit = max(0, min(limit, _LIST_DOCUMENTS_MAX_LIMIT))  # clamp: non-negative, at most the cap
+        _validate_namespace(namespace)
         db = self._require_connected()
-        try:
-            table = await db.open_table(collection)
-        except ValueError:
-            return [], None, 0
-
-        # Include "scopes" / "acl" only if the column exists (pre-E2a / pre-ACL stores may not have them)
-        select_cols = ["doc_id", "source_path", "indexed_at"]
-        try:
-            tbl_schema = await table.schema()
-        except (ValueError, RuntimeError) as exc:
-            # Without the schema the ACL column cannot be told from a pre-ACL table: list nothing rather than everything.
-            logger.warning("list_documents: could not read schema for %r, listing no documents — %s", collection, exc)
-            return [], None, 0
-        has_scopes_col = "scopes" in tbl_schema.names
-        has_acl_col = "acl" in tbl_schema.names
-        if has_scopes_col:
-            select_cols.append("scopes")
-        if has_acl_col:
-            select_cols.append("acl")
-
-        rows = (
-            await table.query()
-            .select(select_cols)
-            .limit(limit * _DOCS_PREFETCH_MULTIPLIER)
-            .to_list()
-        )
-
-        # Aggregate per doc_id over the chunks visible to the namespace
-        docs: dict[str, dict[str, Any]] = {}
-        for r in rows:
-            if has_acl_col and not is_acl_allowed(decode_row_acl_fields(r)["acl"], namespace):
-                continue
-            doc_id = r["doc_id"]
-            if doc_id not in docs:
-                docs[doc_id] = {
-                    "source_path": r["source_path"],
-                    "indexed_at": r["indexed_at"],
-                    "chunk_count": 0,
-                    "scopes_set": set(),
-                }
-            docs[doc_id]["chunk_count"] += 1
-            if has_scopes_col:
-                chunk_scopes = r.get("scopes") or []
-                if chunk_scopes:
-                    docs[doc_id]["scopes_set"].update(chunk_scopes)
-
-        # Sort by doc_id ascending for stable, cursor-compatible ordering
-        sorted_docs = sorted(docs.items(), key=lambda kv: kv[0])
-
-        # Apply cursor: skip to the first doc_id strictly after the cursor
-        if cursor is not None:
-            sorted_docs = [(doc_id, info) for doc_id, info in sorted_docs if doc_id > cursor]
-
-        # Determine next_cursor and the current page items
-        next_cursor: str | None
-        if len(sorted_docs) > limit:
-            page_docs = sorted_docs[:limit]
-            next_cursor = page_docs[-1][0] if page_docs else None
-        else:
-            page_docs = sorted_docs
-            next_cursor = None
-
-        items = [
-            DocumentInfo(
-                doc_id=doc_id,
-                source_path=info["source_path"],
-                chunk_count=info["chunk_count"],
-                indexed_at=info["indexed_at"],
-                scopes=sorted(info["scopes_set"]),
-            )
-            for doc_id, info in page_docs
-        ]
-
-        # NOTE: DocumentInfo.scopes is computed here but not yet surfaced in the API response.
-        # BE-11 will add scopes to DocumentInfoItem in schemas.py and routes_collections.py.
-
-        total = await self.count_visible_documents(collection, namespace)
-
-        return items, next_cursor, total
+        with _translate_read_errors(collection):
+            # include_restricted: the chunk ACL is applied here, per namespace.
+            opened = await self._open_chunk_table_for_read(db, collection, namespace, include_restricted=True)
+            if opened is None:
+                return []
+            table, _ = opened
+            names = (await table.schema()).names
+            columns = ["doc_id", "source_path", "indexed_at"]
+            columns += [optional for optional in ("scopes", "acl") if optional in names]
+            rows = await table.query().select(columns).to_arrow()
+            return await asyncio.to_thread(_visible_documents, rows, namespace)
 
     # ------------------------------------------------------------------
     # TTL expiry query
@@ -3528,8 +3481,7 @@ class SearchStore:
     async def count_documents(self, collection: str) -> int:
         """Return the number of distinct documents (by doc_id) in a collection.
 
-        Unlike :meth:`list_documents`, this method has no upper bound and is
-        accurate for collections of any size.  Returns 0 if the collection does
+        Counts every document, whatever the chunk ACL says.  Returns 0 if the collection does
         not exist.
         """
         self._validate_collection(collection)
@@ -3559,15 +3511,10 @@ class SearchStore:
         rows = await table.query().select(columns).to_list()
         return [(r["doc_id"], r["chunk_id"], decode_row_acl_fields(r)["acl"]) for r in rows]
 
-    async def count_visible_documents(self, collection: str, namespace: str) -> int:
-        """Return the number of distinct documents with at least one chunk visible to *namespace*."""
-        rows = await self._chunk_acl_rows(collection)
-        return len({doc_id for doc_id, _chunk_id, acl in rows if is_acl_allowed(acl, namespace)})
-
     async def get_chunk_visibility(self, collection: str, namespace: str) -> ChunkVisibility:
         """Return which chunks/documents of *collection* the chunk ACL hides from *namespace*.
 
-        The input of every derived surface (document list, graph) that must show *namespace*
+        The input of the graph surfaces, which must show *namespace*
         no more than search would. Reads only ``doc_id``, ``chunk_id`` and ``acl``.
         """
         return ChunkVisibility.from_chunk_acls(await self._chunk_acl_rows(collection), namespace)

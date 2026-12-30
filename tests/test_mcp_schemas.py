@@ -490,50 +490,6 @@ def test_ingest_result_schema_extra_forbid():
         )
 
 
-def test_document_info_schema_fields():
-    from archon_search.server.mcp_schemas import DocumentInfoSchema
-
-    assert set(DocumentInfoSchema.model_fields.keys()) == {
-        "doc_id",
-        "source_path",
-        "chunk_count",
-        "indexed_at",
-        "scopes",
-    }
-
-
-def test_document_info_schema_from_result():
-    from archon_search._types import DocumentInfo
-    from archon_search.server.mcp_schemas import DocumentInfoSchema
-
-    doc = DocumentInfo(
-        doc_id="d1",
-        source_path="/path/file.md",
-        chunk_count=3,
-        indexed_at="2024-01-01T00:00:00.000000Z",
-    )
-    schema = DocumentInfoSchema.from_result(doc)
-    assert schema.doc_id == "d1"
-    assert schema.source_path == "/path/file.md"
-    assert schema.chunk_count == 3
-    assert schema.indexed_at == "2024-01-01T00:00:00.000000Z"
-
-
-def test_document_info_schema_extra_forbid():
-    from archon_search.server.mcp_schemas import DocumentInfoSchema
-
-    with pytest.raises(ValidationError):
-        DocumentInfoSchema.model_validate(
-            {
-                "doc_id": "d1",
-                "source_path": "/x",
-                "chunk_count": 1,
-                "indexed_at": "2024-01-01T00:00:00.000000Z",
-                "extra": "bad",
-            }
-        )
-
-
 def test_delete_document_schema_fields():
     from archon_search.server.mcp_schemas import DeleteDocumentSchema
 

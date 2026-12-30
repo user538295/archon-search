@@ -62,12 +62,11 @@ def test_mcp_namespace_propagation_cross_ns_tool_call(tmp_path, monkeypatch) -> 
     """Managed key scoped to ns-a: list_documents via MCP sees only ns-a collections.
 
     Two namespaces (ns-a, ns-b). A managed key scoped to ns-a is used to call
-    list_documents via MCP with collection="col-b" (only in ns-b). The tool must
-    return an empty list (not ns-b's docs), proving that namespace='ns-a' was passed
-    to pipeline.list_documents rather than DEFAULT_NAMESPACE.
+    list_documents via MCP with collection="col-b" (not visible to ns-a). The tool must
+    answer not_found, proving that namespace='ns-a' reached the documents service.
 
     This is an integration-level proof — it exercises the full middleware → ContextVar →
-    _get_request_namespace() → pipeline.list_documents chain, not just the unit.
+    _get_request_identity() → DocumentsService.list chain, not just the unit.
 
     Complementary isolation: the ns-a token cannot see ns-b data, proving propagation
     is in the correct direction.
@@ -91,9 +90,7 @@ def test_mcp_namespace_propagation_cross_ns_tool_call(tmp_path, monkeypatch) -> 
         # Initialize MCP session with ns-a token
         session_id = _mcp_initialize(client, ns_a_token)
 
-        # Call list_documents for "col-b" (a collection that would only exist in ns-b)
-        # The tool should use namespace="ns-a", so the collection is not found and
-        # returns an empty list (not an error), proving the namespace was threaded correctly.
+        # "col-b" is not a collection ns-a can see: the tool reads with namespace="ns-a" and answers not_found.
         resp = client.post(
             "/mcp",
             json={
@@ -110,22 +107,6 @@ def test_mcp_namespace_propagation_cross_ns_tool_call(tmp_path, monkeypatch) -> 
         assert resp.status_code == 200, f"MCP tools/call failed: {resp.status_code} {resp.text[:300]}"
 
         data = _parse_sse(resp.text)
-        result = data.get("result", {})
-        content = result.get("content", [])
-
-        # Parse tool result from SSE content
-        if content:
-            tool_text = content[0].get("text", "")
-            parsed = json.loads(tool_text)
-            if isinstance(parsed, list):
-                assert parsed == [], (
-                    "list_documents with ns-a token and col-b must return empty list "
-                    "(col-b is in ns-b, not ns-a), proving namespace propagation. "
-                    f"Got: {parsed!r}"
-                )
-            else:
-                assert isinstance(parsed, dict) and "error" in parsed, (
-                    "list_documents with ns-a token and col-b must return either an empty list "
-                    "or an error dict (not_found), proving namespace isolation. "
-                    f"Got: {parsed!r}"
-                )
+        content = data.get("result", {}).get("content", [])
+        assert content, f"list_documents returned no content: {data!r}"
+        assert json.loads(content[0]["text"]) == {"error": "Collection 'col-b' not found", "code": "not_found"}

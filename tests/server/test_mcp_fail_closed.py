@@ -32,7 +32,7 @@ _REFUSED_TOOLS = [
 
 def _pipeline() -> MagicMock:
     pipeline = MagicMock()
-    for name in ("get_all_collections_meta", "get_collection_meta", "list_documents", "search", "delete_document"):
+    for name in ("get_all_collections_meta", "get_collection_meta", "search", "delete_document"):
         setattr(pipeline, name, AsyncMock(return_value=[]))
     stub_collections_store(pipeline)
     return pipeline
@@ -51,7 +51,7 @@ async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool:
     pipeline.store.get_all_collections_meta.assert_not_called()
     pipeline.get_collection_meta.assert_not_called()
     pipeline.store.get_collection_meta.assert_not_called()
-    pipeline.list_documents.assert_not_called()
+    pipeline.store.list_documents.assert_not_called()
     pipeline.delete_document.assert_not_called()
 
 

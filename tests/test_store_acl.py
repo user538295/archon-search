@@ -768,7 +768,7 @@ async def test_get_acl_stats_collection_not_found(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Chunk-ACL visibility: list_documents / count_visible_documents / get_chunk_visibility
+# Chunk-ACL visibility: list_documents / get_chunk_visibility
 # ---------------------------------------------------------------------------
 
 _VIS_OPEN_DOC = "1" * 64
@@ -778,7 +778,7 @@ _VIS_MIXED_DOC = "4" * 64
 _VIS_DENIED_DOC = "5" * 64
 
 
-async def _seed_visibility_collection(store, name: str) -> None:
+async def _seed_visibility_collection(store, name: str, namespace: str = "default") -> None:
     """open / team-a only / team-b only / mixed (one team-a + one open chunk) / deny-all documents."""
     from archon_search._types import ChunkRecord
 
@@ -805,6 +805,8 @@ async def _seed_visibility_collection(store, name: str) -> None:
             chunk(_VIS_MIXED_DOC, 1, None, scopes=["user:public"]),
             chunk(_VIS_DENIED_DOC, 0, []),
         ],
+        namespace=namespace,
+        embedding_model="m",  # records the namespace's claim; rows without a meta row belong to "default"
     )
 
 
@@ -815,13 +817,11 @@ async def test_list_documents_omits_documents_hidden_from_the_namespace(tmp_path
     store = SearchStore(tmp_path / "db")
     await store.connect()
     try:
-        await _seed_visibility_collection(store, "vis_list")
+        await _seed_visibility_collection(store, "vis_list", namespace="team-b")
 
-        items, next_cursor, total = await store.list_documents("vis_list", namespace="team-b")
+        items = await store.list_documents("vis_list", "team-b")
 
-        assert [i.doc_id for i in items] == sorted([_VIS_OPEN_DOC, _VIS_TEAM_B_DOC, _VIS_MIXED_DOC])
-        assert next_cursor is None
-        assert total == 3, "total must count visible documents only"
+        assert sorted(i.doc_id for i in items) == sorted([_VIS_OPEN_DOC, _VIS_TEAM_B_DOC, _VIS_MIXED_DOC])
         mixed = next(i for i in items if i.doc_id == _VIS_MIXED_DOC)
         assert mixed.chunk_count == 1, "chunk_count of a partly visible document counts visible chunks only"
         assert mixed.scopes == ["user:public"], "scopes of hidden chunks must not leak"
@@ -836,12 +836,11 @@ async def test_list_documents_a_different_namespace_sees_its_own_documents(tmp_p
     store = SearchStore(tmp_path / "db")
     await store.connect()
     try:
-        await _seed_visibility_collection(store, "vis_list_a")
+        await _seed_visibility_collection(store, "vis_list_a", namespace="team-a")
 
-        items, _cursor, total = await store.list_documents("vis_list_a", namespace="team-a")
+        items = await store.list_documents("vis_list_a", "team-a")
 
         assert {i.doc_id for i in items} == {_VIS_OPEN_DOC, _VIS_TEAM_A_DOC, _VIS_MIXED_DOC}
-        assert total == 3
         mixed = next(i for i in items if i.doc_id == _VIS_MIXED_DOC)
         assert mixed.chunk_count == 2
     finally:
@@ -849,31 +848,9 @@ async def test_list_documents_a_different_namespace_sees_its_own_documents(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_list_documents_pagination_cursor_is_stable_over_hidden_documents(tmp_path):
-    from archon_search.store import SearchStore
-
-    store = SearchStore(tmp_path / "db")
-    await store.connect()
-    try:
-        await _seed_visibility_collection(store, "vis_page")
-        expected = sorted([_VIS_OPEN_DOC, _VIS_TEAM_B_DOC, _VIS_MIXED_DOC])
-
-        first, cursor, total_first = await store.list_documents("vis_page", limit=2, namespace="team-b")
-        assert [i.doc_id for i in first] == expected[:2]
-        assert cursor == expected[1]
-        second, cursor_2, total_second = await store.list_documents(
-            "vis_page", limit=2, cursor=cursor, namespace="team-b"
-        )
-        assert [i.doc_id for i in second] == expected[2:]
-        assert cursor_2 is None
-        assert total_first == total_second == 3
-    finally:
-        await store.disconnect()
-
-
-@pytest.mark.asyncio
 async def test_list_documents_pre_acl_table_lists_every_document(tmp_path):
     """A table without the acl column predates the feature: nothing is hidden."""
+    from archon_search.collection_meta import CollectionMeta
     from archon_search.store import SearchStore
 
     db_path = tmp_path / "db"
@@ -881,28 +858,12 @@ async def test_list_documents_pre_acl_table_lists_every_document(tmp_path):
     store = SearchStore(db_path)
     await store.connect()
     try:
-        items, _cursor, total = await store.list_documents("vis_legacy", namespace="team-b")
+        await store.update_collection_meta(
+            CollectionMeta(name="vis_legacy", namespace="team-b", active_embedding_model="m")
+        )
+        items = await store.list_documents("vis_legacy", "team-b")
 
         assert [i.doc_id for i in items] == [_LEGACY_DOC_ID]
-        assert total == 1
-    finally:
-        await store.disconnect()
-
-
-@pytest.mark.asyncio
-async def test_count_visible_documents(tmp_path):
-    from archon_search.store import SearchStore
-
-    store = SearchStore(tmp_path / "db")
-    await store.connect()
-    try:
-        await _seed_visibility_collection(store, "vis_count")
-
-        assert await store.count_visible_documents("vis_count", "team-a") == 3
-        assert await store.count_visible_documents("vis_count", "team-b") == 3
-        assert await store.count_visible_documents("vis_count", "team-c") == 2
-        assert await store.count_visible_documents("vis_count", "") == 2, "empty namespace sees open documents only"
-        assert await store.count_visible_documents("missing", "team-b") == 0
     finally:
         await store.disconnect()
 

@@ -14,6 +14,7 @@ S5, S6, S7 covered by tests/integration/test_e0c_be6_list_documents_endpoint.py
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import math
 import time
@@ -66,7 +67,7 @@ def _make_chunk(doc_id: str, chunk_idx: int, text: str, source_path: str):
 async def _inject_docs(store, col: str, n: int, *, namespace: str, prefix: str = "doc") -> list[str]:
     """Inject N documents (one chunk each) directly into the store.
 
-    Returns the sorted list of doc_ids (sorted by doc_id ascending, matching store order).
+    Returns the doc_ids in list order (the zero-padded paths sort as they are built).
     """
     from archon_search.collection_meta import CollectionMeta
 
@@ -93,7 +94,7 @@ async def _inject_docs(store, col: str, n: int, *, namespace: str, prefix: str =
     )
     await store.update_collection_meta(meta)
 
-    return sorted(doc_ids)
+    return doc_ids
 
 
 async def _inject_docs_batched(
@@ -169,7 +170,7 @@ def test_e2e_list_documents_full_pagination_flow(
     Verifies:
     - Pages 1–3: 50 items each, next_cursor set, total=155.
     - Page 4 (last, partial): 5 items, next_cursor null, total=155.
-    - No overlap between pages; items within each page are sorted by doc_id ascending.
+    - No overlap between pages; documents come in path order.
     - All 155 doc_ids collected across pages match the injected set.
     """
     col = "t2-full-flow"
@@ -209,10 +210,6 @@ def test_e2e_list_documents_full_pagination_flow(
             assert not overlap, (
                 f"page {page_num}: overlaps with previous pages: {overlap}"
             )
-            assert page_ids == sorted(page_ids), (
-                f"page {page_num}: items must be sorted by doc_id ascending, got: {page_ids}"
-            )
-
             collected_ids.extend(page_ids)
             cursor = data["next_cursor"]
 
@@ -222,85 +219,50 @@ def test_e2e_list_documents_full_pagination_flow(
         assert len(collected_ids) == n_docs, (
             f"Expected {n_docs} unique docs across all pages, got {len(collected_ids)}"
         )
-        assert set(collected_ids) == set(all_expected_ids), (
-            "Collected doc_ids do not match the full set of injected doc_ids"
-        )
-        assert collected_ids == sorted(collected_ids), (
-            "doc_ids collected across all pages must be in ascending order (pagination contract)"
-        )
+        assert collected_ids == all_expected_ids, "documents must come in stored-path order"
         assert page_num == math.ceil(n_docs / page_size), (
             f"Expected {math.ceil(n_docs / page_size)} pages, walked {page_num}"
         )
 
 
 # ---------------------------------------------------------------------------
-# S4: Deleted cursor — use deleted doc's doc_id directly as cursor; no 4xx
+# S4: Deleted cursor — delete the document a marker was built from; no 4xx
 # ---------------------------------------------------------------------------
 
 
 def test_e2e_list_documents_deleted_cursor_no_error(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Ingest 20 docs, delete one, use its doc_id as cursor directly — no 4xx (S4).
+    """Ingest 20 docs, take a marker, delete the document it names, continue from the marker (S4).
 
-    Verifies that the cursor referencing a deleted document silently resumes
-    from the first doc_id that sorts strictly after the deleted cursor value.
-    The deleted document must not appear in the result.
+    The marker is a position: the walk resumes with the first path after it.
     """
     col = "t2-deleted-cursor"
     n_docs = 20
 
     with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
         store = client.app.state.search_store
-        sorted_ids = asyncio.run(
-            _inject_docs(store, col, n_docs, namespace="default")
-        )
+        ids = asyncio.run(_inject_docs(store, col, n_docs, namespace="default"))
 
-        # Pick a doc in the middle so there are docs sorting after it.
-        target_idx = 9  # 10th doc in sorted order (0-indexed)
-        deleted_doc_id = sorted_ids[target_idx]
-        docs_expected_after_cursor = sorted_ids[target_idx + 1 :]
+        first = _list_page(client, col, api_key, limit=10)
+        deleted_doc_id = first["items"][-1]["doc_id"]
+        asyncio.run(client.app.state.pipeline.delete_document(deleted_doc_id, col, namespace="default"))
 
-        # Delete the target document via the pipeline.
-        pipeline_obj = client.app.state.pipeline
-        asyncio.run(
-            pipeline_obj.delete_document(deleted_doc_id, col, namespace="default")
-        )
+        data = _list_page(client, col, api_key, limit=n_docs, cursor=first["next_cursor"])
 
-        # Use the deleted doc's doc_id directly as the cursor — must not 4xx.
-        resp = client.get(
-            f"/collections/{col}/documents",
-            params={"cursor": deleted_doc_id, "limit": n_docs},  # large limit to get all remaining
-            headers=_auth(api_key),
-        )
-        assert resp.status_code == 200, (
-            f"Expected 200 with a stale cursor, got {resp.status_code}: {resp.text}"
-        )
-        data = resp.json()
+        assert [item["doc_id"] for item in data["items"]] == ids[10:]
+        assert data["total"] == n_docs - 1
 
-        returned_ids = [item["doc_id"] for item in data["items"]]
 
-        # Deleted document must not appear in results.
-        assert deleted_doc_id not in returned_ids, (
-            "Deleted document must not appear when its doc_id is used as cursor"
-        )
-
-        # Results must match docs that sort strictly after the deleted cursor value.
-        assert returned_ids == docs_expected_after_cursor, (
-            f"Expected docs after cursor {deleted_doc_id!r}:\n"
-            f"  expected: {docs_expected_after_cursor}\n"
-            f"  got:      {returned_ids}"
-        )
+# ---------------------------------------------------------------------------
+# S4 edge case: a marker past every document
+# ---------------------------------------------------------------------------
 
 
 def test_e2e_list_documents_cursor_past_all_docs_returns_empty(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A cursor sorting after all doc_ids returns empty items and null next_cursor (S4 edge case).
-
-    SHA-256 hex doc_ids use only [0-9a-f]. A cursor of 'z' * 64 sorts after every
-    possible hex string, so no documents can appear after it.
-    """
+    """A marker sorting after every path returns empty items and null next_cursor (S4 edge case)."""
     col = "t2-cursor-past-end"
     n_docs = 5
 
@@ -310,8 +272,8 @@ def test_e2e_list_documents_cursor_past_all_docs_returns_empty(
             _inject_docs(store, col, n_docs, namespace="default")
         )
 
-        # Use a cursor that sorts after all possible SHA-256 hex doc_ids.
-        beyond_all_cursor = "z" * 64
+        # The marker of the pair ["/zzz", ""].
+        beyond_all_cursor = "d1." + base64.urlsafe_b64encode(b'["/zzz",""]').rstrip(b"=").decode()
 
         resp = client.get(
             f"/collections/{col}/documents",

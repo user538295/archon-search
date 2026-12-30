@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from archon_search._diagnostics import ScoredSearchCandidate, SearchScoreBreakdown
-from archon_search._types import ChunkRecord, DocumentInfo, SearchResult
+from archon_search._types import ChunkRecord, SearchResult
 from archon_search.constants import DEFAULT_CONTEXT_WINDOW
 from archon_search.embedder import Embedder
 from archon_search.reranker import Reranker
@@ -95,7 +95,7 @@ async def test_pipeline_delete_document(connected_store, col_name, tmp_path):
     deleted = await pipeline.delete_document(result.doc_id, col_name)
     assert deleted > 0
 
-    docs, _, _ = await pipeline.list_documents(col_name)
+    docs = await pipeline.store.list_documents(col_name, "default")
     doc_ids = [d.doc_id for d in docs]
     assert result.doc_id not in doc_ids
 
@@ -1001,7 +1001,7 @@ async def test_search_with_context_still_works_after_type_change(connected_store
 
 
 # ===========================================================================
-# namespace guard for get_all_collections_meta, list_documents, delete_document
+# namespace guard for get_all_collections_meta, delete_document
 # ===========================================================================
 
 
@@ -1034,74 +1034,6 @@ async def test_get_all_collections_meta_filters_by_namespace() -> None:
     result = await pipeline.get_all_collections_meta(namespace="tenantA")
 
     assert result == [meta_a]
-
-
-@pytest.mark.asyncio
-async def test_list_documents_wrong_namespace_returns_empty() -> None:
-    """list_documents returns [] when the collection belongs to a different namespace."""
-    from unittest.mock import AsyncMock, MagicMock
-
-    from archon_search.chunker import DocumentChunker
-    from archon_search.parser import DocumentParser
-    from archon_search.pipeline import SearchPipeline
-
-    store = MagicMock()
-    # get_collection_meta returns None → collection not in requested namespace
-    store.get_collection_meta = AsyncMock(return_value=None)
-    store.list_documents = AsyncMock()
-
-    pipeline = SearchPipeline(
-        store=store,
-        embedder=make_embedder(),
-        reranker=make_reranker(),
-        chunker=DocumentChunker(chunk_size=128),
-        parser=DocumentParser(),
-        top_k_retrieve=10,
-        top_k_return=5,
-    )
-
-    items, next_cursor, total = await pipeline.list_documents("col-a", namespace="tenantB")
-
-    assert items == []
-    assert next_cursor is None
-    assert total == 0
-    store.get_collection_meta.assert_awaited_once_with("col-a", namespace="tenantB")
-    store.list_documents.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_list_documents_correct_namespace_succeeds() -> None:
-    """list_documents delegates to store when the collection belongs to the correct namespace."""
-    from unittest.mock import AsyncMock, MagicMock
-
-    from archon_search.chunker import DocumentChunker
-    from archon_search.collection_meta import CollectionMeta
-    from archon_search.parser import DocumentParser
-    from archon_search.pipeline import SearchPipeline
-
-    meta = CollectionMeta(name="col-a", namespace="tenantA")
-    doc = DocumentInfo(doc_id="a" * 64, source_path="/some/path.md", chunk_count=2, indexed_at="2026-01-01T00:00:00")
-    store = MagicMock()
-    store.get_collection_meta = AsyncMock(return_value=meta)
-    store.list_documents = AsyncMock(return_value=([doc], None, 1))
-
-    pipeline = SearchPipeline(
-        store=store,
-        embedder=make_embedder(),
-        reranker=make_reranker(),
-        chunker=DocumentChunker(chunk_size=128),
-        parser=DocumentParser(),
-        top_k_retrieve=10,
-        top_k_return=5,
-    )
-
-    items, next_cursor, total = await pipeline.list_documents("col-a", namespace="tenantA")
-
-    assert items == [doc]
-    assert next_cursor is None
-    assert total == 1
-    store.get_collection_meta.assert_awaited_once_with("col-a", namespace="tenantA")
-    store.list_documents.assert_awaited_once_with("col-a", 100, cursor=None, namespace="tenantA")
 
 
 @pytest.mark.asyncio

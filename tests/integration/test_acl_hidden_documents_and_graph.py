@@ -226,7 +226,8 @@ def test_mcp_list_documents_hides_acl_hidden_documents(tmp_path: Path, monkeypat
     with _env(tmp_path, monkeypatch) as (client, key, _docs):
         session = mcp_initialize(client, key)
         payload = mcp_tool_call(client, key, session, "list_documents", {"collection": _COLLECTION})
-        assert {item["doc_id"] for item in payload} == {_OPEN_DOC, _VISIBLE_DOC}
+        assert {item["doc_id"] for item in payload["items"]} == {_OPEN_DOC, _VISIBLE_DOC}
+        assert payload["total"] == 2
         _assert_no_secret(payload)
 
 
@@ -235,7 +236,9 @@ def test_documents_list_pagination_is_stable_over_hidden_documents(
 ) -> None:
     """Walking pages of 2 yields every visible doc exactly once, never a hidden one; total is the visible count."""
     with _env(tmp_path, monkeypatch, extra_docs=4) as (client, key, all_docs):
-        visible_expected = sorted(set(all_docs) - {_HIDDEN_DOC})
+        extra_paths = [f"/corpus/extra-{i}.md" for i in range(4)]
+        visible_expected = [_doc_id(path) for path in sorted([_OPEN_PATH, _VISIBLE_PATH, *extra_paths])]
+        assert set(visible_expected) == set(all_docs) - {_HIDDEN_DOC}
         seen: list[str] = []
         cursor: str | None = None
         totals: set[int] = set()

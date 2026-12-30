@@ -53,6 +53,7 @@ if TYPE_CHECKING:
         CollectionDetailRecord,
         CollectionRecord,
     )
+    from archon_search.services.documents_service import DocumentsListOutcome
     from archon_search.services.explain_service import (
         ExplainHit,
         ExplainOutcome,
@@ -404,7 +405,7 @@ class DocumentListResponse(BaseModel):
 
     Mirrors the shape of ``JobListResponse`` — ``items`` contains the current
     page, ``next_cursor`` is the opaque cursor for the next page (``None`` on
-    the last page), and ``total`` is the full document count for the collection
+    the last page), and ``total`` is the count of documents visible to the caller,
     independent of pagination.
     """
 
@@ -704,8 +705,8 @@ def route_422_response() -> dict[str, Any]:
     }
 
 
-def jobs_422_response() -> dict[str, Any]:
-    """OpenAPI ``responses`` entry for the 422 of GET /jobs.
+def _validation_or_detail_422(description: str) -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for a 422 that is either FastAPI's ``HTTPValidationError`` or an ``ErrorDetail``.
 
     Declaring 422 replaces FastAPI's default request-validation entry, so both refs are written by
     hand: a single ``model`` would be merged as a ``$ref`` sibling of the ``anyOf`` instead of a
@@ -713,11 +714,7 @@ def jobs_422_response() -> dict[str, Any]:
     Built fresh per route, so no caller can mutate a shared ``anyOf`` list.
     """
     return {
-        "description": (
-            "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a "
-            "`status`, `kind`, `source` or `cursor` the route rejects itself, with a string `detail` "
-            "(`ErrorDetail`)."
-        ),
+        "description": description,
         "content": {
             "application/json": {
                 "schema": {
@@ -729,6 +726,23 @@ def jobs_422_response() -> dict[str, Any]:
             }
         },
     }
+
+
+def jobs_422_response() -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for the 422 of GET /jobs."""
+    return _validation_or_detail_422(
+        "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a "
+        "`status`, `kind`, `source` or `cursor` the route rejects itself, with a string `detail` "
+        "(`ErrorDetail`)."
+    )
+
+
+def documents_422_response() -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for the 422 of GET /collections/{name}/documents."""
+    return _validation_or_detail_422(
+        "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a `cursor` "
+        "the route rejects itself, with a string `detail` (`ErrorDetail`)."
+    )
 
 
 class ExcludedCollectionSchema(BaseModel):
@@ -1574,6 +1588,15 @@ def render_jobs_list_outcome(outcome: JobsListOutcome) -> JobListResponse:
     """The one render from a jobs list outcome to the list response, called by REST and MCP."""
     return JobListResponse(
         items=[render_job_outcome(job) for job in outcome.items],
+        next_cursor=outcome.next_cursor,
+        total=outcome.total,
+    )
+
+
+def render_documents_list_outcome(outcome: DocumentsListOutcome) -> DocumentListResponse:
+    """The one render from a document list outcome to the list response, called by REST and MCP."""
+    return DocumentListResponse(
+        items=[DocumentInfoItem.model_validate(document, from_attributes=True) for document in outcome.items],
         next_cursor=outcome.next_cursor,
         total=outcome.total,
     )

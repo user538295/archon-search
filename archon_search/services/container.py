@@ -1,13 +1,14 @@
-"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService` or a :class:`CollectionsService`.
+"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService`, a :class:`CollectionsService` or a :class:`DocumentsService`.
 
 There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
 (:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain,
-route, jobs, keys and collections services have the same per-request builders (:func:`build_explain_service_from_state`,
+route, jobs, keys, collections and documents services have the same per-request builders (:func:`build_explain_service_from_state`,
 :func:`build_route_service_from_state`, :func:`build_jobs_service_from_state`, :func:`build_keys_service_from_state`,
-:func:`build_collections_service_from_state`).  The MCP factory (lazy build on its first
+:func:`build_collections_service_from_state`, :func:`build_documents_service_from_state`).  The MCP factory (lazy build on its first
 ``search`` call, BE-15) calls the same factory from its own arguments (:func:`build_search_service`);
 :func:`build_explain_service`, :func:`build_route_service`, :func:`build_jobs_service`, :func:`build_keys_service` and
-:func:`build_collections_service` are its explain, route, jobs, keys and collections counterparts.  Every caller builds
+:func:`build_collections_service` and :func:`build_documents_service` are its explain, route, jobs, keys, collections
+and documents counterparts.  Every caller builds
 the same class, so there is one code path.
 """
 
@@ -19,6 +20,7 @@ from typing import TYPE_CHECKING, Any
 from archon_search.config import ConfigError
 from archon_search.key_manager import load_or_generate_key, peek_key
 from archon_search.services.collections_service import CollectionsService
+from archon_search.services.documents_service import DocumentsService
 from archon_search.services.explain_service import ExplainService
 from archon_search.services.jobs_service import JobsService
 from archon_search.services.keys_service import KeysService
@@ -171,6 +173,19 @@ def build_collections_service_from_state(state: Any) -> CollectionsService:
         getattr(state, "state_store", None),
         description_lifecycle=getattr(state, "description_lifecycle", None),
     )
+
+
+def build_documents_service(search_store: SearchStore, config: SearchConfig | None = None) -> DocumentsService:
+    """Build a :class:`DocumentsService`; without a ``config`` there are no configured folders."""
+    return DocumentsService(search_store, config)
+
+
+def build_documents_service_from_state(state: Any) -> DocumentsService:
+    """Build a :class:`DocumentsService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``search_store`` is required; the config is optional and defaults to ``None`` when absent from *state*.
+    """
+    return build_documents_service(state.search_store, getattr(state, "config", None))
 
 
 def build_keys_service(

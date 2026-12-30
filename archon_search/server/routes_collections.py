@@ -79,7 +79,6 @@ from archon_search.server.schemas import (
     CollectionDetail,
     CollectionSummary,
     DeleteResponse,
-    DocumentInfoItem,
     DocumentListResponse,
     ErrorDetail,
     ExpiringChunkItem,
@@ -91,13 +90,17 @@ from archon_search.server.schemas import (
     MigrationSpecSchema,
     PatchCollectionBody,
     SetDescriptionBody,
+    documents_422_response,
     render_collection_detail,
     render_collection_summary,
+    render_documents_list_outcome,
 )
 from archon_search.services.collections_service import lookup_visible
 from archon_search.services.container import (
     build_collections_service_from_state,
+    build_documents_service_from_state,
 )
+from archon_search.services.documents_service import DocumentsListCommand
 from archon_search.services.service_error import (
     REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
@@ -335,16 +338,17 @@ def _error_response(error: ServiceError) -> JSONResponse:
     """The one error table of the collection routes: a :class:`ServiceError` kind to its REST body and status.
 
     The service has already logged the failure with its exception; the wire body carries only the error's fixed,
-    sanitized detail.  The collections service raises ``METADATA_STORE_ERROR`` (``503``); every other kind is an
-    unreachable row that keeps the table exhaustive.
+    sanitized detail.  The collections and documents services raise ``METADATA_STORE_ERROR`` (``503``), the documents
+    service also ``VALIDATION`` (``422``); every other kind is an unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
     match kind:
         case ServiceErrorKind.METADATA_STORE_ERROR:
             return JSONResponse({"detail": error.detail, "code": error.code}, status_code=503)
+        case ServiceErrorKind.VALIDATION:
+            return JSONResponse({"detail": error.detail}, status_code=422)
         case (
-            ServiceErrorKind.VALIDATION
-            | ServiceErrorKind.INVALID_GRAPH_MODE
+            ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED
             | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE
             | ServiceErrorKind.INVALID_SCOPE_FILTER
@@ -826,47 +830,39 @@ async def get_collection_info(name: str, request: Request) -> CollectionDetail |
     return render_collection_detail(record)
 
 
-@router.get("/{name}/documents", response_model=DocumentListResponse, responses={401: {"model": ErrorDetail}, 404: {"model": ErrorDetail}, 422: {"model": ErrorDetail}})
+@router.get(
+    "/{name}/documents",
+    response_model=DocumentListResponse,
+    responses={
+        **_ERROR_401_404,
+        422: documents_422_response(),
+        503: {"model": ErrorDetail, "description": "The collection metadata or its chunks could not be read"},
+    },
+)
 async def list_collection_documents(
     name: str,
     request: Request,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None),
-) -> DocumentListResponse:
-    """List documents in a collection with cursor-based pagination (E0c BE-6).
+) -> DocumentListResponse | JSONResponse:
+    """List the documents of a collection, ordered by stored file path (document ID as tie-break).
 
     - ``limit``: 1–200, default 50.
-    - ``cursor``: opaque cursor from the previous response's ``next_cursor``.
-      A cursor referencing a deleted document silently resumes from the next
-      sort position — no 4xx is raised.
-    - Returns 404 when the collection does not exist in the caller's namespace.
-    - Returns 422 when ``limit`` is outside [1, 200].
+    - ``cursor``: the opaque ``next_cursor`` of the previous response. It is a position, so a marker whose document was
+      deleted resumes after it; anything that is not a marker is 422.
+    - A configured folder never synced is an empty page in the default namespace.
+    - Returns 404 when the caller cannot see the collection, 503 if it cannot be read.
     """
-    ns: str = request.state.namespace
-    search_store = request.app.state.search_store
-
-    meta = await search_store.get_collection_meta(name, namespace=ns)
-    if meta is None:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    pipeline = request.app.state.pipeline
-    items, next_cursor, total = await pipeline.list_documents(
-        name, limit, cursor=cursor, namespace=ns
-    )
-    return DocumentListResponse(
-        items=[
-            DocumentInfoItem(
-                doc_id=doc.doc_id,
-                source_path=doc.source_path,
-                chunk_count=doc.chunk_count,
-                indexed_at=doc.indexed_at,
-                scopes=doc.scopes,
-            )
-            for doc in items
-        ],
-        next_cursor=next_cursor,
-        total=total,
-    )
+    service = build_documents_service_from_state(request.app.state)
+    try:
+        outcome = await service.list(
+            DocumentsListCommand(collection=name, limit=limit, cursor=cursor), caller_identity(request)
+        )
+    except ServiceError as error:
+        return _error_response(error)
+    if outcome is None:
+        raise _collection_not_found(name)
+    return render_documents_list_outcome(outcome)
 
 
 _SECONDS_PER_HOUR: int = 3_600

@@ -5,7 +5,7 @@ Tests:
 - Cursor-based pagination: first page → second page → last page
 - 404 on unknown collection
 - 422 on invalid limit (0 or > 200)
-- MCP list_documents still works without cursor (backward compat)
+- MCP list_documents without cursor answers the first page
 - MCP list_documents accepts optional cursor and returns next page
 
 Scenarios covered: S1–S7 (C1)
@@ -58,7 +58,7 @@ def _make_chunk(doc_id: str, chunk_idx: int, text: str, source_path: str):
 async def _inject_n_docs(store, col: str, n: int, *, namespace: str) -> list[str]:
     """Directly inject N documents (one chunk each) into the store.
 
-    Returns sorted list of doc_ids so callers can reason about pagination order.
+    Returns the doc_ids in list (path) order.
     """
     from archon_search.collection_meta import CollectionMeta
 
@@ -82,7 +82,7 @@ async def _inject_n_docs(store, col: str, n: int, *, namespace: str) -> list[str
         namespace=namespace,
     )
     await store.update_collection_meta(meta)
-    return sorted(doc_ids)  # sort so order matches store ordering (doc_id ascending)
+    return doc_ids
 
 
 # ---------------------------------------------------------------------------
@@ -244,10 +244,11 @@ def test_list_documents_endpoint_deleted_cursor_no_error(
         cursor = data["next_cursor"]
         assert cursor is not None, "first page must have a next_cursor for this test"
 
-        # Delete the document whose doc_id == cursor
+        # Delete the document the marker was built from
+        deleted_doc_id = data["items"][-1]["doc_id"]
         pipeline_obj = client.app.state.pipeline
         asyncio.run(
-            pipeline_obj.delete_document(cursor, col, namespace="default")
+            pipeline_obj.delete_document(deleted_doc_id, col, namespace="default")
         )
 
         # GET with the now-stale cursor — must not return 4xx
@@ -264,7 +265,7 @@ def test_list_documents_endpoint_deleted_cursor_no_error(
         assert "next_cursor" in data2
         assert "total" in data2
         # The deleted doc must not appear in the results
-        assert all(item["doc_id"] != cursor for item in data2["items"]), (
+        assert all(item["doc_id"] != deleted_doc_id for item in data2["items"]), (
             "Deleted document must not appear in results when cursor is stale"
         )
 
@@ -397,10 +398,10 @@ def _get_tool_payload(result: dict, tool_name: str) -> list | dict:
     return json.loads(text)
 
 
-def test_list_documents_mcp_cursor_backward_compat(
+def test_list_documents_mcp_without_cursor(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """MCP list_documents without cursor param still works (S7 — backward compat)."""
+    """MCP list_documents without cursor answers the first page."""
     col = "be6-mcp-no-cursor"
 
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, api_key):
@@ -415,13 +416,8 @@ def test_list_documents_mcp_cursor_backward_compat(
             {"collection": col},
         )
         payload = _get_tool_payload(result, "list_documents")
-        # Backward compat: should return a list (not an error)
-        assert isinstance(payload, list), (
-            f"Expected list response from list_documents (no cursor), got: {type(payload)} {payload!r}"
-        )
-        assert len(payload) == 3, (
-            f"Expected 3 documents, got {len(payload)}: {payload!r}"
-        )
+        assert len(payload["items"]) == 3, payload
+        assert (payload["next_cursor"], payload["total"]) == (None, 3)
 
 
 def test_list_documents_mcp_cursor_returns_next_page(
@@ -439,11 +435,6 @@ def test_list_documents_mcp_cursor_returns_next_page(
         )
 
         session_id = _mcp_initialize(client, api_key)
-
-        # First call: no cursor — use REST endpoint to get next_cursor since MCP
-        # currently returns a flat list (we'll update MCP to return cursor too)
-        # Actually, we'll call the REST endpoint to get the first page cursor,
-        # then call MCP with that cursor to verify cursor acceptance.
 
         # Get first page via REST to get a cursor
         rest_resp = client.get(
@@ -463,11 +454,8 @@ def test_list_documents_mcp_cursor_returns_next_page(
             {"collection": col, "cursor": cursor, "limit": page_size},
         )
         payload = _get_tool_payload(result, "list_documents")
-        assert isinstance(payload, list), (
-            f"Expected list from MCP list_documents with cursor, got {type(payload)}: {payload!r}"
-        )
-        assert len(payload) > 0, "MCP list_documents with cursor must return at least one item"
-        second_page_doc_ids = {item["doc_id"] for item in payload}
+        second_page_doc_ids = {item["doc_id"] for item in payload["items"]}
+        assert len(second_page_doc_ids) == n_docs - page_size, payload
         assert first_page_doc_ids.isdisjoint(second_page_doc_ids), (
             "MCP second page must not overlap with first page REST results"
         )

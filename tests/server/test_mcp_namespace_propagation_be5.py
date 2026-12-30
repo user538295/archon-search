@@ -153,27 +153,21 @@ async def test_search_with_context_tool_uses_resolved_namespace() -> None:
 
 @pytest.mark.asyncio
 async def test_list_documents_uses_resolved_namespace() -> None:
-    """list_documents tool calls pipeline.list_documents with resolved namespace."""
+    """list_documents reads the store with the resolved namespace."""
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.list_documents = AsyncMock(return_value=([], None, 0))
+    pipeline.store.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.store.list_documents = AsyncMock(return_value=[])
 
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
         fn = app.tools["list_documents"]
 
-    with _patch_namespace("ns-a"):
+    with _patch_identity("ns-a"):
         await fn(collection="col1")
 
-    pipeline.list_documents.assert_called_once()
-    call_args = pipeline.list_documents.call_args
-    ns_passed = call_args.kwargs.get("namespace") or (
-        call_args.args[2] if len(call_args.args) > 2 else None
-    )
-    assert ns_passed == "ns-a", (
-        f"pipeline.list_documents must be called with namespace='ns-a', got {call_args}"
-    )
+    pipeline.store.list_documents.assert_awaited_once_with("col1", "ns-a")
 
 
 # ---------------------------------------------------------------------------

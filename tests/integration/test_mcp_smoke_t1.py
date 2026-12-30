@@ -383,16 +383,14 @@ def test_mcp_smoke_get_collection_meta(smoke_env) -> None:
 
 
 def test_mcp_smoke_list_documents(smoke_env) -> None:
-    """calls list_documents, response is list (S3)."""
+    """calls list_documents, response is one page of documents (S3)."""
     client, _cfg, api_key, session_id, smoke_col = smoke_env
     result = _mcp_call_tool(client, api_key, session_id, "list_documents", {
         "collection": smoke_col,
     })
     parsed = _assert_tool_response_valid(result, "list_documents")
-    # smoke_col has at least 1 document so list_documents must return a list
-    assert isinstance(parsed, list), (
-        f"list_documents must return a list, got: {type(parsed)!r}"
-    )
+    assert parsed["items"], f"smoke_col has at least 1 document, got: {parsed!r}"
+    assert parsed["total"] >= 1
 
 
 # ---------------------------------------------------------------------------
@@ -420,8 +418,7 @@ def test_mcp_smoke_delete_document(tmp_path, monkeypatch) -> None:
             "collection": smoke_ns_col,
         })
         docs = _assert_tool_response_valid(ld_result, "list_documents (setup for delete_document)")
-        # docs is a list of document dicts with 'doc_id' field
-        doc_id = docs[0]["doc_id"] if docs and isinstance(docs, list) else "nonexistent-doc-id"
+        doc_id = docs["items"][0]["doc_id"]
 
         result = _mcp_call_tool(client, api_key, session_id, "delete_document", {
             "collection": smoke_ns_col,

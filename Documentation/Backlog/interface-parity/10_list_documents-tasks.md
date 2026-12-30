@@ -74,7 +74,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_checkListLimit_acceptsBoundsOnly` — 1 and 200 pass; 0 and 201 raise the fixed validation text
 
-- [ ] **BE-2** — Switch the document list to a new `DocumentsService` for REST and MCP in one commit. It spans layers on purpose: the new store signature breaks the pipeline method and both adapters together #backend-role
+- [x] **BE-2** — Switch the document list to a new `DocumentsService` for REST and MCP in one commit. It spans layers on purpose: the new store signature breaks the pipeline method and both adapters together #backend-role
     - Use Case (with Frameworks & Drivers, Interface Adapters) · 12.0h
     - needs BE-1 · completes C1, C2, C3, C4, S1, S3, S4, S5, S6, S7, S9, S10, S13, S14, S15, S16, S17, S19, S20, S25, S26, S27, S28, S29, S30, S31, S32, S33, S34, S35
     - Start with characterization tests of what stays (ACL filtering, deleted-marker resume, REST limit errors) and a failing many-chunk walk that shows the truncation.
