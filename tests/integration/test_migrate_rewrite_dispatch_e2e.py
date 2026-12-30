@@ -323,24 +323,28 @@ def test_migration_job_resume_from_failed_state_reaches_done(
         with patch.object(search_store, "pending_migrations", _fake_pending_migrations), \
              patch.object(search_store, "apply_rewrite_migration", _fake_apply_rewrite):
 
-            # 1. Create QUEUED MigrationJob directly in the store.
-            queued_job = job_store.create_migration(
-                collection=col_name,
-                kind=MigrationKind.REWRITE,
-                backup_confirmed=True,
-                namespace="default",
-            )
-
-            # 2. Force FAILED with a checkpoint (simulating a mid-run crash).
+            # 1. Create a QUEUED MigrationJob directly in the store, then
+            # 2. force it to FAILED with a checkpoint (simulating a mid-run crash).
             # The checkpoint (processed=50) is preserved for observability; resume
             # will restart from scratch (not from offset 50) because apply_rewrite_migration
-            # is idempotent.
-            job_store.update(
-                queued_job.job_id,
-                status=JobStatus.FAILED,
-                error="process_restart",
-                progress={"processed": 50, "total": 100, "phase": "rewriting"},
-            )
+            # is idempotent. Both steps run in one call on the app's event loop, so a
+            # scheduler tick cannot pick up the job while it is still QUEUED.
+            def _create_crashed_job():
+                job = job_store.create_migration(
+                    collection=col_name,
+                    kind=MigrationKind.REWRITE,
+                    backup_confirmed=True,
+                    namespace="default",
+                )
+                job_store.update(
+                    job.job_id,
+                    status=JobStatus.FAILED,
+                    error="process_restart",
+                    progress={"processed": 50, "total": 100, "phase": "rewriting"},
+                )
+                return job
+
+            queued_job = client.portal.call(_create_crashed_job)
             crashed = job_store.get(queued_job.job_id)
             assert crashed is not None
             assert crashed.status == JobStatus.FAILED
