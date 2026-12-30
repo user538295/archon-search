@@ -103,23 +103,23 @@ async def test_get_collections_meta_error_returns_structured_error() -> None:
 async def test_get_collection_meta_not_found_has_not_found_code() -> None:
     """When collection is missing, tool returns code='not_found' with collection name in error."""
     pipeline = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(return_value=None)
+    pipeline.store.get_collection_meta = AsyncMock(return_value=None)
     app = _make_app(pipeline)
     result = await app.tools["get_collection_meta"](name="nonexistent")
-    assert isinstance(result, dict)
-    assert set(result.keys()) == {"error", "code"}
-    assert result["code"] == "not_found"
-    assert "nonexistent" in result["error"]
+    assert result == {"error": "Collection 'nonexistent' not found", "code": "not_found"}
 
 
 @pytest.mark.asyncio
 async def test_get_collection_meta_exception_has_internal_error_code() -> None:
-    """When pipeline.get_collection_meta() raises, tool returns code='internal_error'."""
+    """An unexpected failure (not the metadata read) answers code='internal_error'."""
     pipeline = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(side_effect=RuntimeError("db error"))
+    pipeline.store.get_collection_meta = AsyncMock(return_value=MagicMock())
     app = _make_app(pipeline)
-    result = await app.tools["get_collection_meta"](name="col")
-    assert isinstance(result, dict)
+    with patch(
+        "archon_search.services.collections_service.CollectionsService.detail",
+        AsyncMock(side_effect=RuntimeError("boom")),
+    ):
+        result = await app.tools["get_collection_meta"](name="col")
     assert result.get("code") == "internal_error"
 
 

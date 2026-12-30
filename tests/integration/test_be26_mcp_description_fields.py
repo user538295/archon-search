@@ -111,10 +111,10 @@ def test_mcp_collection_tools_return_source_and_status(tmp_path: Path, monkeypat
                     call("get_collection_meta", {"name": _COLLECTION}),
                 ]
 
-            listed, *others = read_all()
-            assert listed["active_embedding_model"]
-            assert all(item["embedding_model"] for item in others)
-            for item in (listed, *others):
+            listed, meta, detail = read_all()
+            assert listed["active_embedding_model"] and detail["active_embedding_model"]
+            assert meta["embedding_model"]
+            for item in (listed, meta, detail):
                 assert item["description"] == _MANUAL_TEXT
                 assert item["description_source"] == "manual"
                 assert item["description_status"] == "ok"

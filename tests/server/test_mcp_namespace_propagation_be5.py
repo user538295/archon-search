@@ -281,27 +281,20 @@ async def test_get_collections_meta_uses_resolved_namespace() -> None:
 
 @pytest.mark.asyncio
 async def test_get_collection_meta_uses_resolved_namespace() -> None:
-    """get_collection_meta tool calls pipeline.get_collection_meta with resolved namespace."""
+    """get_collection_meta tool reads the row in the resolved namespace."""
     import archon_search.server.mcp as mcp_module
 
     pipeline = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(return_value=None)  # not found → McpErrorResponse
+    pipeline.store.get_collection_meta = AsyncMock(return_value=None)  # not found → McpErrorResponse
 
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
         fn = app.tools["get_collection_meta"]
 
-    with _patch_namespace("ns-single"):
+    with _patch_identity("ns-single"):
         await fn(name="mycol")
 
-    pipeline.get_collection_meta.assert_called_once()
-    call_args = pipeline.get_collection_meta.call_args
-    ns_passed = call_args.kwargs.get("namespace") or (
-        call_args.args[1] if len(call_args.args) > 1 else None
-    )
-    assert ns_passed == "ns-single", (
-        f"pipeline.get_collection_meta must be called with namespace='ns-single', got {call_args}"
-    )
+    pipeline.store.get_collection_meta.assert_awaited_once_with("mycol", namespace="ns-single")
 
 
 # ---------------------------------------------------------------------------

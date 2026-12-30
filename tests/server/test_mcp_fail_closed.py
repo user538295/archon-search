@@ -51,6 +51,7 @@ async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool:
     pipeline.get_all_collections_meta.assert_not_called()
     pipeline.store.get_all_collections_meta.assert_not_called()
     pipeline.get_collection_meta.assert_not_called()
+    pipeline.store.get_collection_meta.assert_not_called()
     pipeline.list_documents.assert_not_called()
     pipeline.delete_document.assert_not_called()
 

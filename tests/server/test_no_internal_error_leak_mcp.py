@@ -216,8 +216,6 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("get_collections_meta", "get_collections_meta", {}, "get_all_collections_meta", False,
                   INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("get_collection_meta", "get_collection_meta", {"name": "col"}, "get_collection_meta", False,
-                  INTERNAL_ERROR_DETAIL),
     _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "list_documents", False,
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, "delete_document",
@@ -282,6 +280,36 @@ async def test_list_collections_unexpected_error_does_not_echo_exception(
     with patch("archon_search.services.collections_service.configured_collection_paths", raiser), \
             caplog.at_level(logging.ERROR):
         result, wire = await _wire(_tools(pipeline, config=SearchConfig()), "list_collections")
+
+    raiser.assert_called_once()
+    _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, INTERNAL_ERROR_DETAIL)
+    assert_logged_with_traceback(caplog, LANCE_MSG)
+
+
+async def test_get_collection_meta_metadata_read_error_does_not_echo_store_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pipeline = mock_pipeline()
+    raiser = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
+    pipeline.store.get_collection_meta = raiser
+
+    with caplog.at_level(logging.ERROR):
+        result, wire = await _wire(_tools(pipeline), "get_collection_meta", name="col")
+
+    raiser.assert_awaited_once()
+    _assert_error_without_leak(result, wire, METADATA_STORE_UNAVAILABLE_CODE, METADATA_STORE_UNAVAILABLE_DETAIL)
+    assert_logged_with_traceback(caplog, LANCE_MSG)
+
+
+async def test_get_collection_meta_unexpected_error_does_not_echo_exception(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    pipeline = mock_pipeline()
+    raiser = MagicMock(side_effect=RuntimeError(LANCE_MSG))
+
+    with patch("archon_search.services.collections_service.configured_collection_paths", raiser), \
+            caplog.at_level(logging.ERROR):
+        result, wire = await _wire(_tools(pipeline, config=SearchConfig()), "get_collection_meta", name="col")
 
     raiser.assert_called_once()
     _assert_error_without_leak(result, wire, _INTERNAL_ERROR_CODE, INTERNAL_ERROR_DETAIL)
@@ -387,6 +415,10 @@ def _setup_collections_store(pipeline: MagicMock) -> None:
     stub_collections_store(pipeline, CollectionMeta(name="col", namespace="default"))
 
 
+def _setup_detail(pipeline: MagicMock) -> None:
+    pipeline.store.get_collection_meta = AsyncMock(return_value=CollectionMeta(name="col", namespace="default"))
+
+
 def _setup_documents(pipeline: MagicMock) -> None:
     pipeline.list_documents = AsyncMock(return_value=([MagicMock()], None, 1))
 
@@ -446,8 +478,9 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                 _INVALID_LIST_COLLECTIONS_RESPONSE_DETAIL),
     _SchemaCase("get_collections_meta", "get_collections_meta", {}, _setup_collections,
                 _patch_from_result(CollectionMetaMcpSchema)),
-    _SchemaCase("get_collection_meta", "get_collection_meta", {"name": "col"}, lambda p: None,
-                _patch_from_result(CollectionDetailSchema)),
+    _SchemaCase("get_collection_meta", "get_collection_meta", {"name": "col"}, _setup_detail,
+                lambda: patch.object(_mcp_module(), "render_collection_detail",
+                                     MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("list_documents", "list_documents", {"collection": "col"}, _setup_documents,
                 _patch_from_result(DocumentInfoSchema)),
     _SchemaCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, _setup_delete,

@@ -144,12 +144,11 @@ def _cli_info(cli: CliBridge, token: str) -> dict[str, str]:
 def _assert_description_everywhere(
     client: TestClient, cli: CliBridge, token: str, session: str, text: str | None
 ) -> None:
-    """*text* ``None`` means cleared: empty description, source and status null (the CLI omits all three)."""
+    """*text* ``None`` means cleared: description ``""``, source and status null (the CLI omits all three)."""
     rest, mcp = _rest_detail(client, token), _mcp_detail(client, token, session)
     info = _cli_info(cli, token)
     if text is None:
-        assert rest["description"] == ""  # REST reports an empty description as "" (T-6), MCP as null
-        assert mcp["description"] is None
+        assert rest["description"] == mcp["description"] == ""  # an empty description reads as "" (T-6)
         for view in (rest, mcp):
             assert (view["description_source"], view["description_status"]) == (None, None)
         assert not {"description", "description_source", "description_status"} & info.keys()

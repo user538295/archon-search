@@ -109,6 +109,8 @@ def _make_pipeline_mock(meta):
     pipeline.get_all_collections_meta = AsyncMock(return_value=[meta])
     pipeline.get_collection_meta = AsyncMock(return_value=meta)
     stub_collections_store(pipeline, meta)
+    pipeline.store.get_collection_meta = AsyncMock(return_value=meta)
+    pipeline.store.get_acl_stats = AsyncMock(return_value=(0, 0))
     return pipeline
 
 
@@ -165,15 +167,14 @@ def test_get_collections_meta_includes_description_embedding_when_opted_in() -> 
 
 
 def test_get_collection_meta_excludes_description_embedding() -> None:
-    """get_collection_meta uses CollectionDetailSchema which does not include description_embedding."""
+    """get_collection_meta answers REST's detail model, which has no description_embedding."""
     import asyncio
 
     meta = _make_meta_with_embeddings()
     tool_fn = _get_tool_fn("get_collection_meta", meta)
     result = asyncio.run(tool_fn(name="col1"))
 
-    assert isinstance(result, dict)
-    # CollectionDetailSchema does not expose description_embedding (use get_collections_meta for that)
+    assert result["name"] == "col1"
     assert "description_embedding" not in result
 
 
@@ -1792,56 +1793,47 @@ def _get_single_collection_tool_fn(tool_name: str, meta, pipeline_override=None,
     return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
 
 
+def _detail_pipeline(meta) -> MagicMock:
+    pipeline = MagicMock()
+    pipeline.store.get_collection_meta = AsyncMock(return_value=meta)
+    stub_collections_store(pipeline, meta)
+    pipeline.store.get_acl_stats = AsyncMock(return_value=(0, 0))
+    return pipeline
+
+
 def test_get_collection_meta_excludes_internal_fields() -> None:
     """get_collection_meta must exclude all internal CollectionMeta fields."""
     import asyncio
 
     meta = _make_full_collection_meta()
-    tool_fn = _get_single_collection_tool_fn("get_collection_meta", meta)
+    tool_fn = _get_single_collection_tool_fn("get_collection_meta", meta, pipeline_override=_detail_pipeline(meta))
     result = asyncio.run(tool_fn(name="col1"))
 
-    assert isinstance(result, dict)
-    for field in _INTERNAL_FIELDS:
+    assert result["active_embedding_model"] == "text-embed-v2"
+    for field in _INTERNAL_FIELDS - {"namespace", "needs_reindex", "reindex_job_id"}:  # REST's detail carries these
         assert field not in result, f"internal field {field!r} must not appear in get_collection_meta output"
     assert "description_embedding" not in result
 
 
-def test_get_collection_meta_renames_active_embedding_model() -> None:
-    """get_collection_meta must return embedding_model (not active_embedding_model)."""
-    import asyncio
-
-    meta = _make_full_collection_meta()
-    tool_fn = _get_single_collection_tool_fn("get_collection_meta", meta)
-    result = asyncio.run(tool_fn(name="col1"))
-
-    assert isinstance(result, dict)
-    assert "embedding_model" in result
-    assert result["embedding_model"] == "text-embed-v2"
-    assert "active_embedding_model" not in result
-
-
 def test_get_collection_meta_schema_drift_returns_schema_validation_error() -> None:
-    """get_collection_meta returns schema_validation_error when from_result raises ValidationError."""
+    """get_collection_meta returns schema_validation_error when the render raises ValidationError."""
     import asyncio
     from unittest.mock import patch
 
     from pydantic import ValidationError
 
     from archon_search.server.mcp import _ERR_SCHEMA
-    from archon_search.server.mcp_schemas import CollectionDetailSchema
+    from archon_search.server.schemas import CollectionDetail
 
     try:
-        CollectionDetailSchema.model_validate({"bad": 1})
+        CollectionDetail.model_validate({"bad": 1})
     except ValidationError as e:
         _fake_err = e
 
     meta = _make_full_collection_meta()
-    tool_fn = _get_single_collection_tool_fn("get_collection_meta", meta)
+    tool_fn = _get_single_collection_tool_fn("get_collection_meta", meta, pipeline_override=_detail_pipeline(meta))
 
-    with patch(
-        "archon_search.server.mcp.CollectionDetailSchema.from_result",
-        side_effect=_fake_err,
-    ):
+    with patch("archon_search.server.mcp.render_collection_detail", side_effect=_fake_err):
         result = asyncio.run(tool_fn(name="col1"))
 
     assert isinstance(result, dict)
