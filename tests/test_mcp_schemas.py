@@ -470,31 +470,6 @@ def _make_collection_meta(active_embedding_model: str = "model-x"):
     )
 
 
-def test_collection_detail_schema_fields():
-    from archon_search.server.mcp_schemas import CollectionDetailSchema
-
-    actual = set(CollectionDetailSchema.model_fields.keys())
-    assert actual == COLLECTION_PUBLIC_FIELDS
-    for f in COLLECTION_INTERNAL_FIELDS:
-        assert f not in actual, f"Internal field {f!r} leaked into CollectionDetailSchema"
-
-
-def test_collection_detail_schema_from_result():
-    from archon_search.server.mcp_schemas import CollectionDetailSchema
-
-    meta = _make_collection_meta("bert-base")
-    schema = CollectionDetailSchema.from_result(meta)
-    assert schema.embedding_model == "bert-base"
-    assert schema.name == "test-col"
-
-
-def test_collection_detail_schema_extra_forbid():
-    from archon_search.server.mcp_schemas import CollectionDetailSchema
-
-    with pytest.raises(ValidationError):
-        CollectionDetailSchema.model_validate({"name": "col", "bad_field": "x"})
-
-
 def test_collection_meta_mcp_schema_fields():
     from archon_search.server.mcp_schemas import CollectionMetaMcpSchema
 

@@ -218,15 +218,11 @@ def _public_fields(meta: CollectionMeta, overlay: DescriptionStatusOverlay | Non
     }
 
 
-class CollectionDetailSchema(_CollectionPublicFields):
-    """Public ``CollectionMeta`` fields for the ``get_collection_meta``, ``update_collection``, ``set_collection_description`` and ``clear_collection_description`` tools."""
-
-
 class CollectionMetaMcpSchema(_CollectionPublicFields):
     """Public ``CollectionMeta`` fields for the ``get_collections_meta`` tool.
 
-    Same as ``CollectionDetailSchema`` plus an optional ``description_embedding``
-    field (exposed only when ``include_description_embedding=True``).
+    The shared public fields plus an optional ``description_embedding`` field
+    (exposed only when ``include_description_embedding=True``).
     """
 
     description_embedding: list[float] | None = None

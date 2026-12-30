@@ -64,7 +64,6 @@ from archon_search.server.mcp import (
     SCHEMA_VALIDATION_DETAIL,
 )
 from archon_search.server.mcp_schemas import (
-    CollectionDetailSchema,
     CollectionMetaMcpSchema,
     DocumentInfoSchema,
     IngestResultSchema,
@@ -488,7 +487,8 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                                      MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("update_collection", "update_collection",
                 {"collection_name": "col", "embedding_model": "m", "ctx": None}, _setup_update_collection,
-                _patch_from_result(CollectionDetailSchema)),
+                lambda: patch.object(_mcp_module(), "render_collection_detail",
+                                     MagicMock(side_effect=_schema_validation_error()))),
 ]
 
 

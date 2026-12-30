@@ -1868,12 +1868,12 @@ def test_update_collection_excludes_internal_fields() -> None:
         result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))
 
     assert isinstance(result, dict)
-    for field in _INTERNAL_FIELDS:
+    for field in _INTERNAL_FIELDS - {"namespace", "needs_reindex", "reindex_job_id"}:  # REST's detail carries these
         assert field not in result, f"internal field {field!r} must not appear in update_collection output"
 
 
 def test_update_collection_no_op_same_model() -> None:
-    """update_collection no-op path returns CollectionDetailSchema shape (no internal fields)."""
+    """update_collection no-op path answers REST's detail (no internal fields)."""
     import asyncio
     from unittest.mock import patch
 
@@ -1904,14 +1904,14 @@ def test_update_collection_no_op_same_model() -> None:
     assert "error" not in result
     # Must contain public fields
     assert "name" in result
-    assert "embedding_model" in result
+    assert "active_embedding_model" in result
     # Must not contain internal fields
-    for field in _INTERNAL_FIELDS:
+    for field in _INTERNAL_FIELDS - {"namespace", "needs_reindex", "reindex_job_id"}:
         assert field not in result
 
 
 def test_update_collection_pending_model_path() -> None:
-    """update_collection pending path returns CollectionDetailSchema shape with pending_embedding_model."""
+    """update_collection pending path answers REST's detail with pending_embedding_model."""
     import asyncio
     from unittest.mock import patch
 
@@ -1955,24 +1955,24 @@ def test_update_collection_pending_model_path() -> None:
     assert "error" not in result
     # Schema fields present
     assert result.get("pending_embedding_model") == "new-model"
-    assert "embedding_model" in result
+    assert "active_embedding_model" in result
     # No internal fields
-    for field in _INTERNAL_FIELDS:
+    for field in _INTERNAL_FIELDS - {"namespace", "needs_reindex", "reindex_job_id"}:
         assert field not in result
 
 
 def test_update_collection_schema_drift_returns_schema_validation_error() -> None:
-    """update_collection returns schema_validation_error when CollectionDetailSchema.from_result raises."""
+    """update_collection returns schema_validation_error when the render raises ValidationError."""
     import asyncio
     from unittest.mock import patch
 
     from pydantic import ValidationError
 
     from archon_search.server.mcp import _ERR_SCHEMA
-    from archon_search.server.mcp_schemas import CollectionDetailSchema
+    from archon_search.server.schemas import CollectionDetail
 
     try:
-        CollectionDetailSchema.model_validate({"bad": 1})
+        CollectionDetail.model_validate({"bad": 1})
     except ValidationError as e:
         _fake_err = e
 
@@ -1996,7 +1996,7 @@ def test_update_collection_schema_drift_returns_schema_validation_error() -> Non
         "archon_search.server.mcp.validate_embedding_model",
         new=AsyncMock(return_value=384),
     ), patch(
-        "archon_search.server.mcp.CollectionDetailSchema.from_result",
+        "archon_search.server.mcp.render_collection_detail",
         side_effect=_fake_err,
     ):
         result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))

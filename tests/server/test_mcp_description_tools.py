@@ -262,9 +262,9 @@ async def test_a_refused_unconditional_write_is_a_sanitized_internal_error(tool:
 @pytest.mark.parametrize("tool", _TOOLS)
 async def test_a_response_that_fails_its_schema_is_a_schema_validation_error(tool: str) -> None:
     tools, _writer = _tools({DEFAULT_NAMESPACE: _meta()})
-    failure = ValidationError.from_exception_data("CollectionDetailSchema", [])
+    failure = ValidationError.from_exception_data("CollectionDetail", [])
 
-    with patch("archon_search.server.mcp.CollectionDetailSchema.from_result", side_effect=failure):
+    with patch("archon_search.server.mcp.render_collection_detail", side_effect=failure):
         result = await tools[tool](**_arguments(tool))
 
     assert result == {"error": SCHEMA_VALIDATION_DETAIL, "code": "schema_validation_error"}

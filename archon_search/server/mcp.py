@@ -80,7 +80,6 @@ from archon_search.progress import IndexingState, IndexingStatus
 from archon_search.server.authz import identity_of
 from archon_search.server.mcp_disconnect import CancelMcpToolOnDisconnectMiddleware
 from archon_search.server.mcp_schemas import (
-    CollectionDetailSchema,
     CollectionMetaMcpSchema,
     DeleteDocumentSchema,
     DocumentInfoSchema,
@@ -162,7 +161,10 @@ if TYPE_CHECKING:
     from archon_search.jobs.store import JobStore
     from archon_search.progress import IndexingStateStore
     from archon_search.rag_fusion import RAGFusionGenerator
-    from archon_search.services.collections_service import CollectionsService
+    from archon_search.services.collections_service import (
+        CollectionDetailRecord,
+        CollectionsService,
+    )
     from archon_search.services.explain_service import ExplainService
     from archon_search.services.jobs_service import JobsService
     from archon_search.services.keys_service import KeysService
@@ -279,6 +281,14 @@ def _schema_error(tool: str) -> McpErrorResponse:
     """Log the response-schema ValidationError being handled and return the sanitized error."""
     logger.exception("%s: response schema validation failed", tool)
     return McpErrorResponse(error=SCHEMA_VALIDATION_DETAIL, code=_ERR_SCHEMA)
+
+
+def _render_detail(record: CollectionDetailRecord, tool: str) -> dict[str, Any]:
+    """The wire detail of *record*, or the sanitized schema error naming *tool*."""
+    try:
+        return render_collection_detail(record).model_dump(mode="json")
+    except ValidationError:
+        return _schema_error(tool)
 
 
 def _render_search_outcome(outcome: SearchOutcome) -> dict[str, Any]:
@@ -628,7 +638,7 @@ def create_app(
             jobs_service = build_jobs_service(job_store)
         return jobs_service
 
-    # Built on the first ``list_collections`` or ``get_collection_meta`` call; unlike the services above it works without a configuration.
+    # Built on the first collection tool call that needs it; unlike the services above it works without a configuration.
     collections_service: CollectionsService | None = None
 
     def _shared_collections_service() -> CollectionsService:
@@ -1094,10 +1104,7 @@ def create_app(
             record = await _shared_collections_service().detail(identity, name)
             if record is None:
                 return McpErrorResponse(error=f"Collection {name!r} not found", code="not_found")
-            try:
-                return render_collection_detail(record).model_dump(mode="json")
-            except ValidationError:
-                return _schema_error("get_collection_meta")
+            return _render_detail(record, "get_collection_meta")
         except ServiceError as error:
             return McpErrorResponse(error=error.detail, code=error.code)
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
@@ -1249,11 +1256,8 @@ def create_app(
                         meta.reindex_job_id = None
                     await store.update_collection_meta(meta, _locked_by_caller=True)
 
-            try:
-                schema = CollectionDetailSchema.from_result(meta, overlay=description_lifecycle)
-                return schema.model_dump(mode="json")
-            except ValidationError:
-                return _schema_error("update_collection")
+            record = await _shared_collections_service().detail_of(collection_name, meta, lifecycle_overlay=True)
+            return _render_detail(record, "update_collection")
         except StoreBusyError as exc:
             logger.warning("update_collection store busy: %s", exc)
             return McpErrorResponse(error=str(exc), code="store_busy")
@@ -1439,11 +1443,11 @@ def create_app(
                 return McpErrorResponse(error=str(StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S)), code="store_busy")
             if outcome.meta is None:
                 return McpErrorResponse(error=f"Collection {collection_name!r} not found", code="not_found")
-            try:
-                # The stored state, with no ``pending`` overlay: a manual or cleared description never reads pending.
-                return CollectionDetailSchema.from_result(outcome.meta).model_dump(mode="json")
-            except ValidationError:
-                return _schema_error(tool)
+            # The stored state, with no ``pending`` overlay: a manual or cleared description never reads pending.
+            record = await _shared_collections_service().detail_of(
+                collection_name, outcome.meta, lifecycle_overlay=False
+            )
+            return _render_detail(record, tool)
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error(f"{tool} failed")
 
