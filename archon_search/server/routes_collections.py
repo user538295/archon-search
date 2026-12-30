@@ -91,11 +91,11 @@ from archon_search.server.schemas import (
     MigrationSpecSchema,
     PatchCollectionBody,
     SetDescriptionBody,
+    render_collection_detail,
     render_collection_summary,
 )
 from archon_search.services.collections_service import lookup_visible
 from archon_search.services.container import (
-    build_collections_service,
     build_collections_service_from_state,
 )
 from archon_search.services.service_error import (
@@ -336,7 +336,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
 
     The service has already logged the failure with its exception; the wire body carries only the error's fixed,
     sanitized detail.  The collections service raises ``METADATA_STORE_ERROR`` (``503``); every other kind is an
-    unreachable row that keeps the table exhaustive.  The collection detail answers the same ``503`` for its own read.
+    unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
     match kind:
@@ -806,48 +806,6 @@ async def remove_collection(name: str, request: Request) -> DeleteResponse | JSO
     return DeleteResponse(name=name, deleted=True)
 
 
-async def _build_collection_detail(
-    request: Request, name: str, meta: CollectionMeta | None, resolved: str, *, lifecycle_overlay: bool = True
-) -> CollectionDetail:
-    """The one ``CollectionDetail`` builder: GET /collections/{name}, the PATCH response and the PUT and DELETE
-    ``/description`` responses share it.
-
-    The fields of the list entry come from the service's entry builder, so the two cannot disagree. *meta* is ``None``
-    for a configured collection that has no meta row yet (and when the store is absent): no store call is made for it
-    and every count is 0. A count is best-effort and falls back to 0. ``description_status`` carries the lifecycle's overlay of the stored status
-    (``pending`` while a generation is in flight, ``failed`` for a failed one the store could not record; never for a
-    manual description) and the stored status otherwise, which is all it carries when *lifecycle_overlay* is false (C6).
-    """
-    search_store = getattr(request.app.state, "search_store", None)
-    description_lifecycle = getattr(request.app.state, "description_lifecycle", None) if lifecycle_overlay else None
-
-    service = build_collections_service(
-        search_store,
-        request.app.state.config,
-        request.app.state.state_store,
-        description_lifecycle=description_lifecycle,
-    )
-    record = await service.entry(name, path=resolved, meta=meta)
-
-    acl_protected = 0
-    acl_open = 0
-    if meta is not None:
-        try:
-            acl_protected, acl_open = await search_store.get_acl_stats(name)
-        except Exception:  # noqa: BLE001 — stat is best-effort detail data; any store failure falls back to 0
-            acl_protected, acl_open = 0, 0
-
-    return CollectionDetail(
-        **dict(render_collection_summary(record)),
-        reindex_job_id=meta.reindex_job_id if meta is not None else None,
-        centroid_present=bool(meta is not None and meta.centroid),
-        acl_protected_count=acl_protected,
-        acl_open_count=acl_open,
-        default_ttl_seconds=meta.default_ttl_seconds if meta is not None else None,
-        schema_version=meta.schema_version if meta is not None else 0,
-    )
-
-
 @router.get(
     "/{name}",
     response_model=CollectionDetail,
@@ -858,29 +816,14 @@ async def _build_collection_detail(
 )
 async def get_collection_info(name: str, request: Request) -> CollectionDetail | JSONResponse:
     """Return CollectionDetail for a single collection. 404 if not found, 503 if the metadata cannot be read."""
-    config: SearchConfig = request.app.state.config
-    ns: str = request.state.namespace
-
-    path_to_name = configured_collection_paths(config)
-
-    # Namespace gate: 404 for cross-namespace access; also fetches meta for centroid/namespace.
-    # A collection is visible if it has a meta row in this namespace (which a
-    # single-file `POST /ingest` writes, even without a config path). When the
-    # store is absent, fall back to config membership.
-    search_store = getattr(request.app.state, "search_store", None)
-    meta = None
-    if search_store is not None:
-        try:
-            visible, meta = await lookup_visible(search_store, name, ns, configured=name in path_to_name)
-        except Exception:
-            logger.exception("Reading the metadata of collection %r failed", name)
-            return _error_response(ServiceError(ServiceErrorKind.METADATA_STORE_ERROR))
-        if not visible:
-            raise _collection_not_found(name)
-    elif name not in path_to_name:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    return await _build_collection_detail(request, name, meta, path_to_name.get(name, ""))
+    service = build_collections_service_from_state(request.app.state)
+    try:
+        record = await service.detail(caller_identity(request), name)
+    except ServiceError as error:
+        return _error_response(error)
+    if record is None:
+        raise _collection_not_found(name)
+    return render_collection_detail(record)
 
 
 @router.get("/{name}/documents", response_model=DocumentListResponse, responses={401: {"model": ErrorDetail}, 404: {"model": ErrorDetail}, 422: {"model": ErrorDetail}})
@@ -1080,7 +1023,8 @@ async def patch_collection(name: str, body: PatchCollectionBody, request: Reques
     except StoreBusyError:
         return store_busy_503(STORE_BUSY_DETAIL)
 
-    return await _build_collection_detail(request, name, meta, path_to_name[name])
+    service = build_collections_service_from_state(request.app.state)
+    return render_collection_detail(await service.detail_of(name, meta, lifecycle_overlay=True))
 
 
 _ERROR_DESCRIPTION_CHANGE = {
@@ -1121,12 +1065,10 @@ async def _apply_description_change(
         return store_busy_503(STORE_BUSY_DETAIL)
     if changed.meta is None:
         raise _collection_not_found(name)
-    config: SearchConfig = request.app.state.config
+    service = build_collections_service_from_state(request.app.state)
     # The response says what the write stored: a generation that began earlier is refused at its own write, so it must
     # not make the cleared (or manual) collection read ``pending``.
-    return await _build_collection_detail(
-        request, name, changed.meta, configured_collection_paths(config).get(name, ""), lifecycle_overlay=False
-    )
+    return render_collection_detail(await service.detail_of(name, changed.meta, lifecycle_overlay=False))
 
 
 @router.put("/{name}/description", response_model=CollectionDetail, responses=_ERROR_DESCRIPTION_CHANGE)

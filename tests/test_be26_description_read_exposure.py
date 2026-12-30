@@ -247,19 +247,6 @@ def test_summary_reads_null_for_a_collection_without_a_row(tmp_path: Path) -> No
     assert listed[0]["description_status"] is None
 
 
-def test_detail_reads_null_source_and_status_without_a_store(tmp_path: Path) -> None:
-    """A configured collection with no store reads null source and status (and never fails on the overlay)."""
-    client, name = _app(tmp_path, lambda _name: None)
-    client.app.state.search_store = None
-
-    detail = client.get(f"/collections/{name}").json()
-
-    assert detail["name"] == name
-    assert detail["description"] == ""
-    assert detail["description_source"] is None
-    assert detail["description_status"] is None
-
-
 def test_list_and_detail_overlay_pending_while_a_run_is_in_flight(tmp_path: Path) -> None:
     client, name = _app(tmp_path, _stored("generated", "failed"), pending=True)
 

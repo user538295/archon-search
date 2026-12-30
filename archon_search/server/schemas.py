@@ -49,7 +49,10 @@ if TYPE_CHECKING:
         SearchScoreBreakdown,
     )
     from archon_search._types import ChunkRecord, SearchResult
-    from archon_search.services.collections_service import CollectionRecord
+    from archon_search.services.collections_service import (
+        CollectionDetailRecord,
+        CollectionRecord,
+    )
     from archon_search.services.explain_service import (
         ExplainHit,
         ExplainOutcome,
@@ -619,6 +622,11 @@ class CollectionDetail(CollectionSummary):
 def render_collection_summary(record: CollectionRecord) -> CollectionSummary:
     """The wire entry of the service's *record*."""
     return CollectionSummary.model_validate(record, from_attributes=True)
+
+
+def render_collection_detail(record: CollectionDetailRecord) -> CollectionDetail:
+    """The wire detail of the service's *record*."""
+    return CollectionDetail.model_validate(record, from_attributes=True)
 
 
 class JobResponse(BaseModel):

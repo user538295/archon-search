@@ -2,8 +2,8 @@
 
 :class:`CollectionsService` merges the stored collections of the caller's namespace with the configured folders.  The
 membership rule (:func:`is_visible`), the count and status rule (:func:`collection_counts`, :func:`collection_status`)
-and the entry builder (:func:`build_collection_record`) are public. The REST collection detail takes its entry from
-:meth:`CollectionsService.entry`, which builds it as the list does, so the two cannot disagree.
+and the entry builder (:func:`build_collection_record`) are public. The detail is built on the list's entry builder, so
+the two cannot disagree.
 """
 from __future__ import annotations
 
@@ -347,11 +347,6 @@ class CollectionsService:
             default_ttl_seconds=None if meta is None else meta.default_ttl_seconds,
             schema_version=0 if meta is None else meta.schema_version,
         )
-
-    async def entry(self, name: str, *, path: str, meta: CollectionMeta | None) -> CollectionRecord:
-        """The entry of one collection the caller may see; *meta* is its row in the caller's namespace, if any."""
-        (record,) = await self._records([name], {} if meta is None else {name: meta}, {name: path})
-        return record
 
     def _configured_paths(self) -> Mapping[str, str]:
         return configured_collection_paths(self._config) if self._config is not None else {}
