@@ -8,6 +8,32 @@
 
 ## Changelog
 
+### [next release] — MCP collection tools answer the REST collection detail, `get_collections_meta` is removed, and `collection info` gains `--json`, new rows, safe names and one-line errors (2026-12-30)
+
+**Surface**: the MCP tools `get_collection_meta`, `update_collection`, `set_collection_description`, `clear_collection_description` and `get_collections_meta` on `/mcp`; `archon-search collection info`, `describe`, `set-description` and `clear-description`; Python imports from `archon_search`. The REST routes, their fields, status codes and texts and both OpenAPI snapshots do not change.
+
+**What changed:**
+
+- **One detail**: `get_collection_meta`, `update_collection`, `set_collection_description` and `clear_collection_description` answer the 21 fields of `GET /collections/{name}`, from the same `CollectionsService`. `get_collection_meta` answers what `GET` answers; `update_collection` what `PATCH` answers; set and clear what `PUT` and `DELETE /collections/{name}/description` answer, `description_status` included (only `get_collection_meta` and `update_collection` show an in-memory `pending` or `failed`).
+- **Renamed**: `embedding_model` is now `active_embedding_model`, and it falls back to the configured model. **Added**: `path`, `namespace`, `status`, `searchable`, `needs_reindex`, `reindex_job_id`, `centroid_present`, `acl_protected_count`, `acl_open_count`, `default_ttl_seconds`, `schema_version`.
+- **`description`** is `""` when there is none (it was `null`).
+- **Timestamps** `last_indexed` and `last_described` end in `+00:00` (they ended in `Z`).
+- **Live counts**: `doc_count` and `chunk_count` are counted per call, not read from the saved metadata. A failed document, chunk or ACL count shows 0, and an edit that succeeded still reports success.
+- **Never-synced folder**: in the default namespace `get_collection_meta` returns a configured folder that no namespace has stored, with `searchable: false`, an empty description and counts of 0 (it answered `not_found`).
+- **Error codes** of `get_collection_meta`: unreadable collection metadata answers `metadata_store_error` (it was `internal_error`). An invalid or over-long name answers `not_found` (it was `internal_error`), or the detail when it is the derived name of a default-namespace configured folder. A response that fails its schema answers `schema_validation_error`, as before.
+- **Removed tool**: `get_collections_meta` is gone, with its `include_description_embedding` argument; calling it is MCP's unknown-tool error. Use `list_collections` (the same collections, as list entries). The description's numeric summary (`description_embedding`) has no replacement.
+- **Tool count**: 26, down from 27 (22 without a key store, down from 23). 21 tools are schema-validated, down from 22.
+- **`collection info` output** adds the rows `path`, `status`, `searchable`, `last_described`, `acl_protected_count` and `acl_open_count` (an empty `path` or `last_described` is left out, as is any of the six that an older server does not send). `--json` (new) prints the REST body as the only stdout, with the same exit codes as text mode.
+- **`collection info` errors** are one line on stderr with exit 1: a non-200 answer other than `404` prints `Error: <detail>` (it printed `Error: server returned <status>: <body>`), a `404` prints `Collection '<name>' not found.` with control characters removed from the name, a body that is not a JSON object prints `Error: server returned unexpected response: ...` (it could end in a traceback), and a transport error text is cleaned of control characters.
+- **Name handling**: `collection info` sends the name as one encoded path segment (a name holding `?` or `#` could show another collection). A name holding `/` is refused as not found, before any request, by `info` (`Collection '<name>' not found.`) and by `describe`, `set-description` and `clear-description` (`Error: collection '<name>' not found.`), which sent it encoded. An empty name is newly refused by `info` (`Error: the collection name cannot be empty.`).
+- **Python API removals**: the `search_url` argument of `MultiCollectionRouter` (it was the first argument), `MultiCollectionRouter.fetch_metadata` and `MultiCollectionRouter.invalidate` (the router ranks over `initial_metadata` only, and sees no collections without it); `CollectionsService.entry` (use `detail` or `detail_of`); `CollectionDetailSchema`, `CollectionMetaMcpSchema` and `UNTRUSTED_DESCRIPTION_NOTE` of `server/mcp_schemas.py` (use `CollectionDetail` of `server/schemas.py`; the warning that `description` is data is in the tool descriptions).
+
+**Migration**: read `active_embedding_model` instead of `embedding_model`; treat `description: ""` as absent; test `searchable` before searching; handle `metadata_store_error`; do not rely on `Z` timestamps or on `not_found` for a never-synced folder. Replace `get_collections_meta` with `list_collections`. A script that parsed the old `collection info` error line reads `Error: <detail>` or the exit code, and can use `--json` for the values. Python callers pass `initial_metadata` to `MultiCollectionRouter` and drop `search_url`.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP `list_collections` answers the same entries as `GET /collections/`: configured folders, renamed and added fields, live counts, name order (2026-12-28)
 
 **Surface**: the MCP tool `list_collections` on `/mcp`, now served by the same `CollectionsService` as REST `GET /collections/`. The tool name, count and (empty) argument list do not change.

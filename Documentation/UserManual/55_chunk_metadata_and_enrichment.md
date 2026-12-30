@@ -109,7 +109,7 @@ Each result then carries `source_path`, `file_type`, `language`, `indexed_at`, `
 
 ### Via MCP
 
-The MCP `search` and `search_with_context` tools return the same core fields (both run `SearchService`); `search_with_context` and `POST /search-with-context` return `metadata` on the hit and on every neighbour when `include_metadata` is set, and `{}` otherwise. `list_documents`, `get_collection_meta`, and `get_collections_meta` expose per-document / per-collection metadata for browsing a corpus without running a query. See [MCP integration](../DeveloperGuide/05_mcp_integration.md).
+The MCP `search` and `search_with_context` tools return the same core fields (both run `SearchService`); `search_with_context` and `POST /search-with-context` return `metadata` on the hit and on every neighbour when `include_metadata` is set, and `{}` otherwise. `list_documents`, `list_collections`, and `get_collection_meta` expose per-document / per-collection metadata for browsing a corpus without running a query. See [MCP integration](../DeveloperGuide/05_mcp_integration.md).
 
 ## How you USE metadata
 

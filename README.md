@@ -220,7 +220,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `ingest_file` — index a single file into a collection
 - `ingest_directory` — recursively index a directory
 - `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
-- `get_collection_meta` — metadata for one collection
+- `get_collection_meta` — every detail of one collection, the same fields as `GET /collections/{name}`
 - `list_documents` — list documents in a collection
 - `delete_document` — remove a document by `doc_id`
 - `update_collection` — change a collection's embedding model (mirrors `PATCH /collections/{name}`)

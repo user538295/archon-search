@@ -70,7 +70,6 @@ graph TD
     APP --> JOBS
     APP --> WATCH
     APP --> TEL
-    ROUTER -.->|JSON-RPC<br/>get_collections_meta<br/>see note below| APP
     PIPE -->|vector + FTS| LANCE
     PIPE -->|embed / rerank| MODELS
     WATCH -->|on_change| SYNC
@@ -82,7 +81,7 @@ graph TD
     TEL --> LOGS
 ```
 
-The CLI starts the process; `create_app` wires `SearchPipeline`, `JobStore`, telemetry, and middleware together. The API key is loaded by `load_or_generate_key()` at startup and passed into `APIKeyMiddleware` as a constructor argument (the middleware does not import `key_manager` itself). `MultiCollectionRouter` is designed as a JSON-RPC client of the MCP endpoint, not a peer of the pipeline. **D9** — the FastMCP HTTP app built by `create_mcp_http_app` (in `server/mcp.py`) is now mounted at `/mcp` on the same FastAPI app, on the same uvicorn process and port (8765 default), inside the `create_app` lifespan via `app.mount("/mcp", create_mcp_http_app(...))`. There is no second uvicorn instance and no second port — REST and MCP share one event loop. The mount is gated on `config.mcp.enabled` (default `true`); when `false`, `/mcp` is never mounted. The watcher feeds change events to `SearchCollectionSync`, which drives the pipeline.
+The CLI starts the process; `create_app` wires `SearchPipeline`, `JobStore`, telemetry, and middleware together. The API key is loaded by `load_or_generate_key()` at startup and passed into `APIKeyMiddleware` as a constructor argument (the middleware does not import `key_manager` itself). `MultiCollectionRouter` is not a client of the server: its caller reads the collection metadata and passes it in. **D9** — the FastMCP HTTP app built by `create_mcp_http_app` (in `server/mcp.py`) is now mounted at `/mcp` on the same FastAPI app, on the same uvicorn process and port (8765 default), inside the `create_app` lifespan via `app.mount("/mcp", create_mcp_http_app(...))`. There is no second uvicorn instance and no second port — REST and MCP share one event loop. The mount is gated on `config.mcp.enabled` (default `true`); when `false`, `/mcp` is never mounted. The watcher feeds change events to `SearchCollectionSync`, which drives the pipeline.
 
 ## C4 Level 3: Component View — Retrieval Pipeline
 
@@ -142,7 +141,7 @@ score = (1 - w) * centroid_score + w * description_score
 
 where `w = routing_description_weight` (default `0.3`). The blend activates only when the collection's `description_embedding` field is non-null, non-zero, and dimensionally consistent with the query embedding. Collections without a valid `description_embedding` fall back to pure centroid scoring. The `description_embedding` artifact is stored in `CollectionMeta` and written together with the description text by the shared write-description operation (`DescriptionWriter`), which embeds the text with the collection's own embedder; the metadata recompute carries it and only fills in a legacy description that has none, when its embedder has the collection's model. The default strategy remains `"centroid"` — no operator action is needed to preserve pre-B4 behavior. See ADR-07 for the full decision.
 
-The router calls `get_collections_meta` over JSON-RPC against the MCP endpoint — it does not import the pipeline.
+The router reads no metadata itself and does not import the pipeline: `RouteService` and the eval runner seed it through `initial_metadata`, and `ExplainService` passes the rows to `rank_with_scores`.
 
 ### Local-first persistence
 

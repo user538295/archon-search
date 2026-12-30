@@ -1,7 +1,7 @@
 ---
 feature: Collection info on one shared service (REST, MCP, CLI)
 plan: 09_collection_info-team-plan.md
-status: draft
+status: done
 ---
 
 # 09-INFO · Collection info on one shared service (REST, MCP, CLI) — Task Breakdown
@@ -204,7 +204,7 @@ flowchart LR
 
 ### Phase 5 · Close-out
 
-- [ ] **T-5** — Project close-out and acceptance fact-check #tester-role
+- [x] **T-5** — Project close-out and acceptance fact-check #tester-role
     - — · 8.0h
     - needs all prior tasks · completes (acceptance gate)
     - Tests

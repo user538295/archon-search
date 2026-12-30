@@ -194,7 +194,13 @@ archon-search collection remove docs
 
 ### `archon-search collection info <name>`
 
-Proxies `GET /collections/{name}`. Prints one `key: value` line per field for one collection (name, description, `description_source`, `description_status`, counts, embedding models and so on); exits `1` if unknown. `description`, `description_source` and `description_status` are left out when empty or null, and terminal control characters in any printed value are replaced with spaces.
+Proxies `GET /collections/{name}`. Prints one `key: value` line per field for one collection: name, description, `description_source`, `description_status`, namespace, `path` (the folder), `status`, `searchable`, document and chunk counts, embedding models, `needs_reindex`, `reindex_job_id`, `last_indexed` (`never` when there is none), `last_described`, `default_ttl_seconds`, `schema_version`, `centroid_present`, `acl_protected_count` and `acl_open_count`. Empty values of `description`, `description_source`, `description_status`, `pending_embedding_model`, `reindex_job_id`, `path` and `last_described` are left out, as is any of `path`, `status`, `searchable`, `last_described` and the two ACL counts that an older server does not send. Terminal control characters in any printed value are replaced with spaces.
+
+When a collection does not answer searches, look at `searchable`, `status` and `path`: a configured folder that was never synced shows `searchable: False`; check the path, run `archon-search sync` and read the server log.
+
+- `--json` prints the REST response body as the only stdout (indented, sorted keys), with the same exit codes; errors go to stderr.
+- Every failure is one line on stderr with exit `1`: `Collection '<name>' not found.` for an unknown collection, `Error: <detail>` for another server error.
+- The name is sent as one URL path segment. A name holding `/` is refused as not found, and an empty name with `Error: the collection name cannot be empty.`, both before any request (`describe`, `set-description` and `clear-description` refuse a `/` name too).
 
 ### `archon-search collection set-description <name> <text>`
 
@@ -283,14 +289,14 @@ See `archon_search/server/routes_collections.py` and `routes_jobs.py`, and [`../
 
 ## MCP tools
 
-The MCP surface (`POST /mcp`, streamable HTTP transport) exposes two ingest tools and two description tools that this page covers. The two ingest tools are **synchronous** — they block until done and return the result directly, unlike REST which returns a job. Because they create no job, they do not appear in `GET /jobs`; while one runs, `DELETE /collections/{name}` of its collection answers `503` `store_busy` (retry after it returns — an `ingest_directory` of a large directory can take minutes). The description tools answer at once with the updated collection metadata.
+The MCP surface (`POST /mcp`, streamable HTTP transport) exposes two ingest tools and two description tools that this page covers. The two ingest tools are **synchronous** — they block until done and return the result directly, unlike REST which returns a job. Because they create no job, they do not appear in `GET /jobs`; while one runs, `DELETE /collections/{name}` of its collection answers `503` `store_busy` (retry after it returns — an `ingest_directory` of a large directory can take minutes). The description tools answer at once with the updated collection detail, the same fields as `GET /collections/{name}`; so do `get_collection_meta` and `update_collection`.
 
 | Tool | Parameters | Output |
 | --- | --- | --- |
 | `ingest_file` | `path: str` (required), `collection?: str`, `chunk_ttl_seconds?: int \| null`, `chunk_scopes?: list[str] \| null` | `IngestResultSchema dict` — fields: `doc_id`, `chunks_created`, `status`, `error`, `warnings: list[str]`, `code: str \| null`. On unsafe `path`: `{error, code: "path_unsafe"}`; when another write holds the lock past the timeout: `{error, code: "store_busy"}`; when file exceeds `max_file_mb`: `{status: "error", code: "file_too_large"}`. |
 | `ingest_directory` | `path: str` (required), `glob_pattern: str = "**/*"`, `collection?: str`, `chunk_ttl_seconds?: int \| null`, `chunk_scopes?: list[str] \| null` | `list[IngestResultSchema dict]`; progress reported via MCP progress notifications. |
-| `set_collection_description` | `collection_name: str`, `description: str` (required) | The updated collection metadata dict (`description`, `description_source: "manual"`, `description_status: "ok"`). One line of plain text of at most 600 characters, else `{error, code: "validation_error"}`; another namespace's or an unknown collection → `code: "not_found"`; lock timeout → `code: "store_busy"`. Open to any key that owns the collection. |
-| `clear_collection_description` | `collection_name: str` (required) | The updated metadata dict with an empty `description`; generates nothing. Same `not_found` / `store_busy` errors. |
+| `set_collection_description` | `collection_name: str`, `description: str` (required) | The updated collection detail (`description`, `description_source: "manual"`, `description_status: "ok"` and the other fields of `GET /collections/{name}`). One line of plain text of at most 600 characters, else `{error, code: "validation_error"}`; another namespace's or an unknown collection → `code: "not_found"`; lock timeout → `code: "store_busy"`. Open to any key that owns the collection. |
+| `clear_collection_description` | `collection_name: str` (required) | The updated collection detail with an empty `description`; generates nothing. Same `not_found` / `store_busy` errors. |
 
 For MCP client setup and the complete tool reference, see [`../DeveloperGuide/05_mcp_integration.md`](../DeveloperGuide/05_mcp_integration.md).
 

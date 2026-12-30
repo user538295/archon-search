@@ -90,11 +90,11 @@ Extraction and enrichment are fire-and-forget: a graph write failure never fails
 
 ### Router cache (A6)
 
-`MultiCollectionRouter._cached_metadata` is populated on first use within a single router instance. Current state:
+`MultiCollectionRouter` holds only the collection metadata its caller passes it (`initial_metadata`); it fetches nothing. Current state:
 
-- The FastAPI `/route` path builds a **fresh router per request**, so the old "stale centroids until restart" symptom does **not** occur on the server path — each request re-fetches metadata. A regression test pins this per-request lifecycle.
-- For **non-FastAPI** consumers, `MultiCollectionRouter` exposes `invalidate()` to clear the cache and an `initial_metadata` ctor param for constructor-time injection (the eval runner uses the latter).
-- A future migration to a shared, long-lived server-side router would need to call `invalidate()` after collection mutations; that is out of scope today. Capacity planning need not assume centroid drift.
+- The FastAPI `/route` path builds a **fresh router per request**, seeded from the store, so the old "stale centroids until restart" symptom does **not** occur on the server path. A regression test pins this per-request lifecycle.
+- **Non-FastAPI** consumers pass their rows as `initial_metadata` (the eval runner does); without them the router sees no collections.
+- A future shared, long-lived server-side router would have to be reseeded after collection mutations; that is out of scope today. Capacity planning need not assume centroid drift.
 
 ## Memory, threads and the accelerator
 

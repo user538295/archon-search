@@ -1752,7 +1752,10 @@ def test_update_collection_excludes_internal_fields() -> None:
     store.get_collection_meta = AsyncMock(return_value=meta)
     store.get_stored_vector_dimension = AsyncMock(return_value=None)
     store.count_chunks = AsyncMock(return_value=0)
+    store.count_documents = AsyncMock(return_value=0)
+    store.get_acl_stats = AsyncMock(return_value=(0, 0))
     store.update_collection_meta = AsyncMock()
+    with_locked_collection_meta(store)
 
     pipeline = MagicMock()
     pipeline.store = store
@@ -1768,7 +1771,7 @@ def test_update_collection_excludes_internal_fields() -> None:
     ):
         result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))
 
-    assert isinstance(result, dict)
+    assert result["active_embedding_model"] == "new-model", result  # the success path, not an error dict
     for field in _INTERNAL_FIELDS - {"namespace", "needs_reindex", "reindex_job_id"}:  # REST's detail carries these
         assert field not in result, f"internal field {field!r} must not appear in update_collection output"
 
@@ -1883,7 +1886,10 @@ def test_update_collection_schema_drift_returns_schema_validation_error() -> Non
     store.get_collection_meta = AsyncMock(return_value=meta)
     store.get_stored_vector_dimension = AsyncMock(return_value=None)
     store.count_chunks = AsyncMock(return_value=0)
+    store.count_documents = AsyncMock(return_value=0)
+    store.get_acl_stats = AsyncMock(return_value=(0, 0))
     store.update_collection_meta = AsyncMock()
+    with_locked_collection_meta(store)
 
     pipeline = MagicMock()
     pipeline.store = store

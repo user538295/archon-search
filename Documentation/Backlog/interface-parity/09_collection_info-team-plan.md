@@ -4,7 +4,7 @@ feature: Collection info on one shared service (REST, MCP, CLI)
 brief: 09_collection_info-brief.md
 purpose: MCP agents, operators and REST clients get the same fields and values for one collection on every interface, from one code path.
 audience: Maintainers of archon-search and the coding agents that build roadmap slice S9 without memory of this discussion.
-status: planned      # draft (open questions remain) → planned → in-progress → done
+status: done
 roles: [frontend, backend, tester]
 architecture: clean
 ---
@@ -90,7 +90,7 @@ REST, MCP and the CLI describe one collection with the same fields and values, f
 ## Known limitations / accepted trade-offs
 
 - Every MCP read and edit reply now runs two live counts and reads the whole `acl` column, as REST does today; one collection at a time, no latency budget (brief Key Decisions, "Live counts everywhere").
-- ACL race: [store.py](../../../archon_search/store.py) `get_acl_stats` has no namespace guard, so when counting raised `CollectionOwnershipError` (the table was re-created by another namespace since the metadata read) the builder does not call it and reports 0. This is the only REST value that can differ, and only in that race.
+- ACL race: of the three counts only `count_chunks` checks the namespace ([store.py](../../../archon_search/store.py): `count_documents` and `get_acl_stats` have no namespace guard). When `count_chunks` raises `CollectionOwnershipError` (the table was re-created by another namespace since the metadata read) the service reads neither and reports 0 for all counts and both ACL counts; this is the only value on which REST can differ from before. A re-creation after `count_chunks` succeeded, before the other two reads, is not detected: `doc_count` and the ACL counts can then come from the other namespace's table.
 - MCP now shows agents every REST detail field, including `path`, `namespace`, the ACL counts, `needs_reindex` and `reindex_job_id`; any REST key already sees them.
 - The description's numeric summary has no replacement.
 - An MCP app built without a config (tests, embedding) reports an empty `path` and no configured folders, as `list_collections` does.
@@ -444,12 +444,12 @@ erDiagram
 
 **Done when**
 
-- [ ] `--json` prints the REST body as the only stdout, with the same exit codes as text mode — S1, S22
-- [ ] Text rows add `path`, `status`, `searchable`, `last_described`, `acl_protected_count` and `acl_open_count`; an empty `path` or `last_described` is left out like other empty optional fields, and any of these six rows that a pre-S8 server does not send is left out, not printed as `None`; every value stays cleaned — S21
-- [ ] The name is sent as one encoded path segment; an empty name and a name holding `/` are refused before any request (tested through `cli_against_app`, not mocked `httpx`); `describe`, `set-description` and `clear-description` refuse a name holding `/` too — S8
-- [ ] Every failure path prints one cleaned message (`Error: <detail>` for server errors) and exits 1, with no traceback — S5, S23
-- [ ] Existing tests in [test_cli_collection.py](../../../tests/test_cli_collection.py) and [test_collection_list_info_210.py](../../../tests/cli/test_collection_list_info_210.py) stay green, or are updated only where the name handling, error lines or text rows change — S21
-- [ ] Tests expecting a `/` name to be sent are updated to expect the refusal: [test_cli_collection_describe.py](../../../tests/test_cli_collection_describe.py) (`a/b..`) and [test_cli_collection_description.py](../../../tests/test_cli_collection_description.py) (`a/b`, `docs/..`, `./.`) — S8
+- [x] `--json` prints the REST body as the only stdout, with the same exit codes as text mode — S1, S22
+- [x] Text rows add `path`, `status`, `searchable`, `last_described`, `acl_protected_count` and `acl_open_count`; an empty `path` or `last_described` is left out like other empty optional fields, and any of these six rows that a pre-S8 server does not send is left out, not printed as `None`; every value stays cleaned — S21
+- [x] The name is sent as one encoded path segment; an empty name and a name holding `/` are refused before any request (tested through `cli_against_app`, not mocked `httpx`); `describe`, `set-description` and `clear-description` refuse a name holding `/` too — S8
+- [x] Every failure path prints one cleaned message (`Error: <detail>` for server errors) and exits 1, with no traceback — S5, S23
+- [x] Existing tests in [test_cli_collection.py](../../../tests/test_cli_collection.py) and [test_collection_list_info_210.py](../../../tests/cli/test_collection_list_info_210.py) stay green, or are updated only where the name handling, error lines or text rows change — S21
+- [x] Tests expecting a `/` name to be sent are updated to expect the refusal: [test_cli_collection_describe.py](../../../tests/test_cli_collection_describe.py) (`a/b..`) and [test_cli_collection_description.py](../../../tests/test_cli_collection_description.py) (`a/b`, `docs/..`, `./.`) — S8
 
 ---
 
@@ -460,17 +460,17 @@ erDiagram
 
 **Done when**
 
-- [ ] `CollectionsService` holds the only detail lookup and builder; `_build_collection_detail` and `entry` are gone — S1, S2, S3, S4, S6, S26
-- [ ] REST `GET /collections/{name}` only calls the service and renders; `PATCH` and the description routes build through `detail_of`; the `GET` config-membership fallback is deleted (the description and describe `503` `service not ready` paths stay); every production REST answer (bar the ACL race) and both OpenAPI snapshots are unchanged — S7, S24
-- [ ] The shared count reports `CollectionOwnershipError` to the detail builder, which then skips `get_acl_stats` and reports 0 — S27
-- [ ] MCP `get_collection_meta` calls `detail` with the request identity, renders REST's model and maps `not_found`, `metadata_store_error`, schema failure and internal error as C4 says — S1, S4, S5, S11, S25
-- [ ] The three editing tools answer through `detail_of` with the overlay of their REST twin, and their gates and writes are untouched — S13–S18
-- [ ] Counts, ACL counts and indexing state are best-effort — S9, S10, S12, S18
-- [ ] `get_collections_meta`, `CollectionDetailSchema`, `CollectionMetaMcpSchema` and their now-dead helpers are deleted; the four tool descriptions keep the data-not-instruction warning; the tool count in the `create_app` docstring is right — S19
-- [ ] The router's HTTP fetch and everything only it used are deleted, and its three construction sites updated — S20
-- [ ] The "S9 Collection info" row of [registry.py](../../../tests/parity/registry.py) names `CollectionsService.detail, CollectionsService.detail_of` and drops the pending REST claim and the `get_collections_meta` claim, pinned in [test_parity.py](../../../tests/parity/test_parity.py); detail field parity is added to [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py)
-- [ ] [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) covers `get_collection_info` (route) and `get_collection_meta` (MCP), banning `lookup_visible`, `get_acl_stats`, `is_valid_collection_name` and the list scope's names, allowing only the MCP tool's own-name string in `_schema_error("get_collection_meta")` (an explicit allowance, like roadmap S8's `_LIST_HELPER_ALLOWED`); [test_layer_import_boundary.py](../../../tests/test_layer_import_boundary.py) stays green with no new allowlist entry
-- [ ] Tests that pin changed behaviour are updated or deleted, never re-pinned. Deleted with the `GET` fallback: `test_detail_reads_null_source_and_status_without_a_store` in [test_be26_description_read_exposure.py](../../../tests/test_be26_description_read_exposure.py). MCP cleared description becomes `""`: [test_lcd_t9_manual_description_e2e.py](../../../tests/integration/test_lcd_t9_manual_description_e2e.py) line 152. Field parity: [test_field_parity.py](../../../tests/parity/test_field_parity.py).. Tool counts: [test_mcp_slice1_be3.py](../../../tests/integration/test_mcp_slice1_be3.py), [test_mcp_explain.py](../../../tests/server/test_mcp_explain.py), [test_mcp_update_collection.py](../../../tests/server/test_mcp_update_collection.py), [test_mcp_export.py](../../../tests/test_mcp_export.py), [test_readme_contract.py](../../../tests/test_readme_contract.py), [test_lcd_be32_mcp_description_tools.py](../../../tests/integration/test_lcd_be32_mcp_description_tools.py), [test_job_resume_cancel.py](../../../tests/smoke/test_job_resume_cancel.py) (smoke: not in CI, breaks silently). Removed tool or schema: [test_mcp.py](../../../tests/test_mcp.py), [test_mcp_schemas.py](../../../tests/test_mcp_schemas.py), [test_be26_description_read_exposure.py](../../../tests/test_be26_description_read_exposure.py), [test_mcp_error_responses.py](../../../tests/server/test_mcp_error_responses.py), [test_mcp_fail_closed.py](../../../tests/server/test_mcp_fail_closed.py), [test_mcp_namespace_propagation_be5.py](../../../tests/server/test_mcp_namespace_propagation_be5.py), [test_no_internal_error_leak_mcp.py](../../../tests/server/test_no_internal_error_leak_mcp.py), [test_mcp_description_tools.py](../../../tests/server/test_mcp_description_tools.py), [test_be26_mcp_description_fields.py](../../../tests/integration/test_be26_mcp_description_fields.py), [test_lcd_t5_first_description_e2e.py](../../../tests/integration/test_lcd_t5_first_description_e2e.py), [test_mcp_error_result_schema.py](../../../tests/integration/test_mcp_error_result_schema.py), [test_mcp_slice2_be7.py](../../../tests/integration/test_mcp_slice2_be7.py), [test_mcp_smoke_t1.py](../../../tests/integration/test_mcp_smoke_t1.py). Router: [test_router.py](../../../tests/test_router.py), [test_collection_meta.py](../../../tests/test_collection_meta.py), [test_routing_integration.py](../../../tests/integration/test_routing_integration.py), [test_http_multi_collection.py](../../../tests/integration/test_http_multi_collection.py), [test_route_service.py](../../../tests/services/test_route_service.py), [test_route_service_real_app.py](../../../tests/integration/test_route_service_real_app.py). Mocks of `pipeline.get_collection_meta` for these tools move to the store
+- [x] `CollectionsService` holds the only detail lookup and builder; `_build_collection_detail` and `entry` are gone — S1, S2, S3, S4, S6, S26
+- [x] REST `GET /collections/{name}` only calls the service and renders; `PATCH` and the description routes build through `detail_of`; the `GET` config-membership fallback is deleted (the description and describe `503` `service not ready` paths stay); every production REST answer (bar the ACL race) and both OpenAPI snapshots are unchanged — S7, S24
+- [x] The shared count reports `CollectionOwnershipError` to the detail builder, which then skips `get_acl_stats` and reports 0 — S27
+- [x] MCP `get_collection_meta` calls `detail` with the request identity, renders REST's model and maps `not_found`, `metadata_store_error`, schema failure and internal error as C4 says — S1, S4, S5, S11, S25
+- [x] The three editing tools answer through `detail_of` with the overlay of their REST twin, and their gates and writes are untouched — S13–S18
+- [x] Counts, ACL counts and indexing state are best-effort — S9, S10, S12, S18
+- [x] `get_collections_meta`, `CollectionDetailSchema`, `CollectionMetaMcpSchema` and their now-dead helpers are deleted; the four tool descriptions keep the data-not-instruction warning; the tool count in the `create_app` docstring is right — S19
+- [x] The router's HTTP fetch and everything only it used are deleted, and its three construction sites updated — S20
+- [x] The "S9 Collection info" row of [registry.py](../../../tests/parity/registry.py) names `CollectionsService.detail, CollectionsService.detail_of` and drops the pending REST claim and the `get_collections_meta` claim, pinned in [test_parity.py](../../../tests/parity/test_parity.py); detail field parity is added to [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py)
+- [x] [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) covers `get_collection_info` (route) and `get_collection_meta` (MCP), banning `lookup_visible`, `get_acl_stats`, `is_valid_collection_name` and the list scope's names, allowing only the MCP tool's own-name string in `_schema_error("get_collection_meta")` (an explicit allowance, like roadmap S8's `_LIST_HELPER_ALLOWED`); [test_layer_import_boundary.py](../../../tests/test_layer_import_boundary.py) stays green with no new allowlist entry
+- [x] Tests that pin changed behaviour are updated or deleted, never re-pinned. Deleted with the `GET` fallback: `test_detail_reads_null_source_and_status_without_a_store` in [test_be26_description_read_exposure.py](../../../tests/test_be26_description_read_exposure.py). MCP cleared description becomes `""`: [test_lcd_t9_manual_description_e2e.py](../../../tests/integration/test_lcd_t9_manual_description_e2e.py) line 152. Field parity: [test_field_parity.py](../../../tests/parity/test_field_parity.py).. Tool counts: [test_mcp_slice1_be3.py](../../../tests/integration/test_mcp_slice1_be3.py), [test_mcp_explain.py](../../../tests/server/test_mcp_explain.py), [test_mcp_update_collection.py](../../../tests/server/test_mcp_update_collection.py), [test_mcp_export.py](../../../tests/test_mcp_export.py), [test_readme_contract.py](../../../tests/test_readme_contract.py), [test_lcd_be32_mcp_description_tools.py](../../../tests/integration/test_lcd_be32_mcp_description_tools.py), [test_job_resume_cancel.py](../../../tests/smoke/test_job_resume_cancel.py) (smoke: not in CI, breaks silently). Removed tool or schema: [test_mcp.py](../../../tests/test_mcp.py), [test_mcp_schemas.py](../../../tests/test_mcp_schemas.py), [test_be26_description_read_exposure.py](../../../tests/test_be26_description_read_exposure.py), [test_mcp_error_responses.py](../../../tests/server/test_mcp_error_responses.py), [test_mcp_fail_closed.py](../../../tests/server/test_mcp_fail_closed.py), [test_mcp_namespace_propagation_be5.py](../../../tests/server/test_mcp_namespace_propagation_be5.py), [test_no_internal_error_leak_mcp.py](../../../tests/server/test_no_internal_error_leak_mcp.py), [test_mcp_description_tools.py](../../../tests/server/test_mcp_description_tools.py), [test_be26_mcp_description_fields.py](../../../tests/integration/test_be26_mcp_description_fields.py), [test_lcd_t5_first_description_e2e.py](../../../tests/integration/test_lcd_t5_first_description_e2e.py), [test_mcp_error_result_schema.py](../../../tests/integration/test_mcp_error_result_schema.py), [test_mcp_slice2_be7.py](../../../tests/integration/test_mcp_slice2_be7.py), [test_mcp_smoke_t1.py](../../../tests/integration/test_mcp_smoke_t1.py). Router: [test_router.py](../../../tests/test_router.py), [test_collection_meta.py](../../../tests/test_collection_meta.py), [test_routing_integration.py](../../../tests/integration/test_routing_integration.py), [test_http_multi_collection.py](../../../tests/integration/test_http_multi_collection.py), [test_route_service.py](../../../tests/services/test_route_service.py), [test_route_service_real_app.py](../../../tests/integration/test_route_service_real_app.py). Mocks of `pipeline.get_collection_meta` for these tools move to the store
 
 ---
 
@@ -496,52 +496,52 @@ E2e runs in-process with `make_real_app` ([conftest.py](../../../tests/integrati
 
 **Done when**
 
-- [ ] The e2e set passes — S1–S4, S9, S13–S15, S19
-- [ ] The existing `collection info` smoke assertions in [test_cli.py](../../../tests/smoke/test_cli.py) and [test_docker_cli.py](../../../tests/smoke/docker/test_docker_cli.py) stay green — no scenario
-- [ ] Manual checks pass, [BREAKING.md](../../../BREAKING.md) and its index row included: added and renamed MCP fields, `""` description, `+00:00` timestamps, live counts, the never-synced folder, the new error codes, the removed tool (replacement `list_collections`; the numeric summary has none), the tool count, the CLI output, the CLI error lines, the CLI name handling (`/` refused by `info`, `describe`, `set-description` and `clear-description`; an empty name newly refused by `info`), an invalid or over-long MCP name changing from `internal_error` to `not_found` (or a detail for a configured folder), and the Python API removals (`MultiCollectionRouter` `search_url`, `fetch_metadata` and `invalidate`, `CollectionsService.entry`, `CollectionDetailSchema`, `CollectionMetaMcpSchema`, `UNTRUSTED_DESCRIPTION_NOTE`)
-- [ ] Close-out: the tester writes the new ADR; the Documentation update list is worked through; roadmap S9 is ticked and its line rewritten in [roadmap.md](./roadmap.md); [learnings.md](../../../learnings.md) was read before the work and is updated as the root [CLAUDE.md](../../../CLAUDE.md) requires
+- [x] The e2e set passes — S1–S4, S9, S13–S15, S19
+- [x] The existing `collection info` smoke assertions in [test_cli.py](../../../tests/smoke/test_cli.py) and [test_docker_cli.py](../../../tests/smoke/docker/test_docker_cli.py) stay green — no scenario
+- [x] Manual checks pass, [BREAKING.md](../../../BREAKING.md) and its index row included: added and renamed MCP fields, `""` description, `+00:00` timestamps, live counts, the never-synced folder, the new error codes, the removed tool (replacement `list_collections`; the numeric summary has none), the tool count, the CLI output, the CLI error lines, the CLI name handling (`/` refused by `info`, `describe`, `set-description` and `clear-description`; an empty name newly refused by `info`), an invalid or over-long MCP name changing from `internal_error` to `not_found` (or a detail for a configured folder), and the Python API removals (`MultiCollectionRouter` `search_url`, `fetch_metadata` and `invalidate`, `CollectionsService.entry`, `CollectionDetailSchema`, `CollectionMetaMcpSchema`, `UNTRUSTED_DESCRIPTION_NOTE`)
+- [x] Close-out: the tester writes the new ADR; the Documentation update list is worked through; roadmap S9 is ticked and its line rewritten in [roadmap.md](./roadmap.md); [learnings.md](../../../learnings.md) was read before the work and is updated as the root [CLAUDE.md](../../../CLAUDE.md) requires
 
 ---
 
 ## Documentation update
 
-- [ ] [09_collection_info-brief.md](./09_collection_info-brief.md) — *no change needed* (source brief)
-- [ ] [09_collection_info-team-plan.md](./09_collection_info-team-plan.md) — *new feature* (this file)
-- [ ] [roadmap.md](./roadmap.md) — *new feature* (roadmap S9 line: tool removed, no REST route; tick at close-out)
-- [ ] [BREAKING.md](../../../BREAKING.md) — *new feature* (the older roadmap S8 entry's "until roadmap slice S9" stays as history)
-- [ ] [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) — *new feature*
-- [ ] [990_documentation_index_and_contribution_guide.md](../../Architecture/990_documentation_index_and_contribution_guide.md) — *new feature* (row for the new ADR, number 21 expected; "superseded in part" on 04, 07 and 19)
-- [ ] [20_application_service_layer_with_enforced_boundaries_and_interface_parity.md](../../ADRs/20_application_service_layer_with_enforced_boundaries_and_interface_parity.md) — *new feature* (roadmap S9 amendment: detail use case, MCP returns REST's model, new tool counts)
-- [ ] [04_multi_collection_router_with_centroid_preranking.md](../../ADRs/04_multi_collection_router_with_centroid_preranking.md) — *contradiction with code* (not edited; the new ADR supersedes item 1's fetch step)
-- [ ] [07_description_embedding_hybrid_routing.md](../../ADRs/07_description_embedding_hybrid_routing.md) — *contradiction with code* (not edited; the new ADR supersedes item 4)
-- [ ] [19_shared_llm_client_and_provider_based_collection_descriptions.md](../../ADRs/19_shared_llm_client_and_provider_based_collection_descriptions.md) — *contradiction with code* (not edited; the new ADR supersedes its MCP schema label rule)
-- [ ] `Documentation/ADRs/21_*.md` (the new ADR) — *new feature* (tester close-out; supersedes ADR 04 item 1's fetch step, ADR 07 item 4 and ADR 19's label rule)
-- [ ] [100_system_architecture_overview.md](../../Architecture/100_system_architecture_overview.md) — *contradiction with code*
-- [ ] [120_services_and_integration_architecture.md](../../Architecture/120_services_and_integration_architecture.md) — *contradiction with code*
-- [ ] [600_api_reference_or_public_interface.md](../../Architecture/600_api_reference_or_public_interface.md) — *contradiction with code* (`collection info`, MCP tools and count)
-- [ ] [50_ingestion_and_collections.md](../../UserManual/50_ingestion_and_collections.md) — *contradiction with code* (`collection info` output and `--json`, MCP edit answers)
-- [ ] [05_mcp_integration.md](../../DeveloperGuide/05_mcp_integration.md) — *contradiction with code* (tool rows, counts, error codes)
-- [ ] [publish_release_notes.sh](../../../scripts/publish_release_notes.sh), [publish_release_notes.py](../../../.github/scripts/publish_release_notes.py) — *no change needed* (published 26.5.0 release body: history)
-- [ ] [README.md](../../../README.md) — *new feature* (tool list, counts, the list-or-error tools)
-- [ ] [AGENTS.md](../../../AGENTS.md) — *new feature* (tool list and counts; `CollectionsService.entry`)
-- [ ] [CLAUDE.md](../../../CLAUDE.md) — *contradiction with code* (names `CollectionsService.entry`)
-- [ ] [200_testing_strategy.md](../../Architecture/200_testing_strategy.md) — *contradiction with code* (router metadata fetch)
-- [ ] [210_performance_and_scalability.md](../../Architecture/210_performance_and_scalability.md) — *contradiction with code* (`invalidate()`)
-- [ ] [530_technical_debt_refactoring_roadmap.md](../../Architecture/530_technical_debt_refactoring_roadmap.md) — *contradiction with code* (CON-2, `invalidate()`)
-- [ ] [80_capacity_and_performance.md](../../OperatorGuide/80_capacity_and_performance.md) — *contradiction with code* (router cache)
-- [ ] [55_chunk_metadata_and_enrichment.md](../../UserManual/55_chunk_metadata_and_enrichment.md) — *contradiction with code* (names `get_collections_meta`)
-- [ ] [01_threat_model.md](../../SecurityGuide/01_threat_model.md) — *contradiction with code* (says MCP collection schemas label `description`)
-- [ ] [110_component_catalog_and_layer_breakdown.md](../../Architecture/110_component_catalog_and_layer_breakdown.md) — *new feature*
-- [ ] [140_error_handling_strategy.md](../../Architecture/140_error_handling_strategy.md) — *new feature* (MCP `metadata_store_error` on the detail)
-- [ ] [520_api_design_and_contracts.md](../../Architecture/520_api_design_and_contracts.md) — *new feature*
-- [ ] [01_overview.md](../../DeveloperGuide/01_overview.md) — *new feature* (MCP validation schemas and count)
-- [ ] [06_error_handling.md](../../DeveloperGuide/06_error_handling.md) — *new feature*
-- [ ] [07_versioning_and_breaking_changes.md](../../DeveloperGuide/07_versioning_and_breaking_changes.md) — *new feature* (schema-validated tool count)
-- [ ] [tests/CLAUDE.md](../../../tests/CLAUDE.md) — *new feature* (parity and thinness coverage)
-- [ ] [learnings.md](../../../learnings.md) — *new feature* (read before work, update within its caps; drop the `_ROUTING_FIELDS` token from the "new column/kwarg" entry)
-- [ ] [03_rest_client_python.md](../../DeveloperGuide/03_rest_client_python.md) — *no change needed* (REST unchanged)
-- [ ] [130_data_architecture_and_persistence.md](../../Architecture/130_data_architecture_and_persistence.md) — *no change needed* (no schema change)
-- [ ] [CHANGELOG.md](../../../CHANGELOG.md) — *no change needed*
+- [x] [09_collection_info-brief.md](./09_collection_info-brief.md) — *no change needed* (source brief)
+- [x] [09_collection_info-team-plan.md](./09_collection_info-team-plan.md) — *new feature* (this file)
+- [x] [roadmap.md](./roadmap.md) — *new feature* (roadmap S9 line: tool removed, no REST route; tick at close-out)
+- [x] [BREAKING.md](../../../BREAKING.md) — *new feature* (the older roadmap S8 entry's "until roadmap slice S9" stays as history)
+- [x] [03_breaking_changes_index.md](../../MigrationGuide/03_breaking_changes_index.md) — *new feature*
+- [x] [990_documentation_index_and_contribution_guide.md](../../Architecture/990_documentation_index_and_contribution_guide.md) — *new feature* (row for the new ADR, number 21 expected; "superseded in part" on 04, 07 and 19)
+- [x] [20_application_service_layer_with_enforced_boundaries_and_interface_parity.md](../../ADRs/20_application_service_layer_with_enforced_boundaries_and_interface_parity.md) — *new feature* (roadmap S9 amendment: detail use case, MCP returns REST's model, new tool counts)
+- [x] [04_multi_collection_router_with_centroid_preranking.md](../../ADRs/04_multi_collection_router_with_centroid_preranking.md) — *contradiction with code* (not edited; the new ADR supersedes item 1's fetch step)
+- [x] [07_description_embedding_hybrid_routing.md](../../ADRs/07_description_embedding_hybrid_routing.md) — *contradiction with code* (not edited; the new ADR supersedes item 4)
+- [x] [19_shared_llm_client_and_provider_based_collection_descriptions.md](../../ADRs/19_shared_llm_client_and_provider_based_collection_descriptions.md) — *contradiction with code* (not edited; the new ADR supersedes its MCP schema label rule)
+- [x] `Documentation/ADRs/21_*.md` (the new ADR) — *new feature* (tester close-out; supersedes ADR 04 item 1's fetch step, ADR 07 item 4 and ADR 19's label rule)
+- [x] [100_system_architecture_overview.md](../../Architecture/100_system_architecture_overview.md) — *contradiction with code*
+- [x] [120_services_and_integration_architecture.md](../../Architecture/120_services_and_integration_architecture.md) — *contradiction with code*
+- [x] [600_api_reference_or_public_interface.md](../../Architecture/600_api_reference_or_public_interface.md) — *contradiction with code* (`collection info`, MCP tools and count)
+- [x] [50_ingestion_and_collections.md](../../UserManual/50_ingestion_and_collections.md) — *contradiction with code* (`collection info` output and `--json`, MCP edit answers)
+- [x] [05_mcp_integration.md](../../DeveloperGuide/05_mcp_integration.md) — *contradiction with code* (tool rows, counts, error codes)
+- [x] [publish_release_notes.sh](../../../scripts/publish_release_notes.sh), [publish_release_notes.py](../../../.github/scripts/publish_release_notes.py) — *no change needed* (published 26.5.0 release body: history)
+- [x] [README.md](../../../README.md) — *new feature* (tool list, counts, the list-or-error tools)
+- [x] [AGENTS.md](../../../AGENTS.md) — *new feature* (tool list and counts; `CollectionsService.entry`)
+- [x] [CLAUDE.md](../../../CLAUDE.md) — *contradiction with code* (names `CollectionsService.entry`)
+- [x] [200_testing_strategy.md](../../Architecture/200_testing_strategy.md) — *contradiction with code* (router metadata fetch)
+- [x] [210_performance_and_scalability.md](../../Architecture/210_performance_and_scalability.md) — *contradiction with code* (`invalidate()`)
+- [x] [530_technical_debt_refactoring_roadmap.md](../../Architecture/530_technical_debt_refactoring_roadmap.md) — *contradiction with code* (CON-2, `invalidate()`)
+- [x] [80_capacity_and_performance.md](../../OperatorGuide/80_capacity_and_performance.md) — *contradiction with code* (router cache)
+- [x] [55_chunk_metadata_and_enrichment.md](../../UserManual/55_chunk_metadata_and_enrichment.md) — *contradiction with code* (names `get_collections_meta`)
+- [x] [01_threat_model.md](../../SecurityGuide/01_threat_model.md) — *contradiction with code* (says MCP collection schemas label `description`)
+- [x] [110_component_catalog_and_layer_breakdown.md](../../Architecture/110_component_catalog_and_layer_breakdown.md) — *new feature*
+- [x] [140_error_handling_strategy.md](../../Architecture/140_error_handling_strategy.md) — *new feature* (MCP `metadata_store_error` on the detail)
+- [x] [520_api_design_and_contracts.md](../../Architecture/520_api_design_and_contracts.md) — *new feature*
+- [x] [01_overview.md](../../DeveloperGuide/01_overview.md) — *new feature* (MCP validation schemas and count)
+- [x] [06_error_handling.md](../../DeveloperGuide/06_error_handling.md) — *new feature*
+- [x] [07_versioning_and_breaking_changes.md](../../DeveloperGuide/07_versioning_and_breaking_changes.md) — *new feature* (schema-validated tool count)
+- [x] [tests/CLAUDE.md](../../../tests/CLAUDE.md) — *new feature* (parity and thinness coverage)
+- [x] [learnings.md](../../../learnings.md) — *new feature* (read before work, update within its caps; drop the `_ROUTING_FIELDS` token from the "new column/kwarg" entry)
+- [x] [03_rest_client_python.md](../../DeveloperGuide/03_rest_client_python.md) — *no change needed* (REST unchanged)
+- [x] [130_data_architecture_and_persistence.md](../../Architecture/130_data_architecture_and_persistence.md) — *no change needed* (no schema change)
+- [x] [CHANGELOG.md](../../../CHANGELOG.md) — *no change needed*
 
 **Consulted (read-only)**
 
