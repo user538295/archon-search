@@ -270,21 +270,12 @@ REGISTRY = [
     },
     {
         "name": "S9 Collection info",
-        "service_method": None,
+        "service_method": "CollectionsService.detail, CollectionsService.detail_of",
         "claims": [
             {
                 "surface": "rest",
                 "identifier": "GET /collections/{name}",
                 "waiver": None,
-            },
-            {
-                "surface": "rest",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": "No REST route for all-collection metadata yet",
-                    "pending_slice": "S9",
-                },
             },
             {
                 "surface": "mcp",

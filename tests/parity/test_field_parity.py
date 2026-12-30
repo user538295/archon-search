@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
+    COLLECTION_DETAIL_SURFACES,
     COLLECTIONS_LIST_SURFACES,
     EXPLAIN_SURFACES,
     JOBS_CANCEL_SURFACES,
@@ -42,6 +43,7 @@ from tests.parity.field_parity import (
     _cli_nested_command_fields,
     _rest_parameters,
     check_fixed_response_leaves,
+    collect_collection_detail_response_fields,
     collect_collections_list_response_fields,
     collect_jobs_request_fields,
     collect_jobs_response_fields,
@@ -57,6 +59,7 @@ from tests.parity.field_parity import (
     _openapi_parameters as field_parity_openapi_parameters,
 )
 from tests.parity.field_registry import (
+    COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS,
     COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS,
     EXPLAIN_REQUEST_FIELD_MAPPINGS,
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
@@ -1587,3 +1590,51 @@ def test_listFields_mcpColumn_readsTheRealToolAnswer(monkeypatch: pytest.MonkeyP
 
     assert FieldParityFinding(_UNMAPPED, Surface.MCP, "embedding_model") in findings
     assert FieldParityFinding(_MISSING, Surface.MCP, "searchable") in findings
+
+
+# ---------------------------------------------------------------------------
+# Collection detail (S9)
+# ---------------------------------------------------------------------------
+
+_COLLECTION_DETAIL_FIELDS = _COLLECTION_ENTRY_FIELDS | {
+    "reindex_job_id",
+    "centroid_present",
+    "acl_protected_count",
+    "acl_open_count",
+    "default_ttl_seconds",
+    "schema_version",
+}
+
+
+def test_detailFields_matchAcrossRestMcp() -> None:
+    """S1: every detail field is claimed on REST and MCP with no waiver, and a field lost or added on one surface is reported."""
+    live = collect_collection_detail_response_fields(COLLECTION_DETAIL_SURFACES)
+    rows = COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS
+
+    assert verify_response(rows, live) == []
+    assert live == {surface: _COLLECTION_DETAIL_FIELDS for surface in (Surface.COMMAND, Surface.REST, Surface.MCP)}
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in rows)
+    for surface in (Surface.REST, Surface.MCP):
+        assert verify_response(rows, _without(live, surface, "acl_open_count")) == [
+            FieldParityFinding(_MISSING, surface, "acl_open_count")
+        ]
+        assert verify_response(rows, _with(live, surface, "embedding_model")) == [
+            FieldParityFinding(_UNMAPPED, surface, "embedding_model")
+        ]
+
+
+def test_detailFields_mcpColumn_readsTheRealToolAnswer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """S1: a tool that answers another shape than REST's detail is reported, since the MCP column is what the tool answers."""
+
+    class _Drifted(BaseModel):
+        name: str
+        embedding_model: str
+
+    monkeypatch.setattr(mcp_module, "render_collection_detail", lambda record: _Drifted(name=record.name, embedding_model=""))
+
+    findings = verify_response(
+        COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS, collect_collection_detail_response_fields(COLLECTION_DETAIL_SURFACES)
+    )
+
+    assert FieldParityFinding(_UNMAPPED, Surface.MCP, "embedding_model") in findings
+    assert FieldParityFinding(_MISSING, Surface.MCP, "schema_version") in findings

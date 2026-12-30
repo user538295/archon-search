@@ -693,6 +693,22 @@ def test_listRow_namesCollectionsService() -> None:
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 
 
+def test_detailRow_namesBothServiceMethods() -> None:
+    """S1: the S9 row names the two detail methods, real methods of the service, and keeps no waiver."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S9 "))
+
+    assert row["service_method"] == "CollectionsService.detail, CollectionsService.detail_of"
+    for method in row["service_method"].split(", "):
+        assert callable(getattr(CollectionsService, method.partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "GET /collections/{name}"),
+        ("mcp", "get_collection_meta"),
+        ("mcp", "get_collections_meta"),
+        ("cli", "collection info"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None, None]
+
+
 def test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands() -> None:
     """S38: the S6 row claims `jobs resume` and `jobs cancel` on the CLI and holds no waiver at all."""
     row = next(row for row in REGISTRY if row["name"].startswith("S6 "))

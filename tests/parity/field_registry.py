@@ -710,3 +710,23 @@ COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS = [
         "last_described",
     )
 ]
+
+# ---------------------------------------------------------------------------
+# Collection detail (S9): the list entry's fields and six more, on REST's ``CollectionDetail``, which the MCP
+# ``get_collection_meta`` tool also answers, under the same names as the service record. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS = [
+    *COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS,
+    *(
+        {"result_field": field, "rest_field": field, "mcp_field": field}
+        for field in (
+            "reindex_job_id",
+            "centroid_present",
+            "acl_protected_count",
+            "acl_open_count",
+            "default_ttl_seconds",
+            "schema_version",
+        )
+    ),
+]

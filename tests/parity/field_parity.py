@@ -12,7 +12,8 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 (``tsp_contract/07_keys-c9-field-parity.tsp``) adds :class:`KeysFieldParitySurfaces` (one set per operation: create, list, revoke,
 rotate) with :func:`collect_keys_request_fields` and :func:`collect_keys_response_fields`; the mapping
 data is ``field_registry.py``. The collection list (``tsp_contract/08_list_collections-c2-collection-entry.tsp``) is response
-only: :class:`CollectionsListFieldSurfaces` with :func:`collect_collections_list_response_fields`.
+only: :class:`CollectionFieldSurfaces` with :func:`collect_collections_list_response_fields`; the collection detail
+(roadmap S9) too, with :func:`collect_collection_detail_response_fields`.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -75,6 +76,7 @@ from archon_search.server.routes_search_with_context import (
     SearchWithContextResponse,
 )
 from archon_search.server.schemas import (
+    CollectionDetail,
     CollectionSummary,
     ExplainRequest,
     ExplainResponse,
@@ -92,6 +94,7 @@ from archon_search.server.schemas import (
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collections_service import (
     CollectionCounts,
+    CollectionDetailRecord,
     CollectionRecord,
     CollectionsListOutcome,
     build_collection_record,
@@ -427,44 +430,75 @@ def _cli_nested_command_fields(command_path: Sequence[str]) -> frozenset[str]:
 
 
 @dataclass(frozen=True)
-class CollectionsListFieldSurfaces:
-    """The live types and names of one collection entry, response only: the list has no request fields and the CLI prints
-    the REST body."""
+class CollectionFieldSurfaces:
+    """The live types and names of one collection entry or detail, response only: neither has request fields to compare
+    and the CLI prints the REST body."""
 
     record: type
     rest_response: type
     mcp_tool: str
 
 
-COLLECTIONS_LIST_SURFACES = CollectionsListFieldSurfaces(
+COLLECTIONS_LIST_SURFACES = CollectionFieldSurfaces(
     record=CollectionRecord,
     rest_response=CollectionSummary,
     mcp_tool="list_collections",
 )
 
 
-def _mcp_list_entry_fields(tool_name: str) -> frozenset[str]:
-    """The keys of the entry the real MCP list tool answers, over a stand-in service that lists one collection.
+COLLECTION_DETAIL_SURFACES = CollectionFieldSurfaces(
+    record=CollectionDetailRecord,
+    rest_response=CollectionDetail,
+    mcp_tool="get_collection_meta",
+)
 
-    The tool declares plain dicts, so there is no response model to read: what it renders is the wire.
-    """
-    record = build_collection_record(
+
+def _stand_in_record() -> CollectionRecord:
+    return build_collection_record(
         "c", path="", meta=None, counts=CollectionCounts(), recorded=None, config=None, overlay=None
     )
-    service = MagicMock()
-    service.list = AsyncMock(return_value=CollectionsListOutcome(items=(record,)))
+
+
+def _mcp_collection_answer(tool_name: str, service: MagicMock, arguments: dict[str, Any]) -> Any:
+    """What the real MCP collection tool answers over the stand-in *service*.
+
+    These tools declare plain dicts, so there is no response model to read: what they render is the wire.
+    """
     identity = AuthIdentity(namespace="default", admin=False)
     with (
         patch.object(mcp_module, "build_collections_service", return_value=service),
         patch.object(mcp_module, "_get_request_identity", return_value=identity),
     ):
         app = mcp_module.create_app(MagicMock(), "default")
-        result = asyncio.run(app.call_tool(tool_name, {}))
-    (entry,) = result.structured_content["result"]
+        return asyncio.run(app.call_tool(tool_name, arguments)).structured_content
+
+
+def _mcp_list_entry_fields(tool_name: str) -> frozenset[str]:
+    """The keys of the entry the real MCP list tool answers, over a service that lists one collection."""
+    service = MagicMock()
+    service.list = AsyncMock(return_value=CollectionsListOutcome(items=(_stand_in_record(),)))
+    (entry,) = _mcp_collection_answer(tool_name, service, {})["result"]
     return frozenset(entry)
 
 
-def collect_collections_list_response_fields(surfaces: CollectionsListFieldSurfaces) -> LiveFields:
+def _mcp_detail_fields(tool_name: str) -> frozenset[str]:
+    """The keys the real MCP detail tool answers, over a service that finds one collection."""
+    record = _stand_in_record()
+    detail = CollectionDetailRecord(
+        **{field.name: getattr(record, field.name) for field in fields(record)},
+        reindex_job_id=None,
+        centroid_present=False,
+        acl_protected_count=0,
+        acl_open_count=0,
+        default_ttl_seconds=None,
+        schema_version=0,
+    )
+    service = MagicMock()
+    service.detail = AsyncMock(return_value=detail)
+    return frozenset(_mcp_collection_answer(tool_name, service, {"name": "c"}))
+
+
+def collect_collections_list_response_fields(surfaces: CollectionFieldSurfaces) -> LiveFields:
     """The live entry fields: the service record, REST's response model and the entry the MCP tool answers.
 
     The record is flat and its annotations name types imported for type checking only, so its field names are read
@@ -474,6 +508,15 @@ def collect_collections_list_response_fields(surfaces: CollectionsListFieldSurfa
         Surface.COMMAND: frozenset(field.name for field in fields(surfaces.record)),
         Surface.REST: leaf_names(surfaces.rest_response),
         Surface.MCP: _mcp_list_entry_fields(surfaces.mcp_tool),
+    }
+
+
+def collect_collection_detail_response_fields(surfaces: CollectionFieldSurfaces) -> LiveFields:
+    """The live detail fields: the service record, REST's response model and what the MCP tool answers."""
+    return {
+        Surface.COMMAND: frozenset(field.name for field in fields(surfaces.record)),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: _mcp_detail_fields(surfaces.mcp_tool),
     }
 
 
