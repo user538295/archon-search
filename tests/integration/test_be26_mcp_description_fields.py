@@ -1,8 +1,8 @@
-"""BE-26 (collection-descriptions plan, C8, S40, S70): the three MCP collection tools return source and status.
+"""BE-26 (collection-descriptions plan, C8, S40, S70): the MCP collection read tools return source and status.
 
 A real app with MCP mounted and ``[description]`` on (so the lifecycle exists and the MCP app received it). A document is
-ingested through MCP, a manual description is written through the store, and ``list_collections``,
-``get_collections_meta`` and ``get_collection_meta`` are called over JSON-RPC. The status reads ``pending`` once the app's
+ingested through MCP, a manual description is written through the store, and ``list_collections`` and
+``get_collection_meta`` are called over JSON-RPC. The status reads ``pending`` once the app's
 own lifecycle says a run is in flight (``is_pending`` is stubbed here; the real in-flight run is held open in
 ``tests/test_be26_description_read_exposure.py``) and the stored value again after it.
 """
@@ -107,14 +107,12 @@ def test_mcp_collection_tools_return_source_and_status(tmp_path: Path, monkeypat
             def read_all() -> list[Any]:
                 return [
                     _entry(call("list_collections"), _COLLECTION),
-                    _entry(call("get_collections_meta"), _COLLECTION),
                     call("get_collection_meta", {"name": _COLLECTION}),
                 ]
 
-            listed, meta, detail = read_all()
+            listed, detail = read_all()
             assert listed["active_embedding_model"] and detail["active_embedding_model"]
-            assert meta["embedding_model"]
-            for item in (listed, meta, detail):
+            for item in (listed, detail):
                 assert item["description"] == _MANUAL_TEXT
                 assert item["description_source"] == "manual"
                 assert item["description_status"] == "ok"

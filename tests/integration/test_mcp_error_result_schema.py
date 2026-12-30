@@ -1,6 +1,6 @@
 """MCP list tools declare the error result they can return.
 
-``ingest_directory``, ``list_collections``, ``get_collections_meta`` and ``list_documents`` return a list on
+``ingest_directory``, ``list_collections`` and ``list_documents`` return a list on
 success and the sanitized ``{"error", "code"}`` object on failure. Their return annotation names both, so the
 advertised ``outputSchema`` accepts the error and FastMCP serializes it without a pydantic serializer warning.
 """
@@ -22,7 +22,7 @@ from tests.integration.conftest import (
 
 pytestmark = pytest.mark.integration
 
-_LIST_TOOLS = ("ingest_directory", "list_collections", "get_collections_meta", "list_documents")
+_LIST_TOOLS = ("ingest_directory", "list_collections", "list_documents")
 _ERROR_KEYS = {"error", "code"}
 _INVALID_PARAMETER_CODE = "invalid_parameter"
 _NON_POSITIVE_TTL_SECONDS = 0

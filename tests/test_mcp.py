@@ -135,37 +135,6 @@ def test_list_collections_strips_description_embedding() -> None:
     assert "description_embedding" not in item
 
 
-def test_get_collections_meta_strips_description_embedding_by_default() -> None:
-    """get_collections_meta must exclude centroid and have description_embedding=None by default."""
-    import asyncio
-
-    meta = _make_meta_with_embeddings()
-    tool_fn = _get_tool_fn("get_collections_meta", meta)
-    result = asyncio.run(tool_fn())
-
-    assert isinstance(result, list)
-    item = result[0]
-    # centroid is an internal field, excluded after Task 2.5 Pydantic migration
-    assert "centroid" not in item
-    # description_embedding is present but null when include_description_embedding=False
-    assert "description_embedding" in item
-    assert item["description_embedding"] is None
-
-
-def test_get_collections_meta_includes_description_embedding_when_opted_in() -> None:
-    """get_collections_meta must include description_embedding when include_description_embedding=True."""
-    import asyncio
-
-    meta = _make_meta_with_embeddings()
-    tool_fn = _get_tool_fn("get_collections_meta", meta)
-    result = asyncio.run(tool_fn(include_description_embedding=True))
-
-    assert isinstance(result, list)
-    item = result[0]
-    assert "description_embedding" in item
-    assert item["description_embedding"] == [0.1, 0.4]
-
-
 def test_get_collection_meta_excludes_description_embedding() -> None:
     """get_collection_meta answers REST's detail model, which has no description_embedding."""
     import asyncio
@@ -1628,7 +1597,7 @@ def test_ingest_directory_schema_drift_returns_schema_validation_error() -> None
 
 
 # ---------------------------------------------------------------------------
-# Task 2.5 — Migrate list_collections and get_collections_meta tools
+# Task 2.5 — Migrate the list_collections tool
 # ---------------------------------------------------------------------------
 
 
@@ -1697,61 +1666,6 @@ def test_list_collections_excludes_internal_fields() -> None:
     assert "embedding_model" not in item
 
 
-def test_get_collections_meta_without_description_embedding() -> None:
-    """get_collections_meta with include_description_embedding=False returns description_embedding as None."""
-    import asyncio
-
-    meta = _make_full_collection_meta()
-    tool_fn = _get_collections_tool_fn("get_collections_meta", meta)
-    result = asyncio.run(tool_fn(include_description_embedding=False))
-
-    assert isinstance(result, list)
-    item = result[0]
-    assert "description_embedding" in item
-    assert item["description_embedding"] is None
-
-
-def test_get_collections_meta_with_description_embedding() -> None:
-    """get_collections_meta with include_description_embedding=True includes the vector."""
-    import asyncio
-
-    meta = _make_full_collection_meta()
-    tool_fn = _get_collections_tool_fn("get_collections_meta", meta)
-    result = asyncio.run(tool_fn(include_description_embedding=True))
-
-    assert isinstance(result, list)
-    item = result[0]
-    assert item["description_embedding"] == [0.4, 0.5, 0.6]
-
-
-def test_get_collections_meta_schema_drift_returns_schema_validation_error() -> None:
-    """get_collections_meta returns schema_validation_error when from_result raises ValidationError."""
-    import asyncio
-    from unittest.mock import patch
-
-    from pydantic import ValidationError
-
-    from archon_search.server.mcp import _ERR_SCHEMA
-    from archon_search.server.mcp_schemas import CollectionMetaMcpSchema
-
-    try:
-        CollectionMetaMcpSchema.model_validate({"bad": 1})
-    except ValidationError as e:
-        _fake_err = e
-
-    meta = _make_full_collection_meta()
-    tool_fn = _get_collections_tool_fn("get_collections_meta", meta)
-
-    with patch(
-        "archon_search.server.mcp.CollectionMetaMcpSchema.from_result",
-        side_effect=_fake_err,
-    ):
-        result = asyncio.run(tool_fn())
-
-    assert isinstance(result, dict)
-    assert result.get("code") == _ERR_SCHEMA
-
-
 def test_list_collections_metadata_error_returns_coded_error() -> None:
     """list_collections answers metadata_store_error when the metadata cannot be read."""
     import asyncio
@@ -1763,19 +1677,6 @@ def test_list_collections_metadata_error_returns_coded_error() -> None:
 
     assert isinstance(result, dict)
     assert result.get("code") == "metadata_store_error"
-
-
-def test_get_collections_meta_pipeline_error_returns_internal_error() -> None:
-    """get_collections_meta outer exception handler returns internal_error on pipeline failure."""
-    import asyncio
-    pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("db down"))
-    tool_fn = stub_mcp_tool("get_collections_meta", pipeline, "col1")
-
-    result = asyncio.run(tool_fn())
-
-    assert isinstance(result, dict)
-    assert result.get("code") == "internal_error"
 
 
 # ---------------------------------------------------------------------------

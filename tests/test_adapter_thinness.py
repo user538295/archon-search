@@ -40,7 +40,7 @@ module ban list alone would pass any list body. Unlike the keys check it follows
 The same check covers the detail bodies (S9), ``get_collection_info`` of ``routes_collections.py`` and the
 ``get_collection_meta`` tool of ``mcp.py``, for those names plus ``lookup_visible``, ``get_acl_stats`` and
 ``is_valid_collection_name`` (:data:`_DETAIL_BANNED_NAMES`). The tool's own name is one of them, so the string it passes to
-``_schema_error`` is allowed, and only that.
+``_render_detail`` or ``_schema_error``, which name the tool in the schema error, is allowed, and only that.
 
 Accepted blind spots of the import scan (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a
 module, ``from pkg import *``, a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
@@ -116,8 +116,9 @@ _LIST_BANNED_NAMES = frozenset(
 _DETAIL_ROUTE_HANDLER = "get_collection_info"
 _DETAIL_MCP_TOOL = "get_collection_meta"
 _DETAIL_BANNED_NAMES = _LIST_BANNED_NAMES | {"lookup_visible", "get_acl_stats", "is_valid_collection_name"}
-# The MCP tool is named like a banned store method and passes that name to ``_schema_error``: that one string is allowed.
-_OWN_NAME_CALL = "_schema_error"
+# The MCP tool is named like a banned store method and passes that name to its render, which names it in the schema error:
+# that one string is allowed.
+_OWN_NAME_CALLS = frozenset({"_render_detail", "_schema_error"})
 # What a helper a list or detail body calls may name: the factory passes the state store on to the service.
 _SERVICE_HELPER_ALLOWED = {"_shared_collections_service": frozenset({"state_store"})}
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
@@ -325,31 +326,31 @@ def _module_aliases(tree: ast.Module, file: str, banned: frozenset[str]) -> dict
     return aliases
 
 
-def _own_name_strings(function: ast.FunctionDef | ast.AsyncFunctionDef, call: str | None) -> set[ast.expr]:
-    """The string constants spelling `function`'s own name that it passes to a call of `call`."""
+def _own_name_strings(function: ast.FunctionDef | ast.AsyncFunctionDef, calls: frozenset[str]) -> set[ast.expr]:
+    """The string constants spelling `function`'s own name that it passes to a call of one of `calls`."""
     return {
         arg
         for node in ast.walk(function)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == call
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in calls
         for arg in node.args
         if isinstance(arg, ast.Constant) and arg.value == function.name
     }
 
 
 def banned_name_violations(
-    source: str, file: str, function: str, banned: frozenset[str], kind: str, *, own_name_call: str | None = None
+    source: str, file: str, function: str, banned: frozenset[str], kind: str, *, own_name_calls: frozenset[str] = frozenset()
 ) -> set[ThinnessViolation]:
     """`banned` names inside the one function named `function`: any name or attribute spelled like one, imported under it by
     the body, written as a string constant (``getattr(state, "key_store")``; a whole string or one dot-separated part of it),
     or reached through a module-level alias of one (:func:`_module_aliases`). The violation's module reads ``<kind> <name>``
     with the banned name, not the alias. Names are matched whole, so ``require_admin_dependency`` and ``KeyStoreError`` are
-    not violations. With `own_name_call`, the function's own name written as the string argument of a call to it is not
+    not violations. With `own_name_calls`, the function's own name written as the string argument of a call to one of them is not
     a use."""
     tree = ast.parse(source, filename=file)
     target = _find_function(tree, function, file)
     scope = f"function {function}"
     aliases = _module_aliases(tree, file, banned)
-    allowed = _own_name_strings(target, own_name_call)
+    allowed = _own_name_strings(target, own_name_calls)
     return {ThinnessViolation(file, f"{kind} {name}", scope) for name in sorted(_banned_in(target, aliases, banned, allowed))}
 
 
@@ -370,7 +371,7 @@ def _banned_in(
 
 
 def service_name_violations(
-    source: str, file: str, function: str, banned: frozenset[str], kind: str, *, own_name_call: str | None = None
+    source: str, file: str, function: str, banned: frozenset[str], kind: str, *, own_name_calls: frozenset[str] = frozenset()
 ) -> set[ThinnessViolation]:
     """:func:`banned_name_violations` of `function`, and every helper it calls that uses a banned name (directly or through
     other helpers), bar what :data:`_SERVICE_HELPER_ALLOWED` grants. A helper reads ``<kind> helper X``."""
@@ -379,11 +380,11 @@ def service_name_violations(
     aliases = _module_aliases(tree, file, banned)
 
     def offends(helper: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-        used = _banned_in(helper, aliases, banned, _own_name_strings(helper, _OWN_NAME_CALL))
+        used = _banned_in(helper, aliases, banned, _own_name_strings(helper, _OWN_NAME_CALLS))
         return bool(used - _SERVICE_HELPER_ALLOWED.get(helper.name, frozenset()))
 
     helpers = _tainted_helpers(tree, target, offends) & _used_names(target)
-    return banned_name_violations(source, file, function, banned, kind, own_name_call=own_name_call) | {
+    return banned_name_violations(source, file, function, banned, kind, own_name_calls=own_name_calls) | {
         ThinnessViolation(file, f"{kind} helper {name}", f"function {function}") for name in helpers
     }
 
@@ -416,7 +417,7 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
     for source, file in ((mcp_source, _MCP), (collections_route_source, _ROUTES_COLLECTIONS)):
         found |= service_name_violations(source, file, _LIST_FUNCTION, _LIST_BANNED_NAMES, "list")
     found |= service_name_violations(
-        mcp_source, _MCP, _DETAIL_MCP_TOOL, _DETAIL_BANNED_NAMES, "detail", own_name_call=_OWN_NAME_CALL
+        mcp_source, _MCP, _DETAIL_MCP_TOOL, _DETAIL_BANNED_NAMES, "detail", own_name_calls=_OWN_NAME_CALLS
     )
     found |= service_name_violations(collections_route_source, _ROUTES_COLLECTIONS, _DETAIL_ROUTE_HANDLER, _DETAIL_BANNED_NAMES, "detail")
     return found
@@ -1206,10 +1207,10 @@ def test_detailAdapters_areThin(tmp_path: Path, file: str, clean: str, function:
     ],
     ids=["bare-string", "other-call", "store-name-in-schema-error", "in-the-route"],
 )
-def test_detailAdapters_ownNameAllowance_isOnlyTheSchemaErrorString(
+def test_detailAdapters_ownNameAllowance_isOnlyTheRenderToolString(
     tmp_path: Path, file: str, clean: str, function: str, statement: str
 ) -> None:
-    """Only the MCP tool's own name, as the string of its ``_schema_error`` call, is allowed (the clean tool holds it)."""
+    """Only the MCP tool's own name, as the string of its render or schema-error call, is allowed (the clean tool holds one)."""
     found = scan_adapters(_list_tree(tmp_path, file, _inject(clean, function, statement)))
 
     assert found == {ThinnessViolation(file, "detail get_collection_meta", f"function {function}")}

@@ -703,10 +703,9 @@ def test_detailRow_namesBothServiceMethods() -> None:
     assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
         ("rest", "GET /collections/{name}"),
         ("mcp", "get_collection_meta"),
-        ("mcp", "get_collections_meta"),
         ("cli", "collection info"),
     }
-    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None, None]
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 
 
 def test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands() -> None:

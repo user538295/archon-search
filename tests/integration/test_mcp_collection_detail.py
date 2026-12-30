@@ -12,7 +12,12 @@ from fastapi.testclient import TestClient
 
 from archon_search.server.mcp import NO_AUTH_CONTEXT_DETAIL
 from tests._fake_model_server import unreachable_port
-from tests.integration.conftest import _await_startup_sync, ingest_doc, make_real_app
+from tests.integration.conftest import (
+    _await_startup_sync,
+    ingest_doc,
+    make_real_app,
+    mcp_headers,
+)
 from tests.integration.test_be26_mcp_description_fields import _description_toml
 from tests.integration.test_collections_rest_list import (
     _OTHER_KEY,
@@ -35,6 +40,23 @@ _POLL_SECONDS = 0.02
 def _detail(client: TestClient, key: str, session: str, name: str) -> dict[str, Any]:
     result = _mcp_call_tool(client, key, session, "get_collection_meta", {"name": name})
     return _extract_tool_text(result, "get_collection_meta")
+
+
+def test_getCollectionsMeta_unknownTool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _config, key):
+        session = _mcp_initialize(client, key)
+        listed = client.post(
+            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+            headers=mcp_headers(key, session),
+        )
+        payload = json.loads([line[5:] for line in listed.text.split("\n") if line.startswith("data:")][-1])
+        names = {tool["name"] for tool in payload["result"]["tools"]}
+        assert "get_collection_meta" in names
+        assert "get_collections_meta" not in names
+
+        called = _mcp_call_tool(client, key, session, "get_collections_meta", {})["result"]
+        assert called["isError"] is True
+        assert "Unknown tool" in called["content"][0]["text"], called
 
 
 def test_mcpDetail_equalsRestBody(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

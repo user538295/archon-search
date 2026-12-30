@@ -247,34 +247,6 @@ async def test_list_collections_uses_resolved_namespace() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_get_collections_meta_uses_resolved_namespace
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_get_collections_meta_uses_resolved_namespace() -> None:
-    """get_collections_meta tool calls pipeline.get_all_collections_meta with resolved namespace."""
-    import archon_search.server.mcp as mcp_module
-
-    pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[])
-
-    with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
-        fn = app.tools["get_collections_meta"]
-
-    with _patch_namespace("ns-gcm"):
-        await fn()
-
-    pipeline.get_all_collections_meta.assert_called_once()
-    call_args = pipeline.get_all_collections_meta.call_args
-    ns_passed = call_args.args[0] if call_args.args else call_args.kwargs.get("namespace")
-    assert ns_passed == "ns-gcm", (
-        f"pipeline.get_all_collections_meta must be called with namespace='ns-gcm', got {call_args}"
-    )
-
-
-# ---------------------------------------------------------------------------
 # test_get_collection_meta_uses_resolved_namespace
 # ---------------------------------------------------------------------------
 

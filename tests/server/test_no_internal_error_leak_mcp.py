@@ -64,7 +64,6 @@ from archon_search.server.mcp import (
     SCHEMA_VALIDATION_DETAIL,
 )
 from archon_search.server.mcp_schemas import (
-    CollectionMetaMcpSchema,
     DocumentInfoSchema,
     IngestResultSchema,
     McpSearchResultSchema,
@@ -213,8 +212,6 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("ingest_directory", "ingest_directory", {"path": "/data", "collection": "col"}, "ingest_directory",
                   False, INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("get_collections_meta", "get_collections_meta", {}, "get_all_collections_meta", False,
-                  INTERNAL_ERROR_DETAIL),
     _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "list_documents", False,
                   INTERNAL_ERROR_DETAIL),
     _CatchAllCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, "delete_document",
@@ -406,10 +403,6 @@ def _setup_explain(pipeline: MagicMock) -> None:
     )
 
 
-def _setup_collections(pipeline: MagicMock) -> None:
-    pipeline.get_all_collections_meta = AsyncMock(return_value=[CollectionMeta(name="col", namespace="default")])
-
-
 def _setup_collections_store(pipeline: MagicMock) -> None:
     stub_collections_store(pipeline, CollectionMeta(name="col", namespace="default"))
 
@@ -475,8 +468,6 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                 lambda: patch.object(_mcp_module(), "render_collection_summary",
                                      MagicMock(side_effect=_schema_validation_error())),
                 _INVALID_LIST_COLLECTIONS_RESPONSE_DETAIL),
-    _SchemaCase("get_collections_meta", "get_collections_meta", {}, _setup_collections,
-                _patch_from_result(CollectionMetaMcpSchema)),
     _SchemaCase("get_collection_meta", "get_collection_meta", {"name": "col"}, _setup_detail,
                 lambda: patch.object(_mcp_module(), "render_collection_detail",
                                      MagicMock(side_effect=_schema_validation_error()))),

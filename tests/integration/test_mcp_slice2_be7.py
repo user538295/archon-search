@@ -428,9 +428,6 @@ def test_telemetry_none_writer_no_crash(tmp_path, monkeypatch) -> None:
         r = call_tool("list_collections", {})
         assert_no_internal_error(r, "list_collections")
 
-        r = call_tool("get_collections_meta", {})
-        assert_no_internal_error(r, "get_collections_meta")
-
         r = call_tool("search", {"query": "hello", "collection": "no-such-col"})
         assert_no_internal_error(r, "search")
 

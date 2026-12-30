@@ -283,11 +283,6 @@ REGISTRY = [
                 "waiver": None,
             },
             {
-                "surface": "mcp",
-                "identifier": "get_collections_meta",
-                "waiver": None,
-            },
-            {
                 "surface": "cli",
                 "identifier": "collection info",
                 "waiver": None,

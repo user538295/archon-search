@@ -21,7 +21,6 @@ pytestmark = pytest.mark.usefixtures("real_mcp_auth_context")
 
 _REFUSED_TOOLS = [
     ("list_collections", {}),
-    ("get_collections_meta", {}),
     ("get_collection_meta", {"name": "docs"}),
     ("list_documents", {"collection": "docs"}),
     ("search", {"query": "x"}),

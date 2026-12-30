@@ -116,12 +116,12 @@ def _make_valid_tar(
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_tool_count_is_23_without_key_store(tmp_path: Path) -> None:
-    """create_app must register exactly 23 tools without a key store (19 earlier tools + the 4 jobs tools)."""
+def test_mcp_tool_count_is_22_without_key_store(tmp_path: Path) -> None:
+    """create_app must register exactly 22 tools without a key store."""
     pipeline = _make_pipeline()
     job_store = _make_job_store(tmp_path)
     app = _make_mcp_app(pipeline, job_store=job_store)
-    assert len(app.tools) == 23, f"Expected 23 tools, got {len(app.tools)}: {list(app.tools)}"
+    assert len(app.tools) == 22, f"Expected 22 tools, got {len(app.tools)}: {list(app.tools)}"
 
 
 # ---------------------------------------------------------------------------

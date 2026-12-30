@@ -199,7 +199,6 @@ def test_e2e_first_ingest_returns_then_description_appears_generated_ok(
         session = _mcp_initialize(client, api_key)
         assert _mcp_collection_meta(client, api_key, session)["description_status"] == "pending"
         assert _entry(_mcp_tool(client, api_key, session, "list_collections"))["description_status"] == "pending"
-        assert _entry(_mcp_tool(client, api_key, session, "get_collections_meta"))["description_status"] == "pending"
 
         server.release()
         described = _await_description(client, api_key, _FIRST_REPLY)
@@ -229,13 +228,10 @@ def test_e2e_description_read_through_rest_mcp_and_cli_info(tmp_path: Path, monk
         mcp_listed = _entry(
             _extract_tool_text(_mcp_call_tool(client, api_key, session, "list_collections", {}), "list_collections")
         )
-        mcp_all_meta = _entry(
-            _extract_tool_text(_mcp_call_tool(client, api_key, session, "get_collections_meta", {}), "get_collections_meta")
-        )
         cli_result = cli.invoke(collection_command, ["info", _COLLECTION])
         rest_views = [_listed(client, api_key), _detail(client, api_key)]
 
-    for view in [*rest_views, mcp_meta, mcp_listed, mcp_all_meta]:
+    for view in [*rest_views, mcp_meta, mcp_listed]:
         assert view["description"] == _FIRST_REPLY
         assert view["description_source"] == "generated"
         assert view["description_status"] == "ok"

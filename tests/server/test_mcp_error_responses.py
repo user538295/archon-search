@@ -89,17 +89,6 @@ async def test_list_collections_error_returns_structured_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_collections_meta_error_returns_structured_error() -> None:
-    """When pipeline.get_all_collections_meta() raises, tool returns structured error dict."""
-    pipeline = MagicMock()
-    pipeline.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("meta error"))
-    app = _make_app(pipeline)
-    result = await app.tools["get_collections_meta"]()
-    assert isinstance(result, dict)
-    assert result.get("code") == "internal_error"
-
-
-@pytest.mark.asyncio
 async def test_get_collection_meta_not_found_has_not_found_code() -> None:
     """When collection is missing, tool returns code='not_found' with collection name in error."""
     pipeline = MagicMock()

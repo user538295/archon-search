@@ -211,7 +211,7 @@ Breaking changes to REST or MCP land in [`BREAKING.md`](BREAKING.md), not buried
 
 ## MCP tools
 
-Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 23 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 27 total (`archon_search/server/mcp.py`):
+Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 22 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 26 total (`archon_search/server/mcp.py`):
 
 - `search` — hybrid vector + FTS search; returns `{"results": [...], "acl_filtered": bool}`
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
@@ -220,7 +220,6 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `ingest_file` — index a single file into a collection
 - `ingest_directory` — recursively index a directory
 - `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
-- `get_collections_meta` — metadata for all collections
 - `get_collection_meta` — metadata for one collection
 - `list_documents` — list documents in a collection
 - `delete_document` — remove a document by `doc_id`
@@ -234,7 +233,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `graph_impact` — blast-radius caller/callee analysis for a code symbol
 - `create_key` / `list_keys` / `revoke_key` / `rotate_key` — API key lifecycle, mirroring the REST `/keys` endpoints (always registered on the shipped server)
 
-A session (`Mcp-Session-Id`) is bound to the credential that created it: another key, the admin key or a rotated key gets `404` for it. `ingest_directory`, `list_collections`, `get_collections_meta` and `list_documents` return a list on success and an `{"error", "code"}` object on failure, and their advertised `outputSchema` says so (a union of the two; see [`BREAKING.md`](BREAKING.md)). A client that drops a `search`, `search_with_context` or `explain` call cancels the provider call behind it.
+A session (`Mcp-Session-Id`) is bound to the credential that created it: another key, the admin key or a rotated key gets `404` for it. `ingest_directory`, `list_collections` and `list_documents` return a list on success and an `{"error", "code"}` object on failure, and their advertised `outputSchema` says so (a union of the two; see [`BREAKING.md`](BREAKING.md)). A client that drops a `search`, `search_with_context` or `explain` call cancels the provider call behind it.
 
 ## Telemetry (opt-in)
 

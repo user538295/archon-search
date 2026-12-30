@@ -357,22 +357,6 @@ def test_mcp_smoke_list_collections(smoke_env) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Smoke test 7: get_collections_meta
-# ---------------------------------------------------------------------------
-
-
-def test_mcp_smoke_get_collections_meta(smoke_env) -> None:
-    """calls get_collections_meta, response schema-valid (S3)."""
-    client, _cfg, api_key, session_id, _smoke_col = smoke_env
-    result = _mcp_call_tool(client, api_key, session_id, "get_collections_meta", {})
-    parsed = _assert_tool_response_valid(result, "get_collections_meta")
-    # smoke_env collection exists so get_collections_meta must return a list
-    assert isinstance(parsed, list), (
-        f"get_collections_meta must return a list, got: {type(parsed)!r}"
-    )
-
-
-# ---------------------------------------------------------------------------
 # Smoke test 8: get_collection_meta
 # ---------------------------------------------------------------------------
 

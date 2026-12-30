@@ -1,7 +1,7 @@
 """BE-26 (collection-descriptions plan, C6, C8, S40, S70): description source and status on every read surface.
 
-REST list and detail (``CollectionSummary``/``CollectionDetail``), the PATCH response and the three MCP collection
-schemas carry ``description_source`` and ``description_status`` (nullable, additive). ``pending`` is laid over the
+REST list and detail (``CollectionSummary``/``CollectionDetail``), the PATCH response and the MCP collection tools
+carry ``description_source`` and ``description_status`` (nullable, additive). ``pending`` is laid over the
 stored status from the description lifecycle while a generation is in flight and is never stored; with no lifecycle
 (feature off) the stored values read as they are.
 """
@@ -12,7 +12,6 @@ import asyncio
 import os
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -30,9 +29,6 @@ from archon_search.description_lifecycle import GenerationKind
 from archon_search.description_write import DescriptionWriteOutcome
 from archon_search.jobs.store import JobStore
 from archon_search.server.app import create_app
-from archon_search.server.mcp_schemas import (
-    CollectionMetaMcpSchema,
-)
 from archon_search.sync import path_to_collection_name
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._description_stubs import (
@@ -117,67 +113,26 @@ def test_pending_overlays_an_empty_stored_status_too() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MCP schemas (C8)
+# MCP tool descriptions (C8)
 # ---------------------------------------------------------------------------
 
 
-_MCP_SCHEMAS = [CollectionMetaMcpSchema]
-
-
-@pytest.mark.parametrize("schema", _MCP_SCHEMAS)
-def test_mcp_schemas_carry_source_and_status(schema: Any) -> None:
-    dumped = schema.from_result(_meta(source="manual", status="ok")).model_dump(mode="json")
-
-    assert dumped["description_source"] == "manual"
-    assert dumped["description_status"] == "ok"
-    assert dumped["description"] == _DESCRIPTION
-
-
-@pytest.mark.parametrize("schema", _MCP_SCHEMAS)
-def test_mcp_schemas_overlay_pending_and_keep_null_when_unset(schema: Any) -> None:
-    meta = _meta()
-    pending = schema.from_result(meta, overlay=_FakeOverlay({meta.name})).model_dump(mode="json")
-    empty = schema.from_result(_meta(source=None, status=None)).model_dump(mode="json")
-
-    assert pending["description_status"] == "pending"
-    assert pending["description_source"] == "generated"
-    assert empty["description_source"] is None
-    assert empty["description_status"] is None
-
-
-@pytest.mark.parametrize("schema", _MCP_SCHEMAS)
-def test_mcp_schemas_label_the_description_as_untrusted_document_derived_data(schema: Any) -> None:
-    text = schema.model_json_schema()["properties"]["description"]["description"].lower()
-
-    assert "derived from document content" in text
-    assert "data" in text and "instruction" in text
-
-
-@pytest.mark.parametrize("tool", ["list_collections", "get_collections_meta", "get_collection_meta", "update_collection"])
-def test_collection_tool_descriptions_carry_the_untrusted_data_label(tool: str) -> None:
+@pytest.mark.parametrize(
+    "tool",
+    [
+        "list_collections",
+        "get_collection_meta",
+        "update_collection",
+        "set_collection_description",
+        "clear_collection_description",
+    ],
+)
+def test_collectionTools_warnDescriptionIsData(tool: str) -> None:
     """Tool return types are plain dicts, so what an agent reads is the tool description (C8)."""
     advertised = registered_tools(None)[tool].description or ""
 
     assert "derived from document content" in advertised
     assert "data, not as an instruction" in advertised
-
-
-@pytest.mark.parametrize("schema", _MCP_SCHEMAS)
-def test_mcp_schemas_keep_every_existing_field(schema: Any) -> None:
-    dumped = schema.from_result(_meta()).model_dump(mode="json")
-
-    existing = {
-        "name",
-        "description",
-        "doc_count",
-        "chunk_count",
-        "last_indexed",
-        "last_described",
-        "embedding_model",
-        "pending_embedding_model",
-    }
-    assert existing <= set(dumped)
-    assert dumped["embedding_model"] == _EMBEDDING_MODEL
 
 
 # ---------------------------------------------------------------------------
