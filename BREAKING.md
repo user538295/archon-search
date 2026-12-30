@@ -8,6 +8,30 @@
 
 ## Changelog
 
+### [next release] — MCP `list_documents` answers like REST, the document list is complete and ordered by path, and `document list` is new (2026-12-30)
+
+**Surface**: REST `GET /collections/{name}/documents`; the MCP tool `list_documents` on `/mcp`; the new CLI command `archon-search document list`; Python imports from `archon_search`. The route, the field names and types of the REST success body and the `limit` bounds of REST do not change. The tool name, its `collection` parameter name and the tool count do not change.
+
+**What changed:**
+
+- **Complete list**: every document with a visible chunk is listed, with a correct `chunk_count`, `scopes` and `total`, whatever the collection size. The list used to read only the first `limit * 50` chunk rows, so large collections lost documents.
+- **Order** is by stored file path, with the document ID as tie-break (it was by document ID). A document whose chunks carry different paths shows the smallest one.
+- **Marker**: `next_cursor` is an opaque token that starts with `d1.` (it was a document ID). A marker issued before this change, and any other unrecognised value, is a validation error (REST `422`): `cursor is not a document-list marker; restart the listing without a cursor`. An empty `cursor` is one too (it answered page 1).
+- **REST status codes**: a configured folder that was never synced is an empty page in the default namespace (it was `404`; other namespaces still get `404`). An invalid or over-long collection name is `404` (it was `500`), or an empty page when it is the derived name of a default-namespace configured folder. Unreadable collection data is `503` `{"detail", "code": "metadata_store_error"}`, never an empty list.
+- **REST schema**: the declared `422` of the route is `anyOf` `HTTPValidationError` or `ErrorDetail` (it was `ErrorDetail`), and `503` is declared.
+- **MCP answer**: an object `{items, next_cursor, total}` (it was a bare array). The advertised `outputSchema` is an object schema; it is no longer the array-or-error union of the `outputSchema` entry below.
+- **MCP arguments**: `collection` is required (it fell back to the server's default collection). A missing one is refused by FastMCP's own argument validation. `limit` defaults to 50 (it was 100) and must be 1 to 200: anything else is `validation_error` `limit must be between 1 and 200` (it was silently clamped to 0 to 1000).
+- **MCP errors**: an unknown collection or another namespace's collection is `not_found` (it was an empty list); an invalid or over-long name is `not_found` (it was `internal_error`), or an empty page when it is the derived name of a default-namespace configured folder; unreadable data is `metadata_store_error`; a bad marker is `validation_error`.
+- **New CLI command**: `archon-search document list <name>` with `--limit`, `--cursor`, `--json`, `--api-url` and `--api-key`.
+- **API key** (every CLI command that sends an authenticated request, except the optional server probe of `status`, `maintenance status` and `backup status`): surrounding whitespace is stripped from the key, and a key with any other non-printable character is refused before the request, without printing it (the HTTP library's header error echoed it).
+- **Python API removals**: `SearchPipeline.list_documents`, `SearchStore.count_visible_documents` and `DocumentInfoSchema` of `server/mcp_schemas.py`. `SearchStore.list_documents` is now `list_documents(collection, namespace) -> list[DocumentInfo]`: every visible document, unordered and unpaged (it took `limit` and `cursor` and returned `(items, next_cursor, total)`), and it raises `StoreReadError` and `CollectionOwnershipError` instead of answering empty. `JOBS_DEFAULT_LIMIT`, `JOBS_MIN_LIMIT`, `JOBS_MAX_LIMIT` and `check_jobs_limit` of `services/jobs_command.py` are gone, and `LIMIT_OUT_OF_RANGE_DETAIL` moved with them to `services/list_limits.py`, as `LIST_DEFAULT_LIMIT`, `LIST_MIN_LIMIT`, `LIST_MAX_LIMIT`, `LIMIT_OUT_OF_RANGE_DETAIL` and `check_list_limit`.
+
+**Migration**: restart any paging from the first page without a cursor and pass `next_cursor` back unchanged; do not rely on document-ID order. Over MCP read `items` and `total`, send `collection`, keep `limit` within 1 to 200 and follow `next_cursor` to `null`. Handle `503` / `metadata_store_error`, and treat an empty page, not `404`, as the answer for a never-synced folder. Python callers use `DocumentsService.list` (`services/documents_service.py`) for pages.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP collection tools answer the REST collection detail, `get_collections_meta` is removed, and `collection info` gains `--json`, new rows, safe names and one-line errors (2026-12-30)
 
 **Surface**: the MCP tools `get_collection_meta`, `update_collection`, `set_collection_description`, `clear_collection_description` and `get_collections_meta` on `/mcp`; `archon-search collection info`, `describe`, `set-description` and `clear-description`; Python imports from `archon_search`. The REST routes, their fields, status codes and texts and both OpenAPI snapshots do not change.

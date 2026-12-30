@@ -68,7 +68,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 
 - [x] **S8 List collections**: converge. REST also listed the folders named in the config file that were never ingested (the "config-path collections") and MCP listed stored collections only; both now answer from one `CollectionsService`, and `collection list` gains `--json` and status. [Brief](./08_list_collections-brief.md), [Plan](./08_list_collections-team-plan.md), [Tasks](./08_list_collections-tasks.md)
 - [x] **S9 Collection info**: converge. REST, MCP and `collection info --json` answer the same detail from one `CollectionsService`; the MCP tool `get_collections_meta` is removed, with no REST route for all-collection metadata (the S8 list answers that). [Brief](./09_collection_info-brief.md), [Plan](./09_collection_info-team-plan.md), [Tasks](./09_collection_info-tasks.md)
-- [ ] **S10 List documents**: converge (cursor, total, 404); CLI new.
+- [x] **S10 List documents**: converge (cursor, total, 404); CLI new. REST, MCP and `document list` answer every visible document, ordered by path, from one `DocumentsService`. [Brief](./10_list_documents-brief.md), [Plan](./10_list_documents-team-plan.md), [Tasks](./10_list_documents-tasks.md)
 - [ ] **S11 Delete document**: REST new; CLI new.
 - [ ] **S12 Expiring chunks**: MCP new; CLI new.
 - [ ] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new.

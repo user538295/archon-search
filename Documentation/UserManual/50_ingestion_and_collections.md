@@ -1,7 +1,7 @@
 **Purpose**: Ingest documents and manage collections.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-23 / **Next review**: 2027-07-29
+**Last reviewed**: 2026-12-30 / **Next review**: 2027-07-29
 
 # Ingestion and collections
 
@@ -264,6 +264,24 @@ archon-search collection reindex-metadata docs --wait
 ### `archon-search collection migrate <name>`
 
 Proxies `POST /collections/{name}/migrate`. Without flags (or with `--dry-run`) it prints pending schema migrations and changes nothing. Use `--apply` for in-place migrations (synchronous; answers `404` if a concurrent `DELETE` removed the collection meanwhile, and `503` `store_busy` if another write holds the collection lock too long) or `--apply --backup-first` for rewrite migrations (async job; add `--wait` to poll). This is the operator step required after certain upgrades — see [`../MigrationGuide/05_data_migration.md`](../MigrationGuide/05_data_migration.md).
+
+### `archon-search document list <name>`
+
+Proxies `GET /collections/{name}/documents` and prints one page of the collection's documents, ordered by file path.
+
+```bash
+archon-search document list docs
+archon-search document list docs --limit 200 --cursor <marker>   # the value on the "Next page:" line
+```
+
+Each row holds the full document ID, the chunk count, the indexing time to the second and the file path (never cut), followed by `scopes=` when the document has any. Below the rows: `Showing N of T documents.` and, when more follow, `Next page: --cursor <marker>`. An empty collection prints `No documents found.` `T` counts the documents your key may see.
+
+- `--limit` is the page size, 1 to 200, default 50.
+- `--cursor` continues after a marker. A marker from an older server is refused; start again without it.
+- `--json` prints the REST body (`items`, `next_cursor`, `total`) as the only stdout, with the same exit codes.
+- Every failure is one line on stderr with exit `1`, for example `Collection '<name>' not found.`; a `--limit` out of range exits `2`. Terminal control characters are removed from paths and scopes.
+
+A large collection can take longer than the command's 5-second timeout, because each page reads the whole collection.
 
 ### Export / import
 

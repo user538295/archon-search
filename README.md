@@ -221,7 +221,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `ingest_directory` — recursively index a directory
 - `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
 - `get_collection_meta` — every detail of one collection, the same fields as `GET /collections/{name}`
-- `list_documents` — list documents in a collection
+- `list_documents` — the documents of one collection, ordered by path, with the total and a next-page marker (mirrors `GET /collections/{name}/documents` and `archon-search document list`)
 - `delete_document` — remove a document by `doc_id`
 - `update_collection` — change a collection's embedding model (mirrors `PATCH /collections/{name}`)
 - `set_collection_description` / `clear_collection_description` — set a collection's description by hand or clear it; open to the key whose namespace owns the collection, admin or not (mirrors `PUT` / `DELETE /collections/{name}/description`)
@@ -233,7 +233,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `graph_impact` — blast-radius caller/callee analysis for a code symbol
 - `create_key` / `list_keys` / `revoke_key` / `rotate_key` — API key lifecycle, mirroring the REST `/keys` endpoints (always registered on the shipped server)
 
-A session (`Mcp-Session-Id`) is bound to the credential that created it: another key, the admin key or a rotated key gets `404` for it. `ingest_directory`, `list_collections` and `list_documents` return a list on success and an `{"error", "code"}` object on failure, and their advertised `outputSchema` says so (a union of the two; see [`BREAKING.md`](BREAKING.md)). A client that drops a `search`, `search_with_context` or `explain` call cancels the provider call behind it.
+A session (`Mcp-Session-Id`) is bound to the credential that created it: another key, the admin key or a rotated key gets `404` for it. `ingest_directory` and `list_collections` return a list on success and an `{"error", "code"}` object on failure, and their advertised `outputSchema` says so (a union of the two; see [`BREAKING.md`](BREAKING.md)). A client that drops a `search`, `search_with_context` or `explain` call cancels the provider call behind it.
 
 ## Telemetry (opt-in)
 

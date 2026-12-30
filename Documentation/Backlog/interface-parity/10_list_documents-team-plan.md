@@ -11,7 +11,7 @@ architecture: clean
 
 # 10-DOCS · List documents on one shared service (REST, MCP, CLI) — Team Plan
 
-**Story Points:** 8 — estimated 2026-12-30 with /estimate
+**Story Points:** 20 — estimated 2026-12-30 with /estimate
 
 **How to read this file**
 

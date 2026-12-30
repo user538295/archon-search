@@ -133,7 +133,7 @@ flowchart LR
 
 ### Phase 3 · Close-out
 
-- [ ] **T-2** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-2** — Project close-out & acceptance fact-check #tester-role
     - — · 8.0h
     - needs BE-3, T-1 · completes (acceptance gate)
     - Tests
