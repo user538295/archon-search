@@ -172,7 +172,7 @@ flowchart LR
         - #integration_test — `test_info_rejectedKey_oneCleanLine` — through `cli_against_app`; with and without `--json`
         - #integration_test — `test_slashName_refusedBeforeRequest` — all four commands through `cli_against_app` with `<stored>/documents` (answers `200` today)
         - #integration_test — `test_info_oddNames_notFound` — `?`, `#` and dot-only names never show another collection or route
-- [ ] **T-3** — e2e and manual: an operator diagnoses collections from the CLI text, in `test_collection_info_e2e.py` with a checklist file `test_collection_info_manual_checklist.md` #tester-role
+- [x] **T-3** — e2e and manual: an operator diagnoses collections from the CLI text, in `test_collection_info_e2e.py` with a checklist file `test_collection_info_manual_checklist.md` #tester-role
     - — · 3.0h
     - needs FE-2, FE-3 · completes S21, S23
     - Tests
