@@ -13,10 +13,11 @@ from fastapi.testclient import TestClient
 from archon_search.cli.collection import collection
 from archon_search.progress import CollectionProgress, IndexingStatus
 from tests._cli_testclient_bridge import CliBridge, cli_against_app
+from tests.integration._collection_helpers import add_row_for_namespace
 from tests.integration.conftest import (
     ingest_doc,
     make_real_app,
-    mcp_headers,
+    mcp_tool_descriptions,
     wait_for_job_done,
 )
 from tests.integration.test_collections_rest_list import (
@@ -134,9 +135,7 @@ def test_e2e_detailEqualOnAllThreeInterfaces(tmp_path: Path, monkeypatch: pytest
     with make_real_app(
         tmp_path, monkeypatch, mcp_enabled=True, toml_content=f'[collections]\ncollections = ["{synced}"]\n'
     ) as (client, config, key):
-        posted = client.post("/collections/", json={"path": added}, headers=_auth(key))
-        assert posted.status_code == 202, posted.text
-        wait_for_job_done(client, posted.json()["job_id"], what="the first ingest of the added collection")
+        _add_collection(client, key, added)
         ingest_doc(client, "direct", "Some text about retrieval.", "/virtual/direct.txt", api_key=key)
         _store_row(
             client,
@@ -172,13 +171,7 @@ def test_e2e_neverSyncedAndForeignNamespace(tmp_path: Path, monkeypatch: pytest.
         _store_row(client, "shared", description="default row")
         store = client.app.state.search_store
 
-        async def add_team_row() -> None:
-            # Every write path refuses a second owner of a name, so the other namespace's row goes into the table.
-            table = await store._require_connected().open_table("_archon_collection_meta")
-            (row,) = [row for row in await table.query().to_list() if row["name"] == "shared"]
-            await table.add([{**row, "namespace": "team", "description": "team row"}])
-
-        client.portal.call(add_team_row)
+        client.portal.call(add_row_for_namespace, store, "shared", "team", "team row")
         session, team_session = _mcp_initialize(client, key), _mcp_initialize(client, _OTHER_KEY)
         with cli_against_app(client, key, monkeypatch) as cli:
             never_synced = _detail_everywhere(client, cli, key, session, "fresh")
@@ -310,13 +303,7 @@ def test_e2e_toolSurfaceAfterUpgrade(tmp_path: Path, monkeypatch: pytest.MonkeyP
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, toml_content=toml) as (client, _config, key):
         ingest_doc(client, "mine", "Some text about retrieval.", "/virtual/mine.txt", api_key=key)
         session = _mcp_initialize(client, key)
-        listed = client.post(
-            "/mcp",
-            json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-            headers=mcp_headers(key, session),
-        )
-        data = [line[5:] for line in listed.text.split("\n") if line.startswith("data:")]
-        tools = {tool["name"]: tool.get("description", "") for tool in json.loads(data[-1])["result"]["tools"]}
+        tools = mcp_tool_descriptions(client, key, session)
         removed = _mcp_call_tool(client, key, session, "get_collections_meta", {})["result"]
         routed = _extract_tool_text(_mcp_call_tool(client, key, session, "route", {"query": "retrieval"}), "route")
 

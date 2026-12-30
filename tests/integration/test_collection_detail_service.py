@@ -10,6 +10,7 @@ from archon_search.progress import IndexingStateStore
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collections_service import CollectionStatus
 from archon_search.services.container import build_collections_service
+from tests.integration._collection_helpers import add_row_for_namespace
 from tests.integration.conftest import make_real_pipeline
 
 pytestmark = pytest.mark.integration
@@ -25,11 +26,8 @@ async def test_detail_realStore_namespacesAndLiveCounts(tmp_path: Path, monkeypa
         "docs",
         embedder=pipeline._global_embedder,
     )
-    # Every write path refuses a second owner of a name, so the other namespace's row goes into the table directly.
     await store.update_collection_meta(CollectionMeta(name="shared", namespace="default", description="default row"))
-    meta_table = await store._require_connected().open_table("_archon_collection_meta")
-    [row] = [r for r in await meta_table.query().to_list() if r["name"] == "shared"]
-    await meta_table.add([{**row, "namespace": "alice", "description": "alice row"}])
+    await add_row_for_namespace(store, "shared", "alice", "alice row")
     state_dir = tmp_path / "state"
     service = build_collections_service(store, state_store=IndexingStateStore(state_dir))
 

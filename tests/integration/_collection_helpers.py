@@ -8,6 +8,7 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
+from archon_search.store import SearchStore
 from tests.integration.conftest import wait_for_job_done
 
 
@@ -47,6 +48,17 @@ def list_entries(client: TestClient) -> dict[str, dict[str, Any]]:
     response = client.get("/collections/")
     assert response.status_code == 200, response.text
     return {entry["name"]: entry for entry in response.json()}
+
+
+async def add_row_for_namespace(store: SearchStore, name: str, namespace: str, description: str) -> None:
+    """Copy the meta row of *name* into *namespace* with its own *description*.
+
+    Every write path refuses a second owner of a name, so this reaches into the private connection and adds the row to
+    the meta table directly.
+    """
+    table = await store._require_connected().open_table("_archon_collection_meta")
+    (row,) = [row for row in await table.query().to_list() if row["name"] == name]
+    await table.add([{**row, "namespace": namespace, "description": description}])
 
 
 def name_record(tmp_path: Path) -> dict[str, str]:

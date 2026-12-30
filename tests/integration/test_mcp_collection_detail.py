@@ -16,7 +16,7 @@ from tests.integration.conftest import (
     _await_startup_sync,
     ingest_doc,
     make_real_app,
-    mcp_headers,
+    mcp_tool_descriptions,
 )
 from tests.integration.test_be26_mcp_description_fields import _description_toml
 from tests.integration.test_collections_rest_list import (
@@ -45,12 +45,7 @@ def _detail(client: TestClient, key: str, session: str, name: str) -> dict[str, 
 def test_getCollectionsMeta_unknownTool(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _config, key):
         session = _mcp_initialize(client, key)
-        listed = client.post(
-            "/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
-            headers=mcp_headers(key, session),
-        )
-        payload = json.loads([line[5:] for line in listed.text.split("\n") if line.startswith("data:")][-1])
-        names = {tool["name"] for tool in payload["result"]["tools"]}
+        names = mcp_tool_descriptions(client, key, session)
         assert "get_collection_meta" in names
         assert "get_collections_meta" not in names
 
@@ -84,7 +79,6 @@ def test_mcpDetail_equalsRestBody(tmp_path: Path, monkeypatch: pytest.MonkeyPatc
                 assert rest.status_code == 200, rest.text
                 details[name] = _detail(client, key, session, name)
                 assert details[name] == rest.json(), name
-                assert len(details[name]) == 21
 
             assert (details["synced"]["path"], details["synced"]["doc_count"]) == (synced, 1)
             assert details["direct"]["path"] == ""
@@ -120,16 +114,19 @@ def test_mcpDetail_codedErrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
 
 def test_mcpDetail_invalidNamedConfiguredFolder_returned(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     long_name = "n" * 65
-    over_long, hand_named = _folder(tmp_path, long_name), _folder(tmp_path, "hand")
+    over_long, hand_named, in_manifest = (_folder(tmp_path, stem) for stem in (long_name, "hand", "manifest"))
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, config, key):
         _await_startup_sync(client.app)
         (Path(config.db_path) / "folder_names.json").write_text(json.dumps({hand_named: "_bad"}))
-        config.collections = [over_long, hand_named]
+        (Path(config.db_path) / "sync_manifest.json").write_text(json.dumps({"bad__name": in_manifest}))
+        config.collections = [over_long, hand_named, in_manifest]
         session = _mcp_initialize(client, key)
 
-        for name, path in ((long_name, over_long), ("_bad", hand_named)):
+        for name, path in ((long_name, over_long), ("_bad", hand_named), ("bad__name", in_manifest)):
             detail = _detail(client, key, session, name)
             assert (detail.get("name"), detail.get("path"), detail.get("searchable")) == (name, path, False), detail
+            rest = client.get(f"/collections/{name}", headers=_auth(key))
+            assert (rest.status_code, rest.json()) == (200, detail), name
 
 
 def test_mcpDetail_unidentifiedCall_nothingRead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

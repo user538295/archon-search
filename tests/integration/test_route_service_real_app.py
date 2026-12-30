@@ -112,7 +112,7 @@ def test_route_service_real_app_other_namespace_sees_nothing(
 
         assert outcome == RouteOutcome(pre_context=None, pinned_names=[], routable_names=[], decomposer_invoked=False)
         assert built[0][1]["initial_metadata"] == []
-        assert built[0][2]._cached_metadata == []
+        assert built[0][2]._metadata == []
 
 
 def test_route_service_real_app_more_than_three_collections_builds_the_block(

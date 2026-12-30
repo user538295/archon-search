@@ -100,11 +100,15 @@ def _exit_on_config_error() -> Iterator[None]:
 
 
 def _resolve_api_key(api_key: str | None) -> str:
-    """Return the API key from the option, env var, or the key file."""
-    if api_key:
-        return api_key
-    key = load_key()
+    """Return the API key from the option, env var, or the key file.
+
+    No key, or one an HTTP header cannot carry (non-ASCII), prints one stderr line (never the key) and exits 1.
+    """
+    key = api_key or load_key()
     if key:
+        if not key.isascii():
+            click.echo("Error: the API key holds a non-ASCII character, so it cannot be sent.", err=True)
+            raise SystemExit(1)
         return key
     click.echo(
         "No API key found. Pass --api-key, set ARCHON_SEARCH_API_KEY, or run the server "

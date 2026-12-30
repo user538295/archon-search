@@ -1,7 +1,7 @@
 """Tests for MultiCollectionRouter ."""
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -313,15 +313,13 @@ def test_rank_all_none_centroid_bypasses_confidence_gate() -> None:
 
 @pytest.mark.asyncio
 async def test_router_noSeed_emptyShortlist() -> None:
-    """No seeded metadata: empty results, nothing embedded, no HTTP client built or called."""
+    """No seeded metadata: empty results and nothing embedded."""
     embedder = _make_embedder()
     router = _router(embedder=embedder)
 
-    with patch("httpx.AsyncClient") as mock_client_cls:
-        shortlist = await router.select("test query")
-        block = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
+    shortlist = await router.select("test query")
+    block = await router.get_pre_context("test query", pinned_names=[], available_slots=3)
 
-    mock_client_cls.assert_not_called()
     embedder.embed_one.assert_not_awaited()
     assert shortlist == []
     assert block is None
@@ -356,19 +354,19 @@ async def test_router_seeded_sameRankingTiers() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_initial_metadata_populates_cache() -> None:
+def test_initial_metadata_seeds_router() -> None:
     """initial_metadata seeds the router's list."""
     some_meta = _meta("col-a")
     router = _router(initial_metadata=[some_meta])
-    assert router._cached_metadata == [some_meta]
+    assert router._metadata == [some_meta]
 
 
 def test_initial_metadata_is_copied() -> None:
-    """initial_metadata is defensively copied: mutating the original does not affect the cache."""
+    """initial_metadata is defensively copied: mutating the original does not affect the router."""
     original = [_meta("col-a")]
     router = _router(initial_metadata=original)
     original.append(_meta("col-b"))
-    assert router._cached_metadata == [_meta("col-a")]
+    assert router._metadata == [_meta("col-a")]
 
 
 @pytest.mark.asyncio
@@ -637,7 +635,7 @@ def test_rank_with_scores_records_route_stage() -> None:
 
 def test_eval_runner_no_direct_metadata_write() -> None:
     """Source-level guard: no code under archon_search/ (excluding router.py)
-    assigns to the private _cached_metadata field.
+    assigns to the private _metadata field of another object.
 
     The router class owns that field; every other caller must populate it via
     the ``initial_metadata`` constructor argument. This is the automated
@@ -651,10 +649,9 @@ def test_eval_runner_no_direct_metadata_write() -> None:
 
     package_dir = Path(archon_search.__file__).parent
     router_path = (package_dir / "router.py").resolve()
-    # Negative lookahead `(?!=)` matches assignment (`_cached_metadata = ...`)
-    # but NOT the equality comparison form (`_cached_metadata == ...`), so a
-    # legitimate read in a comparison elsewhere won't trip this write guard.
-    pattern = re.compile(r"_cached_metadata\s*=(?!=)")
+    # Matches an attribute write (`x._metadata = ...`, also annotated), not the
+    # `initial_metadata=` argument or a comparison (`x._metadata == ...`).
+    pattern = re.compile(r"\._metadata\s*(?::[^=\n]*)?=(?!=)")
 
     offenders: list[str] = []
     for py_file in package_dir.rglob("*.py"):
@@ -665,7 +662,7 @@ def test_eval_runner_no_direct_metadata_write() -> None:
             offenders.append(str(py_file))
 
     assert not offenders, (
-        "Direct _cached_metadata assignment found outside router.py: "
+        "Direct _metadata assignment found outside router.py: "
         f"{offenders}. Use the initial_metadata constructor argument instead."
     )
 

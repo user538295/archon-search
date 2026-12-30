@@ -2,8 +2,8 @@
 
 A route reads the caller's namespace collections through ``SearchPipeline.get_all_collections_meta`` (the namespace is the
 boundary), keeps the configured pinned collections that exist in it (config order), builds **one**
-:class:`~archon_search.router.MultiCollectionRouter` per call seeded with those collections (an empty list included, so the
-router never fetches over HTTP) and the pipeline's global embedder, and asks it for the pre-context under the routing limit.
+:class:`~archon_search.router.MultiCollectionRouter` per call seeded with those collections (the router ranks only what
+it is seeded with) and the pipeline's global embedder, and asks it for the pre-context under the routing limit.
 The listing, the router build and the wait run as one timed run: a ``TimeoutError`` anywhere in it is
 ``ROUTING_TIMED_OUT`` and any other exception is ``ROUTE_FAILED``; ``CancelledError`` and every other ``BaseException`` pass
 through.  Every failure is a :class:`ServiceError`; nothing transport-specific is accepted or raised.
@@ -193,7 +193,7 @@ class RouteService:
         namespace_meta = await self._pipeline.get_all_collections_meta(namespace)
         namespace_names = {meta.name for meta in namespace_meta}
         # Seeded with the namespace's meta rows so collections created by single-file ingest (meta row only, never a
-        # config path) are visible; without the seed the router would fetch over HTTP and get nothing.
+        # config path) are visible; the router ranks only what it is seeded with.
         col_router = _build_router(
             self._config,
             shortlist_size,

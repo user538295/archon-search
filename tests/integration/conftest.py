@@ -584,6 +584,17 @@ def mcp_headers(token: str, session_id: str | None = None) -> dict:
     return headers
 
 
+def mcp_tool_descriptions(client: TestClient, token: str, session_id: str) -> dict[str, str]:
+    """``tools/list`` of the MCP mount, parsed from its SSE answer: ``{tool name: description}``."""
+    listed = client.post(
+        "/mcp",
+        json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
+        headers=mcp_headers(token, session_id),
+    )
+    data = [line[5:] for line in listed.text.split("\n") if line.startswith("data:")]
+    return {tool["name"]: tool.get("description", "") for tool in json.loads(data[-1])["result"]["tools"]}
+
+
 def mcp_initialize(client: TestClient, token: str) -> str:
     resp = client.post(
         "/mcp",

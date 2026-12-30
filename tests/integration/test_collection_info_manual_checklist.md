@@ -4,7 +4,7 @@ What no automated lane holds: whether the `collection info` rows read well on a 
 
 ## Terminal readability (task T-3)
 
-### Procedure
+### Procedure: terminal readability
 
 1. Make a throwaway data directory outside `~/Documents`; symlink its `models` to `~/.archon-search/models`. Write its `archon-search.toml`: a free non-default `[server].port` and `[collections].collections` with two long folder paths, one with a Markdown file and one that does not exist.
 2. Start `uv run --no-sync archon-search serve` with `ARCHON_SEARCH_DATA_DIR`, `ARCHON_SEARCH_CONFIG` and `ARCHON_SEARCH_API_KEY` set; wait for `GET /ready`. Ingest one document inline (`POST /ingest`) into a new collection and set the folder collection's description (`PUT /collections/{name}/description`).
@@ -94,7 +94,7 @@ Judgement: readable. Each value is on its own `key: value` row; a long path or d
 
 ## Installed server, real agent (task T-4)
 
-### Procedure
+### Procedure: installed server, real agent
 
 The user's `com.archon.search` service and `~/.archon-search` configuration stay untouched; only the model cache is shared. Work under `/tmp` (launchd can hang on a program under `~/Documents`).
 

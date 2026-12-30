@@ -59,7 +59,7 @@ class MultiCollectionRouter:
         self._strategy = strategy
         self._description_weight = description_weight
 
-        self._cached_metadata: list[CollectionMeta] = list(initial_metadata or ())
+        self._metadata: list[CollectionMeta] = list(initial_metadata or ())
         self._last_routable_names: list[str] = []
         self._decomposer_was_invoked: bool = False
 
@@ -164,10 +164,10 @@ class MultiCollectionRouter:
 
     async def select(self, query: str) -> list[CollectionMeta]:
         """Embed query, rank the seeded metadata, and return shortlist."""
-        if not self._cached_metadata:
+        if not self._metadata:
             return []
         vector = await self._embedder.embed_one(query)
-        return self.rank(vector, self._cached_metadata)
+        return self.rank(vector, self._metadata)
 
     async def get_pre_context(
         self, query: str, pinned_names: list[str], available_slots: int
@@ -177,7 +177,7 @@ class MultiCollectionRouter:
         Sets _last_routable_names and _decomposer_was_invoked as a side-effect.
         Returns None when the decomposer should not be involved, the block otherwise.
         """
-        all_meta = self._cached_metadata
+        all_meta = self._metadata
 
         pinned_set = set(pinned_names)
         routable_meta = [m for m in all_meta if m.name not in pinned_set]
