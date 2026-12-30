@@ -15,7 +15,6 @@ from archon_search.jobs.store import JobStore
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.jobs_command import (
     KIND_NOT_ALLOWED_DETAIL,
-    LIMIT_OUT_OF_RANGE_DETAIL,
     SOURCE_NOT_ALLOWED_DETAIL,
     STATUS_NOT_ALLOWED_DETAIL,
     JobsCancelCommand,
@@ -30,6 +29,7 @@ from archon_search.services.jobs_service import (
     JobsListOutcome,
     JobsService,
 )
+from archon_search.services.list_limits import LIMIT_OUT_OF_RANGE_DETAIL
 from archon_search.services.service_error import (
     COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
     DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,

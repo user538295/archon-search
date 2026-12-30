@@ -7,16 +7,18 @@ import pytest
 
 from archon_search.jobs.model import JOB_KINDS, JOB_SOURCES, JOB_STATUSES
 from archon_search.services.jobs_command import (
-    JOBS_DEFAULT_LIMIT,
-    JOBS_MAX_LIMIT,
     KIND_NOT_ALLOWED_DETAIL,
-    LIMIT_OUT_OF_RANGE_DETAIL,
     SOURCE_NOT_ALLOWED_DETAIL,
     STATUS_NOT_ALLOWED_DETAIL,
     JobsGetCommand,
     JobsListCommand,
     normalize_jobs_get_command,
     normalize_jobs_list_command,
+)
+from archon_search.services.list_limits import (
+    LIMIT_OUT_OF_RANGE_DETAIL,
+    LIST_DEFAULT_LIMIT,
+    LIST_MAX_LIMIT,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
@@ -33,8 +35,8 @@ def _reject(**fields: object) -> ServiceError:
 def test_defaults_and_frozen_slots() -> None:
     command = JobsListCommand()
     assert (command.status, command.kind, command.source, command.cursor) == ((), (), (), None)
-    assert command.limit == JOBS_DEFAULT_LIMIT == 50
-    assert JOBS_MAX_LIMIT == 200
+    assert command.limit == LIST_DEFAULT_LIMIT == 50
+    assert LIST_MAX_LIMIT == 200
     with pytest.raises(dataclasses.FrozenInstanceError):
         command.limit = 1  # type: ignore[misc]
     assert not hasattr(command, "__dict__")

@@ -10,11 +10,10 @@ import pytest
 from archon_search.jobs.store import _EVICTION_DAYS, JobStore
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.jobs_command import (
-    JOBS_DEFAULT_LIMIT,
-    JOBS_MAX_LIMIT,
     JobsListCommand,
 )
 from archon_search.services.jobs_service import CURSOR_STALE_DETAIL, JobsService
+from archon_search.services.list_limits import LIST_DEFAULT_LIMIT, LIST_MAX_LIMIT
 from archon_search.services.service_error import ServiceError
 
 pytestmark = pytest.mark.integration
@@ -62,16 +61,16 @@ def test_more_than_200_jobs_default_page_is_50_and_limit_200_is_accepted(tmp_pat
     service = JobsService(JobStore(path))
 
     default = service.list(JobsListCommand(), CALLER)
-    assert len(default.items) == JOBS_DEFAULT_LIMIT == 50
+    assert len(default.items) == LIST_DEFAULT_LIMIT == 50
     assert default.total == 250
     assert default.next_cursor == "job-049"
 
-    biggest = service.list(JobsListCommand(limit=JOBS_MAX_LIMIT), CALLER)
+    biggest = service.list(JobsListCommand(limit=LIST_MAX_LIMIT), CALLER)
     assert len(biggest.items) == 200
     assert biggest.total == 250
     assert biggest.next_cursor == "job-199"
 
-    rest = service.list(JobsListCommand(limit=JOBS_MAX_LIMIT, cursor=biggest.next_cursor), CALLER)
+    rest = service.list(JobsListCommand(limit=LIST_MAX_LIMIT, cursor=biggest.next_cursor), CALLER)
     assert rest.items[0].job_id == "job-200"
     assert len(rest.items) == 50
     assert rest.next_cursor is None

@@ -16,11 +16,11 @@ from archon_search.server import mcp as mcp_module
 from archon_search.server.schemas import JobResponse
 from archon_search.services.jobs_command import (
     KIND_NOT_ALLOWED_DETAIL,
-    LIMIT_OUT_OF_RANGE_DETAIL,
     SOURCE_NOT_ALLOWED_DETAIL,
     STATUS_NOT_ALLOWED_DETAIL,
 )
 from archon_search.services.jobs_service import CURSOR_STALE_DETAIL
+from archon_search.services.list_limits import LIMIT_OUT_OF_RANGE_DETAIL
 from archon_search.types import IngestJob, JobStatus
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 from tests._mcp_tools import input_properties, registered_tools

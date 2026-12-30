@@ -117,7 +117,6 @@ from archon_search.services.container import (
 )
 from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
 from archon_search.services.jobs_command import (
-    JOBS_DEFAULT_LIMIT,
     JobsCancelCommand,
     JobsGetCommand,
     JobsListCommand,
@@ -129,6 +128,7 @@ from archon_search.services.keys_command import (
     KeysRevokeCommand,
     KeysRotateCommand,
 )
+from archon_search.services.list_limits import LIST_DEFAULT_LIMIT
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
     SearchCommand,
@@ -1463,7 +1463,7 @@ def create_app(
         status: list[str] | None = None,
         kind: list[str] | None = None,
         source: list[str] | None = None,
-        limit: int = JOBS_DEFAULT_LIMIT,
+        limit: int = LIST_DEFAULT_LIMIT,
         cursor: str | None = None,
     ) -> dict[str, Any]:
         """List the caller's jobs (ingest, export, import and the other background jobs), newest first.

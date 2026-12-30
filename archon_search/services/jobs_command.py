@@ -18,13 +18,9 @@ from dataclasses import dataclass, replace
 from typing import Final
 
 from archon_search.jobs.model import JOB_KINDS, JOB_SOURCES, JOB_STATUSES
+from archon_search.services.list_limits import LIST_DEFAULT_LIMIT, check_list_limit
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 
-JOBS_DEFAULT_LIMIT: Final[int] = 50
-JOBS_MIN_LIMIT: Final[int] = 1
-JOBS_MAX_LIMIT: Final[int] = 200
-
-LIMIT_OUT_OF_RANGE_DETAIL: Final[str] = f"limit must be between {JOBS_MIN_LIMIT} and {JOBS_MAX_LIMIT}"
 STATUS_NOT_ALLOWED_DETAIL: Final[str] = "status must be one of: " + ", ".join(JOB_STATUSES)
 KIND_NOT_ALLOWED_DETAIL: Final[str] = "kind must be one of: " + ", ".join(JOB_KINDS)
 SOURCE_NOT_ALLOWED_DETAIL: Final[str] = "source must be one of: " + ", ".join(JOB_SOURCES)
@@ -40,7 +36,7 @@ class JobsListCommand:
     status: tuple[str, ...] = ()
     kind: tuple[str, ...] = ()
     source: tuple[str, ...] = ()
-    limit: int = JOBS_DEFAULT_LIMIT
+    limit: int = LIST_DEFAULT_LIMIT
     cursor: str | None = None
 
 
@@ -70,12 +66,6 @@ def _check_allowed(values: tuple[str, ...], allowed: tuple[str, ...], detail: st
         raise ServiceError(ServiceErrorKind.VALIDATION, detail)
 
 
-def check_jobs_limit(limit: int) -> None:
-    """Raise ``ServiceError(VALIDATION)`` when *limit* is outside 1 to 200."""
-    if not JOBS_MIN_LIMIT <= limit <= JOBS_MAX_LIMIT:
-        raise ServiceError(ServiceErrorKind.VALIDATION, LIMIT_OUT_OF_RANGE_DETAIL)
-
-
 def check_jobs_status(status: tuple[str, ...]) -> None:
     """Raise ``ServiceError(VALIDATION)`` when a (normalised) status is blank or not in ``JOB_STATUSES``."""
     _check_allowed(status, JOB_STATUSES, STATUS_NOT_ALLOWED_DETAIL)
@@ -93,7 +83,7 @@ def check_jobs_source(source: tuple[str, ...]) -> None:
 
 # The fixed order: the one place it is written.
 JOBS_LIST_RULES: Final[tuple[Callable[[JobsListCommand], None], ...]] = (
-    lambda command: check_jobs_limit(command.limit),
+    lambda command: check_list_limit(command.limit),
     lambda command: check_jobs_status(command.status),
     lambda command: check_jobs_kind(command.kind),
     lambda command: check_jobs_source(command.source),

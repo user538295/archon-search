@@ -68,7 +68,7 @@ flowchart LR
 
 ### Phase 1 · List every document over REST and MCP *(walking skeleton: service, one store scan, both server adapters)*
 
-- [ ] **BE-1** — Move the page-size constants and range check to a new `archon_search/services/list_limits.py` (`LIST_DEFAULT_LIMIT`, `LIST_MIN_LIMIT`, `LIST_MAX_LIMIT`, `LIMIT_OUT_OF_RANGE_DETAIL`, `check_list_limit`), with no aliases; [jobs_command.py](../../../archon_search/services/jobs_command.py), [mcp.py](../../../archon_search/server/mcp.py) and the four jobs test files the plan names follow #backend-role
+- [x] **BE-1** — Move the page-size constants and range check to a new `archon_search/services/list_limits.py` (`LIST_DEFAULT_LIMIT`, `LIST_MIN_LIMIT`, `LIST_MAX_LIMIT`, `LIMIT_OUT_OF_RANGE_DETAIL`, `check_list_limit`), with no aliases; [jobs_command.py](../../../archon_search/services/jobs_command.py), [mcp.py](../../../archon_search/server/mcp.py) and the four jobs test files the plan names follow #backend-role
     - Use Case · 1.5h
     - needs K1 · completes S5, S6
     - Tests
