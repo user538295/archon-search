@@ -35,6 +35,7 @@ from archon_search.cli._helpers import (
     _given,
     _json_payload,
     _object_body_or_exit,
+    _page_envelope_problem,
     _poll_job,
     _poll_job_to_end,
     _resolve_api_key,
@@ -61,16 +62,11 @@ def _list_body_problem(data: object) -> str | None:
     """Why *data* is not a job-list body (``None`` when it is one)."""
     if not isinstance(data, dict):
         return "expected a JSON object"
-    items = data.get("items")
-    if not isinstance(items, list) or not all(isinstance(j, dict) for j in items):
-        return "'items' is missing or not a list of objects"
-    if any(not isinstance(j.get(field), str | None) for j in items for field in _TEXT_ITEM_FIELDS):
+    problem = _page_envelope_problem(data)
+    if problem:
+        return problem
+    if any(not isinstance(j.get(field), str | None) for j in data["items"] for field in _TEXT_ITEM_FIELDS):
         return "a job has a field that is not text"
-    total = data.get("total")
-    if isinstance(total, bool) or not isinstance(total, int):
-        return "'total' is missing or not a number"
-    if "next_cursor" not in data or not isinstance(data["next_cursor"], str | None):
-        return "'next_cursor' is missing or not text"
     return None
 
 

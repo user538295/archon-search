@@ -98,7 +98,7 @@ flowchart LR
 
 ### Phase 2 · List documents from the terminal *(an operator checks a collection; all three interfaces proven equal)*
 
-- [ ] **FE-1** — Add `archon-search document list <name>` in `archon_search/cli/document.py` per C5, modelled on `list_cmd` of [jobs_cmd.py](../../../archon_search/cli/jobs_cmd.py); register it in [main.py](../../../archon_search/cli/main.py); move `_collection_segment` from [collection.py](../../../archon_search/cli/collection.py) to [_helpers.py](../../../archon_search/cli/_helpers.py) and update the `_clean` docstring #frontend-role
+- [x] **FE-1** — Add `archon-search document list <name>` in `archon_search/cli/document.py` per C5, modelled on `list_cmd` of [jobs_cmd.py](../../../archon_search/cli/jobs_cmd.py); register it in [main.py](../../../archon_search/cli/main.py); move `_collection_segment` from [collection.py](../../../archon_search/cli/collection.py) to [_helpers.py](../../../archon_search/cli/_helpers.py) and update the `_clean` docstring #frontend-role
     - Presentation · 6.0h
     - needs BE-2 · completes C5, S11, S18, S21, S22, S23, S24
     - It waits for BE-2 on purpose: the truncated list is not published on a new interface (brief), and the marker test needs it.

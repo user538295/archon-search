@@ -4,6 +4,7 @@ import click
 from click.testing import CliRunner
 
 import archon_search.cli as cli_pkg
+from archon_search.cli.document import document
 from archon_search.cli.explain import explain
 from archon_search.cli.main import main
 from archon_search.cli.route import route
@@ -86,3 +87,8 @@ def test_cli_source_holds_no_jobs_status_text() -> None:
     assert sources, f"no CLI sources found under {cli_dir}"
     offenders = [path.name for path in sources if "jobs status" in path.read_text()]
     assert offenders == [], f"`jobs status` text left in the CLI source: {offenders}"
+
+
+def test_main_registersDocumentGroup() -> None:
+    assert main.commands["document"] is document
+    assert sorted(document.commands) == ["list"]

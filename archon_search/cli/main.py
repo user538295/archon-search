@@ -6,6 +6,7 @@ import click
 from archon_search.cli.backup_cmd import backup_cmd
 from archon_search.cli.collection import collection
 from archon_search.cli.config_cmd import config
+from archon_search.cli.document import document
 from archon_search.cli.explain import explain
 from archon_search.cli.export_cmd import export_cmd, import_cmd
 from archon_search.cli.ingest import ingest
@@ -81,6 +82,7 @@ main.add_command(uninstall)
 main.add_command(ingest)
 main.add_command(sync)
 main.add_command(collection)
+main.add_command(document)
 main.add_command(config)
 main.add_command(export_cmd)
 main.add_command(import_cmd)

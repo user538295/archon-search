@@ -9,6 +9,7 @@ import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from typing import NoReturn
+from urllib.parse import quote
 
 import click
 import httpx
@@ -139,7 +140,8 @@ def _clean(value: str) -> str:
     ``SystemExit(1)``, so no row can follow them, and an operator debugging a
     failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
     the error text of ``collection list``, ``collection info``, ``collection set-description`` /
-    ``clear-description`` / ``describe`` (their not-found lines clean the name too), the transport error of
+    ``clear-description`` / ``describe`` (their not-found lines clean the name too), of ``document list`` (its not-found and
+    name-refusal lines too), the transport error of
     ``_send_or_exit``, and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
     the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
     server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
@@ -472,6 +474,18 @@ def _list_of_objects_body_or_exit(resp: httpx.Response) -> list[dict]:
     return data
 
 
+def _page_envelope_problem(data: dict) -> str | None:
+    """Why *data* is not an ``items`` / ``total`` / ``next_cursor`` page (``None`` when it is one)."""
+    if not _is_list_of_objects(data.get("items")):
+        return "'items' is missing or not a list of objects"
+    total = data.get("total")
+    if isinstance(total, bool) or not isinstance(total, int):
+        return "'total' is missing or not a number"
+    if "next_cursor" not in data or not isinstance(data["next_cursor"], str | None):
+        return "'next_cursor' is missing or not text"
+    return None
+
+
 def _echo_json(data: dict | list) -> None:
     """Print *data* as the REST body: indent 2, sorted keys, nothing else on stdout."""
     click.echo(json.dumps(data, indent=2, sort_keys=True))
@@ -523,3 +537,21 @@ def _echo_notes(payload: dict) -> None:
 def _given(**options: object) -> dict[str, object]:
     """The options the caller gave: a value of ``None`` means "not given" and is left out of the request body."""
     return {name: value for name, value in options.items() if value is not None}
+
+
+def _collection_segment(name: str, *, not_found: str = "Error: collection") -> str:
+    """The collection name as ONE URL path segment, or exit 1 for an empty name or a name holding ``/``.
+
+    The server decodes ``%2F`` before routing, so no encoding keeps a ``/`` inside one segment: such a name is refused
+    as not found (the line starts with *not_found*). ``quote`` leaves ``.`` alone and httpx drops dot segments from the
+    path, so the dots are encoded too, and a name holding ``#``, ``?`` or only dots can never reach another route
+    (`collection clear-description` sends a DELETE). A non-UTF-8 byte of argv is sent as ``?``, which no collection name
+    holds.
+    """
+    if not name:
+        click.echo("Error: the collection name cannot be empty.", err=True)
+        raise SystemExit(1)
+    if "/" in name:
+        click.echo(f"{not_found} '{_clean(name)}' not found.", err=True)
+        raise SystemExit(1)
+    return quote(name, safe="", errors="replace").replace(".", "%2E")

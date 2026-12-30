@@ -6,7 +6,6 @@ import shlex
 from collections.abc import Callable
 from enum import StrEnum
 from typing import NamedTuple
-from urllib.parse import quote
 
 import click
 import httpx
@@ -17,6 +16,7 @@ from archon_search.cli._helpers import (
     _DESCRIPTION_SET_REQUEST_TIMEOUT_S,
     _LOCK_WAITING_REQUEST_TIMEOUT_S,
     _clean,
+    _collection_segment,
     _echo_json,
     _error_message,
     _jobs_show_hint,
@@ -302,23 +302,6 @@ def _description_error(name: str, resp: httpx.Response) -> str:
     if resp.status_code in (422, 503):
         return f"Error: {_response_message(resp, empty_text=_EMPTY_SERVER_MESSAGE)}"
     return f"Error: server returned {resp.status_code}: {_clean(resp.text)}"
-
-
-def _collection_segment(name: str, *, not_found: str = "Error: collection") -> str:
-    """The collection name as ONE URL path segment, or exit 1 for an empty name or a name holding ``/``.
-
-    The server decodes ``%2F`` before routing, so no encoding keeps a ``/`` inside one segment: such a name is refused
-    as not found (the line starts with *not_found*). ``quote`` leaves ``.`` alone and httpx drops dot segments from the
-    path, so the dots are encoded too, and a name holding ``#``, ``?`` or only dots can never reach another route (the
-    clear is a DELETE). A non-UTF-8 byte of argv is sent as ``?``, which no collection name holds.
-    """
-    if not name:
-        click.echo("Error: the collection name cannot be empty.", err=True)
-        raise SystemExit(1)
-    if "/" in name:
-        click.echo(f"{not_found} '{_clean(name)}' not found.", err=True)
-        raise SystemExit(1)
-    return quote(name, safe="", errors="replace").replace(".", "%2E")
 
 
 def _call_description_route(
