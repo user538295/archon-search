@@ -291,7 +291,7 @@ REGISTRY = [
     },
     {
         "name": "S10 List documents",
-        "service_method": None,
+        "service_method": "DocumentsService.list",
         "claims": [
             {
                 "surface": "rest",

@@ -42,6 +42,12 @@ The same check covers the detail bodies (S9), ``get_collection_info`` of ``route
 ``is_valid_collection_name`` (:data:`_DETAIL_BANNED_NAMES`). The tool's own name is one of them, so the string it passes to
 ``_render_detail`` or ``_schema_error``, which name the tool in the schema error, is allowed, and only that.
 
+The same check covers the document list bodies (S10), ``list_collection_documents`` of ``routes_collections.py`` and the
+``list_documents`` tool of ``mcp.py``, for the detail names plus the chunk-table reads, the store under either name, name validation,
+the chunk ACL rule and the default collection (:data:`_DOCUMENT_BANNED_NAMES`): ``DocumentsService`` owns them. The MCP
+tool is named like the banned store method, so the same own-name string is allowed. The factories
+``_shared_documents_service`` and ``_shared_collections_service`` may name ``store``, which they hand to their service.
+
 Accepted blind spots of the import scan (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a
 module, ``from pkg import *``, a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
 attribute of an allowed one (``services.container`` re-exporting it). A violation whose module reads ``helper X`` means the
@@ -116,11 +122,28 @@ _LIST_BANNED_NAMES = frozenset(
 _DETAIL_ROUTE_HANDLER = "get_collection_info"
 _DETAIL_MCP_TOOL = "get_collection_meta"
 _DETAIL_BANNED_NAMES = _LIST_BANNED_NAMES | {"lookup_visible", "get_acl_stats", "is_valid_collection_name"}
+# Documents scope (S10): the two document list bodies hold none of the detail names, no chunk-table read, no store, no
+# name validation or chunk ACL rule and no default collection; ``DocumentsService`` owns them.
+_DOCUMENTS_ROUTE_HANDLER = "list_collection_documents"
+_DOCUMENTS_MCP_TOOL = "list_documents"
+_DOCUMENT_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
+    "list_documents",
+    "list_chunk_ids",
+    "search_store",
+    "store",
+    "_validate_collection",
+    "_validate_namespace",
+    "is_acl_allowed",
+    "default_collection",
+}
 # The MCP tool is named like a banned store method and passes that name to its render, which names it in the schema error:
 # that one string is allowed.
 _OWN_NAME_CALLS = frozenset({"_render_detail", "_schema_error"})
-# What a helper a list or detail body calls may name: the factory passes the state store on to the service.
-_SERVICE_HELPER_ALLOWED = {"_shared_collections_service": frozenset({"state_store"})}
+# What a helper a list, detail or documents body calls may name: the factory passes the state store on to the service.
+_SERVICE_HELPER_ALLOWED = {
+    "_shared_collections_service": frozenset({"state_store", "store"}),
+    "_shared_documents_service": frozenset({"store"}),
+}
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
 
 
@@ -420,6 +443,13 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         mcp_source, _MCP, _DETAIL_MCP_TOOL, _DETAIL_BANNED_NAMES, "detail", own_name_calls=_OWN_NAME_CALLS
     )
     found |= service_name_violations(collections_route_source, _ROUTES_COLLECTIONS, _DETAIL_ROUTE_HANDLER, _DETAIL_BANNED_NAMES, "detail")
+    for source, file, function in (
+        (mcp_source, _MCP, _DOCUMENTS_MCP_TOOL),
+        (collections_route_source, _ROUTES_COLLECTIONS, _DOCUMENTS_ROUTE_HANDLER),
+    ):
+        found |= service_name_violations(
+            source, file, function, _DOCUMENT_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
+        )
     return found
 
 
@@ -576,9 +606,29 @@ async def get_collection_meta(name):
 """
 
 
+_CLEAN_DOCUMENTS_ROUTE = """\
+@router.get("/{name}/documents")
+async def list_collection_documents(name, request):
+    outcome = await service.list(name, caller_identity(request))
+    return render_documents_list_outcome(outcome)
+"""
+_CLEAN_DOCUMENTS_TOOL = """\
+def _shared_documents_service():
+    return build_documents_service(pipeline.store, config)
+
+
+@app.tool()
+async def list_documents(collection):
+    outcome = await _shared_documents_service().list(collection, _get_request_identity())
+    if outcome is None:
+        return _schema_error("list_documents")
+    return render_documents_list_outcome(outcome)
+"""
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
-    """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies and the two detail
-    bodies get their clean handlers unless the given source defines its own."""
+    """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
+    bodies and the two document list bodies get their clean handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
         path = root / relative
@@ -598,6 +648,10 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_DETAIL_TOOL}"
         if relative == _ROUTES_COLLECTIONS and "def get_collection_info(" not in source:
             source += f"\n\n{_CLEAN_DETAIL_ROUTE}"
+        if relative == _MCP and "def list_documents(" not in source:
+            source += f"\n\n{_CLEAN_DOCUMENTS_TOOL}"
+        if relative == _ROUTES_COLLECTIONS and "def list_collection_documents(" not in source:
+            source += f"\n\n{_CLEAN_DOCUMENTS_ROUTE}"
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -1222,3 +1276,46 @@ def test_thinness_scan_refuses_a_tree_without_a_detail_body(tmp_path: Path, file
     path.write_text(path.read_text(encoding="utf-8").replace(f"def {function}(", "def renamed("), encoding="utf-8")
     with pytest.raises(LookupError, match=f"exactly one function named '{function}'"):
         scan_adapters(root)
+
+
+_DOCUMENT_SITES = (
+    (_ROUTES_COLLECTIONS, _CLEAN_DOCUMENTS_ROUTE, _DOCUMENTS_ROUTE_HANDLER),
+    (_MCP, _CLEAN_DOCUMENTS_TOOL, _DOCUMENTS_MCP_TOOL),
+)
+
+
+_DOCUMENT_NAMES = (
+    *_LIST_NAMES,
+    "lookup_visible",
+    "get_acl_stats",
+    "is_valid_collection_name",
+    "list_documents",
+    "list_chunk_ids",
+    "search_store",
+    "store",
+    "_validate_collection",
+    "_validate_namespace",
+    "is_acl_allowed",
+    "default_collection",
+)
+
+
+@pytest.mark.parametrize("form", ["direct", "alias", "helper"])
+@pytest.mark.parametrize("name", _DOCUMENT_NAMES)
+@pytest.mark.parametrize(("file", "clean", "function"), _DOCUMENT_SITES, ids=["route", "tool"])
+def test_documentAdapters_areThin(tmp_path: Path, file: str, clean: str, function: str, name: str, form: str) -> None:
+    """S2: each store or metadata read, visibility, name validation or default in a fake document list body is
+    reported, also through a module-level alias or a chain of helpers."""
+    literal = name == "default"
+    expression = '"default"' if literal else f"reader.{name}"
+    preamble, statement, reported = "", f"x = {expression}", f"documents {name}"
+    if form == "alias":
+        preamble = f"_alias = {expression}\n" if literal else f"from archon_search.constants import {name} as _alias\n"
+        statement = "x = _alias"
+    elif form == "helper":
+        preamble = f"def _inner():\n    return {expression}\n\n\ndef _outer():\n    return _inner()\n\n\n"
+        statement, reported = "_outer()", "documents helper _outer"
+
+    found = scan_adapters(_list_tree(tmp_path, file, preamble + _inject(clean, function, statement)))
+
+    assert found == {ThinnessViolation(file, reported, f"function {function}")}

@@ -111,7 +111,7 @@ flowchart LR
         - #unit_test — `test_main_registersDocumentGroup` — asserts on `main.commands`, not on help text, in [test_main.py](../../../tests/cli/test_main.py)
         - #integration_test — `test_documentList_markerPastesBack` — the `Next page:` value of awkward paths returns the next page through `cli_against_app`
 
-- [ ] **BE-3** — Guard the three interfaces against drift: request and response rows in [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py), `DocumentsService.list` in the S10 registry row with its pin in [test_parity.py](../../../tests/parity/test_parity.py), and both list bodies in [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) #backend-role
+- [x] **BE-3** — Guard the three interfaces against drift: request and response rows in [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py), `DocumentsService.list` in the S10 registry row with its pin in [test_parity.py](../../../tests/parity/test_parity.py), and both list bodies in [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) #backend-role
     - Interface Adapter · 4.0h
     - needs BE-2, FE-1 · completes S2
     - The thinness self-tests build synthetic trees: add the two document bodies to them in the same commit, or every existing case raises `LookupError`.

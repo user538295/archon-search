@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route and jobs command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs and document-list command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -729,4 +729,31 @@ COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS = [
             "schema_version",
         )
     ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Documents list (roadmap S10): one operation, request and response rows. The REST ``name`` path parameter and the CLI
+# ``name`` argument fill ``collection``. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+DOCUMENTS_LIST_TRANSPORT_EXEMPTIONS = {"cli_options": ["--json", "--api-url", "--api-key"]}
+
+DOCUMENTS_LIST_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "name", "mcp_param": "collection", "cli_option": "name"},
+    {"command_field": "limit", "rest_field": "limit", "mcp_param": "limit", "cli_option": "--limit"},
+    {"command_field": "cursor", "rest_field": "cursor", "mcp_param": "cursor", "cli_option": "--cursor"},
+]
+
+DOCUMENTS_LIST_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": field, "rest_field": field, "mcp_field": field}
+    for field in (
+        "items[].doc_id",
+        "items[].source_path",
+        "items[].chunk_count",
+        "items[].indexed_at",
+        "items[].scopes",
+        "next_cursor",
+        "total",
+    )
 ]

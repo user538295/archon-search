@@ -78,6 +78,7 @@ from archon_search.jobs.store import JobStore
 from archon_search.key_manager import KeyStore
 from archon_search.server.app import create_app
 from archon_search.services.collections_service import CollectionsService
+from archon_search.services.documents_service import DocumentsService
 from archon_search.services.keys_service import KeysService
 from tests._mcp_tools import registered_tools
 from tests.parity.registry import REGISTRY
@@ -704,6 +705,20 @@ def test_detailRow_namesBothServiceMethods() -> None:
         ("rest", "GET /collections/{name}"),
         ("mcp", "get_collection_meta"),
         ("cli", "collection info"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
+
+
+def test_documentsRow_namesDocumentsService() -> None:
+    """S2: the S10 row names the one list method, a real method of the service, and keeps its three claims unwaived."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S10 "))
+
+    assert row["service_method"] == "DocumentsService.list"
+    assert callable(getattr(DocumentsService, row["service_method"].partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "GET /collections/{name}/documents"),
+        ("mcp", "list_documents"),
+        ("cli", "document list"),
     }
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 

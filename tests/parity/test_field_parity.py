@@ -22,6 +22,7 @@ from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
     COLLECTION_DETAIL_SURFACES,
     COLLECTIONS_LIST_SURFACES,
+    DOCUMENTS_LIST_SURFACES,
     EXPLAIN_SURFACES,
     JOBS_CANCEL_SURFACES,
     JOBS_GET_SURFACES,
@@ -45,6 +46,8 @@ from tests.parity.field_parity import (
     check_fixed_response_leaves,
     collect_collection_detail_response_fields,
     collect_collections_list_response_fields,
+    collect_documents_request_fields,
+    collect_documents_response_fields,
     collect_jobs_request_fields,
     collect_jobs_response_fields,
     collect_keys_request_fields,
@@ -61,6 +64,9 @@ from tests.parity.field_parity import (
 from tests.parity.field_registry import (
     COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS,
     COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS,
+    DOCUMENTS_LIST_REQUEST_FIELD_MAPPINGS,
+    DOCUMENTS_LIST_RESPONSE_FIELD_MAPPINGS,
+    DOCUMENTS_LIST_TRANSPORT_EXEMPTIONS,
     EXPLAIN_REQUEST_FIELD_MAPPINGS,
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
     JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS,
@@ -1638,3 +1644,18 @@ def test_detailFields_mcpColumn_readsTheRealToolAnswer(monkeypatch: pytest.Monke
 
     assert FieldParityFinding(_UNMAPPED, Surface.MCP, "embedding_model") in findings
     assert FieldParityFinding(_MISSING, Surface.MCP, "schema_version") in findings
+
+
+def test_documentsListFields_matchAcrossInterfaces() -> None:
+    """S2: REST, MCP and the CLI carry the same request fields of the document list; REST and MCP the same response fields."""
+    request = verify_request(
+        DOCUMENTS_LIST_REQUEST_FIELD_MAPPINGS,
+        collect_documents_request_fields(DOCUMENTS_LIST_SURFACES),
+        DOCUMENTS_LIST_TRANSPORT_EXEMPTIONS,
+    )
+    response = verify_response(
+        DOCUMENTS_LIST_RESPONSE_FIELD_MAPPINGS, collect_documents_response_fields(DOCUMENTS_LIST_SURFACES)
+    )
+
+    assert request == []
+    assert response == []

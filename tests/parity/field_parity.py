@@ -13,7 +13,9 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 rotate) with :func:`collect_keys_request_fields` and :func:`collect_keys_response_fields`; the mapping
 data is ``field_registry.py``. The collection list (``tsp_contract/08_list_collections-c2-collection-entry.tsp``) is response
 only: :class:`CollectionFieldSurfaces` with :func:`collect_collections_list_response_fields`; the collection detail
-(roadmap S9) too, with :func:`collect_collection_detail_response_fields`.
+(roadmap S9) too, with :func:`collect_collection_detail_response_fields`. The document list (roadmap S10) has request and response
+fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_request_fields` and
+:func:`collect_documents_response_fields`.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -59,6 +61,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import click
 from pydantic import BaseModel
 
+from archon_search._types import DocumentInfo
 from archon_search.cli.main import main as cli_main
 from archon_search.config import SearchConfig
 from archon_search.jobs.model import job_to_dict
@@ -78,6 +81,7 @@ from archon_search.server.routes_search_with_context import (
 from archon_search.server.schemas import (
     CollectionDetail,
     CollectionSummary,
+    DocumentListResponse,
     ExplainRequest,
     ExplainResponse,
     JobListResponse,
@@ -98,6 +102,10 @@ from archon_search.services.collections_service import (
     CollectionRecord,
     CollectionsListOutcome,
     build_collection_record,
+)
+from archon_search.services.documents_service import (
+    DocumentsListCommand,
+    DocumentsListOutcome,
 )
 from archon_search.services.explain_command import ExplainCommand
 from archon_search.services.explain_service import ExplainOutcome
@@ -459,14 +467,14 @@ def _stand_in_record() -> CollectionRecord:
     )
 
 
-def _mcp_collection_answer(tool_name: str, service: MagicMock, arguments: dict[str, Any]) -> Any:
-    """What the real MCP collection tool answers over the stand-in *service*.
+def _mcp_answer(factory: str, tool_name: str, service: MagicMock, arguments: dict[str, Any]) -> Any:
+    """What the real MCP tool answers over the stand-in *service* its *factory* builds.
 
     These tools declare plain dicts, so there is no response model to read: what they render is the wire.
     """
     identity = AuthIdentity(namespace="default", admin=False)
     with (
-        patch.object(mcp_module, "build_collections_service", return_value=service),
+        patch.object(mcp_module, factory, return_value=service),
         patch.object(mcp_module, "_get_request_identity", return_value=identity),
     ):
         app = mcp_module.create_app(MagicMock(), "default")
@@ -477,7 +485,7 @@ def _mcp_list_entry_fields(tool_name: str) -> frozenset[str]:
     """The keys of the entry the real MCP list tool answers, over a service that lists one collection."""
     service = MagicMock()
     service.list = AsyncMock(return_value=CollectionsListOutcome(items=(_stand_in_record(),)))
-    (entry,) = _mcp_collection_answer(tool_name, service, {})["result"]
+    (entry,) = _mcp_answer("build_collections_service", tool_name, service, {})["result"]
     return frozenset(entry)
 
 
@@ -495,7 +503,7 @@ def _mcp_detail_fields(tool_name: str) -> frozenset[str]:
     )
     service = MagicMock()
     service.detail = AsyncMock(return_value=detail)
-    return frozenset(_mcp_collection_answer(tool_name, service, {"name": "c"}))
+    return frozenset(_mcp_answer("build_collections_service", tool_name, service, {"name": "c"}))
 
 
 def collect_collections_list_response_fields(surfaces: CollectionFieldSurfaces) -> LiveFields:
@@ -776,4 +784,76 @@ def collect_keys_response_fields(surfaces: KeysFieldParitySurfaces) -> LiveField
         Surface.COMMAND: leaf_names(surfaces.outcome) | frozenset(surfaces.fixed_response_leaves),
         Surface.REST: leaf_names(surfaces.rest_response),
         Surface.MCP: leaf_names(surfaces.mcp_response),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Documents list (roadmap S10): REST takes path and query parameters, read from the live OpenAPI document; the MCP tool
+# declares a plain dict, so its response fields are read from what it answers.
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class DocumentsFieldParitySurfaces:
+    """The live types and names of the document list: what each surface is read from."""
+
+    command: type
+    outcome: type
+    rest_path: str
+    rest_method: str
+    rest_response: type
+    mcp_tool: str
+    cli_command_path: tuple[str, ...]
+
+
+DOCUMENTS_LIST_SURFACES = DocumentsFieldParitySurfaces(
+    command=DocumentsListCommand,
+    outcome=DocumentsListOutcome,
+    rest_path="/collections/{name}/documents",
+    rest_method="get",
+    rest_response=DocumentListResponse,
+    mcp_tool="list_documents",
+    cli_command_path=("document", "list"),
+)
+
+
+def _mcp_document_list_fields(tool_name: str) -> frozenset[str]:
+    """The leaf keys the real MCP tool answers, over a service that lists one document."""
+    document = DocumentInfo(doc_id="d", source_path="p", chunk_count=1, indexed_at="", scopes=[])
+    service = MagicMock()
+    service.list = AsyncMock(return_value=DocumentsListOutcome(items=(document,), next_cursor=None, total=1))
+    answer = _mcp_answer("build_documents_service", tool_name, service, {"collection": "c"})
+    return _answer_leaf_names(answer)
+
+
+def _answer_leaf_names(answer: Mapping[str, Any], prefix: str = "") -> frozenset[str]:
+    """The dotted leaf keys of a wire answer, named as :func:`leaf_names` names a model's (a list of objects adds ``[]``)."""
+    names: set[str] = set()
+    for key, value in answer.items():
+        if isinstance(value, dict) and value:
+            names |= _answer_leaf_names(value, f"{prefix}{key}.")
+        elif isinstance(value, list) and value and all(isinstance(entry, dict) for entry in value):
+            for entry in value:
+                names |= _answer_leaf_names(entry, f"{prefix}{key}{_SEQUENCE_PATH_MARK}.")
+        else:
+            names.add(f"{prefix}{key}")
+    return frozenset(names)
+
+
+def collect_documents_request_fields(surfaces: DocumentsFieldParitySurfaces) -> LiveFields:
+    """The live request fields: the command, REST's path and query parameters, the MCP tool's inputs and the Click parameters."""
+    return {
+        Surface.COMMAND: leaf_names(surfaces.command),
+        Surface.REST: _rest_parameters(surfaces.rest_path, surfaces.rest_method),
+        Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
+        Surface.CLI: _cli_nested_command_fields(surfaces.cli_command_path),
+    }
+
+
+def collect_documents_response_fields(surfaces: DocumentsFieldParitySurfaces) -> LiveFields:
+    """The live response fields: the service outcome, REST's response model and what the MCP tool answers."""
+    return {
+        Surface.COMMAND: leaf_names(surfaces.outcome),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: _mcp_document_list_fields(surfaces.mcp_tool),
     }
