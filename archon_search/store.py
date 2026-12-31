@@ -22,6 +22,7 @@ from archon_search._types import (
     ChunkRecord,
     CollectionInfo,
     DocumentInfo,
+    ExpiringDocumentInfo,
     IngestedBy,
     normalize_iso_utc,
 )
@@ -176,6 +177,46 @@ def _visible_documents(rows: pa.Table, namespace: str) -> list[DocumentInfo]:
     for doc_id, tags in scopes.items():
         docs[doc_id].scopes = sorted(tags)
     return list(docs.values())
+
+
+def _expiring_documents(rows: pa.Table, namespace: str, now: str, cutoff: str) -> list[ExpiringDocumentInfo]:
+    """Group the chunk *rows* visible to *namespace* by ``doc_id`` and keep the files dated at or before *cutoff*.
+
+    Visibility and the smallest-path rule are those of :func:`_visible_documents`. The timestamps are fixed-width UTC,
+    so string order is time order. A table without the ``acl`` column has no hidden chunk.
+    """
+    absent: list[None] = [None] * rows.num_rows
+    docs: dict[str, ExpiringDocumentInfo] = {}
+    for doc_id, source_path, expires_at, acl in zip(
+        rows.column("doc_id").to_pylist(),
+        rows.column("source_path").to_pylist(),
+        rows.column("expires_at").to_pylist(),
+        rows.column("acl").to_pylist() if "acl" in rows.column_names else absent,
+        strict=True,
+    ):
+        if not is_acl_allowed(acl, namespace):
+            continue
+        doc = docs.get(doc_id)
+        if doc is None:
+            doc = docs[doc_id] = ExpiringDocumentInfo(
+                doc_id=doc_id,
+                source_path=source_path,
+                earliest_expires_at="",
+                expiring_chunk_count=0,
+                chunk_count=0,
+                overdue=False,
+            )
+        else:
+            doc.source_path = min(doc.source_path, source_path)
+        doc.chunk_count += 1
+        if expires_at is not None and expires_at <= cutoff:
+            if not doc.expiring_chunk_count or expires_at < doc.earliest_expires_at:
+                doc.earliest_expires_at = expires_at
+            doc.expiring_chunk_count += 1
+    expiring = [doc for doc in docs.values() if doc.expiring_chunk_count]
+    for doc in expiring:
+        doc.overdue = doc.earliest_expires_at < now
+    return expiring
 
 
 class FTSIndexNotFoundError(RuntimeError):
@@ -3186,6 +3227,46 @@ class SearchStore:
     # ------------------------------------------------------------------
     # TTL expiry query
     # ------------------------------------------------------------------
+
+    async def list_expiring_documents(
+        self, collection: str, namespace: str, now: str, cutoff: str
+    ) -> list[ExpiringDocumentInfo]:
+        """Every file of *collection* with a visible chunk dated at or before *cutoff*, in no particular order.
+
+        Overdue files are included; ``overdue`` is ``expires_at < now``. Visibility is that of :meth:`list_documents`,
+        and every value is taken over the visible chunks only. One filtered row count decides whether to read at all;
+        the read is uncapped and takes every chunk, because a file's chunk count includes undated and later-dated ones.
+        *now* and *cutoff* are ``normalize_iso_utc`` strings. Ordering and paging belong to ``DocumentsService``.
+
+        Returns:
+            The files, or ``[]`` when the read worked and found none, the collection has no table, or the table has no
+            ``expires_at`` column (never migrated).
+
+        Raises:
+            StoreReadError: the table is there but cannot be opened, described or read; never an empty result.
+            CollectionOwnershipError: another namespace owns *collection*.
+            RuntimeError: if the store is not connected.
+            ValueError: if *collection* or *namespace* is invalid.
+        """
+        self._validate_collection(collection)
+        _validate_namespace(namespace)
+        db = self._require_connected()
+        with _translate_read_errors(collection):
+            # include_restricted: the chunk ACL is applied here, per namespace.
+            opened = await self._open_chunk_table_for_read(db, collection, namespace, include_restricted=True)
+            if opened is None:
+                return []
+            table, _ = opened
+            names = (await table.schema()).names
+            if "expires_at" not in names:
+                return []
+            if not await table.count_rows("expires_at <= " + _sql_quote_str(cutoff)):
+                return []
+            columns = ["doc_id", "source_path", "expires_at"]
+            if "acl" in names:
+                columns.append("acl")
+            rows = await table.query().select(columns).to_arrow()
+            return await asyncio.to_thread(_expiring_documents, rows, namespace, now, cutoff)
 
     async def query_expiring_chunks(
         self,

@@ -15,6 +15,11 @@ VALID_ACL_SOURCES: Final[frozenset[str]] = frozenset({"frontmatter", "sidecar", 
 # Lowest per-request ``top_k`` a search accepts.
 TOP_K_MIN: Final[int] = 1
 
+# The window of the expiring-files list, in hours from now: the default and the accepted bounds on every interface.
+EXPIRING_DEFAULT_WITHIN_HOURS: Final[int] = 24
+EXPIRING_MIN_WITHIN_HOURS: Final[int] = 1
+EXPIRING_MAX_WITHIN_HOURS: Final[int] = 365 * 24
+
 # Overall wall-clock budget of one search request on every interface.
 # TODO: make configurable via config.py (see ROUTING_TIMEOUT_SECONDS for parity)
 SEARCH_TIMEOUT_SECONDS: Final[float] = 30.0

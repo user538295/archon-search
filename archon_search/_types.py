@@ -175,6 +175,19 @@ class DocumentInfo:
 
 
 @dataclass
+class ExpiringDocumentInfo:
+    """One file that is overdue or expires by a cutoff, counted over the chunks the caller may see; never stored."""
+
+    doc_id: str
+    source_path: str
+    earliest_expires_at: str
+    expiring_chunk_count: int
+    """Chunks dated at or before the cutoff, overdue ones included."""
+    chunk_count: int
+    overdue: bool
+
+
+@dataclass
 class CollectionInfo:
     name: str
     doc_count: int

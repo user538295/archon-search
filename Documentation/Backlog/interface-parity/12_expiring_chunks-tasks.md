@@ -76,7 +76,7 @@ flowchart LR
 
 ### Phase 1 · List expiring files over REST *(walking skeleton: one complete, visible, ordered row per file)*
 
-- [ ] **BE-1** — Add `SearchStore.list_expiring_documents` in [store.py](../../../archon_search/store.py), `ExpiringDocumentInfo` in [_types.py](../../../archon_search/_types.py) and the window default and bounds in [constants.py](../../../archon_search/constants.py) (C2) #backend-role
+- [x] **BE-1** — Add `SearchStore.list_expiring_documents` in [store.py](../../../archon_search/store.py), `ExpiringDocumentInfo` in [_types.py](../../../archon_search/_types.py) and the window default and bounds in [constants.py](../../../archon_search/constants.py) (C2) #backend-role
     - Frameworks & Drivers (with Entities) · 5.0h
     - needs K1 · completes C2, S1, S10, S11, S12, S13, S16, S17, S20, S21, S22, S24, S25, S38, S40
     - Follow `list_documents`: `_open_chunk_table_for_read(include_restricted=True)`, everything inside `_translate_read_errors`, grouping off the event loop in a module function like `_visible_documents` with `is_acl_allowed`. Read order as C2 states it.
