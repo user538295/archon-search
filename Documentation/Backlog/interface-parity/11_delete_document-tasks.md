@@ -79,7 +79,7 @@ flowchart LR
 
 ### Phase 0 · Kickoff *(prerequisite; the one cross-cutting step)*
 
-- [ ] **K1** — Agree the contracts and scenarios #team
+- [x] **K1** — Agree the contracts and scenarios #team
     - — · 0.5h
     - completes C1, C2, C3, C4, C5
     - Tests
@@ -170,7 +170,7 @@ flowchart LR
     - In the same commit, claim `document delete` in the S11 row of [registry.py](../../../tests/parity/registry.py) and expect `["delete", "list"]` in [test_main.py](../../../tests/cli/test_main.py).
     - Tests
         - #unit_test — `test_documentDelete_textAndJson` — URL, key, timeout, both text lines cleaned, no prompt; `--json` prints only the body
-        - #unit_test — `test_documentDelete_refusalsAndEncoding` — no request for empty or `/` values, with the exact C5 lines (no trailing period; `Document not found` whatever the collection); dots, `?` and `#` stay one encoded segment
+        - #unit_test — `test_documentDelete_refusalsAndEncoding` — no request for empty or `/` values, with the exact C5 lines (no trailing period on the two not-found lines; `Document not found` whatever the collection); dots, `?` and `#` stay one encoded segment
         - #unit_test — `test_documentDelete_errors` — rejected key, both `404` texts, busy with retry hint, transport failure, wrong body shapes: one stderr line, exit 1, in both modes
         - #integration_test — `test_documentDelete_againstTheApp` — delete, list, repeat through `cli_against_app`; `..`, `?` and `#` values answer "not found" and leave the other documents intact (S26)
 
