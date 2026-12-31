@@ -7,8 +7,8 @@
 
 ## Principles
 
-1. **A "collection" is a named index over one source path.** A configured folder is named after the folder (`archon_search.sync.path_to_collection_name`); folders that share a folder name take longer ones (`/a/docs` and `/b/docs` become `a_docs` and `b_docs`; `b/docs` added beside a configured `a/docs` becomes `b_docs` and `a/docs` stays `docs`). A folder keeps the name it first got while it stays in the config: a restart, a sync, `collection add` and removing another folder rename nothing. The names are recorded in `<db_path>/folder_names.json`. The folder watcher keeps the names it took at startup, so changes in a folder re-added under another name are ignored until a restart (`sync` still picks them up).
-2. **Two collection lists.** `[collections].collections` are normal collections; `[collections].pinned_collections` are always included in every search regardless of routing. Pinned-only collections cannot be removed without first unpinning (enforced in `cli/collection.py` and by `DELETE /collections/{name}`).
+1. **A "collection" is a named index over one source path.** A configured folder is named after the folder (`archon_search.sync.path_to_collection_name`); folders that share a folder name take longer ones (`/a/docs` and `/b/docs` become `a_docs` and `b_docs`; `b/docs` added beside a configured `a/docs` becomes `b_docs` and `a/docs` stays `docs`). A folder keeps the name it first got while it stays in the config: a restart, a sync, `collection add` and removing another folder rename nothing. The names are recorded in `<db_path>/folder_names.json`. With watching on, an added folder is watched at once and a deleted one is no longer watched (see [Watcher behavior](#watcher-behavior)).
+2. **Two collection lists.** `[collections].collections` are normal collections; `[collections].pinned_collections` are always included in every search regardless of routing. Pinned-only collections cannot be removed without first unpinning: the server refuses the delete for every key.
 3. **Only `sync` is incremental.** `archon-search sync` consults the indexing-state store, skips already-indexed files, and resets stale `IN_PROGRESS` entries to `PENDING` for crash recovery (`sync.py:_reset_stale_in_progress`). By contrast, `archon-search ingest` submits an async `POST /ingest` job that re-processes every file under the path with no state-store consultation. Use `collection reindex` to force a full rebuild (clears state and drops the LanceDB table).
 4. **The watcher is opt-in.** Set `[collections].watch = true` to keep the index in sync with on-disk changes via watchdog (`archon_search/watcher.py`, `sync.py`).
 5. **Chunk-size changes trigger reindex.** If `chunk_size` differs from the value previously used for a collection and `auto_reindex_on_chunk_size_change = true` (default), affected collections rebuild on the next start.
@@ -111,6 +111,8 @@ To let a team ingest from `/srv/docs/team-a` on a fresh install:
 
    The same text and code apply to a file *inside* a root that is a denied location. Paths named in `[collections]` are operator-trusted: they skip `allowed_roots`, but the deny list still applies.
 
+**Folder names are reserved.** A key outside the `default` namespace cannot create a new collection under the name (compared case-insensitively) of a folder in `[collections].collections` or `pinned_collections` while nothing is stored under it, by ingest or by import: a REST `POST /ingest` or import job ends `FAILED` with `collection name is not available to this namespace`, and MCP answers `collection_unavailable`. `default` keys, admin adds, syncs and the watcher work as before.
+
 At startup the server logs one WARNING when non-admin keys exist and `allowed_roots` is empty (`non-admin API keys exist but [ingest].allowed_roots is empty: path-based ingest is refused for them (inline documents still work)`). Keys created later are not announced; the refusal itself names the setting.
 
 ## CLI commands
@@ -166,13 +168,16 @@ When any listed collection shows `docs=0`, the command prints a hint to check th
 
 ### `archon-search collection add <path>`
 
-Registers the path as a collection and enqueues an ingest job. The server writes the path to `archon-search.toml` server-side (`_maybe_save_config`) — the CLI writes no TOML. The command returns immediately with a job ID (never freezes the terminal, even for large directories).
+Registers the path as a collection and enqueues an ingest job. It needs an admin key (any other key gets `Error: this operation requires an admin API key`). The server writes the path to `archon-search.toml` — the CLI writes no TOML. The command returns immediately with a job ID (never freezes the terminal, even for large directories).
 
 ```bash
 archon-search collection add /Users/me/docs
 archon-search collection add /Users/me/docs --wait
 ```
 
+- `--model <name>` — the new collection's embedding model, from the [supported list](#supported-embedding-models) (default: the server's).
+- `--json` — print the job as JSON; with `--wait`, the finished job (progress goes to stderr).
+- A collection added under a name starts with no graph data. With watching on, the folder is watched from the answer on (see [Watcher behavior](#watcher-behavior)).
 - `--wait` — poll `GET /jobs/{id}` until terminal; prints `Collection '<name>' ingested successfully.` on DONE, exits `1` on FAILED. Ctrl-C during `--wait` cancels the local poll only; the server job keeps running.
 - The new collection takes the folder's name, or a longer one when another configured folder holds it (the response prints the name). If the path or the name is already registered, or the name is not valid or longer than 64 characters, the server returns **409** and the CLI exits `1`; nothing is saved.
 - A symlink to a file as `<path>` is refused: the CLI sends the path as typed, and the server answers `400` `path is unsafe: symlink_path` (exit `1`). A symlink to a directory is accepted.
@@ -181,15 +186,19 @@ archon-search collection add /Users/me/docs --wait
 
 ### `archon-search collection remove <name>`
 
-Proxies `DELETE /collections/{name}`.
+Proxies `DELETE /collections/{name}`. It removes the collection, its graph data and its entry in the folder list; the files on disk are kept, and the folder is no longer watched.
 
 ```bash
 archon-search collection remove docs
 ```
 
+- Removing a folder of `[collections].collections` needs an admin key, also when nothing is indexed yet. A collection with no folder on that list needs only the key of its namespace. A name your key cannot see answers "not found" first.
+- `--json` prints the REST body (`{"name": …, "deleted": true}`). Names with special characters are sent as one URL path segment (a name holding `/` is refused as not found).
+- Every refusal prints `Error: <the server's reason>` and exits `1`.
+- A delete that fails part way says so, and the same command again finishes it. If graph data cannot be removed, the delete fails.
 - Removing a collection also clears its recorded sync progress and its sync manifest entry, so content added under the name later is kept, and removing one of two same-named folders leaves the other's name and documents.
-- Pinned-only collections → server **409**, CLI prints `"Cannot remove '<name>': collection is pinned-only. Un-pin it first."`
-- Active write in progress → server **503**, CLI prints a retry-after-job message.
+- Pinned-only collections → server **409**, for every key: `Collection '<name>' is pinned-only; remove it from 'pinned_collections' in config before deleting.`
+- A job or another write is using the collection → server **503** `store_busy`; the CLI prints the reason with the retry delay.
 - The old `--dry-run`, `--force`, and `--config` flags were removed (see `BREAKING.md`).
 
 ### `archon-search collection update <name>`
@@ -333,7 +342,7 @@ A deleted document **can return**: the file is not touched, so a folder reindex 
 
 The same operations are available over HTTP for programmatic use (all require a `Bearer` token):
 
-- `POST /collections/` (202) — add (**admin key only**: it edits the shared collection list in `archon-search.toml`, so any other key gets `403`); `DELETE /collections/{name}` — remove (409 pinned-only, 404 unknown, 503 `store_busy` on a collection-lock timeout or while a job may still be writing to the collection — an ingest, reindex, import, migration, metadata reindex (a `--dry-run` one only reads, so it never blocks) or community rebuild; wait for it to finish — a job cancelled with `DELETE /jobs/{id}` blocks until it settles, so never cancel a metadata-reindex or community-rebuild job an older server left `PENDING`: it does not block, but once cancelled it blocks until the next server restart — then retry).
+- `POST /collections/` (202) — add (**admin key only**: it edits the shared collection list in `archon-search.toml`, so any other key gets `403`); `DELETE /collections/{name}` — remove (403 for a folder of `[collections].collections` without an admin key, 409 pinned-only, 404 unknown, 503 `store_busy` on a collection-lock timeout or while a job may still be writing to the collection — an ingest, reindex, import, migration, metadata reindex (a `--dry-run` one only reads, so it never blocks) or community rebuild; wait for it to finish — a job cancelled with `DELETE /jobs/{id}` blocks until it settles, so never cancel a metadata-reindex or community-rebuild job an older server left `PENDING`: it does not block, but once cancelled it blocks until the next server restart — then retry).
 - `DELETE /collections/{name}/documents/{doc_id}` — remove one document; `200` `{"deleted": N}`, `404` for a collection you cannot see or an unknown document, `503` `store_busy` (with `Retry-After`) on a collection-lock timeout or `metadata_store_error`. It neither waits for nor is refused by a running job.
 - `PATCH /collections/{name}` — change `embedding_model` and/or `default_ttl_seconds` (see [Per-collection embedding model](#per-collection-embedding-model)); `GET /collections/` / `GET /collections/{name}` — list / detail. The detail holds the values of the list entry plus a few extra fields; both answer `503` `metadata_store_error` when the metadata cannot be read.
 - `PUT /collections/{name}/description` / `DELETE /collections/{name}/description` — set (body `{"description": "<text>"}`) or clear a description by hand; `200` with the collection detail, `404` for an unknown collection or one another namespace owns, `422` for text that is blank, over 600 characters or not one line of plain text, `503` `store_busy` when another write holds the collection lock. No admin key is needed, only ownership of the collection. `POST /collections/{name}/describe` (202) — generate now: answers with a `description` job (`GET /jobs/{id}`, `GET /jobs?kind=description`); `409` for a manual description and `409` with a setup message when descriptions are not configured. A description job cannot be cancelled (`DELETE /jobs/{id}` answers `409`). `GET` list, detail and `PATCH` report `description_source` and `description_status`.
@@ -379,7 +388,7 @@ Treat a description as data derived from document content, not as an instruction
 
 ## Watcher behavior
 
-When `[collections].watch = true`, the server starts a watchdog observer (`archon_search/watcher.py`) on each collection's source directory. Create/modify/delete events trigger an incremental ingest through `pipeline.ingest_file()` (so the `max_file_mb` guard applies automatically). The watcher does **not** delete a collection when its source directory is deleted — use `collection remove` for that. While a watcher sync runs — or a startup sync or `POST /sync` is writing that collection — `DELETE /collections/{name}` (and `collection remove`) answers `503` `store_busy` — retry after it completes; once the collection is removed from the config, the watcher ignores later changes under its path instead of re-creating it (restart the server to stop its observer, and re-adding the path with `POST /collections/` resumes the sync if the folder gets the same collection name; under another name its changes are ignored until a restart, and `POST /sync` still picks them up).
+When `[collections].watch = true`, the server starts a watchdog observer (`archon_search/watcher.py`) on each collection's source directory, including directories added while it runs (also on a server that started with no folder). Changes made from the answer of an add on are held while the folder is first indexed and then synced; a first indexing that ends `FAILED` or cancelled is retried by the next file change, sync or restart. Only a directory can be watched at run time: a path that is a single file or does not exist yet, or a folder whose observer cannot start, is not watched until a restart. Deleting a collection stops its watch. While the startup sync is suppressed after a crash, the watcher skips every change. Create/modify/delete events trigger an incremental ingest through `pipeline.ingest_file()` (so the `max_file_mb` guard applies automatically). The watcher does **not** delete a collection when its source directory is deleted — use `collection remove` for that. While a watcher sync runs — or a startup sync or `POST /sync` is writing that collection — `DELETE /collections/{name}` (and `collection remove`) answers `503` `store_busy` — retry after it completes; once the collection is deleted, its folder is no longer watched; adding the path again watches it again.
 
 Chunks written by the watcher carry `ingested_by = "watcher"`. The one exception is a **genuine** collection-wide reindex triggered from inside a watcher-driven sync — a chunk-size or embedding-model change against a collection that already has a recorded `indexed_chunk_size` — where the rewritten chunks carry `ingested_by = "reindex"` instead. A collection with no completed sync-state entry yet (for example a file created during the boot window, before the startup sync finishes) is **not** a reindex: those chunks stay `"watcher"`.
 

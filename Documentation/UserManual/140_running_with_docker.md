@@ -325,7 +325,8 @@ All commands that contact the running server via HTTP work identically inside th
 | `archon-search document list <name> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search document expiring <collection> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search document delete <collection> <doc_id> --api-url <url> --api-key <key>` | HTTP |
-| `archon-search collection add <path> --wait --api-url <url> --api-key <key>` | HTTP; use `--wait` to confirm job completion |
+| `archon-search collection add <path> --wait --api-url <url> --api-key <key>` | HTTP, admin key; use `--wait` to confirm job completion |
+| `archon-search collection remove <name> --api-url <url> --api-key <key>` | HTTP; admin key for a folder of the collection list |
 | `archon-search ingest --path <file> --collection <name> --wait --api-url <url> --api-key <key>` | HTTP; use `--wait` to confirm job completion |
 | `archon-search jobs show <id> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search maintenance run --api-url <url> --api-key <key>` | HTTP |

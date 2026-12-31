@@ -23,6 +23,7 @@ def test_cliAdd_againstApp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(_helpers, "_POLL_INTERVAL_SECONDS", 0.05)
     folder = make_folder(tmp_path, "docs")
     other = make_folder(tmp_path, "other")
+    too_long = make_folder(tmp_path, "n" * 65)
     with make_real_app(tmp_path, monkeypatch, namespaces={_TENANT_KEY: "tenant"}) as (client, config, key):
         persisting(client, tmp_path, key)
         with cli_against_app(client, key, monkeypatch) as cli:
@@ -36,6 +37,10 @@ def test_cliAdd_againstApp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> N
             refusals = {
                 ADMIN_REQUIRED_DETAIL: cli.invoke(collection, ["add", other], token=_TENANT_KEY),
                 "already registered": cli.invoke(collection, ["add", folder]),
+                "path is unsafe: not_absolute": cli.invoke(collection, ["add", "corpora/other"]),
+                "path is unsafe: contains_dotdot": cli.invoke(collection, ["add", f"{folder}/../other"]),
+                "not valid or is longer than 64 characters": cli.invoke(collection, ["add", too_long]),
+                "unsupported model 'no-such/model'": cli.invoke(collection, ["add", other, "--model", "no-such/model"]),
             }
             after = (list(config.collections), sorted(list_entries(client)))
 

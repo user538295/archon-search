@@ -33,7 +33,7 @@ In the table below, paths are relative to the data-directory root — `~/.archon
 | `backups/<namespace>/` | `jobs/backup_loop.py` | scheduled per-collection backup archives (`[backup].output_dir` defaults to `<data-dir>/backups`) | same archive format as exports |
 | `search/` | `store.py` (LanceDB) | vector + FTS + collection meta tables | `db_path` config key, honoured only while `ARCHON_SEARCH_DATA_DIR` is unset (set, `load_config` forces `<data-dir>/search`); created on `SearchStore.connect()` |
 | `search/sync_manifest.json` | `sync.py` | `{collection name: folder path}` of the folders the sync manages (it drops a managed collection gone from the config) | `<db_path>/sync_manifest.json`; atomic-rename writes |
-| `search/folder_names.json` | `sync.py` | `{resolved folder path: collection name}`: the name each configured folder keeps while it stays in the config, seeded from the sync manifest | `<db_path>/folder_names.json`; written at startup, by the installer's bootstrap sync, on `collection add` (and its rollback) and on `DELETE`; a lost or bad file is re-derived, never an error |
+| `search/folder_names.json` | `sync.py` | `{resolved folder path: collection name}`: the name each configured folder keeps while it stays in the config, seeded from the sync manifest | `<db_path>/folder_names.json`; written at startup, by the installer's bootstrap sync, on a collection add over REST or MCP (and its rollback) and on a delete; a lost or bad file is re-derived, never an error |
 | `search-logs/` | `telemetry/writer.py` | `YYYY-MM-DD.jsonl` per UTC day | only if `[telemetry].enabled = true`; `[telemetry].log_dir`, honoured only while `ARCHON_SEARCH_DATA_DIR` is unset (set, `load_config` forces `<data-dir>/search-logs`) |
 | `logs/archon-search.log` | server | server logs | `[logging].log_file`, honoured only while `ARCHON_SEARCH_DATA_DIR` is unset (set, `load_config` forces `<data-dir>/logs/archon-search.log`, except an explicit empty `log_file`, which stays empty) |
 | `archon-search-jobs.json` | `jobs/store.py` | job state for long-running ingest/reindex | `get_jobs_file()` in `jobs/model.py` |
@@ -185,7 +185,9 @@ The three B5 columns are additive and populated lazily: rows written by an older
 
 ### Per-collection graph tables (E1a / E1b / E2b / E2c / E2g)
 
-**Table-naming scheme (E2b):** all graph tables follow the pattern `_archon_graph_{ns}__{col}_nodes|edges|communities|mentions` (double `__` separator between namespace and collection). Pre-namespacing tables (`_archon_graph_{col}_*`) are orphans after an upgrade — a startup WARNING lists them; delete manually.
+**Table-naming scheme (E2b):** all graph tables follow the pattern `_archon_graph_{ns}__{col}_nodes|edges|communities|mentions` (double `__` separator between namespace and collection). Pre-namespacing tables (`_archon_graph_{col}_*`) are orphans after an upgrade — a startup WARNING lists them; delete manually, or delete the collection of that name.
+
+**Removal (roadmap S14/S15).** A collection's graph tables (every namespace's, the pre-namespacing ones included, matched by exact name) are removed with the collection: by a delete (before the chunk table; a failure fails the delete), a sync drop and a `force_overwrite` import (a failure is logged). Tables left under a name without a chunk table are removed when a folder is added under it and before its chunk table is first created (`SearchStore.drop_orphan_graph`), so a new collection starts with no graph data. The removal goes through the search store's connection, so it works with the graph off.
 
 When `[graph].enabled = true`, `GraphStore` creates two auxiliary tables per collection on first ingest:
 

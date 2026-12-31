@@ -4963,7 +4963,7 @@
     },
     "/collections/{name}": {
       "delete": {
-        "description": "Remove a collection: its entry in the config lists, its LanceDB table and its metadata. Files on disk stay.\n\nDeleting a folder of the config's collection list needs an admin key (``403``); a pinned-only folder is refused\nfor every key (``409``). A collection the caller does not see is ``404``, before either rule.\n\nOnce the collection is dropped, its base ingest jobs that are `FAILED` or `PENDING` \u2014 in every namespace, as the\ntable is shared by name \u2014 become `CANCELLED`, so no maintenance retry (re-)creates it (best-effort: a failed write\nis logged and the delete still succeeds).",
+        "description": "Remove a collection: its entry in the config lists, its graph data, its LanceDB table and its metadata. Files\non disk stay.\n\nDeleting a folder of the config's collection list needs an admin key (``403``); a pinned-only folder is refused\nfor every key (``409``). A collection the caller does not see is ``404``, before either rule.\n\nOnce the collection is dropped, its base ingest jobs that are `FAILED` or `PENDING` \u2014 in every namespace, as the\ntable is shared by name \u2014 become `CANCELLED`, so no maintenance retry (re-)creates it (best-effort: a failed write\nis logged and the delete still succeeds).",
         "operationId": "remove_collection_collections__name__delete",
         "parameters": [
           {
@@ -5045,7 +5045,7 @@
                 }
               }
             },
-            "description": "Config file could not be saved (code config_persist_failed); change rolled back; or the table drop or meta-row delete failed (code collection_drop_failed); a failed table drop rolls the config change back"
+            "description": "Config file could not be saved (code config_persist_failed); change rolled back; or the graph data removal, table drop or meta-row delete failed (code collection_drop_failed); a failed graph data removal or table drop rolls the config change back"
           },
           "503": {
             "content": {

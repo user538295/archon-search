@@ -77,12 +77,12 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 - [x] **S11 Delete document**: REST new; CLI new. REST `DELETE /collections/{name}/documents/{doc_id}`, MCP `delete_document` and `document delete` remove one document from one `DocumentsService`; an admin key deletes in any namespace (D11). [Brief](./11_delete_document-brief.md), [Plan](./11_delete_document-team-plan.md), [Tasks](./11_delete_document-tasks.md)
 - [x] **S12 Expiring documents**: MCP new; CLI new. REST, MCP `list_expiring_documents` and `document expiring` list every visible file that is overdue or expires within the window, soonest first, from one `DocumentsService`. [Brief](./12_expiring_chunks-brief.md), [Plan](./12_expiring_chunks-team-plan.md), [Tasks](./12_expiring_chunks-tasks.md)
 - [x] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new (`collection update`). REST and MCP refuse a model with another vector size (D13). Patch, pending migrations, migrate and reindex-metadata stop answering "not found" for a visible collection that is not in the config file (D12). [Brief](./13_patch_collection-brief.md), [Plan](./13_patch_collection-team-plan.md), [Tasks](./13_patch_collection-tasks.md)
-- [ ] **S14 Delete collection**: MCP new. A folder in the config file needs an admin key to delete (D14). [Brief](./14_delete_add_collection-brief.md)
-- [ ] **S15 Add collection (admin)**: MCP new. [Brief](./14_delete_add_collection-brief.md)
+- [x] **S14 Delete collection**: MCP new (`delete_collection`). REST, MCP and `collection remove` delete through one `CollectionRegistryService`, graph data included; a folder in the config file needs an admin key to delete (D14). [Brief](./14_delete_add_collection-brief.md), [Plan](./14_delete_add_collection-team-plan.md), [Tasks](./14_delete_add_collection-tasks.md)
+- [x] **S15 Add collection (admin)**: MCP new (`add_collection`). REST, MCP and `collection add` add through the same service, and an added folder is watched without a restart. [Brief](./14_delete_add_collection-brief.md), [Plan](./14_delete_add_collection-team-plan.md), [Tasks](./14_delete_add_collection-tasks.md)
 
 ### Phase D — Ingest and collection lifecycle
 
-- [ ] **S16 Ingest**: converge (D1, D6); REST `documents` input gets MCP and CLI equivalents or a recorded waiver.
+- [ ] **S16 Ingest**: converge (D1, D6); REST `documents` input gets MCP and CLI equivalents or a recorded waiver. `add_collection` records `ingested_by` `"http"` like the MCP ingest tools today; switch it to `"mcp"` together with them.
 - [ ] **S17 Reindex**: MCP new.
 - [ ] **S18 Reindex metadata**: MCP new.
 - [ ] **S19 Migrate (with pending)**: MCP new.

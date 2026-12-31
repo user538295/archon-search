@@ -1242,7 +1242,9 @@ def create_app(
 
         Unlike ``ingest_directory``, which waits for the files, this answers the ingest job at once: follow it with
         ``get_job`` until it ends. The folder is put on the server's folder list; ``embedding_model`` defaults to the
-        server's model. A refused add changes nothing; ``ingest_busy`` and ``store_busy`` mean retry later.
+        server's model. A refused add changes nothing: ``conflict`` means the folder is already on the list or its
+        collection name is taken, ``path_unsafe`` that the path is relative or not allowed (give an absolute path on
+        the server), ``ingest_busy`` and ``store_busy`` that you retry later.
         """
         identity = _get_request_identity()
         try:

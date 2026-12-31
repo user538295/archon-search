@@ -259,6 +259,10 @@ Two settings silently make that a no-op, so check both before concluding the pas
 
 `archon-search status` prints both when set. Both are written only by a pass that ran GC. With `graph_gc = false`, passes leave `last_graph_gc_at` and `stale_mention_count` at their last GC-pass values, both still visible, so a frozen `last_graph_gc_at` is expected there. With `[graph] enabled = false`, `GET /status` returns `"graph": null` (the key is present, the value is null), so `stale_mention_count` is not surfaced at all; `maintenance.last_graph_gc_at` stays at its last GC-pass value. With GC enabled, a stale `last_graph_gc_at` means GC passes are not running on schedule — check `[maintenance] interval_hours`. Force an immediate pass with `POST /maintenance/trigger` (or `archon-search maintenance run`). See [`50_maintenance_and_jobs.md`](50_maintenance_and_jobs.md) and [`20_monitoring_and_alerts.md`](20_monitoring_and_alerts.md).
 
+### When graph tables are removed
+
+Deleting a collection (REST, MCP or CLI) drops its graph tables in every namespace, tables without a namespace included, and fails if it cannot; repeat the delete. A sync that drops a collection and a `force_overwrite` import do the same, but only log a failure and go on. Adding a folder under a name that has no chunk table, and the first creation of a name's chunk table, also drop what is still there under the name, so a new collection starts with no graph data. Works with `[graph]` off too. Tables with no collection behind them otherwise stay on disk until the name is used again.
+
 ### Orphan tables from before namespacing
 
 Graph tables are named `_archon_graph_{ns}__{col}_{nodes|edges|communities|mentions}` — a **double** underscore separates the namespace from the collection. Tables from the pre-namespacing scheme (`_archon_graph_{col}_*`, single underscore, no namespace) are no longer read after upgrade. On **every startup**, `check_and_warn_legacy_graph_tables` (`graph_store.py`) scans for them and logs a WARNING listing the exact table names:
@@ -269,7 +273,7 @@ These tables are no longer read by archon-search and should be deleted manually 
 LanceDB data directory to reclaim disk space. No automatic migration is performed.
 ```
 
-There is no automatic migration. Delete the listed tables manually from the LanceDB data directory to reclaim disk space. Namespaces are isolated: a rebuild, inspection, or GC in one namespace never touches another's tables.
+There is no automatic migration (apart from the removals above). Delete the listed tables manually from the LanceDB data directory to reclaim disk space. Namespaces are isolated: a rebuild, inspection, or GC in one namespace never touches another's tables.
 
 ---
 

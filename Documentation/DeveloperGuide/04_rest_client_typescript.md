@@ -120,10 +120,13 @@ export interface IngestRequest {
   ingested_by?: string;
 }
 
-// AddCollectionRequest accepts only `path`. There is no `ingested_by` body
-// field — pass it via the `X-Ingested-By` header. Same for the reindex route.
+// AddCollectionRequest accepts `path` and an optional `embedding_model`. There is
+// no `ingested_by` body field — pass it via the `X-Ingested-By` header. Same for
+// the reindex route. Adding needs an admin key, as does removing a folder of the
+// config's collection list.
 export interface AddCollectionRequest {
   path: string;
+  embedding_model?: string | null;
 }
 
 // FastAPI's `HTTPException` envelope. Note that 422 validation responses

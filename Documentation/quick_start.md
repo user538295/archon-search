@@ -114,7 +114,7 @@ First populate a collection. The fastest path from the CLI is:
 uv run archon-search collection add <path>
 ```
 
-`collection add` takes a single path argument: it appends the path to `[collections] collections` in `<data-dir>/archon-search.toml` (default `~/.archon-search/archon-search.toml`; `ARCHON_SEARCH_CONFIG` overrides), names the collection after the folder (a longer name such as `b_docs` when another configured folder holds it), and ingests the directory. Alternatively, drive it over HTTP via the `/collections` and ingest endpoints (see `GET /openapi.json`).
+`collection add` takes a single path argument: it appends the path to `[collections] collections` in `<data-dir>/archon-search.toml` (default `~/.archon-search/archon-search.toml`; `ARCHON_SEARCH_CONFIG` overrides), names the collection after the folder (a longer name such as `b_docs` when another configured folder holds it), and ingests the directory. It needs a running server and an admin key; `--model <name>` picks the collection's embedding model, `--wait` follows the ingest job and `--json` prints the job. Alternatively, drive it over HTTP via the `/collections` and ingest endpoints (see `GET /openapi.json`).
 
 With a collection already ingested:
 

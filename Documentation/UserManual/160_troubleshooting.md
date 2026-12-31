@@ -265,11 +265,15 @@ See [`90_export_import.md`](./90_export_import.md) for the full export/import wo
 2. **Re-ingest** after fixing the root cause: `archon-search ingest <path>` (or `POST /ingest`).
 3. **Tune retry policy**: raise `[maintenance].retry_max_age_hours` (default 72) or `retry_max_attempts` (default 3). The `[maintenance]` section is read once at startup, so restart the server for a change to take effect. Raising a limit never revives a `FAILED_EXPIRED` job — it applies only to jobs still `FAILED`; re-submit the expired ones (step 2).
 
+## Symptom: a sync reports a collection skipped as busy
+
+A startup sync or `POST /sync` does not write a collection while a job may still write it (an ingest, including the first indexing of an added folder, a reindex, an import and so on) or while another write holds its lock. The log says `sync: collection '<name>' skipped — …`, and a `POST /sync` job's `result["errors"]` says `sync of collection '<name>' skipped: the collection is busy with another write; the next sync retries it`; a startup sync job has no such list, only the `error` `startup sync completed with per-collection errors`. After a crash, such a sync reports errors and so does not clear the suppressed state: run `archon-search sync` again when the job has ended.
+
 ## Symptom: 403, 413 or 503 `ingest_busy` from a call that used to work
 
 These came with the 2026-10-25 hardening (see `BREAKING.md`):
 
-- **`403 {"detail": "this operation requires an admin API key"}`** — `POST /keys/rotate`, `POST /sync`, `POST /backup/trigger`, `POST /maintenance/trigger`, `POST /collections/`, `GET /telemetry/*` and the MCP `rotate_key` tool need the default key (admin). A namespace key or `[namespaces]` token gets `403`. `a non-admin API key can only manage keys in its own namespace` means a key call named another namespace or asked for `admin`.
+- **`403 {"detail": "this operation requires an admin API key"}`** — `POST /keys/rotate`, `POST /sync`, `POST /backup/trigger`, `POST /maintenance/trigger`, `POST /collections/`, `DELETE /collections/{name}` of a folder in `[collections].collections`, `GET /telemetry/*` and the MCP `add_collection` and `rotate_key` tools (and `delete_collection` of such a folder) need the default key or another admin key. A namespace key or `[namespaces]` token gets `403`. `a non-admin API key can only manage keys in its own namespace` means a key call named another namespace or asked for `admin`.
 - **`400 path is unsafe: path-based ingest by this API key needs the operator to set [ingest].allowed_roots; send the content as inline documents instead`** — a non-admin key cannot ingest by path until the operator sets `[ingest].allowed_roots`; see [`50_ingestion_and_collections.md`](./50_ingestion_and_collections.md#letting-a-team-key-ingest-by-path). `outside_allowed_roots`, `denied_location` and `symlink_path` (the `path` itself is a symlink: send the real path) are the other reasons.
 - **`413 request_body_too_large`** — the body exceeds `[server].max_request_body_mb` (default 32), refused before authentication. A file over `[ingest].max_file_mb` (default 100) is a `413 file_too_large`.
 - **`503 ingest_busy` with `Retry-After`** — `[ingest].max_concurrent_tasks` (default 4) ingest jobs are already running; retry after the delay.

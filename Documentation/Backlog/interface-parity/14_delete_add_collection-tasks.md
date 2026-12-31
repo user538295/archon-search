@@ -351,7 +351,7 @@ flowchart LR
     - Tests
         - #manual_test — Add, watch, follow, delete on all three — default and second-namespace key, watching on; a real agent over MCP follows the job with `get_job` and reads a refusal; CLI output at 80 and 120 columns (non-automatable: installed wheel with real models, an agent judging the texts, human readability; the behaviour is covered by the e2e tests of T-1, T-2 and T-4)
 
-- [ ] **T-6** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-6** — Project close-out & acceptance fact-check #tester-role
     - — · 8.0h
     - needs all prior tasks · completes (acceptance gate)
     - Tests

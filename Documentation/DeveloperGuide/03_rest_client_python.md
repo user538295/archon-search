@@ -97,7 +97,7 @@ detail = client.get("/collections/code-archon-search").raise_for_status().json()
 
 ## Adding a collection (async ingest)
 
-`POST /collections/` accepts `{"path": "<dir>"}` and returns `202` plus a `JobResponse`:
+`POST /collections/` needs an admin key (`403` otherwise). It accepts `{"path": "<dir>"}`, optionally with `"embedding_model": "<name>"` (default: the server's; an unsupported name is `422`), and returns `202` plus a `JobResponse`. `503` `ingest_busy` or `store_busy` with `Retry-After` means retry later:
 
 ```python
 r = client.post("/collections/", json={"path": "/Users/me/docs/specs"})
@@ -232,7 +232,7 @@ r.raise_for_status()
 # {"name": "code-archon-search", "deleted": true}
 ```
 
-`404` if the name is unknown or belongs to another namespace; `409` if the path is only present in `pinned_collections` (must be removed from config first).
+Deleting removes the collection, its graph data and its entry in the folder list; the files on disk stay. `404` if the name is unknown or belongs to another namespace; `403` for a folder of `[collections].collections` without an admin key; `409` if the path is only present in `pinned_collections` (must be removed from config first); `503` `store_busy` while a job or another write is using the collection. A delete that fails part way answers `500`; the same delete again finishes it.
 
 ## Related documents
 

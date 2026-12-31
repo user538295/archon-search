@@ -136,7 +136,7 @@ The server reads configuration only at startup, so changes to `~/.archon-search/
 archon-search stop && archon-search start
 ```
 
-On-disk corpus changes are separate — the file watcher (`archon_search/watcher.py`) and sync layer pick them up at runtime without a restart.
+On-disk corpus changes are separate — the file watcher (`archon_search/watcher.py`) and sync layer pick them up at runtime without a restart. With `[collections].watch = true`, a folder added with `collection add` is watched without a restart too (see [Watcher behavior](50_ingestion_and_collections.md#watcher-behavior)).
 
 If you changed `[database].chunk_size` and left `[database].auto_reindex_on_chunk_size_change = true` (the default), affected collections are reindexed on the next start.
 

@@ -292,8 +292,9 @@ _ERROR_500_REMOVE_COLLECTION = {
     500: {
         "model": ErrorDetail,
         "description": (
-            f"{_CONFIG_PERSIST_500_DESCRIPTION}; or the table drop or meta-row delete failed "
-            f"(code {COLLECTION_DROP_FAILED_CODE}); a failed table drop rolls the config change back"
+            f"{_CONFIG_PERSIST_500_DESCRIPTION}; or the graph data removal, table drop or meta-row delete failed "
+            f"(code {COLLECTION_DROP_FAILED_CODE}); a failed graph data removal or table drop rolls the config "
+            "change back"
         ),
     },
 }
@@ -380,7 +381,8 @@ async def add_collection(
     },
 )
 async def remove_collection(name: str, request: Request) -> DeleteResponse | JSONResponse:
-    """Remove a collection: its entry in the config lists, its LanceDB table and its metadata. Files on disk stay.
+    """Remove a collection: its entry in the config lists, its graph data, its LanceDB table and its metadata. Files
+    on disk stay.
 
     Deleting a folder of the config's collection list needs an admin key (``403``); a pinned-only folder is refused
     for every key (``409``). A collection the caller does not see is ``404``, before either rule.

@@ -246,3 +246,9 @@ The agent finished all three steps without help. Its judgement: the descriptions
 ## Cleanup
 
 The server was stopped and `$T` (data, keys, MCP config, venv, corpus) moved to `~/.Trash`.
+
+## Re-run of step 5 after the `add_collection` description change (2026-12-31): PASS
+
+Same isolation and `claude -p` options as above (`claude` 2.1.352, `claude-opus-5-5`), against wheel `26.10.2296.post1.dev557` built from the main checkout at `31abd722` with its uncommitted changes, on port 62048. `listed` was added by CLI first. The agent added `agent-folder` (`add_collection`, then `get_job` `DONE`), was refused `listed` with `{"error": "collection already registered", "code": "conflict"}` and `relative/folder` with `{"error": "path is unsafe: not_absolute", "code": "path_unsafe"}`, then deleted `agent_folder` (`{"name": "agent_folder", "deleted": true}`) and confirmed with `list_collections` that only `listed` remained.
+
+The agent reported that the description now told it what both refusal codes mean, that a refused add changes nothing, and to give an absolute path after `path_unsafe`. Still unclear to it: `conflict` comes with no next step and does not say which of its two causes applied; "not allowed" under `path_unsafe` lists no reasons; `delete_collection` does not say whether a folder added at run time counts as a listed one. This replaces the first run's remark that `add_collection` does not mention `conflict`; the refusal texts themselves are unchanged. The server was stopped and `$T` moved to `~/.Trash`.
