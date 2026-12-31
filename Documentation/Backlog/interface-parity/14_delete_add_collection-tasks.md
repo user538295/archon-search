@@ -247,7 +247,7 @@ flowchart LR
 
 ### Phase 4 · A new collection starts with no old graph data *(also over leftovers of earlier releases)*
 
-- [ ] **BE-9** — Drop a name's old graph tables before its chunk table is first created, and at add when it has none #backend-role
+- [x] **BE-9** — Drop a name's old graph tables before its chunk table is first created, and at add when it has none #backend-role
     - Frameworks & Drivers · 8.0h
     - needs BE-7, BE-4, BE-5 · completes C3, S21
     - `drop_orphan_graph` in [store.py](../../../archon_search/store.py), called by `ensure_collection` (lock only when the table is missing) and by the service's add under its lock.

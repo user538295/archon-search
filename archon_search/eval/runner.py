@@ -925,9 +925,13 @@ async def _ingest_corpus(
         # def/ref edges. Pre-create the table (mirrors
         # build_communities_for_eval's ensure_graph_tables calls for the
         # multihop/synonym-bridge collections) so every code-lane document,
-        # including the first, is extracted successfully.
+        # including the first, is extracted successfully. The chunk table comes
+        # first: creating a collection drops the graph tables its name holds.
+        embedder = code_lane_pipeline._global_embedder
+        await embedder.embed([""])  # initialises embedding_dim
         for _col in _CODE_LANE_EVAL_COLLECTIONS:
             if _col in by_collection:
+                await code_lane_pipeline.store.ensure_collection(_col, embedder.embedding_dim, namespace="default")
                 await code_lane_graph_store.ensure_graph_tables(_col, ns="default")
 
     try:

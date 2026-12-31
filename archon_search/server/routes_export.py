@@ -73,12 +73,14 @@ from archon_search.server.schemas import ErrorDetail, JobResponse
 from archon_search.services.collection_registry_service import (
     collection_job_in_progress_detail,
 )
+from archon_search.services.service_error import COLLECTION_BUSY_DETAIL
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,
     META_MAX_FIELDS,
     STORE_SCHEMA_VERSION,
     CollectionOwnershipError,
     SearchStore,
+    StoreBusyError,
     normalize_ingested_by,
     validate_chunk_record,
 )
@@ -738,6 +740,15 @@ async def _ensure_meta_row(job: ImportJob, manifest: dict[str, Any], search_stor
     async with search_store.locked_collection_meta(job.collection, job.namespace) as existing:
         if existing is not None:
             return False
+        # An archive without chunks has no table yet, so this row is what creates the collection: the graph data
+        # left under the name goes first.
+        try:
+            await search_store.drop_orphan_graph(job.collection)
+        except Exception:
+            logger.warning(
+                "_import_task: could not remove old graph data of collection %r; importing it anyway",
+                job.collection, exc_info=True,
+            )
         await search_store.update_collection_meta(
             CollectionMeta(
                 name=job.collection,
@@ -961,6 +972,12 @@ async def _import_task(
         logger.warning("_import_task: embedder not ready for job %s — %s", job_id, exc)
         try:
             store.update(job_id, status=JobStatus.FAILED, error=EMBEDDER_NOT_READY_DETAIL)
+        except (KeyError, OSError):
+            logger.error("_import_task: could not persist FAILED status for job %s", job_id)
+    except StoreBusyError:
+        logger.warning("_import_task: job %s: a collection lock was not acquired in time", job_id, exc_info=True)
+        try:
+            store.update(job_id, status=JobStatus.FAILED, error=COLLECTION_BUSY_DETAIL)
         except (KeyError, OSError):
             logger.error("_import_task: could not persist FAILED status for job %s", job_id)
     except (ArchiveRejectedError, PathUnsafeError) as exc:

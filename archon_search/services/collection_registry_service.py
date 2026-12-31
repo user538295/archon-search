@@ -270,6 +270,11 @@ class CollectionRegistryService:
             # An ingest may have stored the name since the first read; its row must not be overwritten by the stub.
             if name in await self._stored_names():
                 raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_NAME_REGISTERED_DETAIL)
+            # A new collection starts with no graph data, also before it has any content.
+            try:
+                await self._search_store.drop_orphan_graph(name)
+            except Exception:
+                logger.warning("Failed to remove old graph data of collection %s; adding it anyway", name, exc_info=True)
             stub_attempted = True
             await self._search_store.update_collection_meta(
                 CollectionMeta(

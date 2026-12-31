@@ -6,6 +6,7 @@ import contextlib
 import hashlib
 import inspect
 import json
+import logging
 import tomllib
 from collections.abc import AsyncIterator, Coroutine
 from dataclasses import dataclass, field
@@ -919,3 +920,21 @@ async def test_add_rollbackSaveFails_loggedAsError(
         (r.levelname, r.getMessage()) for r in caplog.records
     ]
     assert server.config.collections == []
+
+
+async def test_add_graphRemovalFails_stillAccepted(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def fail(collection: str) -> None:
+        raise OSError("graph tables unavailable")
+
+    monkeypatch.setattr(server.store, "drop_orphan_graph", fail)
+    folder = server.folder("docs")
+
+    with caplog.at_level(logging.WARNING):
+        job = await _add(server, folder)
+
+    assert job.collection == "docs"
+    assert server.config.collections == [folder]
+    assert await server.has_row("docs")
+    assert any(r.levelno == logging.WARNING and "old graph data" in r.getMessage() for r in caplog.records)

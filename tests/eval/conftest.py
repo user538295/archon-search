@@ -175,7 +175,7 @@ async def measured_graph_eval(
         graph_store = GraphStore(db_path=str(lancedb_root))
         await graph_store.connect()
         try:
-            await _write_eval_graph(graph_store)
+            await _write_eval_graph(graph_store, lancedb_root / "lancedb")
         finally:
             await graph_store.disconnect()
         report = await measure_eval_suite(CORPUS_ROOT, RUNTIME_CONFIG_PATH, lancedb_root=lancedb_root)
@@ -188,8 +188,11 @@ async def measured_graph_eval(
 # ---------------------------------------------------------------------------
 
 
-async def _write_eval_graph(graph_store: GraphStore) -> dict[str, GraphStore]:
+async def _write_eval_graph(graph_store: GraphStore, chunk_db_path: Path) -> dict[str, GraphStore]:
     """Write the graph fixture into the connected *graph_store*; return the store per collection written.
+
+    Each collection's chunk table is created first, in the store at *chunk_db_path* that will ingest the corpus:
+    creating a chunk table drops the graph tables its name holds.
 
     1. multihop-musique and multihop-2wiki: entity nodes + related_to edges for Leiden
        community detection (deferred to measure_eval_suite after corpus ingest).
@@ -199,6 +202,7 @@ async def _write_eval_graph(graph_store: GraphStore) -> dict[str, GraphStore]:
     """
     import hashlib
 
+    from archon_search.eval.backends import EvalEmbedderBackend
     from archon_search.graph_types import (
         EntityType,
         GraphEdge,
@@ -207,8 +211,18 @@ async def _write_eval_graph(graph_store: GraphStore) -> dict[str, GraphStore]:
         make_stable_edge_id,
         make_stable_entity_id,
     )
+    from archon_search.store import SearchStore
 
     ns = "default"
+    syn_collection = "synonym-bridge"
+    embedding_dim = len(EvalEmbedderBackend().encode([""])[0])
+    chunk_store = SearchStore(chunk_db_path)
+    await chunk_store.connect()
+    try:
+        for name in ("multihop-musique", "multihop-2wiki", syn_collection):
+            await chunk_store.ensure_collection(name, embedding_dim)
+    finally:
+        await chunk_store.disconnect()
     graph_stores: dict[str, GraphStore] = {}
 
     # Process each multihop collection
@@ -312,7 +326,6 @@ async def _write_eval_graph(graph_store: GraphStore) -> dict[str, GraphStore]:
     #   3. get_neighbours(kubernetes_node) → returns node "K8s"
     #   4. expands query with "K8s" → K8s doc scores higher via lexical match
     # ------------------------------------------------------------------
-    syn_collection = "synonym-bridge"
     await graph_store.ensure_graph_tables(syn_collection, ns=ns)
 
     # Use a stable dummy source_doc_id for the synonym nodes (they are
@@ -394,7 +407,7 @@ def build_communities_for_eval(eval_tmp_lancedb_root: Path):
     async def _connect_and_write() -> dict[str, GraphStore]:
         await graph_store.connect()
         try:
-            return await _write_eval_graph(graph_store)
+            return await _write_eval_graph(graph_store, eval_tmp_lancedb_root / "lancedb")
         except Exception:
             await graph_store.disconnect()
             raise

@@ -35,12 +35,14 @@ from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
     EmbedderNotReadyError,
 )
+from archon_search.graph_store import GraphStore, graph_tables_of_collection
 from archon_search.jobs.export_archive import (
     EXPORT_SCHEMA_VERSION,
     ArchiveRejectedError,
     quote_archive_value,
 )
 from archon_search.jobs.store import JobStore
+from archon_search.lance_session import list_all_table_names
 from archon_search.server import _job_warmup
 from archon_search.server.routes_export import (
     IMPORT_FAILED_DETAIL,
@@ -54,6 +56,7 @@ from archon_search.services.collection_registry_service import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
 )
+from archon_search.services.service_error import COLLECTION_BUSY_DETAIL
 from archon_search.store import _META_MAX_VAL_LEN, META_MAX_FIELDS, SearchStore
 from archon_search.types import (
     CommunityRebuildJob,
@@ -137,6 +140,7 @@ def _make_archive(
     doc_overrides: dict[int, dict[str, object]] | None = None,
     blank_line_before: int | None = None,
     namespace: str = DEFAULT_NAMESPACE,
+    description: str = "",
 ) -> None:
     """Build a minimal valid .tar.gz archive with the given chunks.
 
@@ -173,7 +177,7 @@ def _make_archive(
         "exported_at": datetime.now(UTC).isoformat(),
         "doc_count": len(chunks),
         "active_embedding_model": active_embedding_model,
-        "description": "",
+        "description": description,
     }
     manifest_bytes = json.dumps(manifest).encode()
 
@@ -3213,3 +3217,66 @@ async def test_import_task_embedder_not_ready_reports_sanitized_detail(
     finished = tmp_job_store.get(import_job.job_id)
     assert finished.status == JobStatus.FAILED
     assert finished.error == EMBEDDER_NOT_READY_DETAIL
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_import_task_emptyArchive_dropsOldGraphBeforeItsRow(
+    tmp_path: Path,
+    tmp_job_store: JobStore,
+    tmp_search_store: SearchStore,
+    search_config: SearchConfig,
+    mock_pipeline: MagicMock,
+    mock_embedder_cache: MagicMock,
+) -> None:
+    """An archive without chunks creates its collection with a bare row only; leftover graph data still goes."""
+    col = "empty-over-leftovers"
+    archive_path = tmp_path / "empty.tar.gz"
+    _make_archive(archive_path, col, [], description="Nothing in it.")
+    graph = GraphStore(tmp_path / "db")
+    await graph.connect()
+    try:
+        await graph.ensure_graph_tables(col, DEFAULT_NAMESPACE)
+        await graph.ensure_graph_tables("other", DEFAULT_NAMESPACE)
+    finally:
+        await graph.disconnect()
+
+    import_job = _make_import_job(col, str(archive_path), tmp_job_store)
+    await _import_task(
+        import_job, tmp_job_store, tmp_search_store, mock_pipeline, mock_embedder_cache, search_config
+    )
+
+    finished = tmp_job_store.get(import_job.job_id)
+    assert finished is not None
+    assert finished.status == JobStatus.DONE, f"Expected DONE, got {finished.status}: {finished.error}"
+    assert await tmp_search_store.get_collection_meta(col, DEFAULT_NAMESPACE) is not None
+    tables = await list_all_table_names(tmp_search_store._db)
+    assert graph_tables_of_collection(tables, col) == []
+    assert graph_tables_of_collection(tables, "other")
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_import_task_lockBusyAtTableCreation_failsAsStoreBusy(
+    tmp_path: Path,
+    tmp_job_store: JobStore,
+    tmp_search_store: SearchStore,
+    search_config: SearchConfig,
+    mock_pipeline: MagicMock,
+    mock_embedder_cache: MagicMock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("archon_search.store.INGEST_LOCK_TIMEOUT_S", 0.05)
+    col = "busy-import"
+    archive_path = tmp_path / "busy.tar.gz"
+    _make_archive(archive_path, col, [_chunk(_doc_id(), 0)])
+    import_job = _make_import_job(col, str(archive_path), tmp_job_store)
+
+    async with tmp_search_store.locked_collection(col):
+        await _import_task(
+            import_job, tmp_job_store, tmp_search_store, mock_pipeline, mock_embedder_cache, search_config
+        )
+
+    finished = tmp_job_store.get(import_job.job_id)
+    assert finished is not None
+    assert (finished.status, finished.error) == (JobStatus.FAILED, COLLECTION_BUSY_DETAIL)

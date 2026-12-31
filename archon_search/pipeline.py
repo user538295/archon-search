@@ -1057,8 +1057,8 @@ class SearchPipeline:
 
         # Persist
         with record_stage("persist"):
-            await self.store.ensure_collection(collection, embedder.embedding_dim, namespace=namespace)
             try:
+                await self.store.ensure_collection(collection, embedder.embedding_dim, namespace=namespace)
                 await self.store.delete_document(collection, doc_id, namespace=namespace, skip_fts_optimize=True)
             except StoreBusyError:
                 return IngestResult(doc_id=doc_id, chunks_created=0, status="error", warnings=acl_warnings)

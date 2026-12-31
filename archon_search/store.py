@@ -1050,24 +1050,38 @@ class SearchStore:
     ) -> None:
         """Create the LanceDB table for *collection* if it does not already exist.
 
-        Idempotent: a pre-existing table with the same name is left untouched
-        (``exist_ok=True``), even if its embedding dimension differs. Another namespace's collection is refused
+        Idempotent: a pre-existing table with the same name is left untouched, even if its embedding dimension
+        differs, and no lock is taken. Another namespace's collection is refused
         (:meth:`assert_collection_access`) — before anything is created, so a refusal changes nothing. The check is
         lock-free: this call writes no row, and the writers that do re-check under the lock.
+
+        A missing table is created under ``lock_for(collection)``, after :meth:`drop_orphan_graph`: whatever graph
+        tables the name holds then belong to an earlier collection. A failed removal is logged and the table is
+        created anyway. The caller holds no lock of the collection (it is not reentrant).
 
         Raises:
             CollectionOwnershipError: if another namespace owns *collection*.
             RuntimeError: if the store is not connected.
+            StoreBusyError: if the table is missing and the lock cannot be acquired within ``INGEST_LOCK_TIMEOUT_S``.
             ValueError: if *collection* is not a valid collection name.
         """
         self._validate_collection(collection)
         db = self._require_connected()
         await self._require_collection_access(db, collection, namespace)
-        await db.create_table(
-            collection,
-            schema=self._schema(embedding_dim),
-            exist_ok=True,
-        )
+        if collection in await list_all_table_names(db):
+            return
+        async with self.locked_collection(collection):
+            try:
+                await self.drop_orphan_graph(collection)
+            except Exception:
+                logger.warning(
+                    "Failed to remove old graph data of collection %r; creating it anyway", collection, exc_info=True
+                )
+            await db.create_table(
+                collection,
+                schema=self._schema(embedding_dim),
+                exist_ok=True,
+            )
 
     async def drop_collection(self, name: str, *, namespace: str, _locked_by_caller: bool = False) -> None:
         """Drop a LanceDB table by name; only the namespace that owns it may.
@@ -1133,6 +1147,22 @@ class SearchStore:
         for table in tables:
             await db.drop_table(table)
         return GraphRemoval(collection, len(tables))
+
+    async def drop_orphan_graph(self, collection: str) -> GraphRemoval:
+        """:meth:`drop_collection_graph` when *collection* has no chunk table, else nothing is dropped.
+
+        The caller holds ``lock_for(collection)``, so no writer creates the table meanwhile; graph data is written only
+        after the chunk table exists, so nothing a current writer wrote can go.
+
+        Raises:
+            CollectionLockNotHeldError: if the table is missing and ``lock_for(collection)`` is not held.
+            RuntimeError: if the store is not connected.
+            ValueError: if *collection* is not a valid collection name.
+        """
+        self._validate_collection(collection)
+        if collection in await list_all_table_names(self._require_connected()):
+            return GraphRemoval(collection, 0)
+        return await self.drop_collection_graph(collection)
 
     async def rename_collection(self, old: str, new: str) -> None:
         """Rename a LanceDB table from *old* to *new*.

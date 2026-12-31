@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -11,10 +12,10 @@ import pytest
 
 from archon_search import community_builder
 from archon_search.config import MaintenanceConfig
-from archon_search.graph_store import GraphStore
+from archon_search.graph_store import GraphStore, graph_tables_of_collection
 from archon_search.jobs.maintenance_loop import MaintenanceLoop
 from archon_search.lance_session import list_all_table_names
-from archon_search.store import CollectionLockNotHeldError, SearchStore
+from archon_search.store import CollectionLockNotHeldError, SearchStore, StoreBusyError
 
 _NAMESPACES = ("default", "tenant-a")
 # Names that share text with "docs" but are other collections.
@@ -162,3 +163,52 @@ async def test_stopGraphWork_dropsIdleRebuildLocksOfThatName(tmp_path: Path, mon
     assert community_builder._get_rebuild_lock("tenant-a", "docs") is held
     assert community_builder._get_rebuild_lock("default", "docs2") is other
     assert ("default", "docs") not in community_builder._rebuild_locks
+
+
+async def test_ensureCollection_dropsOldGraphOnlyWhenTableMissing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr("archon_search.store.INGEST_LOCK_TIMEOUT_S", 0.05)
+    store = SearchStore(tmp_path)
+    graph = GraphStore(tmp_path)
+    await store.connect()
+    await graph.connect()
+
+    async def graph_tables(collection: str) -> list[str]:
+        return graph_tables_of_collection(await list_all_table_names(store._db), collection)
+
+    try:
+        for collection in ("docs", "docs2", "other"):
+            await graph.ensure_graph_tables(collection, "default")
+
+        await store.ensure_collection("docs", _EMBEDDING_DIM)
+
+        assert await graph_tables("docs") == []
+        assert await graph_tables("docs2")
+
+        # With the chunk table there, its graph data is its own: nothing is dropped and no lock is taken.
+        await graph.ensure_graph_tables("docs", "default")
+        written = await graph_tables("docs")
+        async with store.locked_collection("docs"):
+            await store.ensure_collection("docs", _EMBEDDING_DIM)
+            assert (await store.drop_orphan_graph("docs")).dropped == 0
+        assert await graph_tables("docs") == written
+
+        async with store.locked_collection("docs2"):
+            with pytest.raises(StoreBusyError):
+                await store.ensure_collection("docs2", _EMBEDDING_DIM)
+        assert "docs2" not in await list_all_table_names(store._db)
+        assert await graph_tables("docs2")
+
+        # A removal that fails is logged; the collection is created anyway.
+        async def fail(collection: str) -> None:
+            raise OSError("graph work unstoppable")
+
+        store.stop_graph_work = fail
+        with caplog.at_level(logging.WARNING):
+            await store.ensure_collection("other", _EMBEDDING_DIM)
+        assert "other" in await list_all_table_names(store._db)
+        assert any("old graph data" in r.getMessage() for r in caplog.records)
+    finally:
+        await graph.disconnect()
+        await store.disconnect()
