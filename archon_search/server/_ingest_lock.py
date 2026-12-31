@@ -1,6 +1,6 @@
 """Pre-acquire per-collection ingest lock for REST handlers.
 
-Shared lock-acquisition logic of POST /ingest, POST /collections/, DELETE /collections/{name},
+Shared lock-acquisition logic of POST /ingest, POST /collections/,
 POST /collections/{name}/reindex, POST /collections/{name}/reindex-metadata and
 POST /graph/{collection}/rebuild-communities (the last three through ``_collection_job.create_collection_job``,
 which creates their job and its meta pointer under the lock).
@@ -27,7 +27,8 @@ import archon_search.constants as _constants
 from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import CollectionOwnershipError
 
-#: ``detail`` of the lock-timeout 503 of every :func:`acquire_collection_lock_or_503` caller. Names no operation
+#: ``detail`` of the lock-timeout 503 of every :func:`acquire_collection_lock_or_503` caller, and of
+#: DELETE /collections/{name}, which answers it through :func:`store_busy_503`. Names no operation
 #: because the write holding the lock is unknown and need not be a reindex.
 STORE_BUSY_DETAIL = "collection is busy with another write; retry after Retry-After seconds"
 #: OpenAPI description of the 503 :func:`acquire_collection_lock_or_503` answers when the lock wait times out.

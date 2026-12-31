@@ -330,7 +330,7 @@ def test_detail_metadataFailure_503(tmp_path: Path, monkeypatch: pytest.MonkeyPa
                 "detail": "service unavailable: metadata store could not be reached",
                 "code": "metadata_store_error",
             }
-            assert removal.status_code == 500, f"{method}: {removal.text}"
+            assert (removal.status_code, removal.json()) == (503, response.json()), f"{method}: {removal.text}"
         spec = client.app.openapi()["paths"]["/collections/{name}"]
         assert "503" in spec["get"]["responses"]
 

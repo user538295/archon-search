@@ -228,8 +228,8 @@ def test_delete_collection_wrong_namespace_returns_403_or_404(
 
         # Attempt DELETE as namespace-B — must be rejected.
         del_resp = client.delete(f"/collections/{col_name}", headers=_auth(key_b))
-        assert del_resp.status_code in {403, 404}, (
-            f"Expected 403 or 404 when namespace-B attempts to delete a namespace-A "
+        assert del_resp.status_code == 404, (
+            f"Expected 404 when namespace-B attempts to delete a namespace-A "
             f"collection; got {del_resp.status_code}: {del_resp.text}"
         )
 

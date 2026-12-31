@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -96,15 +95,13 @@ from archon_search.server.schemas import (
     render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
-from archon_search.services.collection_registry_service import (
-    COLLECTION_WRITER_IN_PROGRESS_DETAIL,
-    collection_job_in_progress_detail,
-)
+from archon_search.services.collection_registry_service import CollectionDeleteCommand
 from archon_search.services.collections_service import (
     CollectionUpdateCommand,
     lookup_visible,
 )
 from archon_search.services.container import (
+    build_collection_registry_service_from_state,
     build_collections_service_from_state,
     build_documents_service_from_state,
 )
@@ -115,7 +112,6 @@ from archon_search.services.documents_service import (
 )
 from archon_search.services.service_error import (
     COLLECTION_DROP_FAILED_CODE,
-    COLLECTION_DROP_FAILED_DETAIL,
     CONFIG_PERSIST_FAILED_CODE,
     CONFIG_PERSIST_FAILED_DETAIL,
     DOCUMENT_NOT_FOUND_DETAIL,
@@ -135,9 +131,7 @@ from archon_search.sync import (
     added_collection_name,
     configured_collection_paths,
     forget_folder_name,
-    manifest_remove_entry,
     record_folder_names,
-    sync_manifest_path,
 )
 from archon_search.types import (
     DescriptionJob,
@@ -223,38 +217,6 @@ def _registered_paths(config: SearchConfig) -> set[str]:
     return {_resolve_path(p) for p in config.collections + config.pinned_collections}
 
 
-def _drop_path_from_config(config: SearchConfig, resolved: str) -> Callable[[], None]:
-    """Remove *resolved* from both config path lists; return a callback re-inserting the removed entries.
-
-    The callback re-inserts only the removed entries at their original indexes, so running it after
-    an ``await`` cannot discard a change another request made to the lists in between. Defensively, an
-    entry is skipped rather than duplicated when its list already holds an entry resolving to the same
-    path (matched like the removal, so ``~/x`` and its absolute spelling are one entry).
-    """
-
-    def _split(paths: list[str]) -> tuple[list[str], list[tuple[int, str]]]:
-        kept: list[str] = []
-        removed: list[tuple[int, str]] = []
-        for index, p in enumerate(paths):
-            if _resolve_path(p) == resolved:
-                removed.append((index, p))
-            else:
-                kept.append(p)
-        return kept, removed
-
-    config.collections, removed_collections = _split(config.collections)
-    config.pinned_collections, removed_pinned = _split(config.pinned_collections)
-
-    def _restore() -> None:
-        for paths, removed in ((config.collections, removed_collections), (config.pinned_collections, removed_pinned)):
-            present = {_resolve_path(p) for p in paths}
-            for index, p in removed:
-                if _resolve_path(p) not in present:
-                    paths.insert(index, p)
-
-    return _restore
-
-
 def _save_config_after_rollback(config: SearchConfig, request: Request, reason: str) -> None:
     """Best-effort config save after an in-memory rollback; a failure is logged so the caller's status survives."""
     try:
@@ -263,16 +225,10 @@ def _save_config_after_rollback(config: SearchConfig, request: Request, reason: 
         logger.exception("Failed to rollback config after %s", reason)
 
 
-def _forget_unconfigured_folder(config: SearchConfig, resolved: str) -> bool:
-    """Forget the folder name of *resolved* unless the config holds that path; return whether it does not.
-
-    *resolved* is ``""`` for a collection with no configured folder, which has no name to forget.
-    """
-    if resolved in _registered_paths(config):
-        return False
-    if resolved:
+def _forget_unconfigured_folder(config: SearchConfig, resolved: str) -> None:
+    """Forget the folder name of *resolved* unless the config holds that path."""
+    if resolved not in _registered_paths(config):
         forget_folder_name(config.db_path, resolved)
-    return True
 
 
 def _rollback_config_entry(config: SearchConfig, request: Request, resolved: str, reason: str) -> None:
@@ -311,23 +267,6 @@ def _clear_recorded_progress(state_store: IndexingStateStore, name: str) -> None
         state_store.remove_collection(name)
     except Exception:
         logger.warning("Could not clear the recorded progress of collection %s", name, exc_info=True)
-
-
-def _forget_deleted_folder(config: SearchConfig, name: str, resolved: str) -> None:
-    """Forget the folder name and sync manifest entry of the deleted collection *name*, unless *resolved* is configured.
-
-    Left in place they would let the next sync drop content added under *name*. Best-effort: a failure is logged,
-    never raised.
-    """
-    try:
-        if _forget_unconfigured_folder(config, resolved):
-            manifest_remove_entry(sync_manifest_path(config.db_path), name)
-    except Exception:
-        logger.warning("Could not forget the folder of deleted collection %s", name, exc_info=True)
-
-
-def _collection_drop_failed_response() -> JSONResponse:
-    return JSONResponse({"detail": COLLECTION_DROP_FAILED_DETAIL, "code": COLLECTION_DROP_FAILED_CODE}, status_code=500)
 
 
 async def _visible_meta_or_404(
@@ -404,31 +343,6 @@ def _error_response(error: ServiceError) -> JSONResponse:
         ):
             return JSONResponse({"detail": error.detail}, status_code=500)
     assert_never(kind)
-
-
-def _collection_job_in_progress_503(job: IngestJob, name: str, ns: str) -> JSONResponse:
-    """Log and build the 503 ``store_busy`` refusing DELETE of *name* while *job* may write to it.
-
-    The job id appears in the detail only when *job* belongs to the caller's namespace *ns*.
-    """
-    logger.warning(
-        "DELETE /collections/%s refused: %s %s is %s (job namespace=%s, caller namespace=%s)",
-        name,
-        type(job).__name__,
-        job.job_id,
-        job.status.value,
-        job.namespace,
-        ns,
-    )
-    return store_busy_503(collection_job_in_progress_detail(job, ns))
-
-
-def _collection_writer_in_progress_503(name: str) -> JSONResponse:
-    """Log and build the 503 ``store_busy`` refusing DELETE of *name* while a write that creates no job may write it."""
-    logger.warning(
-        "DELETE /collections/%s refused: an MCP ingest or a collection sync is writing the collection", name
-    )
-    return store_busy_503(COLLECTION_WRITER_IN_PROGRESS_DETAIL)
 
 
 # ---------------------------------------------------------------------------
@@ -680,6 +594,7 @@ async def _write_stub_and_create_job(
         401: {"model": ErrorDetail},
         404: {"model": ErrorDetail},
         409: {"model": ErrorDetail},
+        **ADMIN_ONLY_RESPONSES,
         503: {
             "model": ErrorDetail,
             "description": (
@@ -687,151 +602,34 @@ async def _write_stub_and_create_job(
                 "or a job may still be writing to the collection (an ingest, reindex, import, migration, "
                 "community rebuild, or a metadata reindex that is not a dry run), "
                 "or a write that creates no job is (an MCP ingest_file / ingest_directory, a collection sync: startup, "
-                "POST /sync or filesystem watcher)"
+                "POST /sync or filesystem watcher); "
+                "or the collection metadata could not be read (code metadata_store_error, no Retry-After)"
             ),
         },
         **_ERROR_500_REMOVE_COLLECTION,
     },
 )
 async def remove_collection(name: str, request: Request) -> DeleteResponse | JSONResponse:
-    """Remove a collection: delete config entry and drop LanceDB data.
+    """Remove a collection: its entry in the config lists, its LanceDB table and its metadata. Files on disk stay.
 
-    Once the table is dropped — or, for a config-only collection (no meta row), the config entry removed — the
-    collection's base ingest jobs that are `FAILED` or `PENDING` — in every namespace, as the table is shared by
-    name — become `CANCELLED`, so no maintenance retry (re-)creates the collection (best-effort: a failed write is
-    logged and the delete still succeeds).
+    Deleting a folder of the config's collection list needs an admin key (``403``); a pinned-only folder is refused
+    for every key (``409``). A collection the caller does not see is ``404``, before either rule.
+
+    Once the collection is dropped, its base ingest jobs that are `FAILED` or `PENDING` — in every namespace, as the
+    table is shared by name — become `CANCELLED`, so no maintenance retry (re-)creates it (best-effort: a failed write
+    is logged and the delete still succeeds).
     """
-    config: SearchConfig = request.app.state.config
-    search_store = getattr(request.app.state, "search_store", None)
-    ns: str = request.state.namespace
-
-    path_to_name = configured_collection_paths(config)
-
-    # A collection is visible (and removable) if it has a meta row in this
-    # namespace — which a single-file `POST /ingest` writes even without adding
-    # a config path. When the store is absent, fall back to config membership.
-    meta = None
-    if search_store is not None:
-        meta = await _visible_meta_or_404(search_store, name, ns, path_to_name)
-    elif name not in path_to_name:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    resolved = path_to_name.get(name, "")
-
-    # Resolve config lists for comparison
-    collections_resolved = [_resolve_path(p) for p in config.collections]
-    pinned_resolved = [_resolve_path(p) for p in config.pinned_collections]
-
-    in_collections = resolved in collections_resolved
-    in_pinned = resolved in pinned_resolved
-
-    # Pinned-only: path is in pinned but NOT in collections — reject
-    if in_pinned and not in_collections:
-        raise HTTPException(
-            status_code=409,
-            detail=(
-                f"Collection {name!r} is pinned-only; remove it from "
-                "'pinned_collections' in config before deleting."
-            ),
-        )
-
-    # Acquire the per-collection lock before mutating — 503 if a write is in progress (None without a search store:
-    # nothing to lock).
-    lock_result = await acquire_collection_lock_or_503(search_store, name)
-    if isinstance(lock_result, JSONResponse):
-        return lock_result
-
-    collection_gone = False
-    config_removed = False
+    service = build_collection_registry_service_from_state(request.app.state)
     try:
-        if meta is None and search_store is not None:
-            # Read the row again under the lock: a first ingest that held the lock while this DELETE waited may have
-            # created the collection's table and meta row (dropped below like any collection's), or another
-            # namespace's meta row may now hide the config-only collection from this one (404).
-            meta = await _visible_meta_or_404(search_store, name, ns, path_to_name)
-
-        # Refuse if a job may still write this collection (JobStore.find_active_collection_job) — also for a
-        # config-only collection, whose first ingest creates the table and meta row. Holding the lock alone is not
-        # enough: no such job holds it for its whole run (_default_ingest_task_with_lock, for one, releases it early
-        # to avoid an asyncio.Lock re-entrancy deadlock with store.ingest_chunks), so the job store is the
-        # authoritative signal. The check must run under the lock, not before it: an ingest that held the lock while
-        # this DELETE waited turns RUNNING and releases it, and only a check made after acquiring sees that (TOCTOU).
-        # No job created through these routes can re-create the collection after the check: POST /ingest and
-        # POST /collections/ pre-acquire this lock before creating their ingest job, a maintenance retry waits for it
-        # before its claim, POST /collections/{name}/reindex, /reindex-metadata and /graph/{name}/rebuild-communities
-        # create their job and meta pointer under it from a meta row re-read under it (create_collection_job), and a
-        # rewrite migration created meanwhile opens the dropped table under this lock and fails cleanly. An import's
-        # force_overwrite drop makes the same lock + job check (routes_export._ensure_collection_absent), and PATCH, the
-        # in-place migrate and MCP update_collection re-read their meta row under this lock
-        # (SearchStore.locked_collection_meta), so none writes it back after this drop. Writers that create no job — an
-        # MCP ingest_file / ingest_directory and a collection sync (startup, POST /sync, filesystem watcher) — register
-        # in SearchStore.collection_writer (under this lock) for their whole run — a sync for each collection's write
-        # only — which this check reads (has_active_writer); a sync also skips a collection no longer in the live
-        # config (SearchCollectionSync._write_collection, app._sync_watched_collection), so it cannot re-create one
-        # deleted here.
-        job_store = getattr(request.app.state, "job_store", None)
-        active_job = job_store.find_active_collection_job(name, ns) if job_store is not None else None
-        if active_job is not None:
-            return _collection_job_in_progress_503(active_job, name, ns)
-        if search_store is not None and search_store.has_active_writer(name):
-            return _collection_writer_in_progress_503(name)
-
-        # Mutate the config only now, under the lock. The returned rollback re-inserts just
-        # the entries it removed, so it never discards config changes made by others meanwhile.
-        restore_config_lists = _drop_path_from_config(config, resolved)
-        persist_error = _persist_config_or_500(config, request, restore_config_lists)
-        if persist_error is not None:
-            return persist_error
-        config_removed = True
-
-        # Config-only collection (no meta row): nothing exists in the store to drop
-        # (drop_collection/delete_collection_meta would fail).
-        if meta is None:
-            collection_gone = True
-            if job_store is not None:
-                # Auxiliary (best-effort, never fails the DELETE): a retry of a failed first ingest would create the
-                # collection's table and meta row.
-                job_store.cancel_ingest_retries(name)
-            _clear_recorded_progress(request.app.state.state_store, name)
-            return DeleteResponse(name=name, deleted=True)
-
-        if search_store is not None:
-            try:
-                # lock_for(name) is already held above (search_store is not None
-                # ⇒ acquire_collection_lock_or_503 returned the acquired lock).
-                # KeyError: the table doesn't exist — that's fine. RuntimeError (store
-                # not connected, LanceDB failure) is a failed drop, handled below.
-                with contextlib.suppress(KeyError):
-                    await search_store.drop_collection(name, namespace=ns, _locked_by_caller=True)
-            except Exception:
-                logger.exception("Failed to drop collection %s; rolling back the config change", name)
-                restore_config_lists()
-                config_removed = False
-                _save_config_after_rollback(config, request, "collection drop failure")
-                return _collection_drop_failed_response()
-            collection_gone = True
-            if job_store is not None:
-                # Auxiliary (best-effort, never fails the DELETE): no maintenance retry may re-create the table.
-                job_store.cancel_ingest_retries(name)
-            try:
-                await search_store.delete_collection_meta(name, ns)
-            except Exception:
-                logger.exception("Failed to delete the meta row of dropped collection %s", name)
-                return _collection_drop_failed_response()
-        _clear_recorded_progress(request.app.state.state_store, name)
-    finally:
-        # Every exit that leaves the config entry removed: success, the 500 after the table was dropped, and a
-        # cancellation during the drop.
-        if config_removed:
-            _forget_deleted_folder(config, name, resolved)
-        if isinstance(lock_result, asyncio.Lock) and lock_result.locked():
-            lock_result.release()
-        if collection_gone and search_store is not None:
-            # Only after the release: discard_lock keeps an entry a queued waiter still needs. Also for a config-only
-            # collection: this DELETE created its entry (lock_for), which would otherwise outlive the collection.
-            search_store.discard_lock(name)
-
-    return DeleteResponse(name=name, deleted=True)
+        outcome = await service.delete(CollectionDeleteCommand(name), caller_identity(request))
+    except ServiceError as error:
+        if error.kind is ServiceErrorKind.STORE_BUSY:
+            # The lock-timeout body of every REST write names Retry-After; the service's text is for any interface.
+            return store_busy_503(STORE_BUSY_DETAIL)
+        return _error_response(error)
+    if outcome is None:
+        raise _collection_not_found(name)
+    return DeleteResponse(name=outcome.name, deleted=outcome.deleted)
 
 
 @router.get(

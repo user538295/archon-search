@@ -1212,6 +1212,11 @@ def test_add_collection_job_has_correct_namespace(
 # ---------------------------------------------------------------------------
 
 
+def _admin_token(app: Any, namespace: str) -> str:
+    """An admin key of *namespace*: deleting a folder of the collection list needs one."""
+    return asyncio.run(app.state.key_store.create(namespace, None, None, admin=True)).token
+
+
 def test_remove_collection_cross_namespace_404(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
@@ -1260,9 +1265,7 @@ def test_remove_collection_deletes_meta_row(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
 
-    caller_key = "d" * 64
     caller_ns = "tenantD"
-    cfg.namespaces = {caller_key: caller_ns}
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
@@ -1280,7 +1283,7 @@ def test_remove_collection_deletes_meta_row(
     app = create_app(cfg, tmp_store)
     app.state.search_store = mock_store
 
-    c = TestClient(app, headers={"Authorization": f"Bearer {caller_key}"})
+    c = TestClient(app, headers={"Authorization": f"Bearer {_admin_token(app, caller_ns)}"})
     response = c.delete(f"/collections/{name}")
 
     assert response.status_code == 200
@@ -1301,9 +1304,7 @@ def test_remove_collection_success_drops_table_and_meta(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
 
-    caller_key = "e" * 64
     caller_ns = "tenantE"
-    cfg.namespaces = {caller_key: caller_ns}
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
@@ -1330,7 +1331,7 @@ def test_remove_collection_success_drops_table_and_meta(
     app = create_app(cfg, tmp_store)
     app.state.search_store = mock_store
 
-    c = TestClient(app, headers={"Authorization": f"Bearer {caller_key}"})
+    c = TestClient(app, headers={"Authorization": f"Bearer {_admin_token(app, caller_ns)}"})
     response = c.delete(f"/collections/{name}")
 
     assert response.status_code == 200
@@ -1344,8 +1345,8 @@ def test_delete_collection_503_when_lock_held(
 ) -> None:
     """DELETE /collections/{name} returns 503 when the per-collection lock is already held."""
     # Shrink the real lock-acquisition timeout so the 503 path fires in ~0.1s instead of the
-    # production 30s (which was ~30s of pure serial dead-time in the suite). The route helper
-    # _ingest_lock.acquire_collection_lock_or_503 reads _constants.INGEST_LOCK_TIMEOUT_S live,
+    # production 30s (which was ~30s of pure serial dead-time in the suite). The lock wait of
+    # CollectionRegistryService.delete reads _constants.INGEST_LOCK_TIMEOUT_S live,
     # so patching the constants module takes effect without touching production defaults.
     lock_timeout_s = 0.1
     monkeypatch.setattr("archon_search.constants.INGEST_LOCK_TIMEOUT_S", lock_timeout_s)
@@ -1359,14 +1360,12 @@ def test_delete_collection_503_when_lock_held(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
 
-    caller_key = "f" * 64
     caller_ns = "tenantF"
-    cfg.namespaces = {caller_key: caller_ns}
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
 
-    # Pre-acquire the lock so acquire_collection_lock_or_503 times out.
+    # Pre-acquire the lock so the service's lock wait times out.
     held_lock = _asyncio.Lock()
 
     mock_store = MagicMock()
@@ -1402,7 +1401,7 @@ def test_delete_collection_503_when_lock_held(
     holder.start()
     ready.wait()
 
-    c = TestClient(app, headers={"Authorization": f"Bearer {caller_key}"})
+    c = TestClient(app, headers={"Authorization": f"Bearer {_admin_token(app, caller_ns)}"})
     response = c.delete(f"/collections/{name}")
 
     done.set()
@@ -1415,63 +1414,20 @@ def test_delete_collection_503_when_lock_held(
     mock_store.drop_collection.assert_not_called()
 
 
-def test_delete_acquires_lock_before_drop(
+def test_delete_holds_lock_during_drop(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """DELETE /collections/{name} calls acquire_collection_lock_or_503 before drop_collection."""
-    import asyncio as _asyncio
+    """DELETE drops the table while it holds the collection lock, and releases it afterwards."""
+    _app, client, mock_store, name, _ = _ingest_guard_app(tmp_path, tmp_store)
+    lock = mock_store.lock_for.return_value
+    held_at_drop: list[bool] = []
+    mock_store.drop_collection.side_effect = lambda *_args, **_kwargs: held_at_drop.append(lock.locked())
 
-    from archon_search.collection_meta import CollectionMeta
+    response = client.delete(f"/collections/{name}")
 
-    src = tmp_path / "ordered_col"
-    src.mkdir()
-    cfg = SearchConfig()
-    cfg.db_path = str(tmp_path / "search")
-    cfg.collections = [str(src)]
-
-    name = path_to_collection_name(str(src))
-    meta = CollectionMeta(name=name, namespace="default")
-
-    call_order: list[str] = []
-
-    acquired_lock = _asyncio.Lock()
-
-    async def _mock_acquire_lock(store, collection_name: str):
-        call_order.append("acquire")
-        await acquired_lock.acquire()
-        return acquired_lock
-
-    mock_store = MagicMock()
-    mock_store.get_collection_meta = AsyncMock(return_value=meta)
-
-    async def _mock_drop(n: str, **_kwargs) -> None:
-        call_order.append("drop")
-
-    mock_store.drop_collection = AsyncMock(side_effect=_mock_drop)
-    mock_store.delete_collection_meta = AsyncMock()
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-    mock_store.lock_for = MagicMock(return_value=_asyncio.Lock())
-    mock_store.has_active_writer = MagicMock(return_value=False)
-
-    app = create_app(cfg, tmp_store)
-    app.state.search_store = mock_store
-
-    key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
-    c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
-
-    with patch(
-        "archon_search.server.routes_collections.acquire_collection_lock_or_503",
-        side_effect=_mock_acquire_lock,
-    ):
-        response = c.delete(f"/collections/{name}")
-
-    assert response.status_code == 200
-    assert call_order == ["acquire", "drop"], (
-        f"Expected ['acquire', 'drop'], got {call_order!r}"
-    )
-    assert not acquired_lock.locked(), "Lock must be released after successful DELETE"
+    assert response.status_code == 200, response.text
+    assert held_at_drop == [True]
+    assert not lock.locked(), "Lock must be released after successful DELETE"
 
 
 def test_delete_collection_lock_released_on_exception(
@@ -1542,7 +1498,6 @@ def _make_mock_search_store_for_delete(collection_name: str, ns: str = "default"
 _INGEST_JOB_TIMESTAMP = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 #: Bound on each awaited step of the concurrent-request tests below: a hang fails the test instead of the run.
 _ASYNC_STEP_TIMEOUT_S = 5.0
-_TENANT_X_KEY = "x" * 64
 
 
 def _ingest_job(job_id: str, status: JobStatus, collection: str, namespace: str = "default") -> IngestJob:
@@ -1563,13 +1518,12 @@ def _ingest_guard_app(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
-    if caller_ns != "default":
-        key = _TENANT_X_KEY
-        cfg.namespaces = {key: caller_ns}
     name = path_to_collection_name(str(src))
     mock_search_store = _make_mock_search_store_for_delete(name, caller_ns)
     app = create_app(cfg, tmp_store)
     app.state.search_store = mock_search_store
+    if caller_ns != "default":
+        key = _admin_token(app, caller_ns)
     return app, TestClient(app, headers={"Authorization": f"Bearer {key}"}), mock_search_store, name, src
 
 
@@ -1757,7 +1711,7 @@ def test_delete_collection_503_when_collection_mutating_job_active(
     job = make_job(tmp_store, name, "default")
     tmp_store.update(job.job_id, status=active_status)
 
-    with caplog.at_level("WARNING", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("WARNING", logger="archon_search.services.collection_registry_service"):
         response = client.delete(f"/collections/{name}")
 
     assert response.status_code == 503, (
@@ -1769,7 +1723,7 @@ def test_delete_collection_503_when_collection_mutating_job_active(
     assert body["code"] == STORE_BUSY_CODE
     assert job.job_id in body["detail"], "the caller's own job id is shown, as for an active ingest"
     assert response.headers.get("Retry-After") == str(math.ceil(INGEST_LOCK_TIMEOUT_S))
-    [record] = [r for r in caplog.records if r.getMessage().startswith(f"DELETE /collections/{name} refused")]
+    [record] = [r for r in caplog.records if r.getMessage().startswith(f"Delete of collection {name!r} refused")]
     assert record.levelname == "WARNING"
     assert f": {type(job).__name__} {job.job_id} is {active_status.value} " in record.getMessage()
     mock_search_store.drop_collection.assert_not_called()
@@ -1851,7 +1805,7 @@ def test_delete_collection_503_shows_ingest_job_id_only_to_its_namespace(
     job_id = "namespaced-ingest-job-id"
     tmp_store.create_job(_ingest_job(job_id, JobStatus.RUNNING, name, namespace=job_ns))
 
-    with caplog.at_level("WARNING", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("WARNING", logger="archon_search.services.collection_registry_service"):
         response = client.delete(f"/collections/{name}")
 
     assert response.status_code == 503, f"DELETE dropped a collection an ingest writes to: {response.text}"
@@ -1862,7 +1816,7 @@ def test_delete_collection_503_shows_ingest_job_id_only_to_its_namespace(
     assert (job_id in response.text) is job_id_shown
     assert response.headers.get("Retry-After") == str(math.ceil(INGEST_LOCK_TIMEOUT_S))
     # The server log names the job even when the wire hides it from a foreign namespace.
-    [record] = [r for r in caplog.records if r.getMessage().startswith(f"DELETE /collections/{name} refused")]
+    [record] = [r for r in caplog.records if r.getMessage().startswith(f"Delete of collection {name!r} refused")]
     assert record.levelname == "WARNING"
     assert job_id in record.getMessage()
     mock_search_store.drop_collection.assert_not_called()
@@ -1908,7 +1862,7 @@ def test_delete_collection_503_while_a_writer_that_creates_no_job_is_active(
 
     mock_search_store.has_active_writer = MagicMock(side_effect=_active_writer)
 
-    with caplog.at_level("WARNING", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("WARNING", logger="archon_search.services.collection_registry_service"):
         response = client.delete(f"/collections/{name}")
 
     assert response.status_code == 503, response.text
@@ -1916,7 +1870,7 @@ def test_delete_collection_503_while_a_writer_that_creates_no_job_is_active(
     assert response.headers.get("Retry-After") == str(math.ceil(INGEST_LOCK_TIMEOUT_S))
     assert held_when_checked == [True]
     assert any(
-        r.levelname == "WARNING" and r.getMessage().startswith(f"DELETE /collections/{name} refused")
+        r.levelname == "WARNING" and r.getMessage().startswith(f"Delete of collection {name!r} refused")
         for r in caplog.records
     ), [r.getMessage() for r in caplog.records]
     mock_search_store.drop_collection.assert_not_called()
@@ -1953,9 +1907,8 @@ def test_delete_collection_200_when_no_writer_is_registered(tmp_path: Path, tmp_
 
 
 
-@pytest.mark.parametrize("with_store", [True, False], ids=["store", "no-store"])
 def test_delete_config_only_collection_503_while_a_job_writes_it(
-    tmp_path: Path, tmp_store: JobStore, with_store: bool
+    tmp_path: Path, tmp_store: JobStore
 ) -> None:
     """A configured collection with no meta row yet (its first ingest is RUNNING) is refused like any other: that
     ingest creates the table and meta row, which would outlive the DELETE. The config entry stays, the collection's
@@ -1964,8 +1917,6 @@ def test_delete_config_only_collection_503_while_a_job_writes_it(
     app, client, mock_search_store, name, src = _ingest_guard_app(tmp_path, tmp_store)
     mock_search_store.get_collection_meta = AsyncMock(return_value=None)
     mock_search_store.get_all_collections_meta = AsyncMock(return_value=[])
-    if not with_store:
-        app.state.search_store = None
     tmp_store.create_job(_ingest_job("first-ingest", JobStatus.RUNNING, name))
     tmp_store.create_job(_ingest_job("failed-ingest", JobStatus.FAILED, name))
 
@@ -1977,14 +1928,13 @@ def test_delete_config_only_collection_503_while_a_job_writes_it(
     }
     assert app.state.config.collections == [str(src)]
     assert _statuses(tmp_store, ["failed-ingest"]) == {"failed-ingest": JobStatus.FAILED}
-    if with_store:
-        mock_search_store.lock_for.assert_called_once_with(name)
-        assert not mock_search_store.lock_for.return_value.locked()
-        mock_search_store.discard_lock.assert_not_called()
+    mock_search_store.lock_for.assert_called_once_with(name)
+    assert not mock_search_store.lock_for.return_value.locked()
+    mock_search_store.discard_lock.assert_not_called()
 
 
 def test_delete_config_only_collection_200_without_an_active_job(tmp_path: Path, tmp_store: JobStore) -> None:
-    """With no job writing it, a config-only collection is removed from the config without touching its data, and
+    """With no job writing it, a config-only collection is removed from the config, its leftover table dropped, and
     the lock entry DELETE created for it is discarded — only after the release, as for a dropped collection — so
     no entry is left behind per deleted config-only name."""
     app, client, mock_search_store, name, _ = _ingest_guard_app(tmp_path, tmp_store)
@@ -1999,7 +1949,7 @@ def test_delete_config_only_collection_200_without_an_active_job(tmp_path: Path,
     assert response.status_code == 200, response.text
     assert response.json() == {"name": name, "deleted": True}
     assert app.state.config.collections == []
-    mock_search_store.drop_collection.assert_not_called()
+    mock_search_store.drop_collection.assert_awaited_once_with(name, namespace="default", _locked_by_caller=True)
     mock_search_store.delete_collection_meta.assert_not_called()
     mock_search_store.discard_lock.assert_called_once_with(name)
     assert held_at_discard == [False]
@@ -2103,7 +2053,6 @@ def test_delete_config_only_collection_cancels_its_ingest_retries(tmp_path: Path
     assert app.state.config.collections == []
     cancelled = tmp_store.get("failed-first-ingest")
     assert cancelled is not None and cancelled.status == JobStatus.CANCELLED
-    mock_search_store.drop_collection.assert_not_called()
 
 
 @pytest.mark.parametrize("foreign_first", [True, False], ids=["foreign-job-first", "own-job-first"])
@@ -2821,20 +2770,6 @@ def test_reindex_left_pending_by_a_restart_blocks_nothing(
     assert_effect(_RestartEffect(job_store, meta_rows, mock_store, response, name, stranded.job_id))
 
 
-def test_delete_collection_200_without_job_store(tmp_path: Path, tmp_store: JobStore) -> None:
-    """With no job store there is nothing to consult, so DELETE drops the collection."""
-    app, client, mock_search_store, name, _ = _ingest_guard_app(tmp_path, tmp_store)
-    app.state.job_store = None
-
-    response = client.delete(f"/collections/{name}")
-
-    assert response.status_code == 200, f"Expected 200, got {response.status_code}; body={response.text}"
-    assert response.json() == {"name": name, "deleted": True}
-    mock_search_store.drop_collection.assert_awaited_once()
-    mock_search_store.delete_collection_meta.assert_awaited_once_with(name, "default")
-    assert app.state.config.collections == []
-
-
 class _WaiterSignallingLock(asyncio.Lock):
     """asyncio.Lock that sets ``waiting`` once a caller blocks on the already-held lock."""
 
@@ -3306,7 +3241,7 @@ def test_remove_collection_persist_failure_rolls_back_with_sanitized_500(
     tmp_path: Path, tmp_store: JobStore, caplog: pytest.LogCaptureFixture, with_meta: bool, persist_error: Exception
 ) -> None:
     """DELETE whose config save fails → sanitized 500, both config lists restored, store data untouched."""
-    from archon_search.server.routes_collections import (
+    from archon_search.services.service_error import (
         CONFIG_PERSIST_FAILED_CODE,
         CONFIG_PERSIST_FAILED_DETAIL,
     )
@@ -3319,8 +3254,8 @@ def test_remove_collection_persist_failure_rolls_back_with_sanitized_500(
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"}, raise_server_exceptions=False)
 
     with (
-        patch("archon_search.server.routes_collections.save_config", side_effect=persist_error),
-        caplog.at_level("ERROR", logger="archon_search.server.routes_collections"),
+        patch("archon_search.services.collection_registry_service.save_config", side_effect=persist_error),
+        caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"),
     ):
         response = c.delete(f"/collections/{name}")
 
@@ -3344,22 +3279,19 @@ def test_remove_collection_rollback_keeps_config_change_made_while_waiting_for_l
 ) -> None:
     """The DELETE rollback snapshot is taken under the collection lock: a path another
     request registers while DELETE waits for that lock survives a failed config save."""
-    from archon_search.server import routes_collections
-
-    app, _mock_store, name, collections_before, pinned_before = _remove_app(tmp_path, tmp_store, with_meta=True)
+    app, mock_store, name, collections_before, pinned_before = _remove_app(tmp_path, tmp_store, with_meta=True)
     added_while_waiting = str(tmp_path / "added-while-waiting")
-    real_acquire = routes_collections.acquire_collection_lock_or_503
 
-    async def _acquire_while_another_request_adds(search_store: object, collection: str) -> object:
-        app.state.config.collections.append(added_while_waiting)
-        return await real_acquire(search_store, collection)
+    class _AddedWhileWaiting(asyncio.Lock):
+        async def acquire(self) -> bool:
+            app.state.config.collections.append(added_while_waiting)
+            return await super().acquire()
+
+    mock_store.lock_for = MagicMock(return_value=_AddedWhileWaiting())
 
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"}, raise_server_exceptions=False)
-    with (
-        patch.object(routes_collections, "acquire_collection_lock_or_503", new=_acquire_while_another_request_adds),
-        patch.object(routes_collections, "save_config", side_effect=OSError("disk full")),
-    ):
+    with patch("archon_search.services.collection_registry_service.save_config", side_effect=OSError("disk full")):
         response = c.delete(f"/collections/{name}")
 
     assert response.status_code == 500
@@ -3687,7 +3619,9 @@ def test_drop_path_from_config_restore_skips_an_entry_already_present(
     entry resolving to the same path is already in the list, restore skips it rather than duplicating it —
     matching by resolved path like the drop does, so ``~/x`` and its absolute spelling count as one entry.
     Entries still missing are re-inserted at their original index."""
-    from archon_search.server.routes_collections import _drop_path_from_config
+    from archon_search.services.collection_registry_service import (
+        _drop_path_from_config,
+    )
 
     monkeypatch.setenv("HOME", str(tmp_path))
     dropped = str((tmp_path / "dropped").resolve())
@@ -3709,7 +3643,7 @@ def test_drop_path_from_config_restore_skips_an_entry_already_present(
 
 
 def _drop_failed_body() -> dict[str, str]:
-    from archon_search.server.routes_collections import (
+    from archon_search.services.service_error import (
         COLLECTION_DROP_FAILED_CODE,
         COLLECTION_DROP_FAILED_DETAIL,
     )
@@ -3757,7 +3691,7 @@ def test_remove_collection_meta_delete_failure_keeps_config_removal(
     held_at_discard: list[bool] = []
     mock_store.discard_lock.side_effect = lambda collection: held_at_discard.append(lock.locked())
 
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"):
         response = _authed_client(app).delete(f"/collections/{name}")
 
     [record] = [r for r in caplog.records if r.getMessage().startswith("Failed to delete the meta row")]
@@ -3788,7 +3722,7 @@ def test_remove_collection_drop_runtime_error_restores_config_and_keeps_meta(
     drop_error = RuntimeError(f"lance error at {_SECRET_EXC_TEXT}")
     mock_store.drop_collection.side_effect = drop_error
 
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"):
         response = _authed_client(app).delete(f"/collections/{name}")
 
     assert response.status_code == 500
@@ -3835,7 +3769,7 @@ def test_remove_collection_drop_failure_keeps_status_when_rollback_save_fails(
         if calls["n"] >= 2:
             raise OSError("disk full")
 
-    with patch("archon_search.server.routes_collections.save_config", side_effect=_save):
+    with patch("archon_search.services.collection_registry_service.save_config", side_effect=_save):
         response = _authed_client(app).delete(f"/collections/{name}")
 
     assert response.status_code == 500

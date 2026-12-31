@@ -1564,8 +1564,8 @@ def run_server(config: SearchConfig, config_path: Path | str | None = None) -> N
 
     ``config_path`` defaults to ``get_default_config_path()`` and is forwarded to
     ``create_app`` as ``app.state.config_path``. This is what makes runtime config
-    persistence effective — ``_maybe_save_config`` (``collection add``/``remove``)
-    no-ops when it is ``None`` (the S07 / S252 root cause).
+    persistence effective — ``collection add`` (``_maybe_save_config``) and ``remove``
+    (``CollectionRegistryService``) save nothing when it is ``None`` (the S07 / S252 root cause).
 
     When no ``config_path`` is given, the ignored-legacy-config WARNING
     (``warn_if_legacy_config_ignored``) is emitted right after

@@ -127,7 +127,7 @@ flowchart LR
         - #unit_test — `test_delete_partialFailureThenRepeat` — config save, table drop and row delete each fail once and the repeat finishes; unreadable metadata changes nothing (S19, S26)
         - #unit_test — `test_delete_listedFolderWithoutRow` — `default` removes table and list entry, another namespace gets "not found" (S34)
 
-- [ ] **BE-2** — Cut REST `DELETE /collections/{name}` over to the service and declare `403` #backend-role
+- [x] **BE-2** — Cut REST `DELETE /collections/{name}` over to the service and declare `403` #backend-role
     - Interface Adapter · 6.0h
     - needs BE-1 · completes C4, S14, S18, S26
     - Write characterization tests of the success body and the pinned-only, job-in-progress and writer texts first.

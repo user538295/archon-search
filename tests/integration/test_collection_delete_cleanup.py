@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from fastapi.testclient import TestClient
 
+from archon_search.config import load_config
 from archon_search.progress import CollectionProgress, IndexingStatus
 from tests.integration._collection_helpers import (
     add_done,
@@ -181,10 +182,10 @@ def test_delete_pathConfiguredAgain_keepsNameAndManifest(tmp_path: Path, monkeyp
         assert _manifest(tmp_path) == {"docs": folder}
 
 
-def test_delete_cancelledDuringDrop_forgetsName(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_delete_cancelledDuringDrop_keepsFolder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = make_folder(tmp_path, "a/docs")
     with make_real_app(tmp_path, monkeypatch, toml_content=collections_toml([folder])) as (client, cfg, key):
-        persisting(client, tmp_path, key)
+        config_path = persisting(client, tmp_path, key)
         _record_progress(client, "docs", IndexingStatus.DONE)
         monkeypatch.setattr(
             client.app.state.search_store, "drop_collection", AsyncMock(side_effect=asyncio.CancelledError)
@@ -193,9 +194,10 @@ def test_delete_cancelledDuringDrop_forgetsName(tmp_path: Path, monkeypatch: pyt
         with pytest.raises(BaseException):  # noqa: B017 -- how the cancellation surfaces is not under test
             _delete(client, "docs")
 
-        assert cfg.collections == []
-        assert name_record(tmp_path) == {}
-        assert _manifest(tmp_path) == {}
+        assert cfg.collections == [folder]  # the table is still there: the folder goes back for a repeat
+        assert load_config(config_path).collections == [folder]
+        assert name_record(tmp_path) == {folder: "docs"}
+        assert _manifest(tmp_path) == {"docs": folder}
         assert "docs" in _progress(client)  # the removal did not succeed
         assert not client.app.state.search_store.lock_for("docs").locked()
 
@@ -205,7 +207,7 @@ def test_delete_cleanupError_stillSucceedsAndReleasesLock(tmp_path: Path, monkey
     with make_real_app(tmp_path, monkeypatch, toml_content=collections_toml([folder])) as (client, _cfg, key):
         persisting(client, tmp_path, key)
         monkeypatch.setattr(
-            "archon_search.server.routes_collections.manifest_remove_entry", MagicMock(side_effect=RuntimeError("boom"))
+            "archon_search.services.collection_registry_service.manifest_remove_entry", MagicMock(side_effect=RuntimeError("boom"))
         )
         lock = client.app.state.search_store.lock_for("docs")
 
