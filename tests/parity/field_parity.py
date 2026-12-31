@@ -17,7 +17,8 @@ only: :class:`CollectionFieldSurfaces` with :func:`collect_collections_list_resp
 fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_request_fields` and
 :func:`collect_documents_response_fields`; the document delete (roadmap S11,
 ``tsp_contract/11_delete_document-c3-rest-delete-document.tsp``, ``-c4-mcp-delete-document.tsp`` and
-``-c5-cli-document-delete.tsp``) uses the same surface set type.
+``-c5-cli-document-delete.tsp``) and the expiring list (roadmap S12, ``tsp_contract/12_expiring_chunks-c3-rest-expiring.tsp``,
+``-c4-mcp-list-expiring-documents-tool.tsp`` and ``-c5-cli-document-expiring.tsp``) use the same surface set type.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -63,7 +64,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import click
 from pydantic import BaseModel
 
-from archon_search._types import DocumentInfo
+from archon_search._types import DocumentInfo, ExpiringDocumentInfo
 from archon_search.cli.main import main as cli_main
 from archon_search.config import SearchConfig
 from archon_search.jobs.model import job_to_dict
@@ -85,6 +86,7 @@ from archon_search.server.schemas import (
     CollectionSummary,
     DocumentDeleteResponse,
     DocumentListResponse,
+    ExpiringDocumentsResponse,
     ExplainRequest,
     ExplainResponse,
     JobListResponse,
@@ -109,6 +111,8 @@ from archon_search.services.collections_service import (
 from archon_search.services.documents_service import (
     DocumentsDeleteCommand,
     DocumentsDeleteOutcome,
+    DocumentsExpiringCommand,
+    DocumentsExpiringOutcome,
     DocumentsListCommand,
     DocumentsListOutcome,
 )
@@ -793,14 +797,14 @@ def collect_keys_response_fields(surfaces: KeysFieldParitySurfaces) -> LiveField
 
 
 # ---------------------------------------------------------------------------
-# Documents list (roadmap S10) and delete (roadmap S11): REST takes path and query parameters, read from the live OpenAPI
-# document; the MCP tools declare plain dicts, so their response fields are read from what they answer.
+# Documents list (roadmap S10), delete (roadmap S11) and expiring list (roadmap S12): REST takes path and query parameters,
+# read from the live OpenAPI document; the MCP tools declare plain dicts, so their response fields are read from what they answer.
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class DocumentsFieldParitySurfaces:
-    """The live types and names of one document operation: what each surface is read from."""
+    """The live types and names of one documents operation: what each surface is read from."""
 
     command: type
     outcome: type
@@ -830,6 +834,19 @@ def _mcp_document_delete_fields(tool_name: str) -> frozenset[str]:
     return _answer_leaf_names(answer)
 
 
+def _mcp_document_expiring_fields(tool_name: str) -> frozenset[str]:
+    """The leaf keys the real MCP tool answers, over a service that lists one expiring file."""
+    document = ExpiringDocumentInfo(
+        doc_id="d", source_path="p", earliest_expires_at="", expiring_chunk_count=1, chunk_count=1, overdue=False
+    )
+    service = MagicMock()
+    service.list_expiring = AsyncMock(
+        return_value=DocumentsExpiringOutcome(within_hours=24, items=(document,), next_cursor=None, total=1)
+    )
+    answer = _mcp_answer("build_documents_service", tool_name, service, {"collection": "c"})
+    return _answer_leaf_names(answer)
+
+
 def _answer_leaf_names(answer: Mapping[str, Any], prefix: str = "") -> frozenset[str]:
     """The dotted leaf keys of a wire answer, named as :func:`leaf_names` names a model's (a list of objects adds ``[]``)."""
     names: set[str] = set()
@@ -853,6 +870,16 @@ DOCUMENTS_LIST_SURFACES = DocumentsFieldParitySurfaces(
     mcp_tool="list_documents",
     mcp_response_fields=_mcp_document_list_fields,
     cli_command_path=("document", "list"),
+)
+DOCUMENTS_EXPIRING_SURFACES = DocumentsFieldParitySurfaces(
+    command=DocumentsExpiringCommand,
+    outcome=DocumentsExpiringOutcome,
+    rest_path="/collections/{name}/expiring",
+    rest_method="get",
+    rest_response=ExpiringDocumentsResponse,
+    mcp_tool="list_expiring_documents",
+    mcp_response_fields=_mcp_document_expiring_fields,
+    cli_command_path=("document", "expiring"),
 )
 DOCUMENTS_DELETE_SURFACES = DocumentsFieldParitySurfaces(
     command=DocumentsDeleteCommand,

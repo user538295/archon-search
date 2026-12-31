@@ -146,7 +146,7 @@ flowchart LR
         - #unit_test — `test_documentExpiring_errors` — rejected key, `404`, `503`, both `422` shapes, older server `200`, wrong body shapes, connect failure: one stderr line, exit 1, both modes (S18, S23, S29, S33)
         - #integration_test — `test_documentExpiring_againstTheApp` — paste the next-page marker back under a window other than 24; `--json` equals the REST body; names with `?`, `#` or only dots answer "not found" and reach no other collection or route (S2, S30, S34, S41)
 
-- [ ] **BE-5** — Add request and response field parity and the row test for the expiring list in [field_registry.py](../../../tests/parity/field_registry.py), [field_parity.py](../../../tests/parity/field_parity.py), [test_field_parity.py](../../../tests/parity/test_field_parity.py) (field test) and [test_parity.py](../../../tests/parity/test_parity.py) (row test) #backend-role
+- [x] **BE-5** — Add request and response field parity and the row test for the expiring list in [field_registry.py](../../../tests/parity/field_registry.py), [field_parity.py](../../../tests/parity/field_parity.py), [test_field_parity.py](../../../tests/parity/test_field_parity.py) (field test) and [test_parity.py](../../../tests/parity/test_parity.py) (row test) #backend-role
     - Interface Adapter · 1.5h
     - needs BE-4, FE-1 · completes C3, C4, C5
     - It needs the CLI command: request parity reads its Click parameters. `--json`, `--api-url` and `--api-key` are transport exemptions, as for the list.

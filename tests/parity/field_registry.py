@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list and document-delete command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete and expiring-list command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -773,4 +773,35 @@ DOCUMENTS_DELETE_REQUEST_FIELD_MAPPINGS = [
 
 DOCUMENTS_DELETE_RESPONSE_FIELD_MAPPINGS = [
     {"result_field": "deleted", "rest_field": "deleted", "mcp_field": "deleted"},
+]
+
+
+# ---------------------------------------------------------------------------
+# Documents expiring list (roadmap S12): one operation, request and response rows. The REST ``name`` path parameter and
+# the CLI ``collection`` argument fill ``collection``. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+# Exempt: ``--json`` only picks the output format; ``--api-url`` and ``--api-key`` say how the CLI reaches the server.
+DOCUMENTS_EXPIRING_TRANSPORT_EXEMPTIONS = {"cli_options": ["--json", "--api-url", "--api-key"]}
+
+DOCUMENTS_EXPIRING_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "name", "mcp_param": "collection", "cli_option": "collection"},
+    {"command_field": "within_hours", "rest_field": "within_hours", "mcp_param": "within_hours", "cli_option": "--within-hours"},
+    {"command_field": "limit", "rest_field": "limit", "mcp_param": "limit", "cli_option": "--limit"},
+    {"command_field": "cursor", "rest_field": "cursor", "mcp_param": "cursor", "cli_option": "--cursor"},
+]
+
+DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": field, "rest_field": field, "mcp_field": field}
+    for field in (
+        "within_hours",
+        "items[].doc_id",
+        "items[].source_path",
+        "items[].earliest_expires_at",
+        "items[].expiring_chunk_count",
+        "items[].chunk_count",
+        "items[].overdue",
+        "next_cursor",
+        "total",
+    )
 ]

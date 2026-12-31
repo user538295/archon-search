@@ -23,6 +23,7 @@ from tests.parity.field_parity import (
     COLLECTION_DETAIL_SURFACES,
     COLLECTIONS_LIST_SURFACES,
     DOCUMENTS_DELETE_SURFACES,
+    DOCUMENTS_EXPIRING_SURFACES,
     DOCUMENTS_LIST_SURFACES,
     EXPLAIN_SURFACES,
     JOBS_CANCEL_SURFACES,
@@ -68,6 +69,9 @@ from tests.parity.field_registry import (
     DOCUMENTS_DELETE_REQUEST_FIELD_MAPPINGS,
     DOCUMENTS_DELETE_RESPONSE_FIELD_MAPPINGS,
     DOCUMENTS_DELETE_TRANSPORT_EXEMPTIONS,
+    DOCUMENTS_EXPIRING_REQUEST_FIELD_MAPPINGS,
+    DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS,
+    DOCUMENTS_EXPIRING_TRANSPORT_EXEMPTIONS,
     DOCUMENTS_LIST_REQUEST_FIELD_MAPPINGS,
     DOCUMENTS_LIST_RESPONSE_FIELD_MAPPINGS,
     DOCUMENTS_LIST_TRANSPORT_EXEMPTIONS,
@@ -1663,6 +1667,22 @@ def test_documentsListFields_matchAcrossInterfaces() -> None:
 
     assert request == []
     assert response == []
+
+
+def test_documentExpiringFields_matchAcrossInterfaces() -> None:
+    """C3, C4, C5: REST, MCP and the CLI carry the same request fields of the expiring list; REST and MCP the same response fields."""
+    request = verify_request(
+        DOCUMENTS_EXPIRING_REQUEST_FIELD_MAPPINGS,
+        collect_documents_request_fields(DOCUMENTS_EXPIRING_SURFACES),
+        DOCUMENTS_EXPIRING_TRANSPORT_EXEMPTIONS,
+    )
+    live_response = collect_documents_response_fields(DOCUMENTS_EXPIRING_SURFACES)
+
+    assert request == []
+    assert verify_response(DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS, live_response) == []
+    assert verify_response(
+        DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS, _without(live_response, Surface.MCP, "items[].overdue")
+    ) == [FieldParityFinding(_MISSING, Surface.MCP, "items[].overdue")]
 
 
 def test_documentDeleteFields_matchAcrossInterfaces() -> None:

@@ -723,6 +723,20 @@ def test_documentsRow_namesDocumentsService() -> None:
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 
 
+def test_expiringRow_namesDocumentsService() -> None:
+    """S2: the S12 row names the one expiring-list method, a real method of the service, and keeps its three claims unwaived."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S12 "))
+
+    assert row["service_method"] == "DocumentsService.list_expiring"
+    assert callable(getattr(DocumentsService, row["service_method"].partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "GET /collections/{name}/expiring"),
+        ("mcp", "list_expiring_documents"),
+        ("cli", "document expiring"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
+
+
 def test_deleteRow_namesDocumentsService() -> None:
     """The S11 row names the one delete method and keeps its three claims unwaived."""
     row = next(row for row in REGISTRY if row["name"].startswith("S11 "))
