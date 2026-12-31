@@ -233,6 +233,7 @@ _ERROR_TABLE = [
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}, None),
     (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}, None),
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}, None),
+    (ServiceErrorKind.STORE_BUSY, 500, {"detail": "collection is busy with another write; retry later"}, None),
     (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}, None),
     (
         ServiceErrorKind.JOB_NOT_RESUMABLE,

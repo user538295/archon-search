@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import dataclasses
+import json
 import math
 import os
 from collections.abc import Callable, Iterable
@@ -26,10 +27,15 @@ from archon_search.server._ingest_lock import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
     COLLECTION_WRITER_IN_PROGRESS_DETAIL,
-    STORE_BUSY_CODE,
     STORE_BUSY_DETAIL,
 )
 from archon_search.server.app import create_app
+from archon_search.server.routes_collections import _error_response
+from archon_search.services.service_error import (
+    STORE_BUSY_CODE,
+    ServiceError,
+    ServiceErrorKind,
+)
 from archon_search.store import CollectionLockNotHeldError
 from archon_search.sync import path_to_collection_name
 from archon_search.types import (
@@ -7600,3 +7606,14 @@ def test_s630_config_only_collection_listed_but_info_and_remove_404(
         "S630: a listed collection must be addressable via DELETE /collections/{name}, "
         f"but got 404 for {name!r}"
     )
+
+
+def test_collectionsErrorResponse_storeBusy() -> None:
+    response = _error_response(ServiceError(ServiceErrorKind.STORE_BUSY))
+
+    assert response.status_code == 503
+    assert json.loads(response.body) == {
+        "detail": "collection is busy with another write; retry later",
+        "code": "store_busy",
+    }
+    assert response.headers["Retry-After"] == str(math.ceil(INGEST_LOCK_TIMEOUT_S))

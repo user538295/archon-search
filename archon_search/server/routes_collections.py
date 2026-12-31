@@ -339,7 +339,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
 
     The service has already logged the failure with its exception; the wire body carries only the error's fixed,
     sanitized detail.  The collections and documents services raise ``METADATA_STORE_ERROR`` (``503``), the documents
-    service also ``VALIDATION`` (``422``); every other kind is an unreachable row that keeps the table exhaustive.
+    service also ``VALIDATION`` (``422``) and ``STORE_BUSY`` (``503`` with ``Retry-After``); every other kind is an
+    unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
     match kind:
@@ -347,6 +348,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
             return JSONResponse({"detail": error.detail, "code": error.code}, status_code=503)
         case ServiceErrorKind.VALIDATION:
             return JSONResponse({"detail": error.detail}, status_code=422)
+        case ServiceErrorKind.STORE_BUSY:
+            return store_busy_503(error.detail)
         case (
             ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED

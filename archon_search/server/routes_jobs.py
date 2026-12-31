@@ -971,7 +971,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
         case ServiceErrorKind.JOB_STORE_WRITE_FAILED:
             return JSONResponse({"detail": error.detail}, status_code=500)
         case (
-            ServiceErrorKind.INVALID_GRAPH_MODE
+            ServiceErrorKind.STORE_BUSY
+            | ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED
             | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE
             | ServiceErrorKind.INVALID_SCOPE_FILTER

@@ -60,6 +60,7 @@ _DETAIL_FOR_KIND = {
 # table exhaustive.
 _ERROR_TABLE = [
     (ServiceErrorKind.VALIDATION, 422, {"detail": "validation text"}),
+    (ServiceErrorKind.STORE_BUSY, 500, {"detail": "collection is busy with another write; retry later"}),
     (ServiceErrorKind.JOB_NOT_FOUND, 404, {"detail": "Job not found"}),
     (
         ServiceErrorKind.JOB_NOT_RESUMABLE,

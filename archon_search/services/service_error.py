@@ -1,12 +1,12 @@
 """The one error type of the application services, and the wire text that goes with it.
 
-A :class:`ServiceError` is raised by the search, explain, route, jobs and keys services for every failure and carries no
-exception: each kind has a stable wire code, a fixed sanitized detail (never ``str(exc)``; the full exception is logged
-where it is caught) and a telemetry mapping.  REST, MCP and the OpenAI shim each render it through their own error table.
+A :class:`ServiceError` is raised by the search, explain, route, jobs, keys, collections and documents services for every failure and carries
+no exception: each kind has a stable wire code, a fixed sanitized detail (never ``str(exc)``; the full exception is
+logged where it is caught) and a telemetry mapping.  REST, MCP and the OpenAI shim each render it through their own error table.
 
 The wire text shared by several adapters (codes, the ``search failed`` detail, ``collection not found``, ``Job not
-found``, the fan-out and ``top_k`` messages, the ``Retry-After`` hint) is defined here once; limits and valid sets live
-in ``constants.py``.
+found``, ``Document not found``, the fan-out and ``top_k`` messages, the ``Retry-After`` hint) is defined here once;
+limits and valid sets live in ``constants.py``.
 """
 from __future__ import annotations
 
@@ -55,6 +55,15 @@ NO_COLLECTIONS_AVAILABLE_DETAIL: Final[str] = "no collections available"
 
 NOT_FOUND_CODE: Final[str] = "not_found"
 COLLECTION_NOT_FOUND_DETAIL: Final[str] = "collection not found"
+# A document delete answers this for an unknown, already deleted, malformed or hidden document ID alike.
+DOCUMENT_NOT_FOUND_DETAIL: Final[str] = "Document not found"
+
+# A write refused because another write holds the collection lock. The REST lock-timeout 503s build their body with this
+# code (``server/_ingest_lock.py``, which keeps its own detail naming ``Retry-After``), and so does the refusal of
+# ``DELETE /collections/{name}`` while a job or another write is in progress on the collection. The detail here is the
+# one of ``STORE_BUSY``, shared by interfaces that may have no such header.
+STORE_BUSY_CODE: Final[str] = "store_busy"
+COLLECTION_BUSY_DETAIL: Final[str] = "collection is busy with another write; retry later"
 # ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
 JOB_NOT_FOUND_DETAIL: Final[str] = "Job not found"
 
@@ -124,7 +133,7 @@ def context_window_exceeded_detail(context_window: int, context_window_max: int)
 
 
 class ServiceErrorKind(StrEnum):
-    """The closed set of failures the search, explain, route and jobs services report."""
+    """The closed set of failures the application services report."""
 
     VALIDATION = "validation"
     INVALID_GRAPH_MODE = "invalid_graph_mode"
@@ -157,6 +166,7 @@ class ServiceErrorKind(StrEnum):
     KEY_CONFLICT = "key_conflict"
     KEY_STORE_UNREADABLE = "key_store_unreadable"
     KEY_OPERATION_FAILED = "key_operation_failed"
+    STORE_BUSY = "store_busy"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -202,6 +212,7 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.KEY_CONFLICT: CONFLICT_CODE,
     ServiceErrorKind.KEY_STORE_UNREADABLE: INTERNAL_ERROR_CODE,
     ServiceErrorKind.KEY_OPERATION_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.STORE_BUSY: STORE_BUSY_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -224,6 +235,7 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.JOB_SOURCE_NOT_FOUND: JOB_SOURCE_NOT_FOUND_DETAIL,
     ServiceErrorKind.JOB_STORE_WRITE_FAILED: REST_INTERNAL_ERROR_DETAIL,
     ServiceErrorKind.KEY_STORE_UNREADABLE: KEY_STORE_UNREADABLE_DETAIL,
+    ServiceErrorKind.STORE_BUSY: COLLECTION_BUSY_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

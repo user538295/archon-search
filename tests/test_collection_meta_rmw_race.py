@@ -25,8 +25,9 @@ import pytest
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
-from archon_search.server._ingest_lock import STORE_BUSY_CODE, STORE_BUSY_DETAIL
+from archon_search.server._ingest_lock import STORE_BUSY_DETAIL
 from archon_search.server.app import create_app
+from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import STORE_SCHEMA_VERSION, SearchStore, StoreBusyError
 from archon_search.sync import path_to_collection_name
 from tests._fastmcp_stub import stubbed_fastmcp

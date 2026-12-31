@@ -19,6 +19,7 @@ from archon_search.pipeline import (
 from archon_search.services.service_error import (
     COLLECTION_NOT_FOUND_DETAIL,
     DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
+    DOCUMENT_NOT_FOUND_DETAIL,
     EXPLAIN_FAILED_DETAIL,
     GRAPH_COMMUNITIES_NOT_BUILT_CODE,
     INTERNAL_ERROR_CODE,
@@ -67,7 +68,7 @@ _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
 _EXCEPTION_TEXT = "lance error: vector dimension 384 != 768 at /var/data/store"
 
 
-def test_kind_set_is_the_closed_plan_set() -> None:
+def test_serviceErrorKinds_includeStoreBusy() -> None:
     assert {kind.value for kind in ServiceErrorKind} == {
         "validation",
         "invalid_graph_mode",
@@ -100,8 +101,9 @@ def test_kind_set_is_the_closed_plan_set() -> None:
         "key_conflict",
         "key_store_unreadable",
         "key_operation_failed",
+        "store_busy",
     }
-    assert len(ServiceErrorKind) == 31
+    assert len(ServiceErrorKind) == 32
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -227,6 +229,7 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, "source_not_found", "source archive not found; cannot resume"),
         (ServiceErrorKind.JOB_STORE_WRITE_FAILED, INTERNAL_ERROR_CODE, "internal error"),
         (ServiceErrorKind.KEY_STORE_UNREADABLE, INTERNAL_ERROR_CODE, KEY_STORE_UNREADABLE_DETAIL),
+        (ServiceErrorKind.STORE_BUSY, "store_busy", "collection is busy with another write; retry later"),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -281,6 +284,7 @@ def test_the_wire_constant_values_are_unchanged() -> None:
     assert SEARCH_FAILED_DETAIL == "search failed"
     assert INTERNAL_ERROR_CODE == "internal_error"
     assert COLLECTION_NOT_FOUND_DETAIL == "collection not found"
+    assert DOCUMENT_NOT_FOUND_DETAIL == "Document not found"
     assert INVALID_SCOPE_FILTER_CODE == "invalid_scope_filter"
     assert GRAPH_COMMUNITIES_NOT_BUILT_CODE == "graph_communities_not_built"
 
@@ -329,6 +333,7 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.JOB_SOURCE_NOT_FOUND,
         ServiceErrorKind.JOB_NOT_CANCELLABLE,
         ServiceErrorKind.JOB_STORE_WRITE_FAILED,
+        ServiceErrorKind.STORE_BUSY,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:

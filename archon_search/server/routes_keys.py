@@ -214,6 +214,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
             | ServiceErrorKind.JOB_NOT_CANCELLABLE
             | ServiceErrorKind.JOB_STORE_WRITE_FAILED
+            | ServiceErrorKind.STORE_BUSY
         ):
             # The key routes never raise these (only another endpoint does); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)

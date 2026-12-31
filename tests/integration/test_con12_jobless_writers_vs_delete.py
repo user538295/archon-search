@@ -22,11 +22,9 @@ from archon_search.config import SearchConfig
 from archon_search.constants import INGEST_LOCK_TIMEOUT_S
 from archon_search.jobs.store import JobStore
 from archon_search.pipeline import SearchPipeline
-from archon_search.server._ingest_lock import (
-    COLLECTION_WRITER_IN_PROGRESS_DETAIL,
-    STORE_BUSY_CODE,
-)
+from archon_search.server._ingest_lock import COLLECTION_WRITER_IN_PROGRESS_DETAIL
 from archon_search.server.app import create_app
+from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import SearchStore
 from archon_search.sync import path_to_collection_name
 from tests._fastmcp_stub import stub_mcp_tool

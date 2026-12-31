@@ -100,8 +100,9 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.KEY_CONFLICT
             | ServiceErrorKind.KEY_STORE_UNREADABLE
             | ServiceErrorKind.KEY_OPERATION_FAILED
+            | ServiceErrorKind.STORE_BUSY
         ):
-            # Explain never raises these (its steps fall back to ``explain_failed``; only ``/route`` raises ``ROUTING_TIMED_OUT`` and ``ROUTE_FAILED``, only the jobs service the ``JOB_*`` kinds, only the keys service the ``KEY_*`` kinds); the row keeps the table exhaustive.
+            # Explain never raises these (its steps fall back to ``explain_failed``; only ``/route`` raises ``ROUTING_TIMED_OUT`` and ``ROUTE_FAILED``, only the jobs service the ``JOB_*`` kinds, only the keys service the ``KEY_*`` kinds, only the documents service ``STORE_BUSY``); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

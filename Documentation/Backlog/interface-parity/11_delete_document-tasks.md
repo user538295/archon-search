@@ -99,7 +99,7 @@ flowchart LR
         - #integration_test — `test_storeDelete_hiddenRefused_partlyHiddenRemovedWhole` — the refusal is `DocumentHidden`, not a read error, and leaves every chunk; a partly hidden document goes whole; no `acl` column hides nothing
         - #integration_test — `test_storeDelete_readFailureRaisesStoreReadError` — failing ownership or ACL read removes nothing; ownership refusal passes through unchanged
 
-- [ ] **BE-2** — Add the `STORE_BUSY` error kind and the `Document not found` text in [service_error.py](../../../archon_search/services/service_error.py), and move `STORE_BUSY_CODE` there from [_ingest_lock.py](../../../archon_search/server/_ingest_lock.py) #backend-role
+- [x] **BE-2** — Add the `STORE_BUSY` error kind and the `Document not found` text in [service_error.py](../../../archon_search/services/service_error.py), and move `STORE_BUSY_CODE` there from [_ingest_lock.py](../../../archon_search/server/_ingest_lock.py) #backend-role
     - Use Case (with Interface Adapters) · 2.0h
     - needs K1 · completes S17
     - `_CODES` and `_FIXED_DETAILS` get the kind, `_TELEMETRY` does not; the new detail constant is not named like `_ingest_lock.STORE_BUSY_DETAIL`. `retry_after_seconds` stays `None` (a test pins it to one other kind); REST's header comes from `store_busy_503`.

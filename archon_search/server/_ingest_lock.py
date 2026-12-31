@@ -25,13 +25,10 @@ import math
 from fastapi.responses import JSONResponse
 
 import archon_search.constants as _constants
+from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import CollectionOwnershipError
 from archon_search.types import IngestJob
 
-#: Wire ``code`` of the 503s built by :func:`store_busy_503`: the lock-timeout refusal of every
-#: :func:`acquire_collection_lock_or_503` caller, and DELETE /collections/{name}'s job-in-progress refusal.
-#: POST /collections/ answers its own busy 503 body without a ``code``.
-STORE_BUSY_CODE = "store_busy"
 #: ``detail`` of the lock-timeout 503 of every :func:`acquire_collection_lock_or_503` caller. Names no operation
 #: because the write holding the lock is unknown and need not be a reindex.
 STORE_BUSY_DETAIL = "collection is busy with another write; retry after Retry-After seconds"
