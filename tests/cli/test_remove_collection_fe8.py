@@ -2,15 +2,18 @@
 
 Tests:
 - test_remove_sends_delete_exits_0: mocked 200 → exit 0, success message
-- test_remove_409_pinned_only_prints_correct_message: 409 → pinned-only message, exit 1
-- test_remove_503_lock_contention_prints_correct_message: 503 → lock-contention message, exit 1
+- test_remove_nameSentAsOneSegment: the name is one encoded URL path segment (S23)
+- test_remove_refusalPrintsServerReason: every refusal prints the server's detail (S24)
+- test_remove_json: --json prints the REST body alone
 - test_remove_force_option_no_longer_exists: --force absent from command options after conversion
 """
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import httpx
+import pytest
 from _cli_server_stub import server_reported_stopped
 from click.testing import CliRunner
 
@@ -51,50 +54,81 @@ def test_remove_sends_delete_exits_0() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_remove_409_pinned_only_prints_correct_message
+# test_remove_nameSentAsOneSegment
 # ---------------------------------------------------------------------------
 
 
-def test_remove_409_pinned_only_prints_correct_message() -> None:
-    """409 response → pinned-only message printed, exit 1."""
-    runner = CliRunner()
-    del_resp = _mock_response(
-        409,
-        {"detail": "Collection 'mycol' is pinned-only; remove it from 'pinned_collections' in config before deleting."},
-    )
+@pytest.mark.parametrize(
+    ("name", "segment"),
+    [
+        ("a#b", "a%23b"),
+        ("a?b", "a%3Fb"),
+        ("100%", "100%25"),
+        ("my docs", "my%20docs"),
+        ("..", "%2E%2E"),
+        ("v1.2", "v1%2E2"),
+        ("", None),
+        ("a/b", None),
+    ],
+)
+def test_remove_nameSentAsOneSegment(name: str, segment: str | None) -> None:
+    resp = httpx.Response(200, json={"name": name, "deleted": True})
 
-    with patch("archon_search.cli.collection.httpx.delete", return_value=del_resp):
-        result = runner.invoke(
-            collection,
-            ["remove", "mycol", "--api-key", "test-key"],
+    with patch("archon_search.cli.collection.httpx.delete", return_value=resp) as mock_delete:
+        result = CliRunner().invoke(
+            collection, ["remove", name, "--api-url", "http://localhost:8765", "--api-key", "test-key"]
         )
 
-    assert result.exit_code == 1
-    assert "Cannot remove 'mycol'" in result.output
-    assert "pinned" in result.output.lower()
-    assert "Un-pin it first" in result.output
+    if segment is None:
+        mock_delete.assert_not_called()
+        assert (result.exit_code, result.stdout) == (1, "")
+        assert len(result.stderr.splitlines()) == 1
+    else:
+        assert result.exit_code == 0, result.output
+        assert mock_delete.call_args[0][0] == f"http://localhost:8765/collections/{segment}"
 
 
 # ---------------------------------------------------------------------------
-# test_remove_503_lock_contention_prints_correct_message
+# test_remove_refusalPrintsServerReason
 # ---------------------------------------------------------------------------
 
 
-def test_remove_503_lock_contention_prints_correct_message() -> None:
-    """503 response → lock-contention message printed, exit 1."""
-    runner = CliRunner()
-    del_resp = _mock_response(503, {"detail": "write in progress"})
+@pytest.mark.parametrize(
+    ("status", "detail", "headers", "line"),
+    [
+        (403, "this operation requires an admin API key", {}, "Error: this operation requires an admin API key"),
+        (404, "Collection 'mycol' not found", {}, "Error: Collection 'mycol' not found"),
+        (409, "Collection 'mycol' is pinned-only", {}, "Error: Collection 'mycol' is pinned-only"),
+        (500, "failed to drop\nthe collection", {}, "Error: failed to drop the collection"),
+        (503, "a job is writing", {"Retry-After": "5"}, "Error: a job is writing (retry after 5s)"),
+    ],
+)
+def test_remove_refusalPrintsServerReason(status: int, detail: str, headers: dict, line: str) -> None:
+    resp = httpx.Response(status, json={"detail": detail}, headers=headers)
 
-    with patch("archon_search.cli.collection.httpx.delete", return_value=del_resp):
-        result = runner.invoke(
-            collection,
-            ["remove", "mycol", "--api-key", "test-key"],
-        )
+    with patch("archon_search.cli.collection.httpx.delete", return_value=resp):
+        result = CliRunner().invoke(collection, ["remove", "mycol", "--api-key", "test-key"])
 
-    assert result.exit_code == 1
-    assert "Cannot remove 'mycol'" in result.output
-    assert "write in progress" in result.output.lower()
-    assert "Retry after the active job completes" in result.output
+    assert (result.exit_code, result.stdout, result.stderr) == (1, "", line + "\n")
+
+
+# ---------------------------------------------------------------------------
+# test_remove_json
+# ---------------------------------------------------------------------------
+
+
+def test_remove_json() -> None:
+    body = {"name": "mycol", "deleted": True}
+    answers = [httpx.Response(200, json=body), httpx.Response(403, json={"detail": "no"})]
+
+    with patch("archon_search.cli.collection.httpx.delete", side_effect=answers):
+        args = ["remove", "mycol", "--json", "--api-key", "test-key"]
+        done = CliRunner().invoke(collection, args)
+        refused = CliRunner().invoke(collection, args)
+
+    assert (done.exit_code, done.stderr) == (0, "")
+    assert json.loads(done.stdout) == body
+    assert (refused.exit_code, refused.stdout, refused.stderr) == (1, "", "Error: no\n")
 
 
 # ---------------------------------------------------------------------------
@@ -166,8 +200,8 @@ def test_remove_404_prints_not_found() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_remove_unexpected_status_code_prints_status_and_body() -> None:
-    """Non-200/404/409/503 response → status code + body on stderr, exit 1."""
+def test_remove_refusal_without_detail_prints_body() -> None:
+    """A non-200 answer without a ``detail`` (a proxy's error page) → its body on stderr, exit 1."""
     runner = CliRunner()
     del_resp = _mock_response(500, text="internal server error")
 
@@ -179,5 +213,4 @@ def test_remove_unexpected_status_code_prints_status_and_body() -> None:
 
     assert result.exit_code == 1
     combined = result.output
-    assert "500" in combined
     assert "internal server error" in combined

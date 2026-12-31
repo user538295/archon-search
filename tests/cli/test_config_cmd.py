@@ -5,6 +5,7 @@ import logging
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import httpx
 import pytest
 import tomlkit
 from click.testing import CliRunner
@@ -428,11 +429,8 @@ def test_collection_remove_proxies_delete_to_server(runner: CliRunner) -> None:
 
 
 def test_collection_remove_409_pinned_only(runner: CliRunner) -> None:
-    """409 from server → pinned-only message, exit 1."""
-    del_resp = MagicMock()
-    del_resp.status_code = 409
-    del_resp.json.return_value = {"detail": "pinned-only"}
-    del_resp.text = "pinned-only"
+    """409 from server → the server's reason, exit 1."""
+    del_resp = httpx.Response(409, json={"detail": "pinned-only"})
 
     with patch("archon_search.cli.collection.httpx.delete", return_value=del_resp):
         result = runner.invoke(main, [
@@ -441,8 +439,7 @@ def test_collection_remove_409_pinned_only(runner: CliRunner) -> None:
         ])
 
     assert result.exit_code == 1
-    assert "Cannot remove 'mycol'" in result.output
-    assert "Un-pin it first" in result.output
+    assert result.stderr == "Error: pinned-only\n"
 
 
 def test_collection_remove_force_no_longer_an_option(runner: CliRunner) -> None:

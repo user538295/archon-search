@@ -207,46 +207,28 @@ def add(path: str, model: str | None, wait_flag: bool, api_url: str, api_key: st
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
-def remove(name: str, api_url: str, api_key: str | None) -> None:
-    """Remove a collection (proxies DELETE /collections/{name}; requires server running)."""
+@click.option("--json", "as_json", is_flag=True, default=False, help="Print the REST body as JSON.")
+def remove(name: str, api_url: str, api_key: str | None, as_json: bool) -> None:
+    """Remove a collection (proxies DELETE /collections/{name}; requires server running).
+
+    Removing a folder of the config's collection list needs an admin API key.
+    """
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}"}
     base_url = api_url.rstrip("/")
-    delete_url = f"{base_url}/collections/{name}"
-
-    try:
-        resp = httpx.delete(delete_url, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
-
-    if resp.status_code == 409:
-        click.echo(
-            f"Cannot remove '{name}': collection is pinned-only. Un-pin it first.",
-            err=True,
-        )
-        raise SystemExit(1)
-
-    if resp.status_code == 503:
-        click.echo(
-            f"Cannot remove '{name}': the server has a write in progress on this collection."
-            " Retry after the active job completes.",
-            err=True,
-        )
-        raise SystemExit(1)
-
-    if resp.status_code == 404:
-        click.echo(f"Error: collection '{name}' not found.", err=True)
-        raise SystemExit(1)
-
+    url = f"{base_url}/collections/{_collection_segment(name)}"
+    resp = _send_or_exit(
+        base_url, lambda: httpx.delete(url, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
+    )
     if resp.status_code != 200:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    click.echo(f"Removed collection '{name}'.")
+    body = _object_body_or_exit(resp)
+    if as_json:
+        _echo_json(body)
+        return
+    click.echo(f"Removed collection '{_shown(name)}'.")
 
 
 @collection.command("info")

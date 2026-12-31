@@ -139,7 +139,7 @@ flowchart LR
         - #integration_test — `test_restDelete_busyWhileWriterHolds` — then succeeds after release (S18)
         - #integration_test — `test_restDelete_unreadableMetadata_503` — `metadata_store_error`, nothing changed (S26)
 
-- [ ] **FE-1** — CLI `collection remove`: encoded name, the server's reason on every refusal, `--json`, admin-key rule in the help #frontend-role
+- [x] **FE-1** — CLI `collection remove`: encoded name, the server's reason on every refusal, `--json`, admin-key rule in the help #frontend-role
     - Presentation · 3.0h
     - needs BE-2 · completes C6, S23, S24
     - In [collection.py](../../../archon_search/cli/collection.py) use `_collection_segment`, `_send_or_exit`, `_error_message`, `_object_body_or_exit` and `_echo_json` of [_helpers.py](../../../archon_search/cli/_helpers.py), as `collection update` does, without its special `404` text.
