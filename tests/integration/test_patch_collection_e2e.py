@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -10,8 +11,15 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.cli.collection import collection
+from archon_search.store import STORE_SCHEMA_VERSION
+from archon_search.sync import path_to_collection_name
 from tests._cli_testclient_bridge import CliBridge, cli_against_app
-from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
+from tests.integration.conftest import (
+    ingest_doc,
+    ingest_file_via_path,
+    make_real_app,
+    wait_for_job_done,
+)
 from tests.integration.test_collection_info_e2e import (
     _add_collection,
     _detail_everywhere,
@@ -288,3 +296,131 @@ def test_update_otherNamespaceKey_notFoundOnAllThree(tmp_path: Path, monkeypatch
             # The same request by the owner's key is accepted, so the refusals above are about the namespace.
             for via in _SURFACES:
                 assert _change(client, cli, key, session, via, "docs", default_ttl_seconds=3600) is None
+
+def _ingest_single_file(client: TestClient, tmp_path: Path, name: str, key: str) -> None:
+    """A collection from a single-file ingest: a record and chunks, no config entry."""
+    doc = tmp_path / f"{name}.txt"
+    doc.write_text(f"The {name} collection holds one short note.", encoding="utf-8")
+    ingest_file_via_path(client, name, str(doc), api_key=key)
+
+
+def _seed_migrations_pending(client: TestClient, name: str, namespace: str = "default") -> None:
+    """Put the record behind the store's schema, so that ``migrate`` has something to apply."""
+    store = client.app.state.search_store
+    record = client.portal.call(store.get_collection_meta, name, namespace)
+    client.portal.call(store.update_collection_meta, replace(record, schema_version=-1))
+
+
+def _job_ids(client: TestClient) -> set[str]:
+    return {job.job_id for job in client.app.state.job_store.list()}
+
+
+def _cli_ok(cli: CliBridge, *args: str) -> str:
+    result = cli.invoke(collection, list(args))
+    assert result.exit_code == 0, (args, result.output)
+    return result.stdout
+
+
+def _fast_job_polling(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("archon_search.cli._helpers._POLL_INTERVAL_SECONDS", 0.05)
+
+
+def test_patchAndUpkeep_unconfiguredCollection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fast_job_polling(monkeypatch)
+    with make_real_app(tmp_path, monkeypatch) as (client, cfg, key):
+        _ingest_single_file(client, tmp_path, "loose", key)
+        assert cfg.collections == []
+        with cli_against_app(client, key, monkeypatch) as cli:
+            assert "default_ttl_seconds: 3600" in _cli_ok(cli, "update", "loose", "--default-ttl", "3600")
+            assert _record(client, "loose").default_ttl_seconds == 3600
+
+            _seed_migrations_pending(client, "loose")
+            assert "Pending migrations for 'loose' (schema_version=-1):" in _cli_ok(cli, "migrate", "loose")
+            assert "migration(s) to 'loose':" in _cli_ok(cli, "migrate", "loose", "--apply")
+            assert _record(client, "loose").schema_version == STORE_SCHEMA_VERSION
+            assert "no pending migrations" in _cli_ok(cli, "migrate", "loose")
+
+            jobs_before = _job_ids(client)
+            refreshed = _cli_ok(cli, "reindex-metadata", "loose", "--wait")
+        (job_id,) = _job_ids(client) - jobs_before
+        result = wait_for_job_done(client, job_id, what="metadata reindex").result
+        chunks = client.portal.call(client.app.state.search_store.count_chunks, "loose", "default")
+
+    assert result["processed"] == chunks > 0
+    assert f"processed={chunks}," in refreshed
+
+
+def test_patchAndUpkeep_invisibleNames_notFound(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another namespace's name, an unknown one and an invalid one read the same on every interface, admin key too."""
+    folder = tmp_path / "default_folder"
+    folder.mkdir()
+    configured = path_to_collection_name(str(folder))
+    rest_calls: tuple[tuple[str, str, dict[str, Any] | None], ...] = (
+        ("PATCH", "", {"default_ttl_seconds": 5}),
+        ("GET", "/migrations/pending", None),
+        ("POST", "/migrate", {"dry_run": True}),
+        ("POST", "/migrate", {}),
+        ("POST", "/reindex-metadata", {}),
+    )
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, namespaces={_OTHER_KEY: "team"}) as app:
+        client, cfg, admin_key = app
+        _ingest_single_file(client, tmp_path, "mine", admin_key)
+        _ingest_single_file(client, tmp_path, "theirs", _OTHER_KEY)
+        cfg.collections = [str(folder)]
+        # A call that reached either record would have something to write.
+        _seed_migrations_pending(client, "mine")
+        _seed_migrations_pending(client, "theirs", "team")
+        rows_before, jobs_before = _rows_of_all(client), _job_ids(client)
+
+        anyones = ("nosuch", "_unstorable", "n" * 65)
+        hidden = {admin_key: ("theirs", *anyones), _OTHER_KEY: ("mine", configured, *anyones)}
+        with cli_against_app(client, admin_key, monkeypatch) as cli:
+            for key, names in hidden.items():
+                session = _mcp_initialize(client, key)
+                for name in names:
+                    for method, route, body in rest_calls:
+                        response = client.request(method, f"/collections/{name}{route}", json=body, headers=_auth(key))
+                        assert (response.status_code, response.json()) == (
+                            404,
+                            {"detail": f"Collection {name!r} not found"},
+                        ), (method, route, name)
+
+                    arguments = {"collection_name": name, "default_ttl_seconds": 5}
+                    called = _mcp_call_tool(client, key, session, "update_collection", arguments)
+                    answer = _extract_tool_text(called, name)
+                    assert answer == {"error": f"Collection {name!r} not found", "code": "not_found"}
+
+                    commands = (
+                        (["update", name, "--default-ttl", "5"], f"Collection '{name}' not found."),
+                        (["migrate", name], f"Error: collection '{name}' not found."),
+                        (["migrate", name, "--apply"], f"Error: collection '{name}' not found."),
+                        (["reindex-metadata", name], f"Error: collection '{name}' not found."),
+                    )
+                    for args, line in commands:
+                        result = cli.invoke(collection, args, token=key)
+                        assert (result.exit_code, result.stdout) == (1, ""), (args, result.output)
+                        assert line in result.stderr, args
+
+        assert _rows_of_all(client) == rows_before
+        assert _job_ids(client) == jobs_before
+
+
+def test_upkeep_emptyConfiguredFolder_nothingToDo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _fast_job_polling(monkeypatch)
+    folder = tmp_path / "empty"
+    folder.mkdir()
+    with make_real_app(tmp_path, monkeypatch) as (client, cfg, key):
+        # Configured after the boot: no sync, so no record and no chunk table.
+        cfg.collections = [str(folder)]
+        jobs_before = _job_ids(client)
+        with cli_against_app(client, key, monkeypatch) as cli:
+            assert "no pending migrations" in _cli_ok(cli, "migrate", "empty")
+            assert "no migrations applied" in _cli_ok(cli, "migrate", "empty", "--apply")
+            refreshed = _cli_ok(cli, "reindex-metadata", "empty", "--wait")
+
+        (job_id,) = _job_ids(client) - jobs_before
+        result = wait_for_job_done(client, job_id, what="metadata reindex").result
+        assert _rows_of_all(client) == []
+
+    assert result == {"processed": 0, "updated": 0, "skipped": 0, "ts_normalized": 0, "warnings": []}
+    assert "processed=0, updated=0, skipped=0, ts_normalized=0" in refreshed

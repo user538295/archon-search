@@ -245,7 +245,7 @@ flowchart LR
         - #unit_test — `test_reindexMetadata_noRecord_job` — `DONE` with zero counts and no store call; a failed job creation is the sanitized `500`, a failed `DONE` write leaves the job `FAILED` (S17)
         - #integration_test — `test_reindex_missingChunkTable_returnsZeroCounts` — with a record but no chunk table the job ends `DONE`, and the lock is free (S17)
 
-- [ ] **T-3** — Prove that no visible collection answers "not found" and no invisible one is revealed, in `tests/integration/test_patch_collection_e2e.py` #tester-role
+- [x] **T-3** — Prove that no visible collection answers "not found" and no invisible one is revealed, in `tests/integration/test_patch_collection_e2e.py` #tester-role
     - — · 4.0h
     - needs BE-6, BE-7, BE-9, FE-1 · completes S13, S14, S17
     - Seed `schema_version` `-1` so `migrate` has something to do, as [test_migrate_dry_run_in_place_e2e.py](../../../tests/integration/test_migrate_dry_run_in_place_e2e.py) does. Use invalid names without `/`, so CLI URLs still route.
