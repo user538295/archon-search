@@ -16,6 +16,7 @@ from archon_search import constants
 from archon_search.server import routes_collections
 from archon_search.server._ingest_lock import STORE_BUSY_DETAIL
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.store import STORE_SCHEMA_VERSION
 from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
 
 pytestmark = pytest.mark.integration
@@ -106,6 +107,32 @@ def test_restPatch_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
             )
         finally:
             release.set()
+
+
+def test_restPatch_folderSwitch_thenSyncEmbedsWithNewModel(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    with make_real_app(tmp_path, monkeypatch) as (client, cfg, api_key):
+        headers = {"Authorization": f"Bearer {api_key}"}
+        # Configured after the boot: nothing is indexed and no record exists.
+        cfg.collections = [str(folder)]
+        assert _row(client) is None
+
+        response = client.patch("/collections/docs", json={"embedding_model": _MODEL_OTHER_SIZE}, headers=headers)
+        assert response.status_code == 200, response.text
+        assert response.json()["active_embedding_model"] == _MODEL_OTHER_SIZE
+        assert response.json()["pending_embedding_model"] is None
+        assert _row(client).schema_version == STORE_SCHEMA_VERSION
+
+        (folder / "note.md").write_text("# Note\n\nSome indexed content.\n" * 6)
+        response = client.post("/sync", headers=headers)
+        assert response.status_code == 202, response.text
+        wait_for_job_done(client, response.json()["job_id"], what="sync")
+
+        store = client.app.state.search_store
+        assert client.portal.call(store.count_chunks, "docs", "default") > 0
+        assert client.portal.call(store.get_stored_vector_dimension, "docs") == 768
+        assert _row(client).active_embedding_model == _MODEL_OTHER_SIZE
 
 
 def test_restPatch_busyAndMetadataErrors(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

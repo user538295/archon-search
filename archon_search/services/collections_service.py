@@ -15,7 +15,7 @@ from dataclasses import dataclass, fields, replace
 from enum import Enum, StrEnum, auto
 from typing import TYPE_CHECKING, Any, Final
 
-from archon_search.collection_meta import visible_description_status
+from archon_search.collection_meta import CollectionMeta, visible_description_status
 from archon_search.config import resolve_active_model
 from archon_search.constants import DEFAULT_NAMESPACE, TTL_SECONDS_MAX, TTL_SECONDS_MIN
 from archon_search.jobs.store import may_write_collection
@@ -26,6 +26,7 @@ from archon_search.model_validation import (
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import (
+    STORE_SCHEMA_VERSION,
     CollectionOwnershipError,
     StoreBusyError,
     is_valid_collection_name,
@@ -36,7 +37,6 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from archon_search.collection_meta import (
-        CollectionMeta,
         DescriptionSource,
         DescriptionStatus,
         DescriptionStatusOverlay,
@@ -54,6 +54,9 @@ _COUNT_CONCURRENCY: Final = 8
 
 _NO_SOURCE_FOLDER_DETAIL: Final = (
     "collection has no source folder, so a reindex has nothing to read; the embedding model cannot be changed"
+)
+_UNSTORABLE_NAME_DETAIL: Final = (
+    "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit"
 )
 
 
@@ -365,18 +368,18 @@ class CollectionsService:
         """Change the model and/or the default expiry of a collection and give its detail; ``None``: not visible.
 
         A refusal writes nothing; an accepted change is one row write, under the collection lock, on a row read under
-        it.  A configured folder without a row is "not visible" here: there is no row to change.
+        it.  A configured folder without a row gets one only for an expiry or another model; otherwise its detail is
+        answered and nothing is saved.
 
         Raises ``ServiceError``: ``VALIDATION`` (expiry out of range, unknown model, no source folder, another vector
-        size), ``REINDEX_IN_PROGRESS`` (a model change while the collection's reindex may still write), ``STORE_BUSY``
-        (the collection lock was not free in time, or a switch at once met a write in progress) or
-        ``METADATA_STORE_ERROR``.  Without a job store no job is consulted.
+        size, a name that cannot be stored where a row is needed), ``REINDEX_IN_PROGRESS`` (a model change while the
+        collection's reindex may still write), ``STORE_BUSY`` (the collection lock was not free in time, or a switch at
+        once met a write in progress) or ``METADATA_STORE_ERROR``.  Without a job store no job is consulted.
         """
         name = command.collection
+        paths = self._configured_paths()
         try:
-            visible, seen = await lookup_visible(
-                self._search_store, name, caller.namespace, configured=name in self._configured_paths()
-            )
+            visible, seen = await lookup_visible(self._search_store, name, caller.namespace, configured=name in paths)
         except Exception as exc:
             logger.exception("Reading the metadata of collection %r failed", name)
             raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
@@ -384,18 +387,32 @@ class CollectionsService:
             return None
         dimension = await _validate_update_values(command)
         if seen is None:
-            return None
-        row = await self._write_update(command, caller.namespace, dimension)
+            if not self._needs_row(command):
+                return await self._detail(name, paths.get(name, ""), None, self._description_lifecycle)
+            # Before the lock: the store's table calls raise on such a name.
+            if not is_valid_collection_name(name):
+                raise ServiceError(ServiceErrorKind.VALIDATION, _UNSTORABLE_NAME_DETAIL)
+        folder = None if seen is not None else paths[name]
+        row = await self._write_update(command, caller.namespace, dimension, folder=folder)
         if row is None:
             return None
         return await self._detail(name, self._configured_paths().get(name, ""), row, self._description_lifecycle)
 
-    async def _write_update(
-        self, command: CollectionUpdateCommand, namespace: str, dimension: int | None
-    ) -> CollectionMeta | None:
-        """Apply *command* to the row under the collection lock and give the row as it is now; ``None``: it is gone.
+    def _needs_row(self, command: CollectionUpdateCommand) -> bool:
+        """Whether *command* has something to save for a collection without a row: an expiry or another model."""
+        model = command.embedding_model
+        return isinstance(command.default_ttl_seconds, int) or (
+            model is not None and model != resolve_active_model(None, self._config)
+        )
 
-        *dimension* is the vector size of the requested model, ``None`` without one.
+    async def _write_update(
+        self, command: CollectionUpdateCommand, namespace: str, dimension: int | None, *, folder: str | None
+    ) -> CollectionMeta | None:
+        """Apply *command* to the row under the collection lock and give the row as it is now; ``None``: not visible.
+
+        *dimension* is the vector size of the requested model, ``None`` without one.  *folder* is the configured folder
+        of a collection that had no row: a row stored meanwhile is changed, and otherwise a new one is written.  Without
+        it the collection had a row, and one that is gone now stays gone.
         """
         name = command.collection
         locked = False
@@ -403,7 +420,11 @@ class CollectionsService:
             async with self._search_store.locked_collection_meta(name, namespace) as meta:
                 locked = True
                 if meta is None:
-                    return None
+                    if folder is None:
+                        return None
+                    meta = await self._new_row(name, namespace, folder)
+                    if meta is None:
+                        return None
                 changes: dict[str, Any] = {}
                 if command.embedding_model is not None:
                     changes = await self._model_changes(meta, command.embedding_model, dimension)
@@ -425,6 +446,34 @@ class CollectionsService:
                 raise
             logger.exception("Reading the metadata of collection %r failed", name)
             raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+
+    async def _new_row(self, name: str, namespace: str, folder: str) -> CollectionMeta | None:
+        """The row to write for the configured *folder* named *name*, which has none; ``None``: it is not visible any more.
+
+        Call it under the collection lock: the folders and the rows of all namespaces are read again, so a deleted
+        folder is not brought back, another folder that took its name gets no row, and a name stored by another
+        namespace is not taken.
+        """
+        try:
+            rows = await self._search_store.get_all_collections_meta()
+        except Exception as exc:
+            logger.exception("Reading the metadata of collection %r failed", name)
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        if not is_visible(
+            namespace,
+            stored_in_caller_namespace=False,
+            stored_in_any_namespace=any(row.name == name for row in rows),
+            configured=self._configured_paths().get(name) == folder,
+        ):
+            return None
+        has_chunk_table = await self._search_store.get_stored_vector_dimension(name, namespace=namespace) is not None
+        return CollectionMeta(
+            name=name,
+            namespace=namespace,
+            active_embedding_model=resolve_active_model(None, self._config),
+            # A chunk table that is already there keeps its column migrations pending.
+            schema_version=0 if has_chunk_table else STORE_SCHEMA_VERSION,
+        )
 
     async def _model_changes(self, meta: CollectionMeta, requested: str, dimension: int | None) -> dict[str, Any]:
         """The row fields that asking for model *requested* changes; empty when it changes nothing.

@@ -20,7 +20,7 @@ from archon_search.services.collections_service import (
 )
 from archon_search.services.container import build_collections_service_from_state
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import StoreBusyError
+from archon_search.store import STORE_SCHEMA_VERSION, StoreBusyError
 from tests.services.test_collections_service import _Store
 
 DEFAULT = AuthIdentity(namespace="default", admin=False)
@@ -43,10 +43,16 @@ class _UpdateStore(_Store):
         busy: bool = False,
         fail_locked_read: bool = False,
         unconfigured_under_lock: SearchConfig | None = None,
+        appears_under_lock: CollectionMeta | None = None,
+        added_under_lock: str | None = None,
+        fail_reread: bool = False,
         writing: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(rows, **kwargs)
+        self.appears_under_lock = appears_under_lock
+        self.added_under_lock = added_under_lock
+        self.fail_reread = fail_reread
         self.writing = writing
         self.dimension = dimension
         self.gone_under_lock = gone_under_lock
@@ -67,12 +73,21 @@ class _UpdateStore(_Store):
             self.rows = [r for r in self.rows if r.name != collection]
         if self.unconfigured_under_lock is not None:
             self.unconfigured_under_lock.collections.clear()
+            if self.added_under_lock is not None:
+                self.unconfigured_under_lock.collections.append(self.added_under_lock)
+        if self.appears_under_lock is not None:
+            self.rows = [*self.rows, self.appears_under_lock]
         yield await self.get_collection_meta(collection, namespace)
+
+    async def get_all_collections_meta(self) -> list[CollectionMeta]:
+        if self.fail_reread and self.locks:
+            raise OSError("/secret/lancedb/path")
+        return await super().get_all_collections_meta()
 
     async def update_collection_meta(self, meta: CollectionMeta, *, _locked_by_caller: bool = False) -> None:
         assert _locked_by_caller
         self.writes.append(meta)
-        self.rows = [meta if (r.name, r.namespace) == (meta.name, meta.namespace) else r for r in self.rows]
+        self.rows = [r for r in self.rows if (r.name, r.namespace) != (meta.name, meta.namespace)] + [meta]
 
     async def get_stored_vector_dimension(self, collection: str, namespace: str) -> int | None:
         return self.dimension
@@ -223,8 +238,6 @@ async def test_update_notVisibleAndFailures(tmp_path: Path) -> None:
     for caller in (DEFAULT, ADMIN):
         assert await service.update(_command("theirs", embedding_model="nope", default_ttl_seconds=0), caller) is None
     assert await service.update(_command("unknown", default_ttl_seconds=0), DEFAULT) is None
-    # A configured folder without a row has nothing to change yet.
-    assert await service.update(_command("unstored", default_ttl_seconds=10), DEFAULT) is None
     assert (store.locks, store.writes) == ([], [])
 
     store = _UpdateStore([_row()], gone_under_lock=True)
@@ -313,6 +326,98 @@ async def test_update_switchAtOnceDuringWrite_storeBusy(tmp_path: Path, busy: st
     assert await service.update(_command(embedding_model=_MODEL_B), DEFAULT) is not None
     expiring = replace(row, default_ttl_seconds=10)
     assert store.writes == [expiring, replace(expiring, pending_embedding_model=_MODEL_B, needs_reindex=True)]
+
+
+def _new_record(**kwargs) -> CollectionMeta:
+    """The record written for the configured folder ``docs``, which had none."""
+    fields = {"active_embedding_model": _MODEL_A, "schema_version": STORE_SCHEMA_VERSION, **kwargs}
+    return CollectionMeta(name="docs", namespace="default", **fields)
+
+
+async def test_update_configuredFolder_createsRecordOnlyWhenNeeded(tmp_path: Path) -> None:
+    # The current model, a removal of the expiry or neither setting: the detail is answered and nothing is saved.
+    store = _UpdateStore([], dimension=None)
+    service = _service(store, tmp_path, "docs")
+    for command in (
+        _command(),
+        _command(embedding_model=_MODEL_A),
+        _command(default_ttl_seconds=None),
+        _command(embedding_model=_MODEL_A, default_ttl_seconds=None),
+    ):
+        detail = await service.update(command, DEFAULT)
+        assert detail is not None and (detail.searchable, detail.default_ttl_seconds) == (False, None)
+    assert (store.locks, store.writes) == ([], [])
+
+    # An expiry creates the record; another model creates it and switches at once.
+    detail = await service.update(_command(default_ttl_seconds=10), DEFAULT)
+    assert store.writes == [_new_record(default_ttl_seconds=10)]
+    assert detail is not None and (detail.searchable, detail.default_ttl_seconds) == (True, 10)
+
+    store = _UpdateStore([], dimension=None)
+    detail = await _service(store, tmp_path, "docs").update(_command(embedding_model=_MODEL_OTHER_SIZE), DEFAULT)
+    assert store.writes == [_new_record(active_embedding_model=_MODEL_OTHER_SIZE)]
+    assert detail is not None and detail.active_embedding_model == _MODEL_OTHER_SIZE
+
+    # With a chunk table the column migrations stay pending, and its chunks make the model pending.
+    for command, changed in (
+        ({"default_ttl_seconds": 10}, {"default_ttl_seconds": 10}),
+        ({"embedding_model": _MODEL_B}, {"pending_embedding_model": _MODEL_B, "needs_reindex": True}),
+    ):
+        store = _UpdateStore([], chunks={"docs": 3})
+        await _service(store, tmp_path, "docs").update(_command(**command), DEFAULT)
+        assert store.writes == [_new_record(schema_version=0, **changed)]
+
+    # The model rules apply to the record to be: a refusal saves none.
+    store = _UpdateStore([], chunks={"docs": 3})
+    refused = await _refusal(
+        _service(store, tmp_path, "docs"), _command(embedding_model=_MODEL_OTHER_SIZE, default_ttl_seconds=10)
+    )
+    assert refused == (ServiceErrorKind.VALIDATION, _MISMATCH)
+    store = _UpdateStore([], dimension=None, writing=True)
+    refused, _ = await _refusal(_service(store, tmp_path, "docs"), _command(embedding_model=_MODEL_B))
+    assert (refused, store.writes) == (ServiceErrorKind.STORE_BUSY, [])
+
+
+async def test_update_recordCreationRaces(tmp_path: Path) -> None:
+    expiry = _command(default_ttl_seconds=10)
+
+    # A row stored meanwhile is changed, not written over.
+    appeared = _row(active_embedding_model=_MODEL_B, default_ttl_seconds=None, doc_count=7)
+    store = _UpdateStore([], appears_under_lock=appeared, chunks={"docs": 3})
+    await _service(store, tmp_path, "docs").update(expiry, DEFAULT)
+    assert store.writes == [replace(appeared, default_ttl_seconds=10)]
+
+    # Another namespace took the name, the folder was deleted, or another folder now has its name: not visible, and
+    # nothing is created.
+    config = _folders(tmp_path, "docs")
+    other_folder = str(tmp_path / "elsewhere" / "docs")
+    for race in (
+        {"appears_under_lock": _row(namespace="alice")},
+        {"unconfigured_under_lock": config},
+        {"unconfigured_under_lock": config, "added_under_lock": other_folder},
+    ):
+        config.collections[:] = [str(tmp_path / "docs")]
+        store = _UpdateStore([], **race)
+        assert await CollectionsService(store, config).update(expiry, DEFAULT) is None
+        assert store.writes == []
+
+    store = _UpdateStore([], fail_reread=True)
+    refused, detail = await _refusal(_service(store, tmp_path, "docs"), expiry)
+    assert (refused, store.writes) == (ServiceErrorKind.METADATA_STORE_ERROR, [])
+    assert "/secret" not in detail
+
+    # A folder name the store cannot hold: refused when a record is needed, answered otherwise; the store is not asked.
+    name = "x" * 65
+    store = _UpdateStore([])
+    service = _service(store, tmp_path, name)
+    refused = await _refusal(service, _command(name, default_ttl_seconds=10))
+    assert refused == (
+        ServiceErrorKind.VALIDATION,
+        "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit",
+    )
+    detail = await service.update(_command(name, embedding_model=_MODEL_A), DEFAULT)
+    assert detail is not None and detail.name == name
+    assert (store.locks, store.writes, store.meta_calls, store.all_meta_calls) == ([], [], [], 0)
 
 
 async def test_update_withoutJobStore_skipsJobChecks(tmp_path: Path) -> None:

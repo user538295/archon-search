@@ -158,7 +158,7 @@ flowchart LR
         - #unit_test — `test_sync_unreadableRecord_skipsWrite` — changed-files and watcher paths
         - #unit_test — `test_sync_unloadableModel_stillAppliesDeletions` — deletion-only change
 
-- [ ] **BE-6** — Create the record of a configured folder that has none, under the collection lock (rule 8) #backend-role
+- [x] **BE-6** — Create the record of a configured folder that has none, under the collection lock (rule 8) #backend-role
     - Use Case · 4.0h
     - needs BE-4, BE-5 · completes S15, S16, S19, S21
     - Fields as `_write_stub_and_create_job` writes them; `schema_version` is the current store version without a chunk table and `0` with one. Read all rows again under the lock and never write over one that appeared.
