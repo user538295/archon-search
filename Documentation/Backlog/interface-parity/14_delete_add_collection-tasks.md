@@ -278,7 +278,7 @@ flowchart LR
         - #unit_test — `test_watcher_slowOrFailedStart_andRemoveDuringStart` — S37
         - #integration_test — `test_watchOn_noFolder_managerRuns_watchOff_none` — `/status` readiness (S12)
 
-- [ ] **BE-11** — Record a folder's indexing state after an add from the files its job ingested #backend-role
+- [x] **BE-11** — Record a folder's indexing state after an add from the files its job ingested #backend-role
     - Use Case (with Interface Adapters) · 6.0h
     - needs BE-5 · completes C2, S36
     - Snapshot and record methods on `SearchCollectionSync` in [sync.py](../../../archon_search/sync.py); thread a per-file callback through the ingest task in [routes_jobs.py](../../../archon_search/server/routes_jobs.py) to `ingest_directory`.

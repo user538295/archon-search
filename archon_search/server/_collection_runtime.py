@@ -10,24 +10,30 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Protocol
 
 from starlette.datastructures import State
 
 from archon_search.server._ingest_admission import reserve_ingest_slot
-from archon_search.services.collection_runtime import AddedFolderIngest, IngestSlot
+from archon_search.services.collection_runtime import (
+    AddedFolderIngest,
+    IngestOutcome,
+    IngestSlot,
+)
 from archon_search.types import JobStatus
 
 logger = logging.getLogger(__name__)
 
 
 class TrackTask(Protocol):
-    def __call__(self, work: Coroutine[Any, Any, None], *, slot: IngestSlot) -> asyncio.Task[None]:
+    def __call__[T](self, work: Coroutine[Any, Any, T], *, slot: IngestSlot) -> asyncio.Task[T]:
         """Run *work* as a tracked task that owns *slot* until it ends; return the task."""
 
 
-#: Builds the ingest task coroutine; called when the tracked work first runs, so no coroutine is left unawaited.
-StartIngest = Callable[[], Coroutine[Any, Any, None]]
+#: Builds the ingest task coroutine, which calls its argument with each file it ingested from a folder. Called when the
+#: tracked work first runs, so no coroutine is left unawaited.
+StartIngest = Callable[[Callable[[Path], None]], Coroutine[Any, Any, None]]
 
 
 @dataclass
@@ -39,9 +45,12 @@ class _HeldIngest:
     started: bool = False
 
 
-async def _run(held: _HeldIngest, start: StartIngest) -> None:
+async def _run(held: _HeldIngest, start: StartIngest, app_state: State) -> IngestOutcome:
     held.started = True
-    await start()
+    ingested: list[str] = []
+    await start(lambda file: ingested.append(str(file)))
+    job = app_state.job_store.get(held.job_id)
+    return IngestOutcome(done=job is not None and job.status == JobStatus.DONE, ingested_files=ingested)
 
 
 class ServerCollectionRuntime:
@@ -58,20 +67,20 @@ class ServerCollectionRuntime:
         self._prepare_ingest = prepare_ingest
         self._track = track
         # Work returned by run_ingest and not tracked yet.
-        self._untracked: dict[Coroutine[Any, Any, None], _HeldIngest] = {}
+        self._untracked: dict[Coroutine[Any, Any, object], _HeldIngest] = {}
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         return reserve_ingest_slot(self._app_state)
 
-    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> Coroutine[Any, Any, None]:
+    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> Coroutine[Any, Any, IngestOutcome]:
         """The ingest request is built here, not when the work first runs, so a failure to build it reaches the add."""
         start = self._prepare_ingest(ingest, lock)
         held = _HeldIngest(ingest.job_id, lock)
-        work = _run(held, start)
+        work = _run(held, start, self._app_state)
         self._untracked[work] = held
         return work
 
-    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, None]) -> None:
+    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, object]) -> None:
         held = self._untracked.pop(work, None)
         task = self._track(work, slot=slot)
         if held is not None:

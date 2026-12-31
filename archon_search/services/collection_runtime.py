@@ -41,22 +41,31 @@ class AddedFolderIngest:
     namespace: str
 
 
+@dataclass(frozen=True, slots=True)
+class IngestOutcome:
+    """How the first ingest of an added folder ended."""
+
+    #: The job ended ``DONE``; otherwise ``FAILED`` or ``CANCELLED``.
+    done: bool
+    #: Resolved paths of the files ingested from a folder, also when the job then failed; no failed or skipped ones.
+    ingested_files: list[str]
+
+
 class CollectionRuntime(Protocol):
     """What an add needs from the server process."""
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         """A slot, or ``None`` while ``[ingest].max_concurrent_tasks`` ingest jobs run."""
 
-    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, None]) -> None:
+    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, object]) -> None:
         """Run *work* as a tracked task that owns *slot* until it ends.
 
         If it raises, *work* never runs: the caller closes it, releases *slot* and takes back the add.
         """
 
-    async def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> None:
+    async def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> IngestOutcome:
         """Run the ingest task of ``POST /ingest`` for *ingest*; return once the job is terminal.
 
         It takes the held collection *lock* over and releases it, early and in every case by its end. Cancellation
-        propagates. It returns nothing: watching an added folder, which the server does not do through this port yet,
-        will extend it to report whether the job ended ``DONE`` and which files were ingested.
+        propagates.
         """

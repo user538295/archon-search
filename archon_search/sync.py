@@ -41,6 +41,11 @@ _MANIFEST_FILE = "sync_manifest.json"
 _FOLDER_NAMES_FILE = "folder_names.json"
 
 
+def _file_key(file: Path) -> str:
+    """The key an added folder's snapshot and indexing record hold *file* under."""
+    return str(file.resolve())
+
+
 def collection_sync_failed_detail(name: str) -> str:
     """Wire-facing error for a collection whose sync raised.
 
@@ -1470,6 +1475,79 @@ class SearchCollectionSync:
         if name not in self._collection_locks:
             self._collection_locks[name] = asyncio.Lock()
         return self._collection_locks[name]
+
+    # ------------------------------------------------------------------
+    # The indexing record of a just added folder
+    # ------------------------------------------------------------------
+
+    async def snapshot_folder(self, path: Path) -> dict[str, float]:
+        """``{resolved file: mtime}`` of the eligible files under *path*, read off the event loop.
+
+        Take it before the folder's first ingest, for :meth:`record_added_folder`. A file whose time cannot be read
+        (removed during the walk) is left out; a failed walk is logged and gives an empty snapshot.
+        """
+
+        def _scan() -> dict[str, float]:
+            mtimes: dict[str, float] = {}
+            for file in self._iter_eligible_files(path):
+                try:
+                    mtimes[_file_key(file)] = file.stat().st_mtime
+                except OSError:
+                    logger.debug("Could not take the time of %s", file, exc_info=True)
+            return mtimes
+
+        try:
+            return await asyncio.to_thread(_scan)
+        except OSError:
+            logger.warning("Could not take the file times of %s", path, exc_info=True)
+            return {}
+
+    def record_added_folder(
+        self,
+        name: str,
+        *,
+        done: bool,
+        model: str,
+        snapshot: Mapping[str, float],
+        ingested_files: Iterable[str],
+    ) -> None:
+        """Record what the first ingest of an added folder indexed, so later syncs compare against it.
+
+        *done* says the ingest job ended ``DONE``, *model* is the collection's pinned model and *ingested_files* are the
+        paths the job ingested. A file whose mtime still equals the one in *snapshot* is recorded with it and as
+        processed. Any other one (edited or removed since, or not in the snapshot) is recorded with mtime 0 and not as
+        processed, so a resume or the next sync reads it again. A removed one is dropped from the index by a sync of a
+        ``DONE`` record; after ``FAILED`` the resume does not look for removed files, so its chunks stay.
+
+        Synchronous on purpose: the caller checks the config and records without yielding to a delete or a re-add.
+        """
+        from archon_search.progress import CollectionProgress, IndexingStatus
+
+        file_mtimes: dict[str, float] = {}
+        processed: list[str] = []
+        for ingested in ingested_files:
+            path = Path(ingested)
+            file = _file_key(path)
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                mtime = None
+            if mtime is not None and snapshot.get(file) == mtime:
+                file_mtimes[file] = mtime
+                processed.append(file)
+            else:
+                file_mtimes[file] = 0
+        self._safe_state_update(name, CollectionProgress(
+            status=IndexingStatus.DONE if done else IndexingStatus.FAILED,
+            total_files=len(file_mtimes),
+            processed_files=len(file_mtimes),
+            completed_at=datetime.now(UTC).isoformat(),
+            error=None if done else collection_sync_failed_detail(name),
+            processed_paths=processed,
+            file_mtimes=file_mtimes,
+            indexed_embedding_model=model,
+            indexed_chunk_size=self._chunk_size,
+        ))
 
     # ------------------------------------------------------------------
     # Internal helpers

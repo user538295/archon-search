@@ -12,7 +12,7 @@ from starlette.datastructures import State
 from archon_search.jobs.store import JobStore
 from archon_search.server._collection_runtime import ServerCollectionRuntime
 from archon_search.server.routes_jobs import _track_background_task
-from archon_search.services.collection_runtime import AddedFolderIngest
+from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
 from archon_search.types import JobStatus
 
 
@@ -38,7 +38,7 @@ def _setup(tmp_path: Path, prepare_ingest: Any) -> tuple[ServerCollectionRuntime
 async def test_cancelledBeforeFirstStep_releasesLockSlotAndCancelsJob(tmp_path: Path) -> None:
     ran: list[str] = []
 
-    async def _ingest() -> None:
+    async def _ingest(_on_file_complete: Any) -> None:
         ran.append("ran")
 
     runtime, state, ingest = _setup(tmp_path, lambda _ingest_request, _lock: _ingest)
@@ -60,8 +60,8 @@ async def test_cancelledBeforeFirstStep_releasesLockSlotAndCancelsJob(tmp_path: 
 
 
 async def test_startedIngest_keepsTheLockItDoesNotRelease(tmp_path: Path) -> None:
-    async def _ingest() -> None:
-        return None
+    async def _ingest(on_file_complete: Any) -> None:
+        on_file_complete(tmp_path / "doc.md")
 
     runtime, state, ingest = _setup(tmp_path, lambda _ingest_request, _lock: _ingest)
     lock = asyncio.Lock()
@@ -71,8 +71,11 @@ async def test_startedIngest_keepsTheLockItDoesNotRelease(tmp_path: Path) -> Non
 
     runtime.start_tracked(slot, runtime.run_ingest(ingest, lock))
     (task,) = state._background_tasks
-    await task
+    outcome = await task
     await asyncio.sleep(0)
+
+    # The job was never claimed: not DONE, and the files reported so far are still returned.
+    assert outcome == IngestOutcome(done=False, ingested_files=[str(tmp_path / "doc.md")])
 
     # The ingest task owns the release: the runtime must not release an acquisition someone else may hold by now.
     assert lock.locked()

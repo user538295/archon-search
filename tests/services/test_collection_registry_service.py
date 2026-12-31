@@ -37,7 +37,11 @@ from archon_search.services.collection_registry_service import (
     CollectionDeleteOutcome,
     CollectionRegistryService,
 )
-from archon_search.services.collection_runtime import AddedFolderIngest, IngestSlot
+from archon_search.services.collection_runtime import (
+    AddedFolderIngest,
+    IngestOutcome,
+    IngestSlot,
+)
 from archon_search.services.container import (
     build_collection_registry_service_from_state,
 )
@@ -482,16 +486,17 @@ class _Runtime:
     def reserve_ingest_slot(self) -> IngestSlot | None:
         return self.admission.reserve(self.limit)
 
-    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, None]) -> None:
+    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, object]) -> None:
         slot.attached = True
         task = asyncio.create_task(work)
         task.add_done_callback(lambda _: slot.release())
         self.tasks.append(task)
 
-    async def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> None:
+    async def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> IngestOutcome:
         assert lock.locked()
         self.ingests.append(ingest)
         lock.release()
+        return IngestOutcome(done=True, ingested_files=[])
 
     async def free_slots_taken(self) -> int:
         """The slots still held once every started task has ended."""

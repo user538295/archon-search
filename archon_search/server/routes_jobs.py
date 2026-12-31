@@ -225,11 +225,13 @@ async def _dispatch_ingest(
     embedder_cache: EmbedderCache,
     pipeline: Any,
     config: Any,
+    on_file_complete: Callable[[Path], None] | None = None,
 ) -> tuple[list[str], list[dict]]:
     """Resolve per-collection embedder and dispatch to the pipeline ingest for this body.
 
     Three targets: ``ingest_file`` and ``ingest_directory`` for a ``path`` body,
-    ``ingest_documents`` for an inline ``documents`` body.
+    ``ingest_documents`` for an inline ``documents`` body. *on_file_complete* is handed to ``ingest_directory``, which
+    calls it with each file it ingested.
 
     Returns a tuple of:
     - warnings: flat list of warning strings from all IngestResult objects
@@ -259,6 +261,7 @@ async def _dispatch_ingest(
                 ingested_by=body.ingested_by,
                 chunk_ttl_seconds=body.chunk_ttl_seconds,
                 chunk_scopes=body.chunk_scopes,
+                on_file_complete=on_file_complete,
             )
             warnings = [w for r in results for w in r.warnings]
             file_results = [
@@ -447,6 +450,7 @@ async def _default_ingest_task_with_lock(
     pipeline_fn: Callable[..., Awaitable[None]] | None = None,
     held_lock: asyncio.Lock | None = None,
     *,
+    on_file_complete: Callable[[Path], None] | None = None,
     search_store: Any = None,
     embedder_cache: EmbedderCache | None = None,
     pipeline: Any = None,
@@ -473,7 +477,9 @@ async def _default_ingest_task_with_lock(
             if owned_lock is not None and owned_lock.locked():
                 owned_lock.release()
             owned_lock = None
-            ingest_warnings, ingest_file_results = await _dispatch_ingest(body, namespace, search_store, embedder_cache, pipeline, config)
+            ingest_warnings, ingest_file_results = await _dispatch_ingest(
+                body, namespace, search_store, embedder_cache, pipeline, config, on_file_complete
+            )
         else:
             await _run_pipeline(
                 job_id, store, body, pipeline_fn, namespace=namespace, locked_by_caller=True
@@ -858,13 +864,19 @@ def _ingest_options(body: IngestRequest) -> IngestOptions | None:
 
 
 def _ingest_task(
-    app_state: State, job_id: str, body: IngestRequest, namespace: str, held_lock: asyncio.Lock | None
+    app_state: State,
+    job_id: str,
+    body: IngestRequest,
+    namespace: str,
+    held_lock: asyncio.Lock | None,
+    on_file_complete: Callable[[Path], None] | None = None,
 ) -> Coroutine[Any, Any, None]:
     """The ingest task coroutine for *job_id*: ``_default_ingest_task_with_lock`` when the caller holds the
     collection lock (*held_lock*), else ``_default_ingest_task``.
 
     Its dependencies are read from *app_state* the way POST /ingest always has: an absent attribute is ``None``, so
     the ``ingest_pipeline`` test hook, or the stub pipeline when the real dependencies are not all wired, runs.
+    *on_file_complete* (see ``_dispatch_ingest``) is for the ingest of an added folder, which holds the lock.
     """
     deps: dict[str, Any] = {
         "pipeline_fn": getattr(app_state, "ingest_pipeline", None),
@@ -875,14 +887,15 @@ def _ingest_task(
     }
     if held_lock is not None:
         return _default_ingest_task_with_lock(
-            job_id, app_state.job_store, body, namespace=namespace, held_lock=held_lock, **deps
+            job_id, app_state.job_store, body, namespace=namespace, held_lock=held_lock,
+            on_file_complete=on_file_complete, **deps
         )
     return _default_ingest_task(job_id, app_state.job_store, body, namespace=namespace, **deps)
 
 
-def _track_background_task(
-    app_state: State, coro: Coroutine[Any, Any, None], *, slot: IngestSlot | None = None
-) -> asyncio.Task[None]:
+def _track_background_task[T](
+    app_state: State, coro: Coroutine[Any, Any, T], *, slot: IngestSlot | None = None
+) -> asyncio.Task[T]:
     """Run *coro* as a task kept in ``app_state._background_tasks`` until it finishes (the lifespan cancels them).
 
     A *slot* (the ingest admission slot of the request that started the task) belongs to the task from here on and is

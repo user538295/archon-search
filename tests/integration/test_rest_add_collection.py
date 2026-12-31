@@ -5,13 +5,19 @@ from __future__ import annotations
 import asyncio
 import functools
 import math
+import os
 import threading
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from archon_search import constants
+from archon_search.progress import IndexingStatus
+from archon_search.server import routes_jobs
+from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
+from archon_search.sync import SyncResult
 from archon_search.types import JobStatus
 from tests.integration._collection_helpers import (
     add_collection,
@@ -148,3 +154,75 @@ def test_restAdd_failedIndexing_staysListed_syncIndexes(tmp_path: Path, monkeypa
 
         hits = search(client, "docs", "docs document text", api_key=key)
         assert [hit["text"].strip() for hit in hits] == ["docs document text."]
+
+
+@pytest.mark.parametrize("status", [JobStatus.DONE, JobStatus.FAILED])
+def test_ingestTask_perFileCallback_reportsIngestedOnly(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: JobStatus
+) -> None:
+    """The ingest task of an added folder reports the files it ingested, not the failed or skipped ones, also when the
+    job then ends ``FAILED`` (S36)."""
+    if status == JobStatus.FAILED:
+        # Fails the job after the folder was ingested.
+        monkeypatch.setattr(routes_jobs, "await_models_warm", AsyncMock(side_effect=RuntimeError("warm-up failed")))
+    folder = Path(make_folder(tmp_path, "mixed"))
+    (folder / "too_large.txt").write_text("x" * (2 * 1024 * 1024))
+    (folder / "binary.png").write_bytes(b"\x89PNG")
+    (folder / ".hidden.txt").write_text("hidden")
+    with make_real_app(tmp_path, monkeypatch, toml_content="[ingest]\nmax_file_mb = 1\n") as (client, _cfg, _key):
+        state = client.app.state
+
+        async def _ingest() -> tuple[str, IngestOutcome]:
+            job = state.job_store.create(namespace="default", collection="mixed")
+            lock = state.search_store.lock_for("mixed")
+            await lock.acquire()
+            ingest = AddedFolderIngest(job.job_id, "mixed", str(folder), str(folder), "http", "default")
+            return job.job_id, await state.collection_runtime.run_ingest(ingest, lock)
+
+        job_id, outcome = client.portal.call(_ingest)
+
+        assert state.job_store.get(job_id).status == status
+        assert outcome == IngestOutcome(done=status == JobStatus.DONE, ingested_files=[str(folder / "doc.txt")])
+
+
+def test_failedRecord_resumedBySync_rereadsChangedKeepsRemoved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sync resumes a folder recorded ``FAILED``: an edited file is read again, a removed one keeps its chunks."""
+    folder = Path(make_folder(tmp_path, "resumed"))
+    (folder / "edited.txt").write_text("first wording.\n")
+    (folder / "removed.txt").write_text("removed text.\n")
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, _key):
+        state = client.app.state
+        sync = state.collection_sync
+        # The sync writes only folders the live config holds, as after an add.
+        state.config.collections.append(str(folder))
+
+        async def _add_then_resume() -> SyncResult:
+            snapshot = await sync.snapshot_folder(folder)
+            job = state.job_store.create(namespace="default", collection="resumed")
+            lock = state.search_store.lock_for("resumed")
+            await lock.acquire()
+            ingest = AddedFolderIngest(job.job_id, "resumed", str(folder), str(folder), "http", "default")
+            outcome = await state.collection_runtime.run_ingest(ingest, lock)
+            (folder / "edited.txt").write_text("second wording.\n")
+            os.utime(folder / "edited.txt", (snapshot[str(folder / "edited.txt")] + 10,) * 2)
+            (folder / "removed.txt").unlink()
+            meta = await state.search_store.get_collection_meta("resumed", "default")
+            sync.record_added_folder(
+                "resumed",
+                done=False,
+                model=meta.active_embedding_model,
+                snapshot=snapshot,
+                ingested_files=outcome.ingested_files,
+            )
+            return await sync.sync([str(folder)])
+
+        result = client.portal.call(_add_then_resume)
+
+        assert (result.added, result.errors) == (["resumed"], [])
+        entry = state.state_store.read().collections["resumed"]
+        assert (entry.status, entry.error) == (IndexingStatus.DONE, None)
+        assert sorted(entry.file_mtimes) == [str(folder / "doc.txt"), str(folder / "edited.txt")]
+        texts = sorted(hit["text"].strip() for hit in search(client, "resumed", "wording text", api_key=_key))
+        assert texts == ["removed text.", "resumed document text.", "second wording."]

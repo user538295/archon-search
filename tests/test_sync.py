@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
+import os
 from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC
 from pathlib import Path
@@ -13,8 +14,10 @@ from unittest.mock import ANY, AsyncMock, MagicMock, patch
 import pytest
 
 from archon_search._types import CollectionInfo
+from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.constants import DEFAULT_NAMESPACE
+from archon_search.progress import IndexingStateStore, IndexingStatus
 from archon_search.store import SearchStore
 from archon_search.sync import (
     AddRefusal,
@@ -6377,3 +6380,51 @@ def test_remember_prunes_recordAndForgetDoNot(tmp_path, caplog):
         forget_folder_name(db_path, a)
     assert [r.levelno for r in caplog.records] == [logging.WARNING] * 3
     assert json.loads(record.read_text()) == {a: "a_rec", b: "b"}
+
+
+# ---------------------------------------------------------------------------
+# The indexing record of a just added folder
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("done", [True, False])
+async def test_record_onlyIngestedFiles_editedAndRemovedOutOfDate(tmp_path: Path, done: bool) -> None:
+    """Only ingested files are recorded; one edited, removed or created since the snapshot is read again (S36)."""
+    folder = (tmp_path / "docs").resolve()
+    folder.mkdir()
+    for name in ("kept.md", "edited.md", "removed.md", "failed.md"):
+        (folder / name).write_text(name)
+    state_store = IndexingStateStore(tmp_path / "state")
+    sync = SearchCollectionSync(MagicMock(), state_store=state_store, chunk_size=256)
+
+    snapshot = await sync.snapshot_folder(folder)
+    (folder / "late.md").write_text("late")
+    os.utime(folder / "edited.md", (snapshot[str(folder / "edited.md")] + 10,) * 2)
+    (folder / "removed.md").unlink()
+    ingested = [str(folder / name) for name in ("kept.md", "edited.md", "removed.md", "late.md")]
+    sync.record_added_folder("docs", done=done, model="model-a", snapshot=snapshot, ingested_files=ingested)
+
+    entry = state_store.read().collections["docs"]
+    kept = str(folder / "kept.md")
+    assert entry.status == (IndexingStatus.DONE if done else IndexingStatus.FAILED)
+    assert (entry.indexed_embedding_model, entry.indexed_chunk_size) == ("model-a", 256)
+    assert entry.error == (None if done else collection_sync_failed_detail("docs"))
+    assert entry.processed_paths == [kept]
+    assert entry.file_mtimes == {kept: snapshot[kept]} | dict.fromkeys(ingested[1:], 0)
+    meta = CollectionMeta(name="docs", namespace=DEFAULT_NAMESPACE, active_embedding_model="model-a")
+    changes = sync._detect_changes("docs", folder, meta, state_store.read())
+    assert sorted(p.name for p in changes.new_files) == ["failed.md"]
+    assert sorted(p.name for p in changes.changed_files) == ["edited.md", "late.md"]
+    assert changes.deleted_paths == [str(folder / "removed.md")]
+
+
+@pytest.mark.asyncio
+async def test_snapshotFolder_vanishedFileSkippedAlone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A file removed during the walk is left out; the other files keep their times."""
+    kept = tmp_path.resolve() / "kept.md"
+    kept.write_text("kept")
+    sync = SearchCollectionSync(MagicMock())
+    monkeypatch.setattr(sync, "_iter_eligible_files", lambda _path: [kept.with_name("gone.md"), kept])
+
+    assert await sync.snapshot_folder(tmp_path) == {str(kept): kept.stat().st_mtime}
