@@ -154,7 +154,7 @@ flowchart LR
         - #unit_test — `test_documentExpiringFields_matchAcrossInterfaces` — REST, MCP and CLI request fields; REST and MCP response fields
         - #unit_test — `test_expiringRow_namesDocumentsService` — all three surfaces claimed without waiver
 
-- [ ] **T-1** — Prove the list on all three interfaces, in `tests/integration/test_list_expiring_documents_e2e.py` and `tests/integration/test_list_expiring_documents_manual_checklist.md` #tester-role
+- [x] **T-1** — Prove the list on all three interfaces, in `tests/integration/test_list_expiring_documents_e2e.py` and `tests/integration/test_list_expiring_documents_manual_checklist.md` #tester-role
     - — · 9.0h
     - needs BE-4, FE-1 · completes S1, S2, S3, S4, S6, S10, S11, S12, S14, S15, S17, S18, S19, S26, S32, S38
     - Seeding helpers are in [test_list_documents_e2e.py](../../../tests/integration/test_list_documents_e2e.py); set `expires_at` on its chunks, minutes away from now and from any window edge. Its page walkers are hard-wired to the document list: write expiring ones.

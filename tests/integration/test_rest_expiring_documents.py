@@ -2,29 +2,25 @@
 from __future__ import annotations
 
 import dataclasses
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
 
-from archon_search._types import ChunkRecord, normalize_iso_utc
 from archon_search.sync import path_to_collection_name
 from tests.integration.conftest import make_real_app
-from tests.integration.test_list_documents_e2e import _chunks, _doc_id, _seed
+from tests.integration.test_list_documents_e2e import (
+    _at,
+    _chunks,
+    _doc_id,
+    _expiring,
+    _seed,
+)
 
 pytestmark = pytest.mark.integration
 
 _OTHER_KEY = "a" * 64
-
-
-def _at(**delta: float) -> str:
-    return normalize_iso_utc(datetime.now(UTC) + timedelta(**delta))
-
-
-def _expiring(path: str, count: int, expires_at: str | None, **kwargs: Any) -> list[ChunkRecord]:
-    return [dataclasses.replace(chunk, expires_at=expires_at) for chunk in _chunks(path, count, **kwargs)]
 
 
 def _get(client, key: str, collection: str, **params: Any):

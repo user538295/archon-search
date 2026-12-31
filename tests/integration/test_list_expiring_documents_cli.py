@@ -11,8 +11,8 @@ import pytest
 from archon_search.cli.document import document
 from tests._cli_testclient_bridge import cli_against_app
 from tests.integration.conftest import make_real_app
-from tests.integration.test_list_documents_e2e import _seed
-from tests.integration.test_rest_expiring_documents import _at, _expiring, _get
+from tests.integration.test_list_documents_e2e import _at, _expiring, _seed
+from tests.integration.test_rest_expiring_documents import _get
 
 pytestmark = pytest.mark.integration
 

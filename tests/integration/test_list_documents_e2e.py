@@ -1,10 +1,11 @@
 """End to end (interface-parity 10-DOCS, T-1): the document list of a real app on REST, MCP and ``document list``."""
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -45,6 +46,15 @@ def _chunks(path: str, count: int, *, acl: list[str] | None = None, start: int =
         )
         for index in range(start, start + count)
     ]
+
+
+def _at(**delta: float) -> str:
+    """The stored form of the moment *delta* away from now."""
+    return normalize_iso_utc(datetime.now(UTC) + timedelta(**delta))
+
+
+def _expiring(path: str, count: int, expires_at: str | None, **kwargs: Any) -> list[ChunkRecord]:
+    return [dataclasses.replace(chunk, expires_at=expires_at) for chunk in _chunks(path, count, **kwargs)]
 
 
 def _seed(client: TestClient, collection: str, chunks: list[ChunkRecord], *, namespace: str = "default") -> None:
