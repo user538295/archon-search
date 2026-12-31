@@ -55,6 +55,11 @@ NO_COLLECTIONS_AVAILABLE_DETAIL: Final[str] = "no collections available"
 
 NOT_FOUND_CODE: Final[str] = "not_found"
 COLLECTION_NOT_FOUND_DETAIL: Final[str] = "collection not found"
+def collection_not_found_detail(name: str) -> str:
+    """The text naming a collection the caller does not see, shared by the REST routes and the MCP delete."""
+    return f"Collection {name!r} not found"
+
+
 # A document delete answers this for an unknown, already deleted, malformed or hidden document ID alike.
 DOCUMENT_NOT_FOUND_DETAIL: Final[str] = "Document not found"
 

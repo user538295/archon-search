@@ -4,7 +4,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from contextlib import AsyncExitStack
 from datetime import UTC
 from itertools import chain
@@ -90,6 +90,7 @@ from archon_search.server.routes_export import is_ingesting_cancel_leftover
 from archon_search.server.schemas import (
     AclGateSchema,
     ContextChunkSchema,
+    DeleteResponse,
     DocumentDeleteResponse,
     blank_unrequested_metadata,
     render_collection_detail,
@@ -106,11 +107,13 @@ from archon_search.server.schemas import (
     render_route_outcome,
 )
 from archon_search.services.authz import AuthIdentity
+from archon_search.services.collection_registry_service import CollectionDeleteCommand
 from archon_search.services.collections_service import (
     CollectionUpdateCommand,
     Unchanged,
 )
 from archon_search.services.container import (
+    build_collection_registry_service_from_state,
     build_collections_service,
     build_documents_service,
     build_explain_service,
@@ -151,6 +154,7 @@ from archon_search.services.service_error import (
     ROUTE_FAILED_DETAIL,
     SEARCH_FAILED_DETAIL,
     ServiceError,
+    collection_not_found_detail,
 )
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,
@@ -276,6 +280,29 @@ INTERNAL_ERROR_DETAIL = "internal error; see the server log for details"
 SCHEMA_VALIDATION_DETAIL = "response schema validation failed; see the server log for details"
 JOB_STORE_NOT_CONFIGURED_DETAIL = "job store not configured"
 DESCRIPTION_WRITER_NOT_CONFIGURED_DETAIL = "description writer not configured"
+
+
+def _log_abandoned_write(task: asyncio.Task[Any]) -> None:
+    """Log the failure of a write whose caller went away: nobody else will read it."""
+    if not task.cancelled() and (error := task.exception()) is not None:
+        logger.warning("An MCP write failed after its client went away", exc_info=error)
+
+
+async def _run_to_completion[T](app_state: Any, write: Coroutine[Any, Any, T]) -> T:
+    """Await *write* as a task that a cancelled tool call does not stop: a started write runs to its end.
+
+    The MCP library cancels the tool of a sessionless request (protocol 2026-07-28) when its client disconnects,
+    whatever ``SEARCH_TOOL_NAMES`` says. The task is tracked in ``app_state._background_tasks``, so shutdown
+    cancels and awaits it like every other background task.
+    """
+    task = asyncio.create_task(write)
+    app_state._background_tasks.add(task)
+    task.add_done_callback(app_state._background_tasks.discard)
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        task.add_done_callback(_log_abandoned_write)
+        raise
 
 
 def _internal_error(log_message: str) -> McpErrorResponse:
@@ -460,26 +487,26 @@ _NO_LIVE_API_KEY_STATE_MESSAGE = "this MCP app has no live API key state to publ
 class _KeysServiceState:
     """The state ``build_keys_service_from_state`` reads for one MCP app.
 
-    ``key_store`` and ``config`` are the app's own.  ``api_key`` is the live default key of ``api_key_state`` (REST's
+    ``key_store`` and ``config`` are the app's own.  ``api_key`` is the live default key of ``app_state`` (REST's
     ``app.state`` when mounted, so a rotation through either interface is seen by both), read at call time; an app
-    built without ``api_key_state`` has none, which makes the service fall back to the key files.
+    built without ``app_state`` has none, which makes the service fall back to the key files.
     """
 
-    def __init__(self, key_store: KeyStore, config: SearchConfig | None, api_key_state: State | None) -> None:
+    def __init__(self, key_store: KeyStore, config: SearchConfig | None, app_state: State | None) -> None:
         self.key_store = key_store
         self.config = config
-        self._api_key_state = api_key_state
+        self._app_state = app_state
 
     @property
     def api_key(self) -> str | None:
-        return getattr(self._api_key_state, "api_key", None)
+        return getattr(self._app_state, "api_key", None)
 
     @api_key.setter
     def api_key(self, new_token: str) -> None:
-        if self._api_key_state is None:
+        if self._app_state is None:
             # ``build_keys_service_from_state`` publishes only when ``api_key`` read as live, i.e. never without a state.
             raise AttributeError(_NO_LIVE_API_KEY_STATE_MESSAGE)
-        self._api_key_state.api_key = new_token
+        self._app_state.api_key = new_token
 
 
 async def _resolve_embedder(
@@ -523,13 +550,13 @@ def create_app(
     key_store: KeyStore | None = None,
     doc_id_hasher: Callable[[str], str] | None = None,
     graph_store: GraphStore | None = None,
-    api_key_state: State | None = None,
+    app_state: State | None = None,
     ingest_policy: IngestPathPolicy | None = None,
     description_lifecycle: DescriptionLifecycle | None = None,
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 23 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 24 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -544,10 +571,11 @@ def create_app(
     ``list_keys``, ``revoke_key``, ``rotate_key``) are registered and can
     create/list/revoke/rotate managed API keys stored in ``keys.json``.
 
-    ``api_key_state`` — the object whose ``api_key`` attribute holds the server's current
-    default key (the REST app's ``app.state`` when mounted). ``rotate_key`` reads the key to
-    retire from it and publishes the new key to it, exactly like ``POST /keys/rotate``. When
-    omitted, ``rotate_key`` re-reads ``.search.env`` and publishes nothing.
+    ``app_state`` — the server's live state (the REST app's ``app.state`` when mounted). ``rotate_key``
+    reads the default key to retire from its ``api_key`` and publishes the new one to it, exactly like
+    ``POST /keys/rotate``; when omitted, ``rotate_key`` re-reads ``.search.env`` and publishes nothing.
+    ``delete_collection`` builds its service from it on every call; without the server's state it answers
+    ``internal_error``.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The
     collection tools read the status overlay from it (``pending`` while a generation is in flight, ``failed`` for a failed
@@ -1203,6 +1231,32 @@ def create_app(
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error("delete_document failed")
 
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+    )
+    async def delete_collection(collection: str) -> dict[str, Any]:
+        """Remove a collection from the search index and from the server's folder list; its files on disk are kept.
+
+        Deleting a folder of the config's collection list needs an admin key (``forbidden``); a pinned-only folder is
+        refused for every key (``conflict``). A collection you cannot see is ``not_found``. While a job or another
+        write is using the collection the answer is ``store_busy``: retry later. A delete that fails part way says so,
+        and the same delete again finishes it.
+        """
+        identity = _get_request_identity()
+        try:
+            service = build_collection_registry_service_from_state(app_state)
+            outcome = await _run_to_completion(app_state, service.delete(CollectionDeleteCommand(collection), identity))
+            if outcome is None:
+                return McpErrorResponse(error=collection_not_found_detail(collection), code="not_found")
+            try:
+                return DeleteResponse(name=outcome.name, deleted=outcome.deleted).model_dump(mode="json")
+            except ValidationError:
+                return _schema_error("delete_collection")
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
+        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+            return _internal_error("delete_collection failed")
+
     @app.tool()
     async def update_collection(
         collection_name: str,
@@ -1628,7 +1682,7 @@ def create_app(
             Built per call, never kept: whether the default key is the live state's or the key file's is decided by the
             builder from the state as it is at that call.
             """
-            return build_keys_service_from_state(_KeysServiceState(key_store, config, api_key_state))
+            return build_keys_service_from_state(_KeysServiceState(key_store, config, app_state))
 
         @app.tool()
         async def create_key(
@@ -2120,7 +2174,7 @@ def create_mcp_http_app(
     key_store: KeyStore | None = None,
     doc_id_hasher: Callable[[str], str] | None = None,
     graph_store: GraphStore | None = None,
-    api_key_state: State | None = None,
+    app_state: State | None = None,
     ingest_policy: IngestPathPolicy | None = None,
     description_lifecycle: DescriptionLifecycle | None = None,
     description_writer: DescriptionWriter | None = None,
@@ -2144,10 +2198,10 @@ def create_mcp_http_app(
     ``namespaces=config.namespaces`` path (defense-in-depth fallback when the
     ``key_store`` path is absent or unavailable).
 
-    ``api_key_state`` — the object whose ``api_key`` attribute holds the server's current
-    default key; ``create_app`` (REST) passes its ``app.state``, so the auth middleware and
-    ``rotate_key`` here read, and ``rotate_key`` publishes, the same key as ``POST /keys/rotate``.
-    When omitted, a private ``State`` seeded with ``load_or_generate_key()`` plays that role.
+    ``app_state`` — the server's live state; ``create_app`` (REST) passes its ``app.state``, so the
+    auth middleware and ``rotate_key`` here read, and ``rotate_key`` publishes, the same ``api_key``
+    as ``POST /keys/rotate``, and ``delete_collection`` works on the server's own collections.
+    When omitted, a private ``State`` seeded with ``load_or_generate_key()`` plays the key's role.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The
     collection tools read the status overlay from it (``pending`` while a generation is in flight, ``failed`` for a failed
@@ -2160,9 +2214,9 @@ def create_mcp_http_app(
     """
     from archon_search.server.middleware_context import RequestContextMiddleware
 
-    if api_key_state is None:
-        api_key_state = State({"api_key": load_or_generate_key()[0]})
-    fastmcp_app = create_app(pipeline, default_collection, writer=writer, config=config, embedder_cache=embedder_cache, job_store=job_store, hyde_generator=hyde_generator, rag_fusion_generator=rag_fusion_generator, key_store=key_store, doc_id_hasher=doc_id_hasher, graph_store=graph_store, api_key_state=api_key_state, ingest_policy=ingest_policy, description_lifecycle=description_lifecycle, description_writer=description_writer, state_store=state_store)
+    if app_state is None:
+        app_state = State({"api_key": load_or_generate_key()[0]})
+    fastmcp_app = create_app(pipeline, default_collection, writer=writer, config=config, embedder_cache=embedder_cache, job_store=job_store, hyde_generator=hyde_generator, rag_fusion_generator=rag_fusion_generator, key_store=key_store, doc_id_hasher=doc_id_hasher, graph_store=graph_store, app_state=app_state, ingest_policy=ingest_policy, description_lifecycle=description_lifecycle, description_writer=description_writer, state_store=state_store)
     # FastMCP 3.4.x renamed ``streamable_http_app()`` to ``http_app()``; ``path='/'``
     # exposes the JSON-RPC endpoint at the sub-app root so it is reachable at the
     # ``/mcp`` mount point without an extra suffix (see ADR 09, K-1 spike).
@@ -2172,10 +2226,10 @@ def create_mcp_http_app(
     starlette_app.add_middleware(CancelMcpToolOnDisconnectMiddleware, tools=SEARCH_TOOL_NAMES)
     starlette_app.add_middleware(
         APIKeyMiddleware,
-        api_key=api_key_state.api_key,
+        api_key=app_state.api_key,
         namespaces=config.namespaces if config is not None else {},
         key_store=key_store,
-        api_key_state=api_key_state,
+        api_key_state=app_state,
         bind_sessions=True,
     )
     starlette_app.add_middleware(RequestContextMiddleware, header_name=request_id_header)

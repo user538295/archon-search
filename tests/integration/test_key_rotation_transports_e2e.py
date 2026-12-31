@@ -113,7 +113,7 @@ def test_the_mounted_mcp_app_shares_the_rest_key_store_and_key_state(tmp_path, m
     factory.assert_called_once()
     kwargs = factory.call_args.kwargs
     assert kwargs["key_store"] is app_state.key_store
-    assert kwargs["api_key_state"] is app_state
+    assert kwargs["app_state"] is app_state
 
 
 def test_a_mounted_mcp_rotation_retires_the_server_key_not_the_key_file_content(tmp_path, monkeypatch) -> None:

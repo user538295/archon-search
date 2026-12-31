@@ -150,7 +150,7 @@ flowchart LR
         - #unit_test — `test_remove_json` — stdout is only the REST body, empty on a refusal
         - #integration_test — `test_cliRemove_againstApp` — success, `403`, "not found" and pinned-only through `cli_against_app`; names with `#`, `%` and `..` reach no other route (S14, S16, S17, S23)
 
-- [ ] **BE-3** — Add the MCP `delete_collection` tool, marked destructive, and claim the roadmap S14 parity row #backend-role
+- [x] **BE-3** — Add the MCP `delete_collection` tool, marked destructive, and claim the roadmap S14 parity row #backend-role
     - Interface Adapter · 4.0h
     - needs BE-2 · completes C5, S25
     - In [mcp.py](../../../archon_search/server/mcp.py) rename `api_key_state` to `app_state` in `create_app` and `create_mcp_http_app` (call site in [app.py](../../../archon_search/server/app.py)); leave the parameter of [middleware_auth.py](../../../archon_search/server/middleware_auth.py) alone. Keep the tool out of `SEARCH_TOOL_NAMES`.

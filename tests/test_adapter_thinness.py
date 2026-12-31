@@ -53,6 +53,11 @@ The delete bodies (S11), ``delete_collection_document`` of ``routes_collections.
 ``mcp.py``, are scanned for those document names plus ``delete_document``, ``pipeline``, ``collection_owners`` and
 ``is_valid_doc_id`` (:data:`_DELETE_BANNED_NAMES`); the tool's own-name string is allowed too.
 
+The collection delete bodies (roadmap S14), ``remove_collection`` of ``routes_collections.py`` and the
+``delete_collection`` tool of ``mcp.py``, are scanned for the detail names plus the table drop and row delete, the config
+lists and their save, the admin rule, the collection lock and the two writer checks (:data:`_REMOVE_BANNED_NAMES`):
+``CollectionRegistryService`` owns them.
+
 The expiring list body (S12), ``list_expiring_documents`` of ``routes_collections.py``, is scanned for the document names
 plus the two expiring store method names, ``datetime``, ``timedelta``, ``normalize_iso_utc`` and the default window
 (:data:`_EXPIRING_BANNED_NAMES`): the window and the clock are the service's.
@@ -154,6 +159,24 @@ _DOCUMENT_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
 _DELETE_ROUTE_HANDLER = "delete_collection_document"
 _DELETE_MCP_TOOL = "delete_document"
 _DELETE_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {"delete_document", "pipeline", "collection_owners", "is_valid_doc_id"}
+# Collection delete scope: the two bodies hold no store write, config list, lock or writer check.
+_REMOVE_ROUTE_HANDLER = "remove_collection"
+_REMOVE_MCP_TOOL = "delete_collection"
+_REMOVE_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
+    "drop_collection",
+    "delete_collection_meta",
+    "configured_collection_paths",
+    "save_config",
+    "lock_for",
+    "has_active_writer",
+    "find_active_collection_job",
+    "store",
+    "search_store",
+    "require_admin",
+    "admin",
+    "pinned_collections",
+    "collections",
+}
 # Expiring scope: the expiring list body also holds no expiring store read and no clock or date arithmetic. The handler
 # is itself named like the new store method; a function's own definition name is not a use.
 _EXPIRING_ROUTE_HANDLER = "list_expiring_documents"
@@ -500,6 +523,11 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         found |= service_name_violations(
             source, file, function, _DELETE_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
         )
+    for source, file, function in (
+        (mcp_source, _MCP, _REMOVE_MCP_TOOL),
+        (collections_route_source, _ROUTES_COLLECTIONS, _REMOVE_ROUTE_HANDLER),
+    ):
+        found |= service_name_violations(source, file, function, _REMOVE_BANNED_NAMES, "remove")
     found |= service_name_violations(
         mcp_source, _MCP, _EXPIRING_MCP_TOOL, _EXPIRING_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
     )
@@ -717,6 +745,22 @@ async def delete_collection_document(name, doc_id, request):
 """
 
 
+_CLEAN_REMOVE_TOOL = """\
+@app.tool()
+async def delete_collection(collection):
+    service = build_collection_registry_service_from_state(app_state)
+    return await service.delete(collection, _get_request_identity())
+"""
+
+
+_CLEAN_REMOVE_ROUTE = """\
+@router.delete("/{name}")
+async def remove_collection(name, request):
+    service = build_collection_registry_service_from_state(request.app.state)
+    return await service.delete(name, caller_identity(request))
+"""
+
+
 _CLEAN_EXPIRING_ROUTE = """\
 @router.get("/{name}/expiring")
 async def list_expiring_documents(name, request):
@@ -772,6 +816,10 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_DELETE_ROUTE}"
         if relative == _ROUTES_COLLECTIONS and "def list_expiring_documents(" not in source:
             source += f"\n\n{_CLEAN_EXPIRING_ROUTE}"
+        if relative == _MCP and "def delete_collection(" not in source:
+            source += f"\n\n{_CLEAN_REMOVE_TOOL}"
+        if relative == _ROUTES_COLLECTIONS and "def remove_collection(" not in source:
+            source += f"\n\n{_CLEAN_REMOVE_ROUTE}"
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -1518,3 +1566,21 @@ def test_expiringAdapters_areThin(tmp_path: Path, file: str, clean: str, functio
     found = scan_adapters(_list_tree(tmp_path, file, preamble + _inject(clean, function, statement)))
 
     assert found == {ThinnessViolation(file, reported, f"function {function}")}
+
+
+@pytest.mark.parametrize("name", ["drop_collection", "delete_collection_meta", "save_config", "lock_for", "store", "require_admin", "admin", "pinned_collections", "collections"])
+@pytest.mark.parametrize(
+    ("file", "clean", "function"),
+    [
+        (_ROUTES_COLLECTIONS, _CLEAN_REMOVE_ROUTE, _REMOVE_ROUTE_HANDLER),
+        (_MCP, _CLEAN_REMOVE_TOOL, _REMOVE_MCP_TOOL),
+    ],
+    ids=["route", "tool"],
+)
+def test_collectionDeleteAdapters_areThin(tmp_path: Path, file: str, clean: str, function: str, name: str) -> None:
+    """Each banned name in a fake collection delete body is reported."""
+    source = _inject(clean, function, f"x = reader.{name}")
+
+    found = scan_adapters(_list_tree(tmp_path, file, source))
+
+    assert ThinnessViolation(file, f"remove {name}", f"function {function}") in found

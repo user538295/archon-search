@@ -73,7 +73,7 @@ The factory now receives, from the lifespan, the full `config` and internally pa
 
 **Namespace propagation (D9 asymmetry fix #2).** Each tool closure resolves the caller namespace at request time via `_get_request_namespace()`, which calls FastMCP's `get_http_request()` and reads `request.state.namespace` (set by the shared `APIKeyMiddleware`). Previously every tool except `update_collection` hardcoded `DEFAULT_NAMESPACE`; now all tools are namespace-correct. See [ADR-09](../ADRs/09_mcp_http_mount_and_namespace_propagation.md).
 
-Tools registered in `server/mcp.py` (27 total, 23 without a key store; the four key-management tools `create_key`, `list_keys`, `revoke_key` and `rotate_key` are not in this table; verified against source):
+Tools registered in `server/mcp.py` (28 total, 24 without a key store; the four key-management tools `create_key`, `list_keys`, `revoke_key` and `rotate_key` are not in this table; verified against source):
 
 | Tool | Pipeline method | Notes |
 |---|---|---|
@@ -88,6 +88,7 @@ Tools registered in `server/mcp.py` (27 total, 23 without a key store; the four 
 | `list_documents` | `DocumentsService.list`, which runs `SearchStore.list_documents` | The same page as REST `GET /collections/{name}/documents`: `items` ordered by path, `next_cursor`, `total`. `collection` is required; `limit` 1 to 200, default 50; a failure is `{error, code}`. |
 | `list_expiring_documents` | `DocumentsService.list_expiring`, which runs `SearchStore.list_expiring_documents` | The same page as REST `GET /collections/{name}/expiring`: one item per overdue or expiring file, soonest first, with `within_hours`, `next_cursor`, `total`. `collection` is required; `within_hours` 1 to 8760 (else the cursor's, else 24); `limit` 1 to 200, default 50; a failure is `{error, code}`. |
 | `delete_document` | `DocumentsService.delete`, which runs `SearchPipeline.delete_document` | The same answer as REST `DELETE /collections/{name}/documents/{doc_id}`. `collection` and `doc_id` are required, there is no `namespace` argument; an admin key deletes in any namespace under the owner's. `{"deleted": n}` or `{error, code}`. |
+| `delete_collection` | `CollectionRegistryService.delete` | The same answer as REST `DELETE /collections/{name}`. `collection` is required; a listed folder needs an admin key. A client disconnect does not stop a started delete. `{"name", "deleted"}` or `{error, code}`. |
 | `update_collection` | `CollectionsService.update` | Optional `embedding_model` and `default_ttl_seconds` (omitted keeps, `null` removes), with the rules of `PATCH /collections/{name}`; returns the same collection detail, or `{error, code}`. |
 | `export_collection` | `JobStore.create_export` (direct) | **D1/D2** — 12th tool. Non-blocking; creates a QUEUED export job. Returns `job_to_dict(job)` or `{error, code}`. |
 | `import_collection` | `JobStore.create_import` (direct) | **D1/D2** — 13th tool. Non-blocking; pre-validates archive and creates a QUEUED import job. Returns `job_to_dict(job)` or `{error, code}`. |

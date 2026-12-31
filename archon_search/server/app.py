@@ -1048,8 +1048,9 @@ def create_app(
                             doc_id_hasher=app.state.doc_id_hasher,
                             graph_store=app.state.graph_store,
                             # One current default key for both transports: MCP auth and
-                            # rotate_key read app.state.api_key; rotate_key publishes to it.
-                            api_key_state=app.state,
+                            # rotate_key read app.state.api_key; rotate_key publishes to it. The collection
+                            # tools build their service from the same state.
+                            app_state=app.state,
                             description_lifecycle=app.state.description_lifecycle,
                             description_writer=app.state.description_writer,
                             ingest_policy=app.state.ingest_path_policy,

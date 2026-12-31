@@ -21,7 +21,8 @@ fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_requ
 :func:`collect_documents_response_fields`; the document delete (roadmap S11,
 ``tsp_contract/11_delete_document-c3-rest-delete-document.tsp``, ``-c4-mcp-delete-document.tsp`` and
 ``-c5-cli-document-delete.tsp``) and the expiring list (roadmap S12, ``tsp_contract/12_expiring_chunks-c3-rest-expiring.tsp``,
-``-c4-mcp-list-expiring-documents-tool.tsp`` and ``-c5-cli-document-expiring.tsp``) use the same surface set type.
+``-c4-mcp-list-expiring-documents-tool.tsp`` and ``-c5-cli-document-expiring.tsp``) use the same surface set type, as does the collection delete (roadmap S14,
+``tsp_contract/14_delete_add_collection-c5-mcp-add-delete-tools.tsp``).
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -87,6 +88,7 @@ from archon_search.server.routes_search_with_context import (
 from archon_search.server.schemas import (
     CollectionDetail,
     CollectionSummary,
+    DeleteResponse,
     DocumentDeleteResponse,
     DocumentListResponse,
     ExpiringDocumentsResponse,
@@ -105,6 +107,10 @@ from archon_search.server.schemas import (
     RouteResponse,
 )
 from archon_search.services.authz import AuthIdentity
+from archon_search.services.collection_registry_service import (
+    CollectionDeleteCommand,
+    CollectionDeleteOutcome,
+)
 from archon_search.services.collections_service import (
     CollectionCounts,
     CollectionDetailRecord,
@@ -491,7 +497,8 @@ def _mcp_answer(factory: str, tool_name: str, service: MagicMock, arguments: dic
         patch.object(mcp_module, factory, return_value=service),
         patch.object(mcp_module, "_get_request_identity", return_value=identity),
     ):
-        app = mcp_module.create_app(MagicMock(), "default")
+        # The write tools track their task on the app state.
+        app = mcp_module.create_app(MagicMock(), "default", app_state=MagicMock())
         return asyncio.run(app.call_tool(tool_name, arguments)).structured_content
 
 
@@ -897,6 +904,14 @@ def _mcp_document_expiring_fields(tool_name: str) -> frozenset[str]:
     return _answer_leaf_names(answer)
 
 
+def _mcp_collection_delete_fields(tool_name: str) -> frozenset[str]:
+    """The leaf keys the real MCP tool answers, over a service that removes the collection."""
+    service = MagicMock()
+    service.delete = AsyncMock(return_value=CollectionDeleteOutcome(name="c"))
+    answer = _mcp_answer("build_collection_registry_service_from_state", tool_name, service, {"collection": "c"})
+    return _answer_leaf_names(answer)
+
+
 def _answer_leaf_names(answer: Mapping[str, Any], prefix: str = "") -> frozenset[str]:
     """The dotted leaf keys of a wire answer, named as :func:`leaf_names` names a model's (a list of objects adds ``[]``)."""
     names: set[str] = set()
@@ -940,6 +955,18 @@ DOCUMENTS_DELETE_SURFACES = DocumentsFieldParitySurfaces(
     mcp_tool="delete_document",
     mcp_response_fields=_mcp_document_delete_fields,
     cli_command_path=("document", "delete"),
+)
+
+
+COLLECTION_DELETE_SURFACES = DocumentsFieldParitySurfaces(
+    command=CollectionDeleteCommand,
+    outcome=CollectionDeleteOutcome,
+    rest_path="/collections/{name}",
+    rest_method="delete",
+    rest_response=DeleteResponse,
+    mcp_tool="delete_collection",
+    mcp_response_fields=_mcp_collection_delete_fields,
+    cli_command_path=("collection", "remove"),
 )
 
 

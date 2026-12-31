@@ -1,9 +1,9 @@
 """D9 / BE-3 — Slice 1 integration tests: tool count, lifecycle, enable gate.
 
 Covers:
-- test_mcp_tools_list_returns_27_with_a_key_store — JSON-RPC tools/list with key_store wired
-  returns exactly 27 tools.
-- test_mcp_tools_list_returns_23_without_a_key_store — 23 tools when key_store=None.
+- test_mcp_tools_list_returns_28_with_a_key_store — JSON-RPC tools/list with key_store wired
+  returns exactly 28 tools.
+- test_mcp_tools_list_returns_24_without_a_key_store — 24 tools when key_store=None.
 - test_lifecycle_shutdown — TestClient context-manager exit shuts down MCP cleanly;
   no errors or resource leaks.
 - test_mcp_enabled_false_gate — mcp.enabled=False → /mcp returns 404
@@ -97,22 +97,22 @@ def _mcp_tools_list(client, api_key: str) -> list[dict]:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_tools_list_returns_27_with_a_key_store(tmp_path, monkeypatch) -> None:
-    """JSON-RPC tools/list with key_store wired returns exactly 27 tools.
+def test_mcp_tools_list_returns_28_with_a_key_store(tmp_path, monkeypatch) -> None:
+    """JSON-RPC tools/list with key_store wired returns exactly 28 tools.
 
     create_app() in app.py always wires app.state.key_store to
-    create_mcp_http_app(), so all 27 tools (23 base + 4 key-management) are
+    create_mcp_http_app(), so all 28 tools (24 base + 4 key-management) are
     registered.  Completes S2 (tool list, updated for BE-32 and route) and S14 (key_store present).
     Base tools: search, search_with_context, explain, route, ingest_file, ingest_directory,
     list_collections, get_collection_meta, list_documents, list_expiring_documents,
-    delete_document, update_collection, export_collection, import_collection,
+    delete_document, delete_collection, update_collection, export_collection, import_collection,
     get_graph, get_graph_cross_collection, graph_impact, set_collection_description,
-    clear_collection_description, list_jobs, get_job, resume_job, cancel_job (23 total).
+    clear_collection_description, list_jobs, get_job, resume_job, cancel_job (24 total).
     """
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, api_key):
         tools = _mcp_tools_list(client, api_key)
         tool_names = [t["name"] for t in tools]
-        assert len(tools) == 27, f"Expected 27 tools, got {len(tools)}: {tool_names}"
+        assert len(tools) == 28, f"Expected 28 tools, got {len(tools)}: {tool_names}"
         # Verify the 4 key-management tools are among them (S14)
         for key_tool in ("create_key", "list_keys", "revoke_key", "rotate_key"):
             assert key_tool in tool_names, f"Key-management tool {key_tool!r} missing"
@@ -120,7 +120,7 @@ def test_mcp_tools_list_returns_27_with_a_key_store(tmp_path, monkeypatch) -> No
         for named_tool in (
             "get_graph", "get_graph_cross_collection", "graph_impact",
             "set_collection_description", "clear_collection_description", "route",
-            "list_jobs", "get_job", "resume_job", "cancel_job",
+            "list_jobs", "get_job", "resume_job", "cancel_job", "delete_collection",
         ):
             assert named_tool in tool_names, f"Tool {named_tool!r} missing"
         # Both job-control tools take the full job id and nothing else
@@ -130,8 +130,8 @@ def test_mcp_tools_list_returns_27_with_a_key_store(tmp_path, monkeypatch) -> No
             assert schema["required"] == ["job_id"]
 
 
-def test_mcp_tools_list_returns_23_without_a_key_store(tmp_path, monkeypatch) -> None:
-    """23 base tools when key_store=None (4 key-management tools are not registered).
+def test_mcp_tools_list_returns_24_without_a_key_store(tmp_path, monkeypatch) -> None:
+    """24 base tools when key_store=None (4 key-management tools are not registered).
 
     Patches create_mcp_http_app in its defining module (archon_search.server.mcp)
     to pass key_store=None so the key-management tools are omitted.  The lifespan
@@ -154,8 +154,8 @@ def test_mcp_tools_list_returns_23_without_a_key_store(tmp_path, monkeypatch) ->
     ):
         tools = _mcp_tools_list(client, api_key)
         tool_names = [t["name"] for t in tools]
-        assert len(tools) == 23, (
-            f"Expected 23 base tools (no key_store), got {len(tools)}: {tool_names}"
+        assert len(tools) == 24, (
+            f"Expected 24 base tools (no key_store), got {len(tools)}: {tool_names}"
         )
         for jobs_tool in ("list_jobs", "get_job", "resume_job", "cancel_job"):
             assert jobs_tool in tool_names, f"Tool {jobs_tool!r} missing"

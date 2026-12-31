@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
+    COLLECTION_DELETE_SURFACES,
     COLLECTION_DETAIL_SURFACES,
     COLLECTION_UPDATE_SURFACES,
     COLLECTIONS_LIST_SURFACES,
@@ -67,6 +68,9 @@ from tests.parity.field_parity import (
     _openapi_parameters as field_parity_openapi_parameters,
 )
 from tests.parity.field_registry import (
+    COLLECTION_DELETE_REQUEST_FIELD_MAPPINGS,
+    COLLECTION_DELETE_RESPONSE_FIELD_MAPPINGS,
+    COLLECTION_DELETE_TRANSPORT_EXEMPTIONS,
     COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS,
     COLLECTION_UPDATE_REQUEST_FIELD_MAPPINGS,
     COLLECTION_UPDATE_TRANSPORT_EXEMPTIONS,
@@ -1705,6 +1709,21 @@ def test_documentExpiringFields_matchAcrossInterfaces() -> None:
     assert verify_response(
         DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS, _without(live_response, Surface.MCP, "items[].overdue")
     ) == [FieldParityFinding(_MISSING, Surface.MCP, "items[].overdue")]
+
+
+def test_collectionDeleteFields_matchAcrossInterfaces() -> None:
+    """C5: REST, MCP and the CLI carry the same request field of a collection delete; REST and MCP the same response fields."""
+    request = verify_request(
+        COLLECTION_DELETE_REQUEST_FIELD_MAPPINGS,
+        collect_documents_request_fields(COLLECTION_DELETE_SURFACES),
+        COLLECTION_DELETE_TRANSPORT_EXEMPTIONS,
+    )
+    response = verify_response(
+        COLLECTION_DELETE_RESPONSE_FIELD_MAPPINGS, collect_documents_response_fields(COLLECTION_DELETE_SURFACES)
+    )
+
+    assert request == []
+    assert response == []
 
 
 def test_documentDeleteFields_matchAcrossInterfaces() -> None:

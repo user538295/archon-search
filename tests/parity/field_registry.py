@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list and collection-update command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list, collection-update and collection-delete command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -826,4 +826,21 @@ DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS = [
         "next_cursor",
         "total",
     )
+]
+
+
+# ---------------------------------------------------------------------------
+# Collection delete (roadmap S14): one operation, request and response rows. The REST ``name`` path parameter and the
+# CLI ``name`` argument fill ``collection``. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+COLLECTION_DELETE_TRANSPORT_EXEMPTIONS = {"cli_options": ["--json", "--api-url", "--api-key"]}
+
+COLLECTION_DELETE_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "name", "mcp_param": "collection", "cli_option": "name"},
+]
+
+COLLECTION_DELETE_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": "name", "rest_field": "name", "mcp_field": "name"},
+    {"result_field": "deleted", "rest_field": "deleted", "mcp_field": "deleted"},
 ]

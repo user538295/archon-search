@@ -123,6 +123,7 @@ from archon_search.services.service_error import (
     REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
     ServiceErrorKind,
+    collection_not_found_detail,
 )
 from archon_search.store import (
     STORE_SCHEMA_VERSION,
@@ -815,7 +816,7 @@ _ERROR_DESCRIPTION_CHANGE = {
 
 
 def _collection_not_found(name: str) -> HTTPException:
-    return HTTPException(status_code=404, detail=f"Collection {name!r} not found")
+    return HTTPException(status_code=404, detail=collection_not_found_detail(name))
 
 
 async def _apply_description_change(

@@ -179,7 +179,7 @@ async def test_revoke_key_refuses_the_live_default_key_of_the_shared_api_key_sta
     default = await key_store.create("default", None, None)
     other = await key_store.create("default", None, None)
     state = State({"api_key": default.token})
-    app = _app(key_store, api_key_state=state)
+    app = _app(key_store, app_state=state)
 
     assert await _revoke(app, default.id) == {"error": DEFAULT_KEY_REVOKE_REFUSED_DETAIL, "code": "conflict"}
 
@@ -197,7 +197,7 @@ async def test_the_keys_service_is_built_on_every_call_over_the_apps_store_and_c
     builder = MagicMock(return_value=service)
     monkeypatch.setattr(mcp_module, "build_keys_service_from_state", builder)
     store, config, state = MagicMock(), MagicMock(), State({"api_key": "live"})
-    app = _app(store, config=config, api_key_state=state)
+    app = _app(store, config=config, app_state=state)
     builder.assert_not_called()
 
     await _revoke(app, "a")
@@ -217,7 +217,7 @@ async def test_revoke_key_decides_between_the_live_key_and_the_key_file_on_every
     other = await key_store.create("default", None, None)
     (tmp_path / ".search.env").write_text(f"{ENV_VAR}={default.token}\n")
     state = State()
-    app = _app(key_store, api_key_state=state)
+    app = _app(key_store, app_state=state)
 
     assert await _revoke(app, default.id) == {"error": DEFAULT_KEY_REVOKE_REFUSED_DETAIL, "code": "conflict"}
 
@@ -483,7 +483,7 @@ async def test_rotate_key_without_identity_fails_closed_and_makes_no_service_cal
 async def test_rotate_key_blank_current_key_answers_blank_current_key_detail_with_internal_error_never_the_exception_text(
     key_store: KeyStore,
 ) -> None:
-    app = _app(key_store, api_key_state=State({"api_key": "   "}))
+    app = _app(key_store, app_state=State({"api_key": "   "}))
     assert await _rotate(app) == {"error": BLANK_CURRENT_KEY_DETAIL, "code": "internal_error"}
 
 

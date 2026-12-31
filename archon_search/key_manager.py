@@ -647,7 +647,7 @@ async def rotate_and_persist_default_key(
         BlankCurrentKeyError: the current key is blank (a server fault), raised before
             anything is written; its text is curated.
         KeyStoreUnreadableError: ``keys.json`` exists but cannot be read; no rotation was written
-            (an MCP *read_current_token* without ``api_key_state`` may already have created
+            (an MCP *read_current_token* without ``app_state`` may already have created
             *key_file* via ``load_or_generate_key``).
         KeyFileWriteError: *key_file* (or its directory) could not be written.
         RotationIncompleteError: *key_file* holds the new key but ``keys.json`` was not updated.

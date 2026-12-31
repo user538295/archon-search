@@ -374,7 +374,7 @@ REGISTRY = [
     },
     {
         "name": "S14 Delete collection",
-        "service_method": None,
+        "service_method": "CollectionRegistryService.delete",
         "claims": [
             {
                 "surface": "rest",
@@ -383,12 +383,8 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S14",
-                },
+                "identifier": "delete_collection",
+                "waiver": None,
             },
             {
                 "surface": "cli",
