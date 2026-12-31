@@ -5,14 +5,18 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+import pyarrow as pa
 import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.cli.collection import collection
 from archon_search.config import load_config
+from archon_search.graph_store import graph_tables_of_collection
+from archon_search.lance_session import list_all_table_names
 from archon_search.services.authz import ADMIN_REQUIRED_DETAIL
 from tests._cli_testclient_bridge import cli_against_app
 from tests.integration._collection_helpers import (
+    add_done,
     collections_toml,
     list_entries,
     make_folder,
@@ -20,6 +24,7 @@ from tests.integration._collection_helpers import (
 )
 from tests.integration.conftest import (
     ingest_doc,
+    install_graph_stub,
     make_real_app,
     mcp_initialize,
     mcp_tool_call,
@@ -178,3 +183,48 @@ def test_e2e_nonAdminDeleteOfListedFolder_refusedOnAllThree(tmp_path: Path, monk
 
         assert state() == before
         assert Path(listed, "doc.txt").exists()
+
+
+@pytest.mark.parametrize("graph_on_after_restart", [True, False], ids=["graph-on", "graph-off"])
+def test_e2e_leftoverGraph_goneWhenFolderAddedAgain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graph_on_after_restart: bool
+) -> None:
+    install_graph_stub(monkeypatch)
+    folder = make_folder(tmp_path, "docs")
+    document = Path(folder, "doc.txt")
+    legacy = "_archon_graph_docs_nodes"  # a table of the releases without namespaces
+
+    def graph_tables(client: TestClient) -> set[str]:
+        db = client.app.state.search_store._db
+        return set(graph_tables_of_collection(client.portal.call(list_all_table_names, db), "docs"))
+
+    def entities(client: TestClient) -> set[str]:
+        nodes = client.portal.call(client.app.state.graph_store.get_all_nodes, "docs", "default")
+        return {node.entity_name for node in nodes}
+
+    # The data directory as an earlier release's delete left it: the chunk table and the row are gone, the graph is not.
+    with make_real_app(tmp_path, monkeypatch, graph_enabled=True) as (client, _, _key):
+        ingest_doc(client, "docs", "Bob works at Google.", str(document), api_key=_key)
+        assert entities(client) == {"Bob", "Google"}
+        store = client.app.state.search_store
+        client.portal.call(lambda: store._db.create_table(legacy, schema=pa.schema([pa.field("node_id", pa.string())])))
+        client.portal.call(lambda: store.drop_collection("docs", namespace="default"))
+        client.portal.call(store.delete_collection_meta, "docs", "default")
+        leftover = graph_tables(client)
+        assert legacy in leftover and len(leftover) > 1
+
+    document.write_text("Alice works here.\n")
+    with make_real_app(tmp_path, monkeypatch, graph_enabled=graph_on_after_restart) as (client, _, admin):
+        persisting(client, tmp_path, admin)
+        assert graph_tables(client) == leftover  # startup leaves them: there is no migration step
+
+        assert add_done(client, folder) == "docs"
+
+        if graph_on_after_restart:
+            assert entities(client) == {"Alice"}
+            assert legacy not in graph_tables(client)
+        else:
+            assert graph_tables(client) == set()
+        assert [result["text"].strip() for result in search(client, "docs", "works", api_key=admin)] == [
+            "Alice works here."
+        ]

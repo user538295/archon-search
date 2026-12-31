@@ -259,7 +259,7 @@ flowchart LR
         - #integration_test — `test_newCollection_graphIsOnlyItsOwn` — add (empty folder and failing first indexing), ingest, sync, import, two first ingests at once (S21)
         - #integration_test — `test_evalGraphFixture_survivesCorpusIngest` — the fixture nodes and edges are still there after the corpus ingest; then run `uv run pytest -m eval --thresholds-path tests/eval/thresholds.toml --no-cov tests/eval/`
 
-- [ ] **T-3** — Upgrade over a data directory with leftover graph data #tester-role
+- [x] **T-3** — Upgrade over a data directory with leftover graph data #tester-role
     - — · 4.0h
     - needs BE-9 · completes S28
     - New file `test_add_delete_collection_manual_checklist.md` in [tests/integration](../../../tests/integration), shaped like [test_delete_document_manual_checklist.md](../../../tests/integration/test_delete_document_manual_checklist.md).
