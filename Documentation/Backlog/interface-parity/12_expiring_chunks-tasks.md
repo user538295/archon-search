@@ -69,7 +69,7 @@ flowchart LR
 
 ### Phase 0 · Kickoff *(prerequisite; the one cross-cutting step)*
 
-- [ ] **K1** — Agree the contracts and scenarios #team
+- [x] **K1** — Agree the contracts and scenarios #team
     - — · 0.5h
     - completes C1, C2, C3, C4, C5
     - Tests
@@ -78,7 +78,7 @@ flowchart LR
 
 - [ ] **BE-1** — Add `SearchStore.list_expiring_documents` in [store.py](../../../archon_search/store.py), `ExpiringDocumentInfo` in [_types.py](../../../archon_search/_types.py) and the window default and bounds in [constants.py](../../../archon_search/constants.py) (C2) #backend-role
     - Frameworks & Drivers (with Entities) · 5.0h
-    - needs K1 · completes C2, S1, S10, S11, S12, S13, S16, S17, S20, S21, S22, S24, S38, S40
+    - needs K1 · completes C2, S1, S10, S11, S12, S13, S16, S17, S20, S21, S22, S24, S25, S38, S40
     - Follow `list_documents`: `_open_chunk_table_for_read(include_restricted=True)`, everything inside `_translate_read_errors`, grouping off the event loop in a module function like `_visible_documents` with `is_acl_allowed`. Read order as C2 states it.
     - Add only: `query_expiring_chunks` stays until BE-3.
     - Tests
@@ -89,7 +89,7 @@ flowchart LR
 
 - [ ] **BE-2** — Add `DocumentsService.list_expiring` in [documents_service.py](../../../archon_search/services/documents_service.py), sharing the visible read, `_page` and the marker codec with `list` (C2) #backend-role
     - Use Case · 5.0h
-    - needs BE-1 · completes C2, S4, S5, S6, S7, S8, S9, S14, S15, S16, S19, S23, S24, S25, S27, S28, S29, S30, S39, S41
+    - needs BE-1 · completes C2, S4, S5, S6, S7, S8, S9, S14, S15, S16, S19, S23, S24, S25, S26, S27, S28, S29, S30, S39, S41
     - Check order: window range, limit, marker, window against the marker; all before any store call. The `d1.` marker bytes and refusal text do not change, so [test_documents_service.py](../../../tests/services/test_documents_service.py) passes unchanged.
     - No change to [container.py](../../../archon_search/services/container.py): `build_documents_service` already wires what the method needs.
     - Tests
@@ -101,7 +101,7 @@ flowchart LR
 
 - [ ] **BE-3** — Cut REST `GET /collections/{name}/expiring` over to the service and remove the chunk-level read (C1, C3) #backend-role
     - Interface Adapter · 6.0h
-    - needs BE-2 · completes C1, C3, S2, S8, S9, S16, S17, S18, S21, S23, S29, S35, S39, S41
+    - needs BE-2 · completes C1, C3, S2, S6, S8, S9, S16, S17, S18, S21, S23, S29, S35, S39, S41
     - Characterize first what stays (FastAPI's list-shaped `422` for the bounds, empty answer before migration), and write failing route tests for the hidden-file leak and the 10,000-chunk cut.
     - [schemas.py](../../../archon_search/server/schemas.py): `ExpiringDocumentItem`, `ExpiringDocumentsResponse` and their render. [routes_collections.py](../../../archon_search/server/routes_collections.py): handler `list_expiring_documents` modelled on `list_collection_documents`, as the plan's "What changes" states it; the `within_hours` bounds come from [constants.py](../../../archon_search/constants.py), not literals.
     - Remove `SearchStore.query_expiring_chunks`, `ExpiringChunkItem`, `ExpiringChunksResponse` and the `_SECONDS_PER_HOUR` of `routes_collections.py` (the job loops keep their own); keep `_EXPIRING_SCAN_CEILING` for pruning and correct its comment.
@@ -137,7 +137,7 @@ flowchart LR
 
 - [ ] **FE-1** — Add `archon-search document expiring <collection>` in [cli/document.py](../../../archon_search/cli/document.py) per C5 #frontend-role
     - Presentation · 5.0h
-    - needs BE-3 · completes C5, S2, S8, S9, S14, S18, S23, S29, S30, S31, S32, S33, S34, S41
+    - needs BE-3 · completes C5, S1, S2, S4, S6, S8, S9, S14, S18, S23, S29, S30, S31, S32, S33, S34, S41
     - Modelled on `list_cmd`, as the plan's Frontend section states it; window bounds from [constants.py](../../../archon_search/constants.py). Add the command to the module docstring and its error path to the `_clean` docstring in [cli/_helpers.py](../../../archon_search/cli/_helpers.py).
     - Same commit, or the suite fails: claim `document expiring` in the S12 row of [registry.py](../../../tests/parity/registry.py), and expect `["delete", "expiring", "list"]` in [test_main.py](../../../tests/cli/test_main.py).
     - Tests
