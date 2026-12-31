@@ -181,7 +181,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_documentDeleteFields_matchAcrossInterfaces` — REST, MCP and CLI request fields; REST and MCP response fields
 
-- [ ] **T-1** — Prove delete on all three interfaces, in `tests/integration/test_delete_document_e2e.py` and `tests/integration/test_delete_document_manual_checklist.md` #tester-role
+- [x] **T-1** — Prove delete on all three interfaces, in `tests/integration/test_delete_document_e2e.py` and `tests/integration/test_delete_document_manual_checklist.md` #tester-role
     - — · 6.0h
     - needs BE-4, FE-1 · completes S1, S2, S3, S4, S5, S7, S8, S24
     - One document per interface. Use a real ingest where the test asserts "gone from search": the seeded zero vectors make that empty. The seeding helpers for `acl` are in [test_list_documents_e2e.py](../../../tests/integration/test_list_documents_e2e.py). For S24, set the configured folder after startup.
