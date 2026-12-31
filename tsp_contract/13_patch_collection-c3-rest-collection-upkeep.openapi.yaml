@@ -1,0 +1,193 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST collection upkeep (S13)
+  version: 0.0.0
+tags: []
+paths:
+  /collections/{name}/migrate:
+    post:
+      operationId: migrate_collection_collections__name__migrate_post
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/MigrateInPlaceResponse'
+                  - $ref: '#/components/schemas/MigrationPendingResponse'
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MigrateRequest'
+  /collections/{name}/migrations/pending:
+    get:
+      operationId: get_migrations_pending_collections__name__migrations_pending_get
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MigrationPendingResponse'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+  /collections/{name}/reindex-metadata:
+    post:
+      operationId: reindex_metadata_collections__name__reindex_metadata_post
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/JobResponse'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ReindexMetadataRequest'
+components:
+  schemas:
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    JobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+        result:
+          type: object
+          nullable: true
+    MigrateInPlaceResponse:
+      type: object
+      required:
+        - migrations_applied
+      properties:
+        migrations_applied:
+          type: array
+          items:
+            type: string
+    MigrateRequest:
+      type: object
+      properties:
+        backup_confirmed:
+          type: boolean
+          default: false
+        dry_run:
+          type: boolean
+          default: false
+    MigrationPendingResponse:
+      type: object
+      required:
+        - collection
+        - pending
+        - schema_version
+      properties:
+        collection:
+          type: string
+        pending:
+          type: array
+          items:
+            $ref: '#/components/schemas/MigrationSpec'
+        schema_version:
+          type: integer
+    MigrationSpec:
+      type: object
+      required:
+        - name
+        - kind
+        - description
+        - introduced_at
+      properties:
+        name:
+          type: string
+        kind:
+          type: string
+        description:
+          type: string
+        introduced_at:
+          type: integer
+    ReindexMetadataRequest:
+      type: object
+      properties:
+        dry_run:
+          type: boolean
+          default: false
+        normalize_timestamps:
+          type: boolean
+          default: true
