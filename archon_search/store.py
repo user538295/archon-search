@@ -931,6 +931,16 @@ class SearchStore:
         rows = await table.query().select(columns).where(_where_eq("name", collection)).to_list()
         return {row.get("namespace") or DEFAULT_NAMESPACE for row in rows}
 
+    async def collection_owners(self, name: str) -> set[str]:
+        """Every namespace holding a meta row for *name*; empty for none.
+
+        Raises:
+            RuntimeError: if the store is not connected.
+            ValueError: if *name* is invalid.
+        """
+        self._validate_collection(name)
+        return await self._owner_namespaces(self._require_connected(), name)
+
     async def _require_collection_access(
         self, db: lancedb.db.AsyncConnection, collection: str, namespace: str
     ) -> set[str]:
@@ -3030,8 +3040,8 @@ class SearchStore:
         doc_id:
             64-hex-char document identifier.
         namespace:
-            The caller's namespace: it must own *collection* (:class:`CollectionOwnershipError` otherwise, before any
-            row is touched), and it keys the centroid bookkeeping.
+            The owner namespace: it must own *collection* (:class:`CollectionOwnershipError` otherwise, before any row
+            is touched), and it keys the centroid bookkeeping. Not the caller's when an admin deletes.
         visible_to:
             When given, a document that has chunks, none of which passes ``is_acl_allowed`` for this namespace, is
             refused (:class:`DocumentHidden`). Checked under the collection lock; a table without an ``acl`` column

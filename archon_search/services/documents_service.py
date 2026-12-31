@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final
 
 from archon_search._types import DocumentInfo
+from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.services.collections_service import lookup_visible
 from archon_search.services.list_limits import LIST_DEFAULT_LIMIT, check_list_limit
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
@@ -22,6 +23,7 @@ from archon_search.store import (
     DocumentHidden,
     StoreBusyError,
     StoreReadError,
+    is_valid_collection_name,
     is_valid_doc_id,
 )
 from archon_search.sync import configured_collection_paths
@@ -112,7 +114,7 @@ def _page(documents: list[DocumentInfo], after: tuple[str, str] | None, limit: i
 
 
 class DocumentsService:
-    """Lists and deletes the documents of one collection the caller sees."""
+    """Lists the documents of one collection the caller sees, and deletes one under the namespace that owns it."""
 
     def __init__(
         self, search_store: SearchStore, config: SearchConfig | None = None, *, pipeline: SearchPipeline
@@ -121,14 +123,42 @@ class DocumentsService:
         self._config = config
         self._pipeline = pipeline
 
-    async def _lookup(self, name: str, caller: AuthIdentity) -> tuple[bool, CollectionMeta | None]:
-        """:func:`lookup_visible` with the configured folders; a failure is ``ServiceError(METADATA_STORE_ERROR)``."""
-        paths = configured_collection_paths(self._config) if self._config is not None else {}
+    def _is_configured(self, name: str) -> bool:
+        return self._config is not None and name in configured_collection_paths(self._config)
+
+    async def _lookup(
+        self, name: str, caller: AuthIdentity, *, configured: bool
+    ) -> tuple[bool, CollectionMeta | None]:
+        """:func:`lookup_visible`; a failure is ``ServiceError(METADATA_STORE_ERROR)``."""
         try:
-            return await lookup_visible(self._search_store, name, caller.namespace, configured=name in paths)
+            return await lookup_visible(self._search_store, name, caller.namespace, configured=configured)
         except Exception as exc:
             logger.exception("Documents: reading the metadata of collection %r failed", name)
             raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+
+    async def _delete_owner(self, name: str, caller: AuthIdentity) -> tuple[bool, str | None]:
+        """Whether *caller* may delete from *name*, and the namespace to delete under (``None``: no row anywhere).
+
+        A row in the caller's namespace wins. Without one, an admin reaches the row of another namespace: ``default``'s
+        if there is one, else the first in sort order (a legacy name can have rows in several).
+        """
+        configured = self._is_configured(name)
+        # An admin's sight of a folder without a row is decided below, so the other rows are not read for it here.
+        visible, meta = await self._lookup(name, caller, configured=configured and not caller.admin)
+        if meta is not None:
+            return True, caller.namespace
+        if not caller.admin:
+            return visible, None
+        owners: set[str] = set()
+        if is_valid_collection_name(name):
+            try:
+                owners = await self._search_store.collection_owners(name)
+            except Exception as exc:
+                logger.exception("Documents: reading the owners of collection %r failed", name)
+                raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        if not owners:
+            return configured, None
+        return True, DEFAULT_NAMESPACE if DEFAULT_NAMESPACE in owners else min(owners)
 
     async def list(self, command: DocumentsListCommand, caller: AuthIdentity) -> DocumentsListOutcome | None:
         """One page of the documents of ``command.collection``, or ``None`` when *caller* does not see it.
@@ -141,7 +171,7 @@ class DocumentsService:
         check_list_limit(command.limit)
         after = None if command.cursor is None else _decode_marker(command.cursor)
         name = command.collection
-        visible, meta = await self._lookup(name, caller)
+        visible, meta = await self._lookup(name, caller, configured=self._is_configured(name))
         if not visible:
             return None
         if meta is None:
@@ -158,19 +188,22 @@ class DocumentsService:
     async def delete(self, command: DocumentsDeleteCommand, caller: AuthIdentity) -> DocumentsDeleteOutcome | None:
         """Remove one document of ``command.collection``, or ``None`` when *caller* does not see the collection.
 
+        An admin reaches every namespace's collection; the delete then runs under the owner's namespace and, when it
+        removed chunks, writes one audit line.
+
         In this order: the collection, the document ID (malformed is 0), a configured folder never synced (0, no
         chunk-table read), then the delete. A document hidden from a non-admin is 0. Raises
         ``ServiceError(METADATA_STORE_ERROR)`` and ``ServiceError(STORE_BUSY)``; nothing is removed then.
         """
         name = command.collection
-        visible, meta = await self._lookup(name, caller)
+        visible, owner = await self._delete_owner(name, caller)
         if not visible:
             return None
-        if meta is None or not is_valid_doc_id(command.doc_id):
+        if owner is None or not is_valid_doc_id(command.doc_id):
             return DocumentsDeleteOutcome(deleted=0)
         try:
             deleted = await self._pipeline.delete_document(
-                command.doc_id, name, caller.namespace, visible_to=None if caller.admin else caller.namespace
+                command.doc_id, name, owner, visible_to=None if caller.admin else caller.namespace
             )
         except DocumentHidden:
             return DocumentsDeleteOutcome(deleted=0)
@@ -181,4 +214,13 @@ class DocumentsService:
         except StoreReadError as exc:
             logger.exception("Deleting a document: reading collection %r failed", name)
             raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        if deleted and owner != caller.namespace:
+            logger.info(
+                "delete document: caller_namespace=%r owner_namespace=%r collection=%r doc_id=%s deleted=%d",
+                caller.namespace,
+                owner,
+                name,
+                command.doc_id,
+                deleted,
+            )
         return DocumentsDeleteOutcome(deleted=deleted)

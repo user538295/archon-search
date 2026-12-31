@@ -195,7 +195,7 @@ flowchart LR
 
 ### Phase 3 · Admin deletes any namespace's document
 
-- [ ] **BE-8** — Give an admin key the reach: `collection_owners` in [store.py](../../../archon_search/store.py) and the owner lookup of C1 rule 1 in [documents_service.py](../../../archon_search/services/documents_service.py) #backend-role
+- [x] **BE-8** — Give an admin key the reach: `collection_owners` in [store.py](../../../archon_search/store.py) and the owner lookup of C1 rule 1 in [documents_service.py](../../../archon_search/services/documents_service.py) #backend-role
     - Use Case (with Frameworks & Drivers) · 4.0h
     - needs BE-5 · completes C1, C2, S9, S10, S11, S12, S13, S14, S31
     - `collection_owners` wraps `_owner_namespaces` and is asked only for storable names; its failure is `METADATA_STORE_ERROR` like the other reads. Owner: the admin's own row, else `default`'s, else the first in sort order. One `info` audit line when the owner differs and chunks were removed.

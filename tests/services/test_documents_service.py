@@ -168,9 +168,16 @@ async def test_documentsService_readFailuresAreMetadataStoreError() -> None:
         assert error.detail == "service unavailable: metadata store could not be reached"
 
 
-async def _delete(store: MagicMock, pipeline: MagicMock, collection: str = "col", doc_id: str = _DOC_ID):
-    service = DocumentsService(store, pipeline=pipeline)
-    return await service.delete(DocumentsDeleteCommand(collection, doc_id), _CALLER)
+async def _delete(
+    store: MagicMock,
+    pipeline: MagicMock,
+    collection: str = "col",
+    doc_id: str = _DOC_ID,
+    caller: AuthIdentity = _CALLER,
+    config: SearchConfig | None = None,
+):
+    service = DocumentsService(store, config, pipeline=pipeline)
+    return await service.delete(DocumentsDeleteCommand(collection, doc_id), caller)
 
 
 def _pipeline(**delete: object) -> MagicMock:
@@ -212,3 +219,46 @@ async def test_documentsDelete_errorMapping() -> None:
 
     assert await _delete(_store(), _pipeline(side_effect=CollectionOwnershipError("col", "default"))) is None
     assert await _delete(_store(), _pipeline(side_effect=DocumentHidden())) == DocumentsDeleteOutcome(deleted=0)
+
+
+def _no_own_row(*owners: str) -> MagicMock:
+    """The caller has no metadata row for the collection; *owners* hold one."""
+    store = _store()
+    store.get_collection_meta = AsyncMock(return_value=None)
+    store.collection_owners = AsyncMock(return_value=set(owners))
+    return store
+
+
+async def test_documentsDelete_adminOwnerChoice(tmp_path: Path) -> None:
+    admin = AuthIdentity(namespace="ops", admin=True)
+    own = _store()
+    own.collection_owners = AsyncMock()
+    for store, owner in (
+        (own, "ops"),
+        (_no_own_row("alpha", "default", "zeta"), "default"),
+        (_no_own_row("zeta", "beta"), "beta"),
+    ):
+        pipeline = _pipeline(return_value=1)
+        assert await _delete(store, pipeline, caller=admin) == DocumentsDeleteOutcome(deleted=1)
+        pipeline.delete_document.assert_awaited_once_with(_DOC_ID, "col", owner, visible_to=None)
+    own.collection_owners.assert_not_awaited()
+
+    folders = SearchConfig(db_path=str(tmp_path / "db"), collections=[str(tmp_path / "folder")])
+    pipeline = _pipeline()
+    nowhere = _no_own_row()
+    assert await _delete(nowhere, pipeline, caller=admin) is None
+    outcome = await _delete(nowhere, pipeline, collection="folder", caller=admin, config=folders)
+    assert outcome == DocumentsDeleteOutcome(deleted=0)
+    assert await _delete(nowhere, pipeline, collection="no/such", caller=admin) is None
+    assert [call.args for call in nowhere.collection_owners.await_args_list] == [("col",), ("folder",)]
+
+    unreadable = _no_own_row()
+    unreadable.collection_owners = AsyncMock(side_effect=OSError("/secret/path"))
+    with pytest.raises(ServiceError) as error:
+        await _delete(unreadable, pipeline, caller=admin)
+    assert error.value.kind is ServiceErrorKind.METADATA_STORE_ERROR
+
+    foreign = _no_own_row("team-b")
+    assert await _delete(foreign, pipeline) is None
+    foreign.collection_owners.assert_not_awaited()
+    pipeline.delete_document.assert_not_awaited()
