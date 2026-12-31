@@ -125,6 +125,18 @@ async def test_list_documents_error_returns_structured_error() -> None:
 
 
 @pytest.mark.asyncio
+async def test_list_expiring_documents_error_returns_structured_error() -> None:
+    """When the store read raises unexpectedly, tool returns structured error dict."""
+    pipeline = MagicMock()
+    pipeline.store.get_collection_meta = AsyncMock(return_value=MagicMock())
+    pipeline.store.list_expiring_documents = AsyncMock(side_effect=RuntimeError("expiring error"))
+    app = _make_app(pipeline)
+    result = await app.tools["list_expiring_documents"](collection="col")
+    pipeline.store.list_expiring_documents.assert_awaited_once()
+    assert result.get("code") == "internal_error"
+
+
+@pytest.mark.asyncio
 async def test_delete_document_error_returns_structured_error() -> None:
     """When pipeline.delete_document() raises, tool returns structured error dict."""
     pipeline = MagicMock()

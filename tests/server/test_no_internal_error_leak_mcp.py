@@ -215,6 +215,8 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "store.list_documents", True,
                   INTERNAL_ERROR_DETAIL),
+    _CatchAllCase("list_expiring_documents", "list_expiring_documents", {"collection": "col"},
+                  "store.list_expiring_documents", True, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("delete_document", "delete_document", {"doc_id": _DOC_ID, "collection": "col"}, "delete_document",
                   False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("update_collection", "update_collection",
@@ -234,7 +236,7 @@ async def test_catch_all_internal_error_does_not_echo_exception(
 ) -> None:
     pipeline = mock_pipeline()
     raiser = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
-    if case.tool in ("list_documents", "delete_document"):
+    if case.tool in ("list_documents", "list_expiring_documents", "delete_document"):
         _setup_detail(pipeline)  # the chunk table is reached only for a stored collection
     owner = pipeline.store if case.raiser_attr.startswith("store.") else pipeline
     setattr(owner, case.raiser_attr.removeprefix("store."), raiser)
@@ -419,6 +421,11 @@ def _setup_documents(pipeline: MagicMock) -> None:
     pipeline.store.list_documents = AsyncMock(return_value=[])
 
 
+def _setup_expiring(pipeline: MagicMock) -> None:
+    _setup_detail(pipeline)
+    pipeline.store.list_expiring_documents = AsyncMock(return_value=[])
+
+
 def _setup_delete(pipeline: MagicMock) -> None:
     _setup_detail(pipeline)
     pipeline.delete_document = AsyncMock(return_value=1)
@@ -478,6 +485,9 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                                      MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("list_documents", "list_documents", {"collection": "col"}, _setup_documents,
                 lambda: patch.object(_mcp_module(), "render_documents_list_outcome",
+                                     MagicMock(side_effect=_schema_validation_error()))),
+    _SchemaCase("list_expiring_documents", "list_expiring_documents", {"collection": "col"}, _setup_expiring,
+                lambda: patch.object(_mcp_module(), "render_documents_expiring_outcome",
                                      MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("delete_document", "delete_document", {"doc_id": _DOC_ID, "collection": "col"}, _setup_delete,
                 lambda: patch.object(_mcp_module(), "DocumentDeleteResponse",

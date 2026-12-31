@@ -211,7 +211,7 @@ Breaking changes to REST or MCP land in [`BREAKING.md`](BREAKING.md), not buried
 
 ## MCP tools
 
-Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 22 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 26 total (`archon_search/server/mcp.py`):
+Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 23 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 27 total (`archon_search/server/mcp.py`):
 
 - `search` — hybrid vector + FTS search; returns `{"results": [...], "acl_filtered": bool}`
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
@@ -222,6 +222,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
 - `get_collection_meta` — every detail of one collection, the same fields as `GET /collections/{name}`
 - `list_documents` — the documents of one collection, ordered by path, with the total and a next-page marker (mirrors `GET /collections/{name}/documents` and `archon-search document list`)
+- `list_expiring_documents` — the files of one collection that are overdue or expire within a window, soonest first (mirrors `GET /collections/{name}/expiring`)
 - `delete_document` — remove one document from a collection's search index by `collection` and `doc_id`; the file on disk is kept, and an admin key reaches every namespace (mirrors `DELETE /collections/{name}/documents/{doc_id}` and `archon-search document delete`)
 - `update_collection` — change a collection's embedding model (mirrors `PATCH /collections/{name}`)
 - `set_collection_description` / `clear_collection_description` — set a collection's description by hand or clear it; open to the key whose namespace owns the collection, admin or not (mirrors `PUT` / `DELETE /collections/{name}/description`)

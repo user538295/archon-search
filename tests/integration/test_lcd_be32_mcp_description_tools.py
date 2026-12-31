@@ -29,8 +29,8 @@ _COLLECTION = "manual-notes"
 _MANUAL_TEXT = "Hand written note about the planning documents."
 _NEW_TOOLS = {"set_collection_description", "clear_collection_description"}
 _KEY_TOOLS = {"create_key", "list_keys", "revoke_key", "rotate_key"}
-_TOTAL_WITH_KEY_STORE = 26
-_TOTAL_WITHOUT_KEY_STORE = 22
+_TOTAL_WITH_KEY_STORE = 27
+_TOTAL_WITHOUT_KEY_STORE = 23
 _DOCUMENTS = 3
 
 

@@ -152,6 +152,7 @@ _DELETE_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {"delete_document", "pipeline", 
 # Expiring scope: the expiring list body also holds no expiring store read and no clock or date arithmetic. The handler
 # is itself named like the new store method; a function's own definition name is not a use.
 _EXPIRING_ROUTE_HANDLER = "list_expiring_documents"
+_EXPIRING_MCP_TOOL = "list_expiring_documents"
 _EXPIRING_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {
     "list_expiring_documents",
     "query_expiring_chunks",
@@ -482,6 +483,9 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
             source, file, function, _DELETE_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
         )
     found |= service_name_violations(
+        mcp_source, _MCP, _EXPIRING_MCP_TOOL, _EXPIRING_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
+    )
+    found |= service_name_violations(
         collections_route_source, _ROUTES_COLLECTIONS, _EXPIRING_ROUTE_HANDLER, _EXPIRING_BANNED_NAMES, "documents"
     )
     return found
@@ -684,11 +688,19 @@ async def list_expiring_documents(name, request):
     outcome = await service.list_expiring(name, caller_identity(request))
     return render_documents_expiring_outcome(outcome)
 """
+_CLEAN_EXPIRING_TOOL = """\
+@app.tool()
+async def list_expiring_documents(collection):
+    outcome = await _shared_documents_service().list_expiring(collection, _get_request_identity())
+    if outcome is None:
+        return _schema_error("list_expiring_documents")
+    return render_documents_expiring_outcome(outcome)
+"""
 
 
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
-    bodies, the two document list and two document delete bodies and the expiring list route body get their clean
+    bodies, the two document list, two document delete and two expiring list bodies get their clean
     handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
@@ -711,6 +723,8 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_DETAIL_ROUTE}"
         if relative == _MCP and "def list_documents(" not in source:
             source += f"\n\n{_CLEAN_DOCUMENTS_TOOL}"
+        if relative == _MCP and "def list_expiring_documents(" not in source:
+            source += f"\n\n{_CLEAN_EXPIRING_TOOL}"
         if relative == _MCP and "def delete_document(" not in source:
             source += f"\n\n{_CLEAN_DELETE_TOOL}"
         if relative == _ROUTES_COLLECTIONS and "def list_collection_documents(" not in source:
@@ -1410,6 +1424,12 @@ def test_documentDeleteAdapters_areThin(tmp_path: Path, file: str, clean: str, f
     assert ThinnessViolation(file, f"documents {name}", f"function {function}") in found
 
 
+_EXPIRING_SITES = (
+    (_ROUTES_COLLECTIONS, _CLEAN_EXPIRING_ROUTE, _EXPIRING_ROUTE_HANDLER),
+    (_MCP, _CLEAN_EXPIRING_TOOL, _EXPIRING_MCP_TOOL),
+)
+
+
 @pytest.mark.parametrize("form", ["direct", "alias", "helper"])
 @pytest.mark.parametrize(
     "name",
@@ -1423,7 +1443,8 @@ def test_documentDeleteAdapters_areThin(tmp_path: Path, file: str, clean: str, f
         "EXPIRING_DEFAULT_WITHIN_HOURS",
     ],
 )
-def test_expiringAdapters_areThin(tmp_path: Path, name: str, form: str) -> None:
+@pytest.mark.parametrize(("file", "clean", "function"), _EXPIRING_SITES, ids=["route", "tool"])
+def test_expiringAdapters_areThin(tmp_path: Path, file: str, clean: str, function: str, name: str, form: str) -> None:
     """S12: each store read, visibility, default or clock use in a fake expiring list body is reported,
     also through a module-level alias or a chain of helpers."""
     literal = name == "default"
@@ -1435,8 +1456,7 @@ def test_expiringAdapters_areThin(tmp_path: Path, name: str, form: str) -> None:
     elif form == "helper":
         preamble = f"def _inner():\n    return {expression}\n\n\ndef _outer():\n    return _inner()\n\n\n"
         statement, reported = "_outer()", "documents helper _outer"
-    source = preamble + _inject(_CLEAN_EXPIRING_ROUTE, _EXPIRING_ROUTE_HANDLER, statement)
 
-    found = scan_adapters(_list_tree(tmp_path, _ROUTES_COLLECTIONS, source))
+    found = scan_adapters(_list_tree(tmp_path, file, preamble + _inject(clean, function, statement)))
 
-    assert found == {ThinnessViolation(_ROUTES_COLLECTIONS, reported, f"function {_EXPIRING_ROUTE_HANDLER}")}
+    assert found == {ThinnessViolation(file, reported, f"function {function}")}

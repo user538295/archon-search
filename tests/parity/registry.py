@@ -341,12 +341,8 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S12",
-                },
+                "identifier": "list_expiring_documents",
+                "waiver": None,
             },
             {
                 "surface": "cli",

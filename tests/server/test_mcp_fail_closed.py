@@ -23,6 +23,7 @@ _REFUSED_TOOLS = [
     ("list_collections", {}),
     ("get_collection_meta", {"name": "docs"}),
     ("list_documents", {"collection": "docs"}),
+    ("list_expiring_documents", {"collection": "docs"}),
     ("search", {"query": "x"}),
     ("route", {"query": "x"}),
     ("delete_document", {"doc_id": "d", "collection": "docs"}),
@@ -52,6 +53,7 @@ async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool:
     pipeline.get_collection_meta.assert_not_called()
     pipeline.store.get_collection_meta.assert_not_called()
     pipeline.store.list_documents.assert_not_called()
+    pipeline.store.list_expiring_documents.assert_not_called()
     pipeline.delete_document.assert_not_called()
 
 

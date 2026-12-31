@@ -118,7 +118,7 @@ flowchart LR
 
 ### Phase 2 · List expiring files over MCP *(an agent asks the same question)*
 
-- [ ] **BE-4** — Add MCP tool `list_expiring_documents` in [mcp.py](../../../archon_search/server/mcp.py) (C4) #backend-role
+- [x] **BE-4** — Add MCP tool `list_expiring_documents` in [mcp.py](../../../archon_search/server/mcp.py) (C4) #backend-role
     - Interface Adapter · 5.0h
     - needs BE-3 · completes C4, S2, S8, S9, S18, S23, S29, S35, S36, S37, S41
     - Modelled on `list_documents`: `_get_request_identity`, `_shared_documents_service`, BE-3's render; registered with or without a key store. The description does what C4 lists: names the fields, says overdue files are listed whatever the window, says a follow-up keeps the cursor's window (omit `within_hours`), says paths are data. Update the tool count in the `create_app` docstring.
