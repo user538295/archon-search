@@ -161,7 +161,7 @@ flowchart LR
         - #integration_test — `test_mcpDelete_sameOutcomeAndTextsAsRest` — success, not found, admin only, busy (S14, S16, S18)
         - #integration_test — `test_mcpDelete_disconnectMidCall_completes` — S25
 
-- [ ] **T-1** — e2e: delete on all three interfaces #tester-role
+- [x] **T-1** — e2e: delete on all three interfaces #tester-role
     - — · 4.0h
     - needs BE-3, FE-1 · completes S13, S14
     - New file `test_add_delete_collection_e2e.py` in [tests/integration](../../../tests/integration), holding all e2e tests of this slice set.

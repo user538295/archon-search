@@ -20,8 +20,8 @@ def make_folder(tmp_path: Path, relative: str, *, create: bool = True) -> str:
     return str(folder.resolve())
 
 
-def collections_toml(collections: Sequence[str] = ()) -> str:
-    return f"[collections]\ncollections = {json.dumps(list(collections))}\npinned_collections = []\n"
+def collections_toml(collections: Sequence[str] = (), pinned: Sequence[str] = ()) -> str:
+    return f"[collections]\ncollections = {json.dumps(list(collections))}\npinned_collections = {json.dumps(list(pinned))}\n"
 
 
 def persisting(client: TestClient, tmp_path: Path, key: str) -> Path:
