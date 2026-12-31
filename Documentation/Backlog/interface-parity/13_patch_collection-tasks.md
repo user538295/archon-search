@@ -169,7 +169,7 @@ flowchart LR
         - #unit_test — `test_update_recordCreationRaces` — a row that appeared meanwhile is kept, a deleted folder is not recreated, unstorable name (S19)
         - #integration_test — `test_restPatch_folderSwitch_thenSyncEmbedsWithNewModel` — switch to a model of another size on an empty folder, sync, stored vectors have that size (S16)
 
-- [ ] **T-1** — Prove that a folder's first files get the expiry set before them, in `tests/integration/test_patch_collection_e2e.py` #tester-role
+- [x] **T-1** — Prove that a folder's first files get the expiry set before them, in `tests/integration/test_patch_collection_e2e.py` #tester-role
     - — · 2.0h
     - needs BE-6 · completes S15
     - Boot the app first, then set `config.collections` directly (not `POST /collections/`, which writes a record and starts an ingest), so nothing is indexed. Build on the helpers of [conftest.py](../../../tests/integration/conftest.py).
