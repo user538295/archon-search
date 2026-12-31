@@ -1,24 +1,34 @@
-"""The one collection list and detail of every interface, and the rules their entries follow.
+"""The one collection list, detail and settings change of every interface, and the rules their entries follow.
 
 :class:`CollectionsService` merges the stored collections of the caller's namespace with the configured folders.  The
 membership rule (:func:`is_visible`), the count and status rule (:func:`collection_counts`, :func:`collection_status`)
 and the entry builder (:func:`build_collection_record`) are public. The detail is built on the list's entry builder, so
-the two cannot disagree.
+the two cannot disagree.  :meth:`CollectionsService.update` is the one place of the rules of a model or default-expiry
+change.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, fields
-from enum import StrEnum
-from typing import TYPE_CHECKING, Final
+from dataclasses import dataclass, fields, replace
+from enum import Enum, StrEnum, auto
+from typing import TYPE_CHECKING, Any, Final
 
 from archon_search.collection_meta import visible_description_status
 from archon_search.config import resolve_active_model
-from archon_search.constants import DEFAULT_NAMESPACE
+from archon_search.constants import DEFAULT_NAMESPACE, TTL_SECONDS_MAX, TTL_SECONDS_MIN
+from archon_search.model_specs import EMBEDDER_SPECS
+from archon_search.model_validation import (
+    ModelValidationError,
+    validate_embedding_model,
+)
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import CollectionOwnershipError, is_valid_collection_name
+from archon_search.store import (
+    CollectionOwnershipError,
+    StoreBusyError,
+    is_valid_collection_name,
+)
 from archon_search.sync import configured_collection_paths
 
 if TYPE_CHECKING:
@@ -39,6 +49,27 @@ logger = logging.getLogger(__name__)
 
 #: Collections counted at once by the list: each count opens tables and reads rows.
 _COUNT_CONCURRENCY: Final = 8
+
+_NO_SOURCE_FOLDER_DETAIL: Final = (
+    "collection has no source folder, so a reindex has nothing to read; the embedding model cannot be changed"
+)
+
+
+class Unchanged(Enum):
+    """The "not sent" value of a command field whose ``None`` means "remove"."""
+
+    UNCHANGED = auto()
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionUpdateCommand:
+    """A change of a collection's settings; the adapter keeps "not sent" apart from ``None``."""
+
+    collection: str
+    embedding_model: str | None = None
+    """``None``: keep the model."""
+    default_ttl_seconds: int | None | Unchanged = Unchanged.UNCHANGED
+    """``None``: remove the default expiry."""
 
 
 class CollectionStatus(StrEnum):
@@ -249,8 +280,26 @@ def _timestamp(value: datetime | None) -> str | None:
     return None if value is None else value.isoformat()
 
 
+async def _validate_update_values(command: CollectionUpdateCommand) -> int | None:
+    """Refuse an expiry out of range or an unknown model; give the model's vector size, ``None`` without a model."""
+    ttl = command.default_ttl_seconds
+    if isinstance(ttl, int) and not TTL_SECONDS_MIN <= ttl <= TTL_SECONDS_MAX:
+        raise ServiceError(
+            ServiceErrorKind.VALIDATION, f"default_ttl_seconds must be between {TTL_SECONDS_MIN} and {TTL_SECONDS_MAX}"
+        )
+    model = command.embedding_model
+    if model is None:
+        return None
+    try:
+        return await validate_embedding_model(model)
+    except ModelValidationError as exc:
+        # Built from the name and the registry: an exception's text never goes on the wire.
+        supported = ", ".join(sorted(EMBEDDER_SPECS))
+        raise ServiceError(ServiceErrorKind.VALIDATION, f"unsupported model {model!r}; supported: {supported}") from exc
+
+
 class CollectionsService:
-    """Lists the collections a caller sees, and gives the detail of one."""
+    """Lists the collections a caller sees, gives the detail of one and changes its settings."""
 
     def __init__(
         self,
@@ -307,6 +356,99 @@ class CollectionsService:
         if not visible:
             return None
         return await self._detail(name, paths.get(name, ""), meta, self._description_lifecycle)
+
+    async def update(self, command: CollectionUpdateCommand, caller: AuthIdentity) -> CollectionDetailRecord | None:
+        """Change the model and/or the default expiry of a collection and give its detail; ``None``: not visible.
+
+        A refusal writes nothing; an accepted change is one row write, under the collection lock, on a row read under
+        it.  A configured folder without a row is "not visible" here: there is no row to change.
+
+        Raises ``ServiceError``: ``VALIDATION`` (expiry out of range, unknown model, no source folder, another vector
+        size), ``STORE_BUSY`` (the collection lock was not free in time) or ``METADATA_STORE_ERROR``.
+        """
+        name = command.collection
+        try:
+            visible, seen = await lookup_visible(
+                self._search_store, name, caller.namespace, configured=name in self._configured_paths()
+            )
+        except Exception as exc:
+            logger.exception("Reading the metadata of collection %r failed", name)
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        if not visible:
+            return None
+        dimension = await _validate_update_values(command)
+        if seen is None:
+            return None
+        row = await self._write_update(command, caller.namespace, dimension)
+        if row is None:
+            return None
+        return await self._detail(name, self._configured_paths().get(name, ""), row, self._description_lifecycle)
+
+    async def _write_update(
+        self, command: CollectionUpdateCommand, namespace: str, dimension: int | None
+    ) -> CollectionMeta | None:
+        """Apply *command* to the row under the collection lock and give the row as it is now; ``None``: it is gone.
+
+        *dimension* is the vector size of the requested model, ``None`` without one.
+        """
+        name = command.collection
+        locked = False
+        try:
+            async with self._search_store.locked_collection_meta(name, namespace) as meta:
+                locked = True
+                if meta is None:
+                    return None
+                changes: dict[str, Any] = {}
+                if command.embedding_model is not None:
+                    changes = await self._model_changes(meta, command.embedding_model, dimension)
+                ttl = command.default_ttl_seconds
+                if ttl is not Unchanged.UNCHANGED and ttl != meta.default_ttl_seconds:
+                    changes["default_ttl_seconds"] = ttl
+                if changes:
+                    meta = replace(meta, **changes)
+                    await self._search_store.update_collection_meta(meta, _locked_by_caller=True)
+                return meta
+        except StoreBusyError as exc:
+            logger.warning("Updating collection %r: %s", name, exc)
+            raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
+        except Exception as exc:
+            # Only the row read on entering the lock is a metadata failure; a later one keeps its own type.
+            if locked:
+                raise
+            logger.exception("Reading the metadata of collection %r failed", name)
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+
+    async def _model_changes(self, meta: CollectionMeta, requested: str, dimension: int | None) -> dict[str, Any]:
+        """The row fields that asking for model *requested* changes; empty when it changes nothing.
+
+        The current model is the effective one and cancels a pending switch.  Any other model, the pending one
+        included, needs a source folder and the stored vector size.
+        """
+        if requested == resolve_active_model(meta, self._config):
+            if meta.pending_embedding_model is None:
+                return {}
+            return {"pending_embedding_model": None, "needs_reindex": False, "reindex_job_id": None}
+        if meta.name not in self._configured_paths():
+            raise ServiceError(ServiceErrorKind.VALIDATION, _NO_SOURCE_FOLDER_DETAIL)
+        stored = await self._search_store.get_stored_vector_dimension(meta.name, namespace=meta.namespace)
+        if stored is not None and stored != dimension:
+            raise ServiceError(
+                ServiceErrorKind.VALIDATION,
+                f"dimension mismatch: stored vectors have dimension {stored}, "
+                f"but model {requested!r} produces dimension {dimension}",
+            )
+        if requested == meta.pending_embedding_model:
+            return {}
+        if await self._search_store.count_chunks(meta.name, namespace=meta.namespace) > 0:
+            return {"pending_embedding_model": requested, "needs_reindex": True}
+        # No chunks to re-embed: switch at once. The description vector belongs to the old model.
+        return {
+            "active_embedding_model": requested,
+            "description_embedding": None,
+            "pending_embedding_model": None,
+            "needs_reindex": False,
+            "reindex_job_id": None,
+        }
 
     async def detail_of(self, name: str, row: CollectionMeta, *, lifecycle_overlay: bool) -> CollectionDetailRecord:
         """The detail of *name* for a caller that already authorised *row*, its row there: no visibility check.

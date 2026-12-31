@@ -100,7 +100,7 @@ flowchart LR
         - #unit_test — `test_serviceErrorKinds_reindexInProgress` — extend the closed-set and fixed-detail cases of [test_service_error.py](../../../tests/services/test_service_error.py)
         - #unit_test — `test_collectionsErrorTable_reindexInProgress_is409WithDetailOnly` — the reachable row
 
-- [ ] **BE-2** — Add `CollectionsService.update` in [collections_service.py](../../../archon_search/services/collections_service.py): visibility, values, model rules and one row write (rules 1–4, 7 and 9) #backend-role
+- [x] **BE-2** — Add `CollectionsService.update` in [collections_service.py](../../../archon_search/services/collections_service.py): visibility, values, model rules and one row write (rules 1–4, 7 and 9) #backend-role
     - Use Case · 8.0h
     - needs BE-1 · completes C1, S3, S4, S7, S8, S9, S10, S11, S14, S19, S21
     - First write characterization tests of the state machine that stays, green on today's code and after BE-4: real app, registered same-size models, no validator patch, over REST `PATCH` on a folder added with `POST /collections/` (a single-file ingest or an unconfigured collection is not green on both).
