@@ -143,7 +143,7 @@ flowchart LR
 
 ### Phase 2 · Set up a configured folder with nothing indexed *(an operator sets expiry or model before the first file)*
 
-- [ ] **BE-5** — Make every folder-sync write in [sync.py](../../../archon_search/sync.py) embed with the model of the record as it stands after writer registration #backend-role
+- [x] **BE-5** — Make every folder-sync write in [sync.py](../../../archon_search/sync.py) embed with the model of the record as it stands after writer registration #backend-role
     - Use Case · 4.0h
     - needs K1 · completes S16
     - `_ingest_collection` reads the record itself; remove its `meta` parameter and the resume step's read before registration. One helper picks the embedder for it and for `_apply_collection_changes`.

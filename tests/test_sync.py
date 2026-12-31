@@ -5,6 +5,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from contextlib import asynccontextmanager, nullcontext
 from datetime import UTC
 from pathlib import Path
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
@@ -89,6 +90,8 @@ def make_mock_pipeline(tmp_path, existing_collections=None, manifest=None):
     pipeline.store.drop_collection = AsyncMock()
     pipeline.store.rename_collection = AsyncMock()
     pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
+    # "No record" is a successful read; a plain mock would be awaited and count as a failed one.
+    pipeline.store.get_collection_meta = AsyncMock(return_value=None)
     pipeline.ingest_directory = AsyncMock(return_value=[])
     # Write manifest if provided
     if manifest is not None:
@@ -96,6 +99,13 @@ def make_mock_pipeline(tmp_path, existing_collections=None, manifest=None):
         db_path.mkdir(parents=True, exist_ok=True)
         (db_path / "sync_manifest.json").write_text(json.dumps(manifest))
     return pipeline
+
+
+def _loadable_embedder():
+    """What a patched ``make_embedder`` returns for a model that loads."""
+    embedder = MagicMock()
+    embedder.warmup = AsyncMock()
+    return embedder
 
 
 # ---------------------------------------------------------------------------
@@ -3703,7 +3713,6 @@ def _make_mock_pipeline_with_ingest_file(tmp_path, existing_collections=None, ma
     pipeline.store.get_dominant_language = AsyncMock(return_value="en")
     pipeline.store.supports_incremental_fts_delete = True
     pipeline.delete_by_source_path = AsyncMock(return_value=1)
-    pipeline.store.get_collection_meta = AsyncMock(return_value=None)
     pipeline.recompute_collection_meta = AsyncMock()
 
     async def finalize(name, namespace, *, recompute, force=False):
@@ -3978,7 +3987,8 @@ class TestTask46:
         syncer = SearchCollectionSync(
             pipeline, state_store=state_store, chunk_size=1024
         )
-        await syncer.sync([str(col_dir)])
+        with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()):
+            await syncer.sync([str(col_dir)])
 
         state = state_store.read()
         cp = state.collections["myproject"]
@@ -5564,7 +5574,8 @@ class TestTask92WritePerCollectionModel:
 
         # Syncer has no global model knowledge — must use meta
         syncer = SearchCollectionSync(pipeline, state_store=state_store, chunk_size=512)
-        result = await syncer.sync([str(col_dir)])
+        with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()):
+            result = await syncer.sync([str(col_dir)])
 
         assert "mycol" in result.updated, f"Expected updated; got {result}"
         assert result.errors == []
@@ -5609,15 +5620,16 @@ class TestTask92WritePerCollectionModel:
         meta = CollectionMeta(name="testcol", active_embedding_model="per-col-model")
         syncer = SearchCollectionSync(pipeline, state_store=state_store, chunk_size=256)
 
-        result = await syncer._apply_collection_changes(
-            "testcol",
-            col_dir,
-            new_files=[new_file],
-            changed_files=[],
-            deleted_paths=[],
-            file_mtimes={},
-            meta=meta,
-        )
+        with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()):
+            result = await syncer._apply_collection_changes(
+                "testcol",
+                col_dir,
+                new_files=[new_file],
+                changed_files=[],
+                deleted_paths=[],
+                file_mtimes={},
+                meta=meta,
+            )
         assert result is None, f"Expected success; got error: {result!r}"
 
         state = state_store.read()
@@ -5693,8 +5705,8 @@ def test_no_global_embedding_model_in_sync():
 
 class TestTask93PerCollectionEmbedderAtIngestSites:
     """Task 9.3: _ingest_collection and _apply_collection_changes must use
-    make_embedder(active_model) when active_embedding_model is set, and fall
-    back to _global_embedder otherwise."""
+    make_embedder(active_model) when active_embedding_model is set, and the
+    _global_embedder when the collection has no record or no model."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("path", ["initial_sync", "file_modify", "file_add"])
@@ -5714,7 +5726,8 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
         state_store = IndexingStateStore(tmp_path / "state")
 
         meta = CollectionMeta(name="testcol", active_embedding_model="model-X")
-        sentinel_embedder = object()
+        pipeline.store.get_collection_meta = AsyncMock(return_value=meta)
+        sentinel_embedder = _loadable_embedder()
 
         with patch("archon_search.sync.make_embedder") as mock_make_embedder:
             mock_make_embedder.return_value = sentinel_embedder
@@ -5730,7 +5743,6 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
                     progress_cb=None,
                     CollectionProgress=CP,
                     IndexingStatus=IS,
-                    meta=meta,
                 )
                 assert result is None
                 call_kwargs = pipeline.ingest_directory.call_args
@@ -5783,8 +5795,9 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
         pipeline = _make_mock_pipeline_with_ingest_file(tmp_path)
         state_store = IndexingStateStore(tmp_path / "state")
         meta = CollectionMeta(name="testcol", active_embedding_model="model-X")
+        pipeline.store.get_collection_meta = AsyncMock(return_value=meta)
 
-        with patch("archon_search.sync.make_embedder") as mock_make_embedder:
+        with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()) as mock_make_embedder:
             syncer = SearchCollectionSync(
                 pipeline,
                 state_store=state_store,
@@ -5797,7 +5810,7 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
                 from archon_search.progress import IndexingStatus as IS
                 await syncer._ingest_collection(
                     "testcol", col_dir, progress_cb=None,
-                    CollectionProgress=CP, IndexingStatus=IS, meta=meta,
+                    CollectionProgress=CP, IndexingStatus=IS,
                 )
             else:
                 await syncer._apply_collection_changes(
@@ -5824,14 +5837,15 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
         pipeline = _make_mock_pipeline_with_ingest_file(tmp_path)
         state_store = IndexingStateStore(tmp_path / "state")
         meta = CollectionMeta(name="testcol", active_embedding_model="model-X")
+        pipeline.store.get_collection_meta = AsyncMock(return_value=meta)
 
-        with patch("archon_search.sync.make_embedder") as mock_make_embedder:
+        with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()) as mock_make_embedder:
             syncer = SearchCollectionSync(
                 pipeline, state_store=state_store, chunk_size=256
             )
             await syncer._ingest_collection(
                 "testcol", col_dir, progress_cb=None,
-                CollectionProgress=CP, IndexingStatus=IS, meta=meta,
+                CollectionProgress=CP, IndexingStatus=IS,
             )
 
         mock_make_embedder.assert_called_once_with("model-X", device="auto")
@@ -5854,7 +5868,7 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
         state_store = IndexingStateStore(tmp_path / "state")
 
         meta = CollectionMeta(name="testcol", active_embedding_model="model-X")
-        sentinel_embedder = object()
+        sentinel_embedder = _loadable_embedder()
 
         with patch("archon_search.sync.make_embedder") as mock_make_embedder:
             mock_make_embedder.return_value = sentinel_embedder
@@ -5922,7 +5936,7 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
 
     @pytest.mark.asyncio
     async def test_sync_ingest_collection_meta_none_falls_back_to_global(self, tmp_path):
-        """_ingest_collection with meta=None falls back to _global_embedder (not make_embedder)."""
+        """_ingest_collection of a collection with no record uses _global_embedder (not make_embedder)."""
         from archon_search.progress import (
             CollectionProgress,
             IndexingStateStore,
@@ -5944,16 +5958,199 @@ class TestTask93PerCollectionEmbedderAtIngestSites:
             syncer = SearchCollectionSync(pipeline, state_store=state_store, chunk_size=256)
             await syncer._ingest_collection(
                 "testcol", col_dir, None, CollectionProgress, IndexingStatus,
-                meta=None,
             )
 
-        # make_embedder must NOT have been called (meta=None → fallback to global)
+        # make_embedder must NOT have been called (no record → the global model)
         mock_make_embedder.assert_not_called()
 
         # ingest_directory was called with pipeline._global_embedder
         call_kwargs = pipeline.ingest_directory.call_args
         assert call_kwargs is not None
         assert call_kwargs.kwargs.get("embedder") is sentinel_embedder
+
+
+# ---------------------------------------------------------------------------
+# Roadmap S13 BE-5 — a folder sync embeds with the record's model, read after writer registration
+# ---------------------------------------------------------------------------
+
+# Real ``make_embedder`` refuses this name at construction.
+_UNKNOWN_MODEL = "no-such-org/no-such-model"
+_WRITE_PATHS = ["new", "resume", "update"]
+
+
+def _record_folder(tmp_path, path, *, indexed_model="model-old"):
+    """One configured folder ``col`` set up so that ``sync()`` reaches the *path* write site.
+
+    ``new`` has no chunk table, ``resume`` has one and an unfinished state entry, ``update`` is DONE with one stale file
+    and one deleted file. Returns ``(pipeline, syncer, folder, state_store)``.
+    """
+    from archon_search.progress import (
+        CollectionProgress,
+        IndexingStateStore,
+        IndexingStatus,
+    )
+    from archon_search.sync import SearchCollectionSync
+
+    folder = tmp_path / "col"
+    folder.mkdir()
+    (folder / "doc.md").write_text("content")
+    pipeline = _make_mock_pipeline_with_ingest_file(tmp_path, existing_collections=[] if path == "new" else ["col"])
+    if path == "update":
+        stale = {str((folder / "doc.md").resolve()): 0.0, str((folder / "gone.md").resolve()): 0.0}
+        state_store = _make_done_state(tmp_path, "col", stale, embedding_model=indexed_model)
+    else:
+        state_store = IndexingStateStore(tmp_path / "state")
+        if path == "resume":
+            state_store.update_collection("col", CollectionProgress(status=IndexingStatus.PENDING, total_files=1))
+    syncer = SearchCollectionSync(pipeline, state_store=state_store, chunk_size=512)
+    return pipeline, syncer, folder, state_store
+
+
+def _set_record(pipeline, model):
+    from archon_search.collection_meta import CollectionMeta
+
+    record = CollectionMeta(name="col", active_embedding_model=model)
+    pipeline.store.get_collection_meta = AsyncMock(return_value=record)
+    pipeline.store.get_all_collections_meta = AsyncMock(return_value=[record])
+
+
+def _written_with(pipeline, path):
+    """The embedder of the one write *path* made."""
+    write = pipeline.ingest_file if path == "update" else pipeline.ingest_directory
+    write.assert_awaited_once()
+    return write.await_args.kwargs["embedder"]
+
+
+def _assert_nothing_written(pipeline):
+    pipeline.ingest_directory.assert_not_awaited()
+    pipeline.ingest_file.assert_not_awaited()
+    pipeline.delete_by_source_path.assert_not_awaited()
+
+
+@pytest.mark.parametrize("path", ["new", "resume"])
+async def test_sync_newFolderWithRecord_embedsWithRecordModel(tmp_path, path):
+    """A first ingest, with no chunk table or an unfinished one, loads the record's model and embeds with it."""
+    pipeline, syncer, folder, state_store = _record_folder(tmp_path, path)
+    _set_record(pipeline, "model-X")
+    embedder = _loadable_embedder()
+
+    with patch("archon_search.sync.make_embedder", return_value=embedder) as make:
+        result = await syncer.sync([str(folder)])
+
+    assert result.errors == []
+    assert result.added == ["col"]
+    make.assert_called_once_with("model-X", device="auto")
+    embedder.warmup.assert_awaited_once()
+    assert _written_with(pipeline, path) is embedder
+    assert state_store.read().collections["col"].indexed_embedding_model == "model-X"
+
+
+@pytest.mark.parametrize("path", _WRITE_PATHS)
+async def test_sync_recordReadAfterWriterRegistration(tmp_path, path):
+    """A model switch that lands just before the sync registers as a writer is what the write embeds with."""
+    pipeline, syncer, folder, _ = _record_folder(tmp_path, path)
+    _set_record(pipeline, "model-old")
+    register = pipeline.store.collection_writer
+
+    @asynccontextmanager
+    async def switch_then_register(name):
+        _set_record(pipeline, "model-new")
+        async with register(name):
+            yield
+
+    pipeline.store.collection_writer = switch_then_register
+    embedders = {model: _loadable_embedder() for model in ("model-old", "model-new")}
+
+    with patch("archon_search.sync.make_embedder", side_effect=lambda model, device: embedders[model]):
+        result = await syncer.sync([str(folder)])
+
+    assert result.errors == []
+    assert _written_with(pipeline, path) is embedders["model-new"]
+
+
+@pytest.mark.parametrize("failure", ["unknown_name", "weights"])
+@pytest.mark.parametrize("path", _WRITE_PATHS)
+async def test_sync_unloadableModel_skipsWriteAndReportsError(tmp_path, path, failure):
+    """No fallback to the global model: nothing is written or recorded, the error is reported, a later sync retries."""
+    model = _UNKNOWN_MODEL if failure == "unknown_name" else "model-X"
+    pipeline, syncer, folder, state_store = _record_folder(tmp_path, path, indexed_model=model)
+    _set_record(pipeline, model)
+    before = state_store.read()
+    broken = _loadable_embedder()
+    broken.warmup.side_effect = OSError("weights not downloaded")
+    patched = patch("archon_search.sync.make_embedder", return_value=broken) if failure == "weights" else nullcontext()
+
+    with patched:
+        result = await syncer.sync([str(folder)])
+
+    _assert_nothing_written(pipeline)
+    assert result.errors == [collection_sync_failed_detail("col")]
+    assert result.added == result.updated == result.unchanged == []
+    assert state_store.read() == before
+    assert "col" not in json.loads((tmp_path / "db" / "sync_manifest.json").read_text())
+
+    with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()):
+        retried = await syncer.sync([str(folder)])
+
+    assert retried.errors == []
+    assert retried.added + retried.updated == ["col"]
+
+
+@pytest.mark.parametrize(
+    ("path", "failing_read"),
+    [
+        ("new", "record"),
+        ("update", "record"),
+        ("update", "record_after_registration"),
+        ("watcher", "record"),
+        ("watcher", "namespace"),
+    ],
+)
+async def test_sync_unreadableRecord_skipsWrite(tmp_path, path, failing_read):
+    """A record that cannot be read is not "no record": the global model is not used and nothing is written."""
+    pipeline, syncer, folder, state_store = _record_folder(tmp_path, "update" if path == "watcher" else path)
+    _set_record(pipeline, "model-old")
+    failure = RuntimeError("metadata table unreadable")
+    if failing_read == "namespace":
+        pipeline.store.get_all_collections_meta = AsyncMock(side_effect=failure)
+    elif failing_read == "record_after_registration":
+        # The change detection reads a record; the read under the writer registration fails.
+        record = pipeline.store.get_collection_meta.return_value
+        pipeline.store.get_collection_meta = AsyncMock(side_effect=[record, failure])
+    else:
+        pipeline.store.get_collection_meta = AsyncMock(side_effect=failure)
+    before = state_store.read()
+
+    with patch("archon_search.sync.make_embedder", return_value=_loadable_embedder()):
+        if path == "watcher":
+            await syncer.sync_collection("col", folder)
+        else:
+            result = await syncer.sync([str(folder)])
+            assert result.errors == [collection_sync_failed_detail("col")]
+            assert result.added == result.updated == result.unchanged == []
+
+    _assert_nothing_written(pipeline)
+    assert state_store.read() == before
+
+
+async def test_sync_unloadableModel_stillAppliesDeletions(tmp_path):
+    """A deletion-only change embeds nothing, so it applies although the record's model cannot be loaded."""
+    pipeline, syncer, folder, state_store = _record_folder(tmp_path, "update", indexed_model=_UNKNOWN_MODEL)
+    _set_record(pipeline, _UNKNOWN_MODEL)
+    doc = (folder / "doc.md").resolve()
+    gone = str((folder / "gone.md").resolve())
+    state_store = _make_done_state(
+        tmp_path, "col", {str(doc): doc.stat().st_mtime, gone: 0.0}, embedding_model=_UNKNOWN_MODEL
+    )
+
+    result = await syncer.sync([str(folder)])
+
+    assert result.errors == []
+    assert result.updated == ["col"]
+    pipeline.delete_by_source_path.assert_awaited_once()
+    assert pipeline.delete_by_source_path.await_args.args == ("col", gone)
+    pipeline.ingest_file.assert_not_awaited()
+    assert list(state_store.read().collections["col"].file_mtimes) == [str(doc)]
 
 
 # ---------------------------------------------------------------------------

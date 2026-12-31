@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from archon_search._durable_io import atomic_write_json, ensure_private_dir
 from archon_search.constants import DEFAULT_NAMESPACE
-from archon_search.embedder import make_embedder
+from archon_search.embedder import Embedder, make_embedder
 from archon_search.store import StoreBusyError, is_valid_collection_name, refresh_fts
 from archon_search.torch_runtime import AUTO_DEVICE
 
@@ -447,6 +447,10 @@ class SearchCollectionSync:
         for that write only, and is skipped when the live config no longer maps its name to its path — see
         :meth:`_write_collection`. ``DELETE /collections/{name}`` therefore refuses while the collection is being
         written, and a collection it removed before the sync reached it is not re-created.
+
+        A write embeds with the model the collection's record names once the writer is registered (the global model
+        without a record). One whose record cannot be read, or whose model cannot be loaded, writes nothing and is
+        reported in ``errors``, so the next sync retries it.
         """
         from archon_search.progress import CollectionProgress, IndexingStatus
 
@@ -548,18 +552,13 @@ class SearchCollectionSync:
             if not p.exists():
                 result.errors.append(f"path does not exist: {path_str}")
                 continue
-            _ns = name_to_ns.get(name, DEFAULT_NAMESPACE)
-            try:
-                resume_meta = await self._pipeline.store.get_collection_meta(name, _ns)
-            except Exception:  # noqa: BLE001 — meta lookup is advisory; any store failure means "no meta"
-                resume_meta = None
             still_configured, error = await self._write_collection(
                 name,
                 path_str,
                 partial(
                     self._ingest_collection,
                     name, p, progress_cb, CollectionProgress, IndexingStatus,
-                    meta=resume_meta, namespace=_ns,
+                    namespace=name_to_ns.get(name, DEFAULT_NAMESPACE),
                 ),
             )
             if not still_configured:
@@ -586,7 +585,14 @@ class SearchCollectionSync:
                     result.errors.append(f"path does not exist: {path_str}")
                     continue
                 _ns = name_to_ns.get(name, DEFAULT_NAMESPACE)
-                changes = await self._detect_changes(name, p, _ns, state)
+                try:
+                    meta = await store.get_collection_meta(name, _ns)
+                except Exception:
+                    logger.exception("Sync of collection %r skipped: its record could not be read", name)
+                    to_update.add(name)  # neither unchanged nor managed
+                    result.errors.append(collection_sync_failed_detail(name))
+                    continue
+                changes = self._detect_changes(name, p, meta, state)
                 if changes.pending:
                     to_update.add(name)
                     still_configured, error = await self._write_collection(
@@ -632,6 +638,9 @@ class SearchCollectionSync:
     async def sync_collection(self, collection_name: str, source_path: Path) -> None:
         """Perform a watch-triggered incremental sync for a single collection.
 
+        Call it once registered as a writer of *collection_name*: the record read here names the model it embeds with.
+        Nothing is written when the record cannot be read or that model cannot be loaded.
+
         No-op if no state_store is configured (change detection requires it).
         """
         if self._state_store is None:
@@ -649,22 +658,15 @@ class SearchCollectionSync:
         indexed_chunk_size = cp.indexed_chunk_size if cp else None
         # Resolve the collection's namespace from stored meta so watcher-triggered
         # ingest/delete use the right namespace rather than always defaulting to 'default'.
-        _col_ns = DEFAULT_NAMESPACE
         try:
             _all_meta = await self._pipeline.store.get_all_collections_meta()
-            for _m in _all_meta:
-                if _m.name == collection_name:
-                    _col_ns = _m.namespace
-                    break
-        except Exception:  # noqa: BLE001 — namespace lookup is advisory; any store failure falls back to the default namespace
-            logger.warning(
-                "sync: failed to resolve namespace for %r; falling back to %r",
-                collection_name, _col_ns,
-            )
-        try:
+            _col_ns = next((m.namespace for m in _all_meta if m.name == collection_name), DEFAULT_NAMESPACE)
             meta = await self._pipeline.store.get_collection_meta(collection_name, _col_ns)
-        except Exception:  # noqa: BLE001 — meta lookup is advisory; any store failure means "no meta"
-            meta = None
+        except Exception:
+            logger.exception(
+                "Watch-triggered sync of collection %r skipped: its record could not be read", collection_name
+            )
+            return
 
         new_f, changed_f, deleted_p, force_reindex = self._check_collection_changes(
             collection_name,
@@ -849,12 +851,11 @@ class SearchCollectionSync:
 
         return new_files, changed_files, deleted_paths, False
 
-    async def _detect_changes(
-        self, name: str, path: Path, namespace: str, state: IndexingState | None
+    def _detect_changes(
+        self, name: str, path: Path, meta: CollectionMeta | None, state: IndexingState | None
     ) -> _Changes:
-        """Compare the files under *path* with what *state* and the meta row say was indexed for *name*."""
+        """Compare the files under *path* with what *state* and the row *meta* say was indexed for *name*."""
         entry = state.collections.get(name) if state else None
-        meta = await self._meta_or_none(name, namespace)
         file_mtimes = self._load_file_mtimes(name, state=state)
         new_files, changed_files, deleted_paths, force_reindex = self._check_collection_changes(
             name, path, file_mtimes,
@@ -863,12 +864,6 @@ class SearchCollectionSync:
             meta=meta,
         )
         return _Changes(entry, meta, file_mtimes, new_files, changed_files, deleted_paths, force_reindex)
-
-    async def _meta_or_none(self, name: str, namespace: str) -> CollectionMeta | None:
-        try:
-            return await self._pipeline.store.get_collection_meta(name, namespace)
-        except Exception:  # noqa: BLE001 — meta lookup is advisory; any store failure means "no meta"
-            return None
 
     async def _apply_detected_changes(
         self,
@@ -886,8 +881,13 @@ class SearchCollectionSync:
         """
         state = self._state_store.read() if self._state_store else None
         entry = state.collections.get(name) if state else None
-        if entry != changes.entry or await self._meta_or_none(name, namespace) != changes.meta:
-            changes = await self._detect_changes(name, path, namespace, state)
+        try:
+            meta = await self._pipeline.store.get_collection_meta(name, namespace)
+        except Exception:
+            logger.exception("Sync of collection %r skipped: its record could not be read", name)
+            return collection_sync_failed_detail(name)
+        if entry != changes.entry or meta != changes.meta:
+            changes = self._detect_changes(name, path, meta, state)
         indexed_chunk_size = changes.entry.indexed_chunk_size if changes.entry else None
         return await self._apply_collection_changes(
             name, path, changes.new_files, changes.changed_files, changes.deleted_paths, changes.file_mtimes,
@@ -921,6 +921,25 @@ class SearchCollectionSync:
             result.append(file_path)
         return sorted(result)
 
+    async def _embedder_for(self, meta: CollectionMeta | None, *, load: bool) -> Embedder:
+        """Return the embedder of the model the record *meta* names; the global one without a record or model.
+
+        There is no fallback from a named model to the global one: a collection's vectors come from one model. With
+        *load* (files are about to be embedded) a non-global model is loaded now, so that one that cannot be loaded
+        fails before anything is written: ``make_embedder`` loads no weights.
+
+        Raises:
+            Exception: an unknown model name, or whatever loading the model raised.
+        """
+        global_embedder = self._pipeline._global_embedder
+        model = (meta.active_embedding_model or "") if meta else ""
+        if not model or model == global_embedder.model_name:
+            return global_embedder
+        embedder = make_embedder(model, device=self._device)
+        if load:
+            await embedder.warmup()
+        return embedder
+
     async def _ingest_collection(
         self,
         name: str,
@@ -928,10 +947,12 @@ class SearchCollectionSync:
         progress_cb: Callable[[int, int], None | Awaitable[None]] | None,
         CollectionProgress: type,
         IndexingStatus: type,
-        meta=None,
         namespace: str = DEFAULT_NAMESPACE,
     ) -> str | None:
-        """Ingest a single collection with resume support. Returns None on success, error string on failure."""
+        """Ingest a single collection with resume support. Returns None on success, error string on failure.
+
+        Run it as a registered writer of *name*: the record it reads names the model it embeds with.
+        """
         resume_paths = self._load_processed_paths(name)
         resume_offset = len(resume_paths)
         exclude_set = frozenset(resume_paths)
@@ -939,6 +960,14 @@ class SearchCollectionSync:
         # Compute total_new by enumerating the source directory (same filter as ingest_directory)
         all_files = [f for f in self._iter_eligible_files(p) if str(f) not in exclude_set]
         total_new = len(all_files)
+
+        try:
+            meta = await self._pipeline.store.get_collection_meta(name, namespace)
+            embedder = await self._embedder_for(meta, load=bool(all_files))
+        except Exception:
+            logger.exception("Sync of collection %r skipped: its record or embedding model could not be loaded", name)
+            return collection_sync_failed_detail(name)
+        _active_model = (meta.active_embedding_model or "") if meta else ""
 
         new_paths: list[str] = []
 
@@ -981,19 +1010,6 @@ class SearchCollectionSync:
 
             on_complete = _make_on_file_complete(name)
             wrapped_cb = _make_progress_wrapper(name)
-            _active_model = (meta.active_embedding_model or "") if meta else ""
-            _global = self._pipeline._global_embedder
-            if not _active_model or _active_model == _global.model_name:
-                embedder = _global
-            else:
-                try:
-                    embedder = make_embedder(_active_model, device=self._device)
-                except Exception:  # noqa: BLE001 — embedder construction is a third-party backend; fall back to the global embedder
-                    logger.warning(
-                        "Could not load stored embedder %r for collection %r; using global embedder",
-                        _active_model, name,
-                    )
-                    embedder = _global
 
             try:
                 results = await self._pipeline.ingest_directory(
@@ -1087,23 +1103,21 @@ class SearchCollectionSync:
     ) -> str | None:
         """Apply incremental file changes (add/update/delete) to an existing collection.
 
+        *meta* is the record as read after the writer registration. When its model cannot be loaded, a change with
+        new or changed files writes nothing; a deletion-only change needs no model and applies.
+
         Returns None on success, an error string on failure.
         """
         from archon_search.progress import CollectionProgress, IndexingStatus
 
-        _active_model = (meta.active_embedding_model or "") if meta else ""
-        _global = self._pipeline._global_embedder
-        if not _active_model or _active_model == _global.model_name:
-            embedder = _global
-        else:
+        embedder = None
+        if new_files or changed_files:
             try:
-                embedder = make_embedder(_active_model, device=self._device)
-            except Exception:  # noqa: BLE001 — embedder construction is a third-party backend; fall back to the global embedder
-                logger.warning(
-                    "Could not load stored embedder %r for collection %r; using global embedder",
-                    _active_model, name,
-                )
-                embedder = _global
+                embedder = await self._embedder_for(meta, load=True)
+            except Exception:
+                logger.exception("Sync of collection %r skipped: its embedding model could not be loaded", name)
+                return collection_sync_failed_detail(name)
+        _active_model = (meta.active_embedding_model or "") if meta else ""
 
         async with self._get_lock(name):
             # Read current state and get processed_paths
