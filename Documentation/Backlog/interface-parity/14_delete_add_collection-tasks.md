@@ -344,7 +344,7 @@ flowchart LR
 
 ### Phase 7 · Close-out
 
-- [ ] **T-5** — Manual smoke of the whole feature on an installed server with a real agent and terminal #tester-role
+- [x] **T-5** — Manual smoke of the whole feature on an installed server with a real agent and terminal #tester-role
     - — · 4.0h
     - needs T-2, T-3, T-4, BE-8, BE-15, BE-16 · completes S27
     - Recorded in the checklist file of T-3.
