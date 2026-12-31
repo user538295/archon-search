@@ -1,7 +1,10 @@
 """E2e tests of adding and deleting a collection over REST, MCP and CLI (14-ADDDEL)."""
 from __future__ import annotations
 
+import asyncio
 import json
+import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -14,15 +17,27 @@ from archon_search.cli.collection import collection
 from archon_search.config import load_config
 from archon_search.graph_store import graph_tables_of_collection
 from archon_search.lance_session import list_all_table_names
+from archon_search.server import app as app_module
 from archon_search.services.authz import ADMIN_REQUIRED_DETAIL
+from archon_search.watcher import _DebounceHandler
 from tests._cli_testclient_bridge import cli_against_app
 from tests.integration._collection_helpers import (
+    GATE_TIMEOUT_S,
+    INDEXED_DEADLINE_S,
+    add_collection,
     add_done,
     collections_toml,
+    indexed_at,
     list_entries,
     make_folder,
     name_record,
     persisting,
+    release_synced,
+    texts,
+    until,
+    watched,
+    write_until,
+    write_until_indexed,
 )
 from tests.integration.conftest import (
     ingest_doc,
@@ -37,6 +52,8 @@ from tests.integration.conftest import (
 pytestmark = pytest.mark.integration
 
 _INTERFACES = ("rest", "mcp", "cli")
+_WATCH_ON = "watch = true\n"
+_DEBOUNCE_S = 5.0
 
 
 def _auth(key: str) -> dict[str, str]:
@@ -326,3 +343,106 @@ def test_e2e_nonAdminAdd_refusedOnAllThree(tmp_path: Path, monkeypatch: pytest.M
         # The same folder is accepted from an admin key, so only the key was refused above.
         add_done(client, fresh)
         assert set(list_entries(client)) == {"present", "fresh"}
+
+
+@pytest.mark.parametrize("started_with", [("seed",), ()], ids=["with-folders", "without-folders"])
+def test_e2e_addedFolder_followsAddChangeRemove(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, started_with: tuple[str, ...]
+) -> None:
+    toml = collections_toml([make_folder(tmp_path, name) for name in started_with]) + _WATCH_ON
+    folder = make_folder(tmp_path, "docs")
+    untouched = str(Path(folder, "doc.txt"))
+    followed = Path(folder, "followed.txt")
+
+    with make_real_app(tmp_path, monkeypatch, toml_content=toml) as (client, _, key):
+        persisting(client, tmp_path, key)
+        watched(client, *started_with)
+
+        assert add_done(client, folder) == "docs"
+        watched(client, *started_with, "docs")
+        # Changes are held until here: from now on only file events bring them into the index.
+        release_synced(client, "docs")
+        first = indexed_at(client, "docs")
+        assert list(first) == [untouched]
+
+        write_until_indexed(client, key, "docs", followed, "added document text.")
+        assert texts(client, "docs", key) == {"docs document text.", "added document text."}
+        added = indexed_at(client, "docs")
+        assert set(added) == {untouched, str(followed)}
+        assert added[untouched] == first[untouched]
+
+        write_until_indexed(client, key, "docs", followed, "changed document text.")
+        assert texts(client, "docs", key) == {"docs document text.", "changed document text."}
+        changed = indexed_at(client, "docs")
+        assert changed[untouched] == first[untouched]
+        assert changed[str(followed)] > added[str(followed)]
+
+        followed.unlink()
+        until(lambda: indexed_at(client, "docs") == first, "removed file left the index", INDEXED_DEADLINE_S)
+        assert texts(client, "docs", key) == {"docs document text."}
+
+
+def test_e2e_changesDuringFirstIndexing_endUpInIndex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = make_folder(tmp_path, "docs")
+    untouched, edited, removed, added = (Path(folder, f"{n}.txt") for n in ("doc", "edited", "removed", "added"))
+    edited.write_text("original document text.\n")
+    removed.write_text("removed document text.\n")
+
+    syncs: list[str] = []  # watcher syncs, recorded before they wait for the collection lock
+    real_sync = app_module._sync_watched_collection
+
+    async def _recording_sync(app: Any, col_name: str, source_path: str) -> None:
+        syncs.append(col_name)
+        await real_sync(app, col_name, source_path)
+
+    events: set[str] = set()  # names of the files the observer reported, held changes included
+    real_on_any_event = _DebounceHandler.on_any_event
+
+    def _recording_event(handler: _DebounceHandler, event: Any) -> None:
+        real_on_any_event(handler, event)
+        events.add(Path(event.src_path).name)
+
+    monkeypatch.setattr(app_module, "_sync_watched_collection", _recording_sync)
+    monkeypatch.setattr(_DebounceHandler, "on_any_event", _recording_event)
+
+    with make_real_app(tmp_path, monkeypatch, toml_content=collections_toml() + _WATCH_ON) as (client, _, key):
+        persisting(client, tmp_path, key)
+        ingested, gate = threading.Event(), threading.Event()
+        real_ingest = client.app.state.pipeline.ingest_directory
+
+        async def _gated(*args: Any, **kwargs: Any) -> Any:
+            results = await real_ingest(*args, **kwargs)
+            # Every file has been read: what changes from here on reaches the index only through the watcher.
+            ingested.set()
+            await asyncio.to_thread(gate.wait, INDEXED_DEADLINE_S + GATE_TIMEOUT_S)
+            return results
+
+        monkeypatch.setattr(client.app.state.pipeline, "ingest_directory", _gated)
+        try:
+            response = add_collection(client, folder)
+            assert response.status_code == 202, response.text
+            assert ingested.wait(GATE_TIMEOUT_S)
+            watched(client, "docs")
+            first = indexed_at(client, "docs")
+            assert set(first) == {str(untouched), str(edited), str(removed)}
+
+            # Written again until reported, so that the changes below are made with the event stream established.
+            write_until(added, "added document text.", lambda: added.name in events, "no event of the added file")
+            events.clear()  # the files written before the add may have been reported too
+            edited.write_text("edited document text.\n")
+            removed.unlink()
+            until(lambda: {edited.name, removed.name} <= events, "changes reported", INDEXED_DEADLINE_S)
+            # A change that was not held would have started its sync by now.
+            time.sleep(_DEBOUNCE_S + 1.0)
+            assert syncs == []
+        finally:
+            gate.set()
+        wait_for_job_done(client, response.json()["job_id"], what="collection add")
+
+        expected = {"docs document text.", "edited document text.", "added document text."}
+        until(lambda: texts(client, "docs", key) == expected, "index matches the folder")
+        release_synced(client, "docs")
+        assert syncs  # the recording does see a watcher sync: the release started one
+        final = indexed_at(client, "docs")
+        assert set(final) == {str(untouched), str(edited), str(added)}
+        assert final[str(untouched)] == first[str(untouched)]

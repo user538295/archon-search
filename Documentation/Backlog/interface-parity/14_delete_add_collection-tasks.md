@@ -306,7 +306,7 @@ flowchart LR
         - #integration_test — `test_add_watchOffOrObserverFails_succeedsUnwatched` — S12, S37
         - #integration_test — `test_syncDuringAdd_addIndexingRecordStands` — S29
 
-- [ ] **T-4** — e2e: a watched added folder follows its files #tester-role
+- [x] **T-4** — e2e: a watched added folder follows its files #tester-role
     - — · 6.0h
     - needs BE-13, BE-6, T-1 · completes S9, S10
     - Real file events cost more than the 5 s debounce: poll `readiness.watcher.watching`, keep the cases few.
