@@ -325,12 +325,8 @@ REGISTRY = [
             },
             {
                 "surface": "cli",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_CLI_COMMAND_YET,
-                    "pending_slice": "S11",
-                },
+                "identifier": "document delete",
+                "waiver": None,
             },
         ],
     },

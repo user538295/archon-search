@@ -53,8 +53,9 @@ _DEFAULT_API_URL = "http://localhost:8765"
 _LOCK_WAIT_RESPONSE_MARGIN_S = 10.0
 # httpx timeout of a call to a route that may wait up to INGEST_LOCK_TIMEOUT_S for a collection lock before it
 # answers (POST /collections/, DELETE /collections/{name}, POST /ingest, the reindex / reindex-metadata / migrate /
-# rebuild-communities routes, PUT and DELETE /collections/{name}/description): httpx's 5 s default would report
-# "Error contacting server" while the server goes on to act on the request.
+# rebuild-communities routes, PUT and DELETE /collections/{name}/description, DELETE
+# /collections/{name}/documents/{doc_id}): httpx's 5 s default would report "Error contacting server" while the server
+# goes on to act on the request.
 _LOCK_WAITING_REQUEST_TIMEOUT_S = INGEST_LOCK_TIMEOUT_S + _LOCK_WAIT_RESPONSE_MARGIN_S
 # httpx timeout of PUT /collections/{name}/description: the route embeds the new text (up to EMBED_WAIT_SECONDS, a cold
 # embedder load included) BEFORE it takes the collection lock, so it can take that long on top of the lock wait.
@@ -141,7 +142,7 @@ def _clean(value: str) -> str:
     failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
     the error text of ``collection list``, ``collection info``, ``collection set-description`` /
     ``clear-description`` / ``describe`` (their not-found lines clean the name too), of ``document list`` (its not-found and
-    name-refusal lines too), the transport error of
+    name-refusal lines too), of ``document delete``, the transport error of
     ``_send_or_exit``, and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
     the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
     server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
@@ -539,19 +540,29 @@ def _given(**options: object) -> dict[str, object]:
     return {name: value for name, value in options.items() if value is not None}
 
 
-def _collection_segment(name: str, *, not_found: str = "Error: collection") -> str:
-    """The collection name as ONE URL path segment, or exit 1 for an empty name or a name holding ``/``.
+def _path_segment(value: str) -> str | None:
+    """*value* as ONE URL path segment, or ``None`` when it cannot be one: it is empty or holds ``/``.
 
-    The server decodes ``%2F`` before routing, so no encoding keeps a ``/`` inside one segment: such a name is refused
-    as not found (the line starts with *not_found*). ``quote`` leaves ``.`` alone and httpx drops dot segments from the
-    path, so the dots are encoded too, and a name holding ``#``, ``?`` or only dots can never reach another route
-    (`collection clear-description` sends a DELETE). A non-UTF-8 byte of argv is sent as ``?``, which no collection name
-    holds.
+    The server decodes ``%2F`` before routing, so no encoding keeps a ``/`` inside one segment. ``quote`` leaves ``.``
+    alone and httpx drops dot segments from the path, so the dots are encoded too, and a value holding ``#``, ``?`` or
+    only dots can never reach another route (`collection clear-description` and `document delete` send a DELETE). A
+    non-UTF-8 byte of argv is sent as ``?``, which no collection name or document id holds.
     """
+    if not value or "/" in value:
+        return None
+    return quote(value, safe="", errors="replace").replace(".", "%2E")
+
+
+def _collection_segment(name: str, *, not_found: str = "Error: collection") -> str:
+    """The collection name as ONE URL path segment (``_path_segment``), or exit 1 when it cannot be one.
+
+    An empty name is refused as empty; a name holding ``/`` as not found (the line starts with *not_found*).
+    """
+    segment = _path_segment(name)
+    if segment is not None:
+        return segment
     if not name:
         click.echo("Error: the collection name cannot be empty.", err=True)
-        raise SystemExit(1)
-    if "/" in name:
+    else:
         click.echo(f"{not_found} '{_clean(name)}' not found.", err=True)
-        raise SystemExit(1)
-    return quote(name, safe="", errors="replace").replace(".", "%2E")
+    raise SystemExit(1)

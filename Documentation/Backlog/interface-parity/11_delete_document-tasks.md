@@ -162,7 +162,7 @@ flowchart LR
 
 ### Phase 2 · Delete from the terminal *(an operator removes a document; all three interfaces proven equal)*
 
-- [ ] **FE-1** — Add `archon-search document delete <collection> <doc_id>` in [cli/document.py](../../../archon_search/cli/document.py) per C5, with the shared `_path_segment` in [_helpers.py](../../../archon_search/cli/_helpers.py) #frontend-role
+- [x] **FE-1** — Add `archon-search document delete <collection> <doc_id>` in [cli/document.py](../../../archon_search/cli/document.py) per C5, with the shared `_path_segment` in [_helpers.py](../../../archon_search/cli/_helpers.py) #frontend-role
     - Presentation · 5.0h
     - needs BE-5 · completes C5, S2, S26, S27, S29
     - `_collection_segment` calls `_path_segment` and keeps its texts. Encode `doc_id` first, so its refusal wins whatever the collection.

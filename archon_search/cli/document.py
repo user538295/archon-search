@@ -3,14 +3,20 @@
 * ``archon-search document list <name>``
   One page of a collection's documents, ordered by path (``GET /collections/{name}/documents``); ``--limit`` and
   ``--cursor`` select the page, ``--json`` prints the REST body.
+* ``archon-search document delete <collection> <doc_id>``
+  Remove one document from the search index (``DELETE /collections/{name}/documents/{doc_id}``) with no prompt;
+  the file on disk is kept. ``--json`` prints the REST body.
 """
 from __future__ import annotations
+
+from typing import NoReturn
 
 import click
 import httpx
 
 from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
+    _LOCK_WAITING_REQUEST_TIMEOUT_S,
     _clean,
     _collection_segment,
     _echo_json,
@@ -18,6 +24,7 @@ from archon_search.cli._helpers import (
     _given,
     _object_body_or_exit,
     _page_envelope_problem,
+    _path_segment,
     _resolve_api_key,
     _send_or_exit,
 )
@@ -27,6 +34,7 @@ _CHUNKS_WIDTH = 6
 _INDEXED_WIDTH = 19  # ``YYYY-MM-DD HH:MM:SS``
 _HEADER = f"{'ID':<{_ID_WIDTH}}  {'CHUNKS':<{_CHUNKS_WIDTH}}  {'INDEXED':<{_INDEXED_WIDTH}}  PATH"
 _TEXT_ITEM_FIELDS = ("doc_id", "source_path", "indexed_at")
+_RETURN_NOTE = "The file on disk is kept: a later sync or reindex can add the document again if it is still there."
 
 
 def _list_body_problem(data: dict) -> str | None:
@@ -119,3 +127,57 @@ def list_cmd(name: str, limit: int, cursor: str | None, json_flag: bool, api_url
     click.echo(f"Showing {len(items)} of {total} documents.")
     if data["next_cursor"] is not None:
         click.echo(f"Next page: --cursor {_clean(data['next_cursor'])}")
+
+
+def _refuse(line: str) -> NoReturn:
+    click.echo(line, err=True)
+    raise SystemExit(1)
+
+
+@document.command("delete")
+@click.argument("collection")
+@click.argument("doc_id")
+@click.option("--json", "json_flag", is_flag=True, default=False, help="Print the full response as JSON.")
+@click.option(
+    "--api-url",
+    default=_DEFAULT_API_URL,
+    show_default=True,
+    help="Base URL of the archon-search server.",
+)
+@click.option(
+    "--api-key",
+    default=None,
+    help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
+)
+def delete_cmd(collection: str, doc_id: str, json_flag: bool, api_url: str, api_key: str | None) -> None:
+    """Remove the document DOC_ID of COLLECTION from the search index; the file on disk is kept."""
+    # The document id first, so its refusal wins whatever the collection. The words are the server's.
+    doc_segment = _path_segment(doc_id)
+    if doc_segment is None:
+        _refuse("Error: Document not found")
+    collection_segment = _path_segment(collection)
+    if collection_segment is None:
+        if not collection:
+            _refuse("Error: the collection name cannot be empty.")
+        _refuse(f"Error: Collection '{_clean(collection)}' not found")
+    headers = {"Authorization": f"Bearer {_resolve_api_key(api_key)}"}
+    base_url = api_url.rstrip("/")
+    url = f"{base_url}/collections/{collection_segment}/documents/{doc_segment}"
+
+    resp = _send_or_exit(
+        base_url, lambda: httpx.delete(url, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
+    )
+    if resp.status_code != 200:
+        _refuse(_error_message(resp))
+
+    data = _object_body_or_exit(resp)
+    deleted = data.get("deleted")
+    if isinstance(deleted, bool) or not isinstance(deleted, int):
+        _refuse("Error: server returned unexpected response: 'deleted' is missing or not a number")
+
+    if json_flag:
+        _echo_json(data)
+        return
+
+    click.echo(f"Deleted document {_clean(doc_id)} from collection '{_clean(collection)}' (chunks removed: {deleted}).")
+    click.echo(_RETURN_NOTE)

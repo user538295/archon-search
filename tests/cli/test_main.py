@@ -91,4 +91,4 @@ def test_cli_source_holds_no_jobs_status_text() -> None:
 
 def test_main_registersDocumentGroup() -> None:
     assert main.commands["document"] is document
-    assert sorted(document.commands) == ["list"]
+    assert sorted(document.commands) == ["delete", "list"]
