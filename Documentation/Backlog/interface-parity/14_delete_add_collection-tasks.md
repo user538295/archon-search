@@ -183,7 +183,7 @@ flowchart LR
         - #unit_test — `test_add_lockTimeout_rollsBack` — S6
         - #unit_test — `test_add_sameFolderTwiceAtOnce_oneJob` — S7, and against a delete of it (S31)
 
-- [ ] **BE-5** — Implement the runtime port in the server and cut REST `POST /collections/` over to the service #backend-role
+- [x] **BE-5** — Implement the runtime port in the server and cut REST `POST /collections/` over to the service #backend-role
     - Interface Adapter · 8.0h
     - needs BE-4, BE-2 · completes C2, C4, S1, S5, S6, S8
     - A new module in [server](../../../archon_search/server) that imports no `routes_*`. `IngestRequest` lives in [routes_jobs.py](../../../archon_search/server/routes_jobs.py), so [app.py](../../../archon_search/server/app.py) injects a callable that builds the request and runs `_ingest_task`, plus task tracking, and sets the port on `app.state` in `create_app`, so apps without a lifespan have it.

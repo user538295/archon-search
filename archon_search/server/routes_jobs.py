@@ -36,7 +36,6 @@ from archon_search.jobs.model import IngestJob, JobStatus, job_to_dict
 from archon_search.jobs.store import JobStore
 from archon_search.server._ingest_admission import (
     INGEST_BUSY_503_DESCRIPTION,
-    IngestSlot,
     ingest_busy_503,
     reserve_ingest_slot,
 )
@@ -56,6 +55,7 @@ from archon_search.server.schemas import (
     render_job_outcome,
     render_jobs_list_outcome,
 )
+from archon_search.services.collection_runtime import IngestSlot
 from archon_search.services.container import build_jobs_service_from_state
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
@@ -880,7 +880,9 @@ def _ingest_task(
     return _default_ingest_task(job_id, app_state.job_store, body, namespace=namespace, **deps)
 
 
-def _track_background_task(app_state: State, coro: Coroutine[Any, Any, None], *, slot: IngestSlot | None = None) -> None:
+def _track_background_task(
+    app_state: State, coro: Coroutine[Any, Any, None], *, slot: IngestSlot | None = None
+) -> asyncio.Task[None]:
     """Run *coro* as a task kept in ``app_state._background_tasks`` until it finishes (the lifespan cancels them).
 
     A *slot* (the ingest admission slot of the request that started the task) belongs to the task from here on and is
@@ -892,6 +894,7 @@ def _track_background_task(app_state: State, coro: Coroutine[Any, Any, None], *,
     if slot is not None:
         slot.attached = True
         task.add_done_callback(lambda _task: slot.release())
+    return task
 
 
 async def _run_maintenance_retry(app_state: State, job_id: str, body: IngestRequest, namespace: str) -> None:

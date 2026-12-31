@@ -1,17 +1,15 @@
 """Pre-acquire per-collection ingest lock for REST handlers.
 
-Shared lock-acquisition logic of POST /ingest, POST /collections/,
+Shared lock-acquisition logic of POST /ingest,
 POST /collections/{name}/reindex, POST /collections/{name}/reindex-metadata and
 POST /graph/{collection}/rebuild-communities (the last three through ``_collection_job.create_collection_job``,
 which creates their job and its meta pointer under the lock).
 On timeout it builds a 503 with a ``Retry-After`` header and the body
 ``{"detail": "collection is busy with another write; retry after Retry-After seconds", "code": "store_busy"}``
 (:data:`STORE_BUSY_DETAIL`: the lock holder may be any write — an ingest, a DELETE, a job's creation, a reindex —
-so the detail names none of them):
-every caller but POST /collections/ returns that response unchanged, while
-POST /collections/ rolls back its config entry and folder name record (it has written no stub meta row yet: it takes
-the lock first) and answers with its own
-body ``{"detail": "store busy; retry in N seconds"}`` (N = the same ``Retry-After`` value).
+so the detail names none of them), which every caller returns unchanged.
+POST /collections/ takes the lock in ``CollectionRegistryService`` and answers the same body through
+:func:`store_busy_503`.
 :func:`store_busy_503` also builds DELETE /collections/{name}'s 503 refusal while a job — or a write that creates no job,
 registered in ``SearchStore.collection_writer`` — may still be writing to the collection; the texts of that refusal are in
 ``services/collection_registry_service.py``.

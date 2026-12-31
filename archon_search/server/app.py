@@ -16,6 +16,10 @@ if TYPE_CHECKING:
 
     from archon_search.description_lifecycle import DescriptionLifecycle
     from archon_search.llm_client.protocol import LlmClient
+    from archon_search.services.collection_runtime import (
+        AddedFolderIngest,
+        CollectionRuntime,
+    )
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -75,6 +79,10 @@ from archon_search.reranker import (
     RerankerBackend,
     UnsupportedModelReranker,
 )
+from archon_search.server._collection_runtime import (
+    ServerCollectionRuntime,
+    StartIngest,
+)
 from archon_search.server.description_backfill import (
     run_description_backfill,
     run_description_probe,
@@ -121,7 +129,12 @@ from archon_search.server.routes_explain import router as explain_router
 from archon_search.server.routes_export import router as export_router
 from archon_search.server.routes_graph import router as graph_router
 from archon_search.server.routes_health import router as health_router
-from archon_search.server.routes_jobs import make_retry_dispatcher
+from archon_search.server.routes_jobs import (
+    IngestRequest,
+    _ingest_task,
+    _track_background_task,
+    make_retry_dispatcher,
+)
 from archon_search.server.routes_jobs import router as jobs_router
 from archon_search.server.routes_keys import router as keys_router
 from archon_search.server.routes_maintenance import router as maintenance_router
@@ -625,6 +638,14 @@ def _spawn_background(state: Any, coroutine: Coroutine[Any, Any, None]) -> async
     state._background_tasks.add(task)
     task.add_done_callback(state._background_tasks.discard)
     return task
+
+
+def _prepare_added_folder_ingest(state: Any, ingest: AddedFolderIngest, lock: asyncio.Lock) -> StartIngest:
+    """The ingest task of ``POST /ingest`` for the first ingest of an added folder, which takes over the held *lock*."""
+    body = IngestRequest(
+        collection=ingest.collection, path=ingest.submitted_path, ingested_by=ingest.ingested_by
+    ).with_resolved_path(ingest.resolved_path)
+    return functools.partial(_ingest_task, state, ingest.job_id, body, ingest.namespace, lock)
 
 
 def _start_description_startup_tasks(app: FastAPI, description: DescriptionConfig) -> None:
@@ -1331,6 +1352,13 @@ def create_app(
     # ``[ingest].allowed_roots`` when that is set (SecReview #3).
     app.state.ingest_path_policy = ingest_path_policy(config, app.state.config_path)
     app.state._background_tasks: set = set()
+    # What adding a collection needs from this process; set here so an app without a lifespan has it.
+    collection_runtime: CollectionRuntime = ServerCollectionRuntime(
+        app.state,
+        prepare_ingest=functools.partial(_prepare_added_folder_ingest, app.state),
+        track=functools.partial(_track_background_task, app.state),
+    )
+    app.state.collection_runtime = collection_runtime
     # Set to a Task by the lifespan's model warm-up; the None default keeps the
     # attribute readable before the lifespan has run.
     app.state._warmup_task = None
@@ -1565,7 +1593,7 @@ def run_server(config: SearchConfig, config_path: Path | str | None = None) -> N
 
     ``config_path`` defaults to ``get_default_config_path()`` and is forwarded to
     ``create_app`` as ``app.state.config_path``. This is what makes runtime config
-    persistence effective — ``collection add`` (``_maybe_save_config``) and ``remove``
+    persistence effective — ``collection add`` and ``remove``
     (``CollectionRegistryService``) save nothing when it is ``None`` (the S07 / S252 root cause).
 
     When no ``config_path`` is given, the ignored-legacy-config WARNING

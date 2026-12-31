@@ -4836,6 +4836,24 @@
       "post": {
         "description": "Add a new collection: persist config + enqueue ingest. Returns 202 + IngestJob.\n\nThe collection takes the folder's name, or a longer one when another configured folder holds it; no other folder\nchanges its name.\n\nAdmin key required: it appends the path to the shared ``archon-search.toml`` collection list, which the\nstartup sync and ``POST /sync`` process for every namespace.\n\nRefused ``503 ingest_busy`` while ``[ingest].max_concurrent_tasks`` ingest jobs are running, before any side effect.",
         "operationId": "add_collection_collections__post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "X-Ingested-By",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Ingested-By"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -4901,11 +4919,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ErrorDetail"
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "Request validation failure (`HTTPValidationError`, e.g. a missing `path`); or an unsupported `embedding_model` the route rejects itself, with a string `detail` (`ErrorDetail`)."
           },
           "500": {
             "content": {
@@ -4915,7 +4940,7 @@
                 }
               }
             },
-            "description": "Config file could not be saved (code config_persist_failed); change rolled back; or the collection meta write / job creation failed (body {\"detail\": \"internal error\"})"
+            "description": "Config file could not be saved (code config_persist_failed); change rolled back; or reading the stored collection names, the collection meta write, the job creation or the start of the ingest task failed (body {\"detail\": \"internal error\"})"
           },
           "503": {
             "content": {
@@ -4925,7 +4950,7 @@
                 }
               }
             },
-            "description": "Store busy \u2014 another write holds the collection; or Ingest busy (code ingest_busy): [ingest].max_concurrent_tasks jobs are already running"
+            "description": "Store busy (code store_busy): the collection lock was not acquired in time; or Ingest busy (code ingest_busy): [ingest].max_concurrent_tasks jobs are already running. Both answer with a Retry-After header"
           }
         },
         "security": [

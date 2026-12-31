@@ -193,8 +193,6 @@ _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     (f"{_SERVER}/mcp.py", "ingest_directory", "IngestTooManyFilesError", 1),
     # check_description_text's rule text (blank, over the limit, not one line): it names the rule and the length, never the text.
     (f"{_SERVER}/mcp.py", "set_collection_description", "ValueError", 1),
-    # Embedding-model validation text written for the caller.
-    (f"{_SERVER}/routes_collections.py", "_add_collection", "ModelValidationError", 1),
     # `unsupported model '<name>'; supported: ...` — the registry's own text (model_specs.UnsupportedModelError).
     ("archon_search/model_validation.py", "validate_embedding_model", "UnsupportedModelError", 1),
     # Curated job errors: no pending REWRITE migration, no graph nodes, ingest path not found.

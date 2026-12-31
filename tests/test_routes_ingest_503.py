@@ -15,7 +15,9 @@ from fastapi.testclient import TestClient
 from archon_search.config import SearchConfig
 from archon_search.jobs.model import JobStatus
 from archon_search.jobs.store import JobStore
+from archon_search.server._ingest_lock import STORE_BUSY_DETAIL
 from archon_search.server.app import create_app
+from archon_search.services.service_error import STORE_BUSY_CODE
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -188,15 +190,14 @@ def test_post_collections_returns_503_when_lock_held(
             coro.close()  # prevent ResourceWarning
         raise TimeoutError
 
-    monkeypatch.setattr("archon_search.server._ingest_lock.asyncio.wait_for", _raise_timeout)
+    monkeypatch.setattr("archon_search.services.collection_registry_service.asyncio.wait_for", _raise_timeout)
 
     response = client.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 503
     assert response.headers.get("Retry-After") == "30"
     body = response.json()
-    assert "error" not in body
-    assert body["detail"] == "store busy; retry in 30 seconds"
+    assert body == {"detail": STORE_BUSY_DETAIL, "code": STORE_BUSY_CODE}
 
 
 def test_post_collections_503_leaves_no_orphaned_state(
@@ -218,14 +219,13 @@ def test_post_collections_503_leaves_no_orphaned_state(
             coro.close()  # prevent ResourceWarning
         raise TimeoutError
 
-    monkeypatch.setattr("archon_search.server._ingest_lock.asyncio.wait_for", _raise_timeout)
+    monkeypatch.setattr("archon_search.services.collection_registry_service.asyncio.wait_for", _raise_timeout)
 
     response = client.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 503
     body = response.json()
-    assert "error" not in body
-    assert body["detail"] == "store busy; retry in 30 seconds"
+    assert body == {"detail": STORE_BUSY_DETAIL, "code": STORE_BUSY_CODE}
 
     # Config must NOT contain the path — no orphaned config entry.
     resolved = str(src.resolve())

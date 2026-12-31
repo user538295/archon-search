@@ -744,6 +744,14 @@ def jobs_422_response() -> dict[str, Any]:
     )
 
 
+def add_collection_422_response() -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for the 422 of POST /collections/."""
+    return _validation_or_detail_422(
+        "Request validation failure (`HTTPValidationError`, e.g. a missing `path`); or an unsupported "
+        "`embedding_model` the route rejects itself, with a string `detail` (`ErrorDetail`)."
+    )
+
+
 def documents_422_response() -> dict[str, Any]:
     """OpenAPI ``responses`` entry for the 422 of GET /collections/{name}/documents."""
     return _validation_or_detail_422(

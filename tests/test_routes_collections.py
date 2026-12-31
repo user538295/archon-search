@@ -15,7 +15,6 @@ from unittest import mock
 from unittest.mock import ANY, AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi.responses import JSONResponse
 from fastapi.testclient import TestClient
 
 from archon_search.collection_meta import CollectionMeta
@@ -30,6 +29,7 @@ from archon_search.services.collection_registry_service import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
     COLLECTION_WRITER_IN_PROGRESS_DETAIL,
+    CollectionRegistryService,
 )
 from archon_search.services.service_error import (
     STORE_BUSY_CODE,
@@ -341,7 +341,7 @@ def test_add_collection_persists_and_starts_ingest(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch("archon_search.server.routes_collections.asyncio.create_task",
+    with patch("archon_search.server.routes_jobs.asyncio.create_task",
                side_effect=lambda coro: (coro.close(), MagicMock())[1]):
         response = c.post("/collections/", json={"path": str(src)})
 
@@ -379,7 +379,7 @@ def test_add_duplicate_collection_returns_409(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch("archon_search.server.routes_collections.asyncio.create_task",
+    with patch("archon_search.server.routes_jobs.asyncio.create_task",
                side_effect=lambda coro: (coro.close(), MagicMock())[1]):
         first = c.post("/collections/", json={"path": str(src)})
         second = c.post("/collections/", json={"path": str(src)})
@@ -1088,7 +1088,7 @@ def test_add_collection_writes_stub_meta(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch("archon_search.server.routes_collections.asyncio.create_task",
+    with patch("archon_search.server.routes_jobs.asyncio.create_task",
                side_effect=lambda coro: (coro.close(), MagicMock())[1]):
         response = c.post("/collections/", json={"path": str(src)})
 
@@ -1195,7 +1195,7 @@ def test_add_collection_job_has_correct_namespace(
     admin_token = _asyncio.run(app.state.key_store.create(caller_ns, None, None, admin=True)).token
     c = TestClient(app, headers={"Authorization": f"Bearer {admin_token}"})
 
-    with patch("archon_search.server.routes_collections.asyncio.create_task",
+    with patch("archon_search.server.routes_jobs.asyncio.create_task",
                side_effect=lambda coro: (coro.close(), MagicMock())[1]):
         response = c.post("/collections/", json={"path": str(src)})
 
@@ -3119,14 +3119,14 @@ def test_reindex_job_namespace(
 def test_add_collection_rollback_save_failure(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """POST /collections/ returns 500 when both update_collection_meta AND rollback _maybe_save_config raise."""
+    """POST /collections/ returns 500 when both update_collection_meta AND rollback config save raise."""
     import asyncio as _asyncio
 
     src = tmp_path / "myproject"
     src.mkdir()
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
-    # Set a config_path so _maybe_save_config is invoked
+    # Set a config_path so the config is saved
     cfg_file = tmp_path / "search.toml"
 
     mock_store = MagicMock()
@@ -3139,7 +3139,7 @@ def test_add_collection_rollback_save_failure(
     mock_store.lock_for = MagicMock(return_value=_asyncio.Lock())
 
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
-    # Inject config_path so _maybe_save_config is called during rollback
+    # Inject config_path so the config is saved during rollback
     app.state.config_path = str(cfg_file)
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
@@ -3152,7 +3152,7 @@ def test_add_collection_rollback_save_failure(
         if call_count >= 2:
             raise OSError("disk full")
 
-    with patch("archon_search.server.routes_collections.save_config", side_effect=failing_save):
+    with patch("archon_search.services.collection_registry_service.save_config", side_effect=failing_save):
         response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 500
@@ -3174,7 +3174,7 @@ def test_add_collection_persist_failure_rolls_back_with_sanitized_500(
 ) -> None:
     """save_config raising (PermissionError from a read-only config, TypeError, or tomlkit ParseError,
     a ValueError) → sanitized 500, in-memory append reverted, no meta written or job started."""
-    from archon_search.server.routes_collections import (
+    from archon_search.services.service_error import (
         CONFIG_PERSIST_FAILED_CODE,
         CONFIG_PERSIST_FAILED_DETAIL,
     )
@@ -3196,8 +3196,8 @@ def test_add_collection_persist_failure_rolls_back_with_sanitized_500(
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"}, raise_server_exceptions=False)
 
     with (
-        patch("archon_search.server.routes_collections.save_config", side_effect=persist_error),
-        caplog.at_level("ERROR", logger="archon_search.server.routes_collections"),
+        patch("archon_search.services.collection_registry_service.save_config", side_effect=persist_error),
+        caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"),
     ):
         response = c.post("/collections/", json={"path": str(src)})
 
@@ -3309,7 +3309,8 @@ def test_remove_collection_rollback_keeps_config_change_made_while_waiting_for_l
     assert app.state.config.pinned_collections == pinned_before
 
 
-_BUSY_BODY = {"detail": "store busy; retry in 30 seconds"}
+_BUSY_BODY = {"detail": STORE_BUSY_DETAIL, "code": STORE_BUSY_CODE}
+_LOCK_BUSY = ServiceError(ServiceErrorKind.STORE_BUSY)
 
 
 @pytest.mark.parametrize(
@@ -3355,17 +3356,12 @@ def test_add_collection_error_status_preserved_when_rollback_save_fails(
         if calls["n"] >= 2:
             raise OSError("disk full")
 
-    busy_response = JSONResponse({"detail": "busy"}, status_code=503, headers={"Retry-After": "30"})
     acquire_patch = (
-        patch(
-            "archon_search.server.routes_collections.acquire_collection_lock_or_503",
-            new_callable=AsyncMock,
-            return_value=busy_response,
-        )
+        patch.object(CollectionRegistryService, "_acquire_lock", side_effect=_LOCK_BUSY)
         if lock_busy
         else nullcontext()
     )
-    with acquire_patch, patch("archon_search.server.routes_collections.save_config", side_effect=_save):
+    with acquire_patch, patch("archon_search.services.collection_registry_service.save_config", side_effect=_save):
         response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == expected_status
@@ -3470,13 +3466,13 @@ def test_add_collection_job_create_failure_rolls_back_config_and_meta(
     app.state.config_path = str(cfg_file)
     c = _authed_client(app)
 
-    with job_create_failure(tmp_store), caplog.at_level("ERROR", logger="archon_search.server.routes_collections"):
+    with job_create_failure(tmp_store), caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"):
         response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 500
     assert response.json() == {"detail": "internal error"}
     assert _SECRET_EXC_TEXT not in response.text
-    [record] = [r for r in caplog.records if r.getMessage() == f"Failed to create the ingest job for collection {name}"]
+    [record] = [r for r in caplog.records if r.getMessage() == f"Failed to start the first ingest of collection {name}"]
     assert record.exc_info is not None and _SECRET_EXC_TEXT in str(record.exc_info[1])
     assert app.state.config.collections == []
     assert load_config(cfg_file).collections == []
@@ -3489,7 +3485,7 @@ def test_add_collection_job_create_failure_rolls_back_config_and_meta(
     assert held_at_discard == [False]
 
     with patch(
-        "archon_search.server.routes_collections.asyncio.create_task",
+        "archon_search.server.routes_jobs.asyncio.create_task",
         side_effect=lambda coro: (coro.close(), MagicMock())[1],
     ):
         retry = c.post("/collections/", json={"path": str(src)})
@@ -3514,7 +3510,7 @@ def test_add_collection_rollback_meta_delete_failure_still_returns_500_and_relea
 
     with (
         patch.object(tmp_store, "create", side_effect=OSError("disk full")),
-        caplog.at_level("ERROR", logger="archon_search.server.routes_collections"),
+        caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"),
     ):
         response = c.post("/collections/", json={"path": str(src)})
 
@@ -3522,7 +3518,7 @@ def test_add_collection_rollback_meta_delete_failure_still_returns_500_and_relea
     assert response.json() == {"detail": "internal error"}
     assert app.state.config.collections == []
     mock_store.delete_collection_meta.assert_awaited_once()
-    assert any(r.getMessage() == "Failed to rollback meta after job creation failure" for r in caplog.records)
+    assert any(r.getMessage().startswith("Failed to rollback meta of collection ") for r in caplog.records)
     assert not mock_store.lock_for.return_value.locked()
 
 
@@ -3564,21 +3560,16 @@ def test_add_collection_rollback_tolerates_entry_already_removed_by_concurrent_d
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
     c = _authed_client(app)
 
-    busy_response = JSONResponse({"detail": "busy"}, status_code=503, headers={"Retry-After": "30"})
     if failure_point == "stub-meta":
         mock_store.update_collection_meta.side_effect = _raise_after_concurrent_delete(
             app, resolved, RuntimeError("disk error")
         )
         failure_patch = nullcontext()
     elif failure_point == "ingest-lock-busy":
-
-        async def _busy_after_concurrent_delete(*args: object, **kwargs: object) -> JSONResponse:
-            app.state.config.collections.remove(resolved)
-            return busy_response
-
-        failure_patch = patch(
-            "archon_search.server.routes_collections.acquire_collection_lock_or_503",
-            new=_busy_after_concurrent_delete,
+        failure_patch = patch.object(
+            CollectionRegistryService,
+            "_acquire_lock",
+            side_effect=_raise_after_concurrent_delete(app, resolved, _LOCK_BUSY),
         )
     else:
         failure_patch = patch.object(
@@ -3609,11 +3600,11 @@ def test_add_collection_stub_meta_failure_is_logged(
     app = _make_app_with_mock_store(cfg, tmp_store, mock_store)
     c = _authed_client(app)
 
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("ERROR", logger="archon_search.services.collection_registry_service"):
         response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 500
-    [record] = [r for r in caplog.records if r.getMessage().startswith("Failed to write the stub meta row")]
+    [record] = [r for r in caplog.records if r.getMessage().startswith("Failed to start the first ingest of collection ")]
     assert record.exc_info is not None and record.exc_info[1] is meta_error
 
 
@@ -4004,7 +3995,7 @@ def test_add_collection_uses_validator_returned_path(
         validated.append(raw)
         return Path("/sentinel/value")
 
-    monkeypatch.setattr("archon_search.server.routes_collections.validate_ingest_source", _sentinel_validator)
+    monkeypatch.setattr("archon_search.services.collection_registry_service.validate_ingest_source", _sentinel_validator)
 
     # Capture the IngestRequest passed to either ingest task variant.
     # The handler branches to _default_ingest_task_with_lock when lock_result is not None.
@@ -4185,7 +4176,7 @@ def test_add_collection_accepts_legitimate_absolute_path(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch("archon_search.server.routes_collections.asyncio.create_task",
+    with patch("archon_search.server.routes_jobs.asyncio.create_task",
                side_effect=lambda coro: (coro.close(), MagicMock())[1]):
         response = c.post("/collections/", json={"path": str(src)})
 
@@ -4274,7 +4265,7 @@ def test_collection_add_oserror_returns_500_envelope(
 def test_create_collection_returns_503_on_ingest_lock_timeout(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """POST /collections/ returns standard 503 shape when the ingest lock is held."""
+    """POST /collections/ answers a lock timeout with the ``store_busy`` body of every REST write."""
     import asyncio as _asyncio
 
     src = tmp_path / "myproject"
@@ -4295,23 +4286,12 @@ def test_create_collection_returns_503_on_ingest_lock_timeout(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    busy_response = JSONResponse(
-        {"error": "store_busy", "detail": STORE_BUSY_DETAIL},
-        status_code=503,
-        headers={"Retry-After": "30"},
-    )
-    with patch(
-        "archon_search.server.routes_collections.acquire_collection_lock_or_503",
-        new_callable=AsyncMock,
-        return_value=busy_response,
-    ):
+    with patch.object(CollectionRegistryService, "_acquire_lock", side_effect=_LOCK_BUSY):
         response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 503
     assert response.headers["Retry-After"] == "30"
-    data = response.json()
-    assert "error" not in data
-    assert data["detail"] == "store busy; retry in 30 seconds"
+    assert response.json() == _BUSY_BODY
 
 
 # ---------------------------------------------------------------------------
@@ -5097,12 +5077,12 @@ def _make_post_app(
 
     if validate_raises is not None:
         validate_patch = patch(
-            "archon_search.server.routes_collections.validate_embedding_model",
+            "archon_search.services.collections_service.validate_embedding_model",
             side_effect=validate_raises,
         )
     else:
         validate_patch = patch(
-            "archon_search.server.routes_collections.validate_embedding_model",
+            "archon_search.services.collections_service.validate_embedding_model",
             return_value=384,
         )
 
@@ -5120,7 +5100,7 @@ def test_create_collection_with_embedding_model(
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
     with validate_patch, patch(
-        "archon_search.server.routes_collections.asyncio.create_task",
+        "archon_search.server.routes_jobs.asyncio.create_task",
         side_effect=lambda coro: (coro.close(), MagicMock())[1],
     ):
         response = c.post(
@@ -5150,7 +5130,7 @@ def test_create_collection_without_embedding_model_uses_global(
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
     with patch(
-        "archon_search.server.routes_collections.asyncio.create_task",
+        "archon_search.server.routes_jobs.asyncio.create_task",
         side_effect=lambda coro: (coro.close(), MagicMock())[1],
     ):
         response = c.post("/collections/", json={"path": str(src)})
