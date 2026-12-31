@@ -1,6 +1,6 @@
-# T-1 manual checks: delete a document on REST, MCP and `document delete`
+# Manual checks (T-1, T-2): delete a document on REST, MCP and `document delete`
 
-Executed 2026-12-31 by the implementing agent, both on one installed server. No key is recorded here: `<key>` is a throwaway 64-hex key generated for this run (the server's default, admin key), `<key2>` a non-admin key of the namespace `team-two`.
+Executed 2026-12-31 by the implementing agent, each task on its own installed server (T-1: checks 1 and 2; T-2: check 3). No key is recorded here: `<key>` is a throwaway 64-hex key generated for this run (the server's default, admin key), `<key2>` a non-admin key of the namespace `team-two`.
 
 ## Setup
 
@@ -188,8 +188,130 @@ Both arguments, `collection` and `doc_id`, are required; there is no `namespace`
 
 As the agent read them: the two `not_found` texts say which of the collection and the document is missing, and a repeated delete cannot be mistaken for a success. After the calls `list_documents` showed the two remaining documents (`total` 2), and all six files were still in `$T/corpus`.
 
-## Cleanup
+## Cleanup of checks 1 and 2
 
 The server was stopped, both MCP mounts removed and `$T` moved to the trash.
+
+## 3. Installed server admin delete (companion: `test_delete_document_admin_reach`): PASS
+
+Same setup as above, on a fresh temp directory (`/tmp/archon-t2.*`): the wheel built from HEAD `5c11c7e4` (`archon_search-26.10.2296.post1.dev501`), its own venv, data directory, port and throwaway `<key>`; no corpus ingest. The collection `t2theirs` belongs to `team-two`: `<key2>` ingests four user manual files into it inline.
+
+```bash
+$T/venv/bin/archon-search key create --namespace team-two --label t2 --api-url http://127.0.0.1:<port>   # <key2>, admin: false
+ARCHON_SEARCH_API_KEY=<key> ARCHON_SEARCH_DATA_DIR=$T/data KEY2=<key2> \
+    $T/venv/bin/python admin.py http://127.0.0.1:<port> $T/venv/bin/archon-search <repo>/Documentation/UserManual
+```
+
+`admin.py`, run with the wheel's venv:
+
+```python
+import asyncio, json, os, subprocess, sys
+from pathlib import Path
+from mcp import ClientSession
+from mcp.client.streamable_http import create_mcp_http_client, streamable_http_client
+
+U, CLI, MANUAL = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+KEY, KEY2 = os.environ["ARCHON_SEARCH_API_KEY"], os.environ["KEY2"]
+
+def rest(method, path, key, body=None):
+    cmd = ["curl", "-s", "-w", "\n%{http_code}", "-X", method, "-H", f"Authorization: Bearer {key}", f"{U}{path}"]
+    if body is not None:
+        cmd += ["-H", "Content-Type: application/json", "-d", json.dumps(body)]
+    text, status = subprocess.check_output(cmd, text=True).rsplit("\n", 1)
+    return int(status), json.loads(text)
+
+async def delete(interface, doc_id):
+    if interface == "rest":
+        return "%s %s" % rest("DELETE", f"/collections/t2theirs/documents/{doc_id}", KEY)
+    if interface == "cli":
+        done = subprocess.run([CLI, "document", "delete", "t2theirs", doc_id, "--api-url", U], capture_output=True, text=True)
+        return f"exit={done.returncode} stdout={done.stdout!r} stderr={done.stderr!r}"
+    async with create_mcp_http_client(headers={"Authorization": f"Bearer {KEY}"}) as http, streamable_http_client(f"{U}/mcp/", http_client=http) as streams:
+        async with ClientSession(*streams[:2]) as session:
+            await session.initialize()
+            res = await session.call_tool("delete_document", {"collection": "t2theirs", "doc_id": doc_id})
+            return f"isError={res.is_error} {json.dumps(res.structured_content)}"
+
+def docs():
+    status, body = rest("GET", "/collections/t2theirs/documents", KEY2)
+    assert status == 200, body
+    return body
+
+def counts():
+    body = rest("GET", "/collections/t2theirs", KEY2)[1]
+    return f"total={docs()['total']} doc_count={body['doc_count']} chunk_count={body['chunk_count']}"
+
+def hits(doc_id):
+    status, body = rest("POST", "/search", KEY2, {"query": "install archon-search", "collection": "t2theirs", "top_k": 50})
+    assert status == 200, body
+    return sum(r["doc_id"] == doc_id for r in body["results"])
+
+def admin_view():
+    print("admin list     ", *rest("GET", "/collections/t2theirs/documents", KEY))
+    print("admin info     ", *rest("GET", "/collections/t2theirs", KEY))
+    print("admin search   ", *rest("POST", "/search", KEY, {"query": "install", "collection": "t2theirs"}))
+
+async def main():
+    files = sorted(MANUAL.glob("*.md"), key=lambda p: p.stat().st_size)[:4]
+    documents = [{"text": p.read_text(), "source_path": f"/notes/{p.name}"} for p in files]
+    print("ingest by <key2>", rest("POST", "/ingest", KEY2, {"collection": "t2theirs", "documents": documents})[0])
+    for _ in range(120):
+        status, body = rest("GET", "/collections/t2theirs/documents", KEY2)
+        if status == 200 and body["total"] == 4:
+            break
+        await asyncio.sleep(1)
+    items = docs()["items"]
+    admin_view()
+    print("owner before   ", counts())
+    for interface, item in zip(("rest", "mcp", "cli"), items):
+        doc_id = item["doc_id"]
+        print(f"== {interface}: {item['source_path']} chunk_count={item['chunk_count']} owner_search_hits={hits(doc_id)}")
+        print("first ", await delete(interface, doc_id))
+        listed = doc_id in [i["doc_id"] for i in docs()["items"]]
+        print(f"owner after     listed={listed} search_hits={hits(doc_id)} {counts()}")
+        print("repeat", await delete(interface, doc_id))
+    print("== admin view afterwards")
+    admin_view()
+    print("kept", [i["source_path"] for i in docs()["items"]])
+
+asyncio.run(main())
+```
+
+Observed (`owner` lines are read with `<key2>`, everything else is done with the default key):
+
+```text
+ingest by <key2> 202
+admin list      404 {'detail': "Collection 't2theirs' not found"}
+admin info      404 {'detail': "Collection 't2theirs' not found"}
+admin search    404 {'detail': 'collection not found'}
+owner before    total=4 doc_count=4 chunk_count=24
+== rest: /notes/00_index.md chunk_count=4 owner_search_hits=4
+first  200 {'deleted': 4}
+owner after     listed=False search_hits=0 total=3 doc_count=3 chunk_count=20
+repeat 404 {'detail': 'Document not found'}
+== mcp: /notes/130_ttl_and_scoping.md chunk_count=7 owner_search_hits=7
+first  isError=False {"deleted": 7}
+owner after     listed=False search_hits=0 total=2 doc_count=2 chunk_count=13
+repeat isError=False {"error": "Document not found", "code": "not_found"}
+== cli: /notes/55_chunk_metadata_and_enrichment.md chunk_count=7 owner_search_hits=7
+first  exit=0 stdout="Deleted document 78a1186cbd7354ae14fa4594d614faf1952e04f92e49940cef7a83480ebf5321 from collection 't2theirs' (chunks removed: 7).\nThe file on disk is kept: a later sync or reindex can add the document again if it is still there.\n" stderr=''
+owner after     listed=False search_hits=0 total=1 doc_count=1 chunk_count=6
+repeat exit=1 stdout='' stderr='Error: Document not found\n'
+== admin view afterwards
+admin list      404 {'detail': "Collection 't2theirs' not found"}
+admin info      404 {'detail': "Collection 't2theirs' not found"}
+admin search    404 {'detail': 'collection not found'}
+kept ['/notes/70_code_graph_and_impact.md']
+```
+
+The admin reaches the documents only by deleting them: it does not see the collection before or after, and nothing was created under its namespace. Each delete across namespaces wrote one line to `$T/data/logs/archon-search.log`:
+
+```text
+INFO archon_search.services.documents_service delete document: caller_namespace='default' owner_namespace='team-two' collection='t2theirs' doc_id=0e781827b6569daea2d38af1766ee93be98ff405c6e8bf111b3ed35802f5da70 deleted=4
+INFO archon_search.services.documents_service delete document: caller_namespace='default' owner_namespace='team-two' collection='t2theirs' doc_id=1898a3ed73b2885eb6c945bbf4703b7c77a99947d9329e63cef09ee3d0378aa5 deleted=7
+INFO archon_search.services.documents_service delete document: caller_namespace='default' owner_namespace='team-two' collection='t2theirs' doc_id=78a1186cbd7354ae14fa4594d614faf1952e04f92e49940cef7a83480ebf5321 deleted=7
+```
+
+The server was stopped and `$T` moved to the trash.
 
 The documentation sweep is not part of these checks; it is done under T-3.

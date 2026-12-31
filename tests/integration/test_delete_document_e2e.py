@@ -1,4 +1,4 @@
-"""End to end (interface-parity 11-DOCS, T-1): deleting a document of a real app on REST, MCP and ``document delete``."""
+"""End to end (interface-parity 11-DOCS, T-1 and T-2): deleting a document of a real app on REST, MCP and ``document delete``."""
 from __future__ import annotations
 
 import json
@@ -109,12 +109,12 @@ class _Caller:
 
     def ingest(self, collection: str, name: str, text: str) -> str:
         """Really ingest one document; its ``doc_id``."""
-        before = self.listed(collection) if self._exists(collection) else {}
+        before = self.listed(collection) if self.exists(collection) else {}
         ingest_doc(self.client, collection, text, f"/notes/{name}.md", api_key=self.key)
         [doc_id] = self.listed(collection).keys() - before.keys()
         return doc_id
 
-    def _exists(self, collection: str) -> bool:
+    def exists(self, collection: str) -> bool:
         return self.client.get(f"/collections/{collection}", headers=self.headers).status_code == 200
 
 
@@ -216,6 +216,47 @@ def test_delete_document_hidden(tmp_path: Path, monkeypatch: pytest.MonkeyPatch)
 
             assert caller.listed("mixed") == {}
             assert stored() == 3, "only the fully hidden document is left, the hidden chunks of the others are gone"
+
+
+def test_delete_document_admin_reach(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner_key = secrets.token_hex(32)
+    # "sealed": another namespace's documents the admin does not see; "own": hidden ones of the admin's namespace.
+    sealed = {name: f"/corpus/sealed-{name}.md" for name in _INTERFACES}
+    own = {name: f"/corpus/own-{name}.md" for name in _INTERFACES}
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, namespaces={owner_key: "team"}) as (
+        client,
+        _cfg,
+        admin_key,
+    ):
+        _seed(client, "sealed", [c for path in sealed.values() for c in _chunks(path, 2, acl=["team"])], namespace="team")
+        _seed(client, "own", [c for path in own.values() for c in _chunks(path, 2, acl=["team"])])
+        store = client.app.state.search_store
+        session = _mcp_initialize(client, admin_key)
+        with cli_against_app(client, admin_key, monkeypatch) as cli:
+            admin = _Caller(client, cli, admin_key, session)
+            owner = _Caller(client, cli, owner_key)
+            theirs = {name: owner.ingest("theirs", name, f"{name}: {LONG_TEXT}") for name in _INTERFACES}
+            kept = owner.ingest("theirs", "kept", "kept text about lighthouses")
+            remaining = {name: owner.listed(name) for name in ("theirs", "sealed")}
+            assert set(remaining["sealed"]) == {_doc_id(path) for path in sealed.values()}
+            assert admin.listed("own") == {}
+
+            for interface in _INTERFACES:
+                for collection, doc_id in (("theirs", theirs[interface]), ("sealed", _doc_id(sealed[interface]))):
+                    documents, total = owner.counts(collection)
+
+                    removed = admin.delete(interface, collection, doc_id)
+
+                    assert removed == remaining[collection].pop(doc_id), (interface, collection)
+                    assert owner.listed(collection) == remaining[collection]
+                    assert owner.counts(collection) == (documents - 1, total - removed)
+                assert owner.searched("theirs") == set(remaining["theirs"])
+                assert admin.delete(interface, "own", _doc_id(own[interface])) == 2, interface
+
+            assert set(remaining["theirs"]) == {kept}
+            assert client.portal.call(store.count_chunks, "own", "default") == 0
+            for collection in ("theirs", "sealed"):
+                assert not admin.exists(collection), "nothing is created under the admin's namespace"
 
 
 def test_delete_document_returns_on_reindex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

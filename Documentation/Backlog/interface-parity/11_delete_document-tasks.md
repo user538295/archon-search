@@ -207,7 +207,7 @@ flowchart LR
         - #integration_test — `test_adminDelete_legacyTwoNamespaces` — owner choice by Q1's rule, chunks gone for both, a normal key of either still works (S13, S14)
         - #integration_test — `test_adminOtherActions_unchanged` — list, search and `collection remove` of a foreign collection behave as before (S11)
 
-- [ ] **T-2** — Prove the admin reach on all three interfaces #tester-role
+- [x] **T-2** — Prove the admin reach on all three interfaces #tester-role
     - — · 3.0h
     - needs BE-8, T-1 · completes S9, S10
     - Tests
