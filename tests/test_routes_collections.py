@@ -7617,3 +7617,12 @@ def test_collectionsErrorResponse_storeBusy() -> None:
         "code": "store_busy",
     }
     assert response.headers["Retry-After"] == str(math.ceil(INGEST_LOCK_TIMEOUT_S))
+
+
+def test_collectionsErrorTable_reindexInProgress_is409WithDetailOnly() -> None:
+    response = _error_response(ServiceError(ServiceErrorKind.REINDEX_IN_PROGRESS))
+
+    assert response.status_code == 409
+    assert json.loads(response.body) == {
+        "detail": "reindex in progress; wait for job to complete before changing embedding model"
+    }

@@ -90,7 +90,7 @@ flowchart LR
 
 ### Phase 1 · Change a collection's settings over REST by one set of rules *(walking skeleton: a REST client changes model and expiry, or is told why not)*
 
-- [ ] **BE-1** — Move the expiry bounds into [constants.py](../../../archon_search/constants.py) and add `ServiceErrorKind.REINDEX_IN_PROGRESS` #backend-role
+- [x] **BE-1** — Move the expiry bounds into [constants.py](../../../archon_search/constants.py) and add `ServiceErrorKind.REINDEX_IN_PROGRESS` #backend-role
     - Use Case (with Interface Adapters) · 2.0h
     - needs K1 · completes C1, S6, S12
     - The bounds replace `_TTL_MIN`/`_TTL_MAX` in [schemas.py](../../../archon_search/server/schemas.py), the copies in [routes_jobs.py](../../../archon_search/server/routes_jobs.py) and `_INT32_MAX` in [mcp.py](../../../archon_search/server/mcp.py).

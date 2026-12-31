@@ -26,7 +26,7 @@ from archon_search._types import (
     _file_exceeds_limit,
 )
 from archon_search.config import SearchConfig, resolve_active_model
-from archon_search.constants import DEFAULT_NAMESPACE
+from archon_search.constants import DEFAULT_NAMESPACE, TTL_SECONDS_MAX, TTL_SECONDS_MIN
 from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
     EmbedderCache,
@@ -114,9 +114,6 @@ class IngestPathNotFoundError(FileNotFoundError):
         super().__init__(f"{INGEST_PATH_NOT_FOUND_PREFIX}: {submitted_path}")
 
 
-# Inclusive valid range for chunk_ttl_seconds.
-_TTL_MIN: int = 1
-_TTL_MAX: int = 2**31 - 1
 # Limits for chunk_scopes.
 _SCOPES_MAX_ITEMS: int = 100
 _SCOPE_MAX_LEN: int = 255
@@ -178,9 +175,9 @@ class IngestRequest(BaseModel):
     @field_validator("chunk_ttl_seconds")
     @classmethod
     def chunk_ttl_seconds_must_be_positive(cls, v: int | None) -> int | None:
-        if v is not None and not (_TTL_MIN <= v <= _TTL_MAX):
+        if v is not None and not (TTL_SECONDS_MIN <= v <= TTL_SECONDS_MAX):
             raise ValueError(
-                f"chunk_ttl_seconds must be in [{_TTL_MIN}, {_TTL_MAX}], got {v}"
+                f"chunk_ttl_seconds must be in [{TTL_SECONDS_MIN}, {TTL_SECONDS_MAX}], got {v}"
             )
         return v
 
@@ -972,6 +969,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
             return JSONResponse({"detail": error.detail}, status_code=500)
         case (
             ServiceErrorKind.STORE_BUSY
+            | ServiceErrorKind.REINDEX_IN_PROGRESS
             | ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED
             | ServiceErrorKind.SCOPE_FILTER_GRAPH_MODE_INCOMPATIBLE

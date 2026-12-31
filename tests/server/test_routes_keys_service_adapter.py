@@ -109,6 +109,11 @@ _ERROR_TABLE = [
     ),
     (ServiceErrorKind.NO_COLLECTIONS_AVAILABLE, 500, {"detail": "no collections available"}),
     (ServiceErrorKind.STORE_BUSY, 500, {"detail": "collection is busy with another write; retry later"}),
+    (
+        ServiceErrorKind.REINDEX_IN_PROGRESS,
+        500,
+        {"detail": "reindex in progress; wait for job to complete before changing embedding model"},
+    ),
     (ServiceErrorKind.JOB_NOT_FOUND, 500, {"detail": "Job not found"}),
     (
         ServiceErrorKind.JOB_NOT_RESUMABLE,

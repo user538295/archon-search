@@ -39,6 +39,8 @@ from archon_search.constants import (
     DEFAULT_MAX_CROSS_COLLECTION_COLLECTIONS,
     DEFAULT_NAMESPACE,
     INGEST_LOCK_TIMEOUT_S,
+    TTL_SECONDS_MAX,
+    TTL_SECONDS_MIN,
 )
 from archon_search.description_change import (
     DescriptionChangeStatus,
@@ -261,7 +263,6 @@ _INVALID_LIST_KEYS_RESPONSE_DETAIL = "list_keys response failed schema validatio
 _INVALID_REVOKE_KEY_RESPONSE_DETAIL = "revoke_key response failed schema validation"
 _INVALID_ROTATE_KEY_RESPONSE_DETAIL = "rotate_key response failed schema validation"
 # E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
-_INT32_MAX: int = 2**31 - 1
 _MAX_SCOPE_LIST_ITEMS: int = 100
 _MAX_SCOPE_ITEM_LEN: int = 255
 
@@ -362,9 +363,9 @@ def _validate_ttl_and_scopes(
     Returns a McpErrorResponse dict if validation fails, None if valid.
     Mirrors the validation in routes_jobs.py IngestRequest validators.
     """
-    if chunk_ttl_seconds is not None and not 1 <= chunk_ttl_seconds <= _INT32_MAX:
+    if chunk_ttl_seconds is not None and not TTL_SECONDS_MIN <= chunk_ttl_seconds <= TTL_SECONDS_MAX:
         return McpErrorResponse(
-            error=f"chunk_ttl_seconds must be in [1, {_INT32_MAX}]; got {chunk_ttl_seconds}",
+            error=f"chunk_ttl_seconds must be in [{TTL_SECONDS_MIN}, {TTL_SECONDS_MAX}]; got {chunk_ttl_seconds}",
             code="invalid_parameter",
         )
     if chunk_scopes is not None:

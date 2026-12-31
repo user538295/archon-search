@@ -64,6 +64,8 @@ DOCUMENT_NOT_FOUND_DETAIL: Final[str] = "Document not found"
 # one of ``STORE_BUSY``, shared by interfaces that may have no such header.
 STORE_BUSY_CODE: Final[str] = "store_busy"
 COLLECTION_BUSY_DETAIL: Final[str] = "collection is busy with another write; retry later"
+# A change of a collection's model state while its reindex job may still write (code: ``CONFLICT_CODE``).
+REINDEX_IN_PROGRESS_DETAIL: Final[str] = "reindex in progress; wait for job to complete before changing embedding model"
 # ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
 JOB_NOT_FOUND_DETAIL: Final[str] = "Job not found"
 
@@ -99,7 +101,8 @@ METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL: Final[str] = (
 # so the MCP ``resume_job`` and ``cancel_job`` answer it too; the other MCP tools keep their own text (``server/mcp.py``).
 REST_INTERNAL_ERROR_DETAIL: Final[str] = "internal error"
 
-# Wire code of a key operation that conflicts with the state of the keys (the env-var rotate conflict, a default-key revoke).
+# Wire code of an operation that conflicts with current state: a key operation (the env-var rotate conflict, a default-key
+# revoke) or a model change during a reindex.
 CONFLICT_CODE: Final[str] = "conflict"
 
 # Wire-safe text for a rejected filter value: a Pydantic ``ValidationError`` embeds the rejected input, so it is never echoed.
@@ -167,6 +170,7 @@ class ServiceErrorKind(StrEnum):
     KEY_STORE_UNREADABLE = "key_store_unreadable"
     KEY_OPERATION_FAILED = "key_operation_failed"
     STORE_BUSY = "store_busy"
+    REINDEX_IN_PROGRESS = "reindex_in_progress"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -213,6 +217,7 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.KEY_STORE_UNREADABLE: INTERNAL_ERROR_CODE,
     ServiceErrorKind.KEY_OPERATION_FAILED: INTERNAL_ERROR_CODE,
     ServiceErrorKind.STORE_BUSY: STORE_BUSY_CODE,
+    ServiceErrorKind.REINDEX_IN_PROGRESS: CONFLICT_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -236,6 +241,7 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.JOB_STORE_WRITE_FAILED: REST_INTERNAL_ERROR_DETAIL,
     ServiceErrorKind.KEY_STORE_UNREADABLE: KEY_STORE_UNREADABLE_DETAIL,
     ServiceErrorKind.STORE_BUSY: COLLECTION_BUSY_DETAIL,
+    ServiceErrorKind.REINDEX_IN_PROGRESS: REINDEX_IN_PROGRESS_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

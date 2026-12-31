@@ -68,7 +68,7 @@ _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
 _EXCEPTION_TEXT = "lance error: vector dimension 384 != 768 at /var/data/store"
 
 
-def test_serviceErrorKinds_includeStoreBusy() -> None:
+def test_serviceErrorKinds_reindexInProgress() -> None:
     assert {kind.value for kind in ServiceErrorKind} == {
         "validation",
         "invalid_graph_mode",
@@ -102,8 +102,9 @@ def test_serviceErrorKinds_includeStoreBusy() -> None:
         "key_store_unreadable",
         "key_operation_failed",
         "store_busy",
+        "reindex_in_progress",
     }
-    assert len(ServiceErrorKind) == 32
+    assert len(ServiceErrorKind) == 33
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -230,6 +231,11 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         (ServiceErrorKind.JOB_STORE_WRITE_FAILED, INTERNAL_ERROR_CODE, "internal error"),
         (ServiceErrorKind.KEY_STORE_UNREADABLE, INTERNAL_ERROR_CODE, KEY_STORE_UNREADABLE_DETAIL),
         (ServiceErrorKind.STORE_BUSY, "store_busy", "collection is busy with another write; retry later"),
+        (
+            ServiceErrorKind.REINDEX_IN_PROGRESS,
+            "conflict",
+            "reindex in progress; wait for job to complete before changing embedding model",
+        ),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(

@@ -12,6 +12,10 @@ VALID_GRAPH_MODES: Final[tuple[GraphMode, ...]] = get_args(GraphMode)
 # Where a chunk's ACL rule came from; any other stored string is shown as ``None`` on the wire.
 VALID_ACL_SOURCES: Final[frozenset[str]] = frozenset({"frontmatter", "sidecar", "collection_default"})
 
+# Inclusive bounds of a TTL in seconds (a collection's default expiry and a chunk's) on every interface: 1 to int32 max.
+TTL_SECONDS_MIN: Final[int] = 1
+TTL_SECONDS_MAX: Final[int] = 2**31 - 1
+
 # Lowest per-request ``top_k`` a search accepts.
 TOP_K_MIN: Final[int] = 1
 

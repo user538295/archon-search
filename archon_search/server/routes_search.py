@@ -158,8 +158,9 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.KEY_STORE_UNREADABLE
             | ServiceErrorKind.KEY_OPERATION_FAILED
             | ServiceErrorKind.STORE_BUSY
+            | ServiceErrorKind.REINDEX_IN_PROGRESS
         ):
-            # Only ``/explain``, ``/route``, the jobs, keys and documents services raise these; the row exists so the table stays exhaustive (``assert_never``).
+            # Only ``/explain``, ``/route``, the jobs, keys, documents and collections services raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

@@ -25,6 +25,8 @@ from archon_search._types import IngestedBy
 from archon_search.collection_meta import DescriptionSource, DescriptionStatus
 from archon_search.constants import (
     MAX_ROTATE_GRACE_SECONDS,
+    TTL_SECONDS_MAX,
+    TTL_SECONDS_MIN,
     GraphMode,
 )
 from archon_search.description_write import check_description_text
@@ -74,10 +76,6 @@ if TYPE_CHECKING:
     from archon_search.services.search_service import SearchHit, SearchWithContextHit
     from archon_search.services.service_steps import AclGate
     from archon_search.types import IngestJob
-
-# Inclusive valid range for TTL seconds — shared by IngestRequest and PatchCollectionBody.
-_TTL_MIN: int = 1
-_TTL_MAX: int = 2**31 - 1
 
 
 class CheckStatus(str, Enum):
@@ -805,8 +803,8 @@ class PatchCollectionBody(BaseModel):
     @field_validator("default_ttl_seconds")
     @classmethod
     def validate_default_ttl_seconds(cls, v: int | None) -> int | None:
-        if v is not None and not (_TTL_MIN <= v <= _TTL_MAX):
-            raise ValueError(f"default_ttl_seconds must be in [{_TTL_MIN}, {_TTL_MAX}], got {v}")
+        if v is not None and not (TTL_SECONDS_MIN <= v <= TTL_SECONDS_MAX):
+            raise ValueError(f"default_ttl_seconds must be in [{TTL_SECONDS_MIN}, {TTL_SECONDS_MAX}], got {v}")
         return v
 
 
