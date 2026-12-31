@@ -192,7 +192,7 @@ flowchart LR
 
 ### Phase 4 · Change a collection's settings from the terminal *(an operator makes the change; all three interfaces proven equal)*
 
-- [ ] **FE-1** — Add `archon-search collection update <name>` in [cli/collection.py](../../../archon_search/cli/collection.py) per C5 #frontend-role
+- [x] **FE-1** — Add `archon-search collection update <name>` in [cli/collection.py](../../../archon_search/cli/collection.py) per C5 #frontend-role
     - Presentation · 6.0h
     - needs BE-1, BE-4 · completes C5, S1, S3, S4, S6, S7, S9, S14, S19, S20
     - The command and its unit tests can be built against C2 alongside Phase 1; only the integration test needs BE-4.

@@ -1,4 +1,4 @@
-"""archon-search collection subcommands: list, add, remove, info, set-description, clear-description, describe, reindex."""
+"""archon-search collection subcommands: list, add, remove, info, update, set-description, clear-description, describe, reindex."""
 from __future__ import annotations
 
 import logging
@@ -19,6 +19,7 @@ from archon_search.cli._helpers import (
     _collection_segment,
     _echo_json,
     _error_message,
+    _given,
     _jobs_show_hint,
     _json_body,
     _json_payload,
@@ -39,6 +40,8 @@ from archon_search.collection_meta import (
 from archon_search.constants import (
     DESCRIBE_MANUAL_DETAIL,
     DESCRIBE_NOT_CONFIGURED_DETAIL,
+    TTL_SECONDS_MAX,
+    TTL_SECONDS_MIN,
 )
 from archon_search.description_write import check_description_text
 from archon_search.paths import get_data_dir
@@ -266,6 +269,80 @@ def info(collection_name: str, api_url: str, api_key: str | None, as_json: bool)
     if as_json:
         _echo_json(data)
         return
+    _echo_detail(data)
+
+
+@collection.command("update")
+@click.argument("collection_name")
+@click.option("--model", default=None, help="Embedding model; a collection with chunks needs a reindex to apply it.")
+@click.option(
+    "--default-ttl",
+    type=click.IntRange(TTL_SECONDS_MIN, TTL_SECONDS_MAX),
+    default=None,
+    help="Default expiry, in seconds, of documents added from now on.",
+)
+@click.option("--no-default-ttl", is_flag=True, default=False, help="Remove the default expiry.")
+@click.option(
+    "--api-url",
+    default=_DEFAULT_API_URL,
+    show_default=True,
+    help="Base URL of the archon-search server.",
+)
+@click.option(
+    "--api-key",
+    default=None,
+    help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
+)
+@click.option("--json", "as_json", is_flag=True, default=False, help="Print the REST body as JSON.")
+def update(
+    collection_name: str,
+    model: str | None,
+    default_ttl: int | None,
+    no_default_ttl: bool,
+    api_url: str,
+    api_key: str | None,
+    as_json: bool,
+) -> None:
+    """Change a collection's model or default expiry (proxies PATCH /collections/{name}; requires server running).
+
+    Give --model, --default-ttl or --no-default-ttl; a setting that is not given is kept.
+    """
+    if default_ttl is not None and no_default_ttl:
+        raise click.UsageError("--default-ttl and --no-default-ttl cannot be used together.")
+    body = _given(embedding_model=model, default_ttl_seconds=default_ttl)
+    if no_default_ttl:
+        body["default_ttl_seconds"] = None  # after `_given`, which drops None: the server removes the default on null
+    if not body:
+        raise click.UsageError("Nothing to change: give --model, --default-ttl or --no-default-ttl.")
+
+    segment = _collection_segment(collection_name, not_found="Collection")
+    headers = {"Authorization": f"Bearer {_resolve_api_key(api_key)}"}
+    base_url = api_url.rstrip("/")
+    url = f"{base_url}/collections/{segment}"
+    resp = _send_or_exit(
+        base_url, lambda: httpx.patch(url, json=body, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
+    )
+
+    if resp.status_code == 404:
+        click.echo(f"Collection '{_clean(collection_name)}' not found.", err=True)
+        raise SystemExit(1)
+
+    if resp.status_code != 200:
+        click.echo(_error_message(resp), err=True)
+        raise SystemExit(1)
+
+    data = _object_body_or_exit(resp)
+    if as_json:
+        _echo_json(data)
+        return
+    _echo_detail(data)
+    if model is not None and data.get("pending_embedding_model"):
+        shown = shlex.quote(_clean(collection_name))
+        click.echo(f"Run 'archon-search collection reindex {shown}' to apply the new model.")
+
+
+def _echo_detail(data: dict) -> None:
+    """Print the field lines of a collection detail, as ``info`` and ``update`` show it."""
     fields = [
         "name", "description", "description_source", "description_status",
         "namespace", "path", "status", "searchable", "doc_count", "chunk_count",

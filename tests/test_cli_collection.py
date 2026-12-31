@@ -1094,6 +1094,10 @@ def test_info_last_indexed_null_shows_never() -> None:
     [
         pytest.param("archon_search.cli.collection.collection", "collection.httpx.post", ["add", "/data/docs"], id="add"),
         pytest.param("archon_search.cli.collection.collection", "collection.httpx.delete", ["remove", "docs"], id="remove"),
+        pytest.param(
+            "archon_search.cli.collection.collection", "collection.httpx.patch", ["update", "docs", "--model", "m"],
+            id="update",
+        ),
         pytest.param("archon_search.cli.collection.collection", "collection.httpx.post", ["reindex", "docs"], id="reindex"),
         pytest.param(
             "archon_search.cli.collection.collection", "collection.httpx.post", ["reindex-metadata", "docs"],
