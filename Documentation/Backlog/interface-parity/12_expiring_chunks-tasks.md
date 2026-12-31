@@ -87,7 +87,7 @@ flowchart LR
         - #integration_test — `test_listExpiringDocuments_emptyAndErrors` — no table, no `expires_at` column and no rows are empty; no `acl` column hides nothing; unopenable or unreadable table raises `StoreReadError`; foreign owner raises `CollectionOwnershipError` (S20, S21, S24)
         - #integration_test — `test_listExpiringDocuments_noCeiling` — more than 10,000 chunks, soonest stored last; a spy sees one `count_rows` and one row read, and no row read when the count is 0, as with only undated files (S12, S16, S38)
 
-- [ ] **BE-2** — Add `DocumentsService.list_expiring` in [documents_service.py](../../../archon_search/services/documents_service.py), sharing the visible read, `_page` and the marker codec with `list` (C2) #backend-role
+- [x] **BE-2** — Add `DocumentsService.list_expiring` in [documents_service.py](../../../archon_search/services/documents_service.py), sharing the visible read, `_page` and the marker codec with `list` (C2) #backend-role
     - Use Case · 5.0h
     - needs BE-1 · completes C2, S4, S5, S6, S7, S8, S9, S14, S15, S16, S19, S23, S24, S25, S26, S27, S28, S29, S30, S39, S41
     - Check order: window range, limit, marker, window against the marker; all before any store call. The `d1.` marker bytes and refusal text do not change, so [test_documents_service.py](../../../tests/services/test_documents_service.py) passes unchanged.
