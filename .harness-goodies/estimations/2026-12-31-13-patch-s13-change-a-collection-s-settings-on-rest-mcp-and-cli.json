@@ -1,0 +1,235 @@
+{
+  "version": 1,
+  "id": "13-PATCH",
+  "name": "S13 Change a collection's settings on REST, MCP and CLI",
+  "description": "Moves changing a collection's search model and default expiry into one service method used by REST and MCP, adds a CLI update command, refuses impossible model switches, and lets patch and upkeep routes work on every visible collection.",
+  "storyPoints": 13,
+  "estimatedAt": "2026-12-31",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "plan": {
+    "phases": 7,
+    "tasks": 15,
+    "estimatedHours": 71.0
+  },
+  "git": {
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "tokens": {
+    },
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/13_patch_collection-brief.md",
+      "Documentation/Backlog/interface-parity/13_patch_collection-team-plan.md",
+      "Documentation/Backlog/interface-parity/13_patch_collection-tasks.md"
+    ],
+    "files": [
+      "archon_search/constants.py",
+      "archon_search/server/schemas.py",
+      "archon_search/server/routes_jobs.py",
+      "archon_search/server/mcp.py",
+      "archon_search/services/service_error.py",
+      "archon_search/server/routes_collections.py",
+      "tests/server/test_routes_explain_service_adapter.py",
+      "tests/server/test_routes_jobs_service_adapter.py",
+      "tests/server/test_routes_keys_service_adapter.py",
+      "tests/server/test_routes_route_service_adapter.py",
+      "tests/server/test_routes_search_service_adapter.py",
+      "tests/server/test_routes_search_with_context.py",
+      "tests/services/test_service_error.py",
+      "archon_search/services/collections_service.py",
+      "archon_search/services/container.py",
+      "tests/server/openapi_snapshot.json",
+      "tests/contract/openapi_snapshot.json",
+      "tests/test_no_wire_str_exc.py",
+      "tests/parity/registry.py",
+      "tests/test_adapter_thinness.py",
+      "tests/test_routes_collections.py",
+      "tests/test_s327_patch_embedding_model_registry.py",
+      "tests/test_collection_meta_rmw_race.py",
+      "tests/test_e2a_be4_rest_routes.py",
+      "tests/test_be26_description_read_exposure.py",
+      "tests/integration/test_http_per_collection_model.py",
+      "archon_search/sync.py",
+      "tests/test_sync.py",
+      "tests/test_no_internal_error_leak_sync.py",
+      "tests/integration/conftest.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/integration/test_mcp_collection_edits.py",
+      "tests/test_mcp.py",
+      "tests/server/test_mcp_namespace_propagation_be5.py",
+      "tests/server/test_no_internal_error_leak_mcp.py",
+      "archon_search/cli/collection.py",
+      "archon_search/cli/_helpers.py",
+      "tests/test_cli_collection.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/field_parity.py",
+      "tests/parity/test_field_parity.py",
+      "tests/parity/test_parity.py",
+      "tests/integration/test_collection_info_e2e.py",
+      "archon_search/store.py",
+      "tests/integration/test_migrate_dry_run_in_place_e2e.py",
+      "archon_search/collection_meta.py",
+      "archon_search/model_validation.py",
+      "archon_search/jobs/store.py",
+      "tsp_contract/13_patch_collection-c1-collections-service-update.tsp",
+      "tsp_contract/13_patch_collection-c2-rest-patch-collection.tsp",
+      "tsp_contract/13_patch_collection-c2-rest-patch-collection.openapi.yaml",
+      "tsp_contract/13_patch_collection-c3-rest-collection-upkeep.tsp",
+      "tsp_contract/13_patch_collection-c3-rest-collection-upkeep.openapi.yaml",
+      "tsp_contract/13_patch_collection-c4-mcp-update-collection-tool.tsp",
+      "tsp_contract/13_patch_collection-c5-cli-collection-update.tsp",
+      "tests/test_layer_import_boundary.py",
+      "tests/_cli_testclient_bridge.py",
+      "tests/integration/test_jobs_resume_cancel_real_app.py"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cbd3-dfd4-7037-9fff-e96df1c17043",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T11-19-49-972Z_01a2cbd3-dfd4-7037-9fff-e96df1c17043.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_11-19-49_01a2cbd3-dfd4-7037-9fff-e96df1c17043.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T11:20:03+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 5",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-31T11:39:52+00:00",
+            "text": "1A, 3A, 2 Please explain this part, I don't get it.",
+            "reason": "before prompt 5",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2026-12-31T11:54:35+00:00",
+            "text": "In the example the expected result should be that Collection",
+            "reason": "before prompt 5",
+            "share": 1.0
+          },
+          {
+            "number": 4,
+            "at": "2026-12-31T12:01:15+00:00",
+            "text": "B, and update the roadmap according to this and if needed as",
+            "reason": "before prompt 5",
+            "share": 1.0
+          },
+          {
+            "number": 5,
+            "at": "2026-12-31T12:10:45+00:00",
+            "text": "A",
+            "reason": "writes Documentation/Backlog/interface-parity/13_patch_collection-brief.md",
+            "share": 1.0
+          },
+          {
+            "number": 6,
+            "at": "2026-12-31T12:18:51+00:00",
+            "text": "shouldn't we add this to this brief?",
+            "reason": "follows prompt 5",
+            "share": 1.0
+          },
+          {
+            "number": 7,
+            "at": "2026-12-31T12:21:03+00:00",
+            "text": "B",
+            "reason": "follows prompt 5",
+            "share": 1.0
+          },
+          {
+            "number": 8,
+            "at": "2026-12-31T12:25:46+00:00",
+            "text": "1A, 2 what are labels? Could you explain it? 3A",
+            "reason": "follows prompt 5",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 9,
+        "tokens": {
+          "input": 12671,
+          "output": 89082,
+          "reasoning": 36733,
+          "cacheRead": 9305448,
+          "cacheWrite": 416964,
+          "total": 9824165
+        },
+        "costUsd": 2.03
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cc23-9c0e-73ab-8753-36b10a108339",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T12-46-55-502Z_01a2cc23-9c0e-73ab-8753-36b10a108339.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_12-46-55_01a2cc23-9c0e-73ab-8753-36b10a108339.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T12:47:48+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "writes Documentation/Backlog/interface-parity/13_patch_collection-team-plan.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 26,
+        "tokens": {
+          "input": 22752,
+          "output": 413832,
+          "reasoning": 205533,
+          "cacheRead": 79505549,
+          "cacheWrite": 3018253,
+          "total": 82960386
+        },
+        "costUsd": 34.42
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cc41-de17-7219-9346-b14b63460a51",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T13-19-58-487Z_01a2cc41-de17-7219-9346-b14b63460a51.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_13-19-58_01a2cc41-de17-7219-9346-b14b63460a51.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T13:20:19+00:00",
+            "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
+            "reason": "names Documentation/Backlog/interface-parity/13_patch_collection-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-31T13:26:42+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "writes Documentation/Backlog/interface-parity/13_patch_collection-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "tokens": {
+        },
+      }
+    ]
+  }
+}

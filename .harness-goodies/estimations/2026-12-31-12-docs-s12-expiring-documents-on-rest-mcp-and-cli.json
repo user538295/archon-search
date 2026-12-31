@@ -3,10 +3,10 @@
   "id": "12-DOCS",
   "name": "S12 Expiring documents on REST, MCP and CLI",
   "description": "One shared service lists expiring files of a collection for REST, a new MCP tool and a new CLI command: one row per file, overdue files included, document access rules applied, complete ordered paging, bad markers rejected, and a breaking change of the REST answer.",
-  "effort": "New service method and shared render, a store read rewritten to group all chunks by file with access filtering, a breaking REST change, an MCP tool, a CLI command, parity, guards, rewritten tests and docs. No storage change or migration. Risk: completeness and cost on large collections.",
-  "status": "estimated",
+  "effort": "A new service method, a per-file store read with access filtering replacing the chunk read, a breaking REST change, a new MCP tool and CLI command, parity and thinness guards, end-to-end tests and docs across every guide. No storage change or migration.",
+  "status": "delivered",
   "storyPoints": 8,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 8,
   "estimatedAt": "2026-12-31",
   "estimatedBy": {
     "harness": "omp",
@@ -15,30 +15,36 @@
       "openai-codex/gpt-5.6-luna"
     ]
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
   "plan": {
     "phases": 5,
     "tasks": 9,
     "estimatedHours": 44.0
   },
   "git": {
-    "commits": 0,
-    "linesAdded": 0,
-    "linesRemoved": 0
+    "commits": 10,
+    "linesAdded": 4885,
+    "linesRemoved": 785
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 3,
-    "agentTimeMinutes": 59,
+    "sessions": 5,
+    "agentTimeMinutes": 175,
     "tokens": {
-      "input": 46655,
-      "output": 768604,
-      "reasoning": 430032,
-      "cacheRead": 140274388,
-      "cacheWrite": 4680373,
-      "total": 145770020
+      "input": 190335,
+      "output": 1278032,
+      "reasoning": 647598,
+      "cacheRead": 235852514,
+      "cacheWrite": 7605666,
+      "total": 244926547
     },
-    "costUsd": 63.23
+    "costUsd": 100.91
   },
   "sources": {
     "docs": [
@@ -103,7 +109,18 @@
       "tests/_cli_testclient_bridge.py",
       "tests/integration/test_e2a_t2_maintenance_prune_e2e.py"
     ],
-    "commits": [],
+    "commits": [
+      "64eb36ddec5e73571a01ee7eb15c8a3877498090",
+      "56fb1d404677cb77e6fd901ef52742a7e60d8d6d",
+      "df87d3438b61f1d738b34946e978d431bed16322",
+      "83193c508e45917e21cac19ae01021c7f6c7965c",
+      "96720b532ef3463a7f900956980c29fb11606d42",
+      "b3e0e089057baddbfbdbb99b6ad4badf9344ee78",
+      "d2cbb594ceb8a79fc26f8d91e917dfdf46d0e39f",
+      "489d64de092978aab3f6801f479cab6c223ed378",
+      "7ab352ee93c9f6829d6da2f3bff8fc5bf25f4568",
+      "e66697c5f21c92d8f0924e5ed00c3e404ecb4370"
+    ],
     "sessions": [
       {
         "harness": "omp",
@@ -174,6 +191,7 @@
       {
         "harness": "omp",
         "models": [
+          "anthropic/claude-haiku-5-5",
           "anthropic/claude-opus-5-5",
           "anthropic/claude-sonnet-5-6",
           "openai-codex/gpt-5.6-luna"
@@ -197,16 +215,76 @@
             "share": 1.0
           }
         ],
-        "agentTimeMinutes": 17,
+        "agentTimeMinutes": 18,
         "tokens": {
-          "input": 12649,
-          "output": 203910,
-          "reasoning": 119311,
-          "cacheRead": 50649476,
-          "cacheWrite": 1127621,
-          "total": 51993656
+          "input": 18317,
+          "output": 208209,
+          "reasoning": 121373,
+          "cacheRead": 52116340,
+          "cacheWrite": 1200121,
+          "total": 53542987
         },
-        "costUsd": 19.42
+        "costUsd": 19.65
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cb2a-c883-75b9-b48e-85ce4c966fa6",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T08-15-08-419Z_01a2cb2a-c883-75b9-b48e-85ce4c966fa6.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_08-15-08_01a2cb2a-c883-75b9-b48e-85ce4c966fa6.md",
+        "prompts": [
+          {
+            "number": 3,
+            "at": "2026-12-31T11:18:39+00:00",
+            "text": "after that /commit all",
+            "reason": "made 1 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 1,
+        "tokens": {
+          "input": 711,
+          "output": 6440,
+          "reasoning": 3327,
+          "cacheRead": 1913817,
+          "cacheWrite": 24752,
+          "total": 1945720
+        },
+        "costUsd": 0.33
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cbd1-f561-7425-a3c0-4e85950e14eb",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T11-17-44-417Z_01a2cbd1-f561-7425-a3c0-4e85950e14eb.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_11-17-44_01a2cbd1-f561-7425-a3c0-4e85950e14eb.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T11:18:27+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/12_expiring_chunks-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 114,
+        "tokens": {
+          "input": 137301,
+          "output": 498689,
+          "reasoning": 212177,
+          "cacheRead": 92197445,
+          "cacheWrite": 2828041,
+          "total": 95661476
+        },
+        "costUsd": 37.12
       }
     ]
   }

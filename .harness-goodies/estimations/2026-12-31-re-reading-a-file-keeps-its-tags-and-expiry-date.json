@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "id": null,
+  "name": "Re-reading a file keeps its tags and expiry date",
+  "description": "Reindex, sync and the watcher keep the tags and expiry date a file was ingested with, and expired files removed by cleanup are not added back by a later re-read.",
+  "effort": "Changes the shared replace step of ingest to carry values over, adds a small new stored list of removed files with its lifecycle, touches reindex, sync, watcher and cleanup. Risk: losing values on concurrent writes and telling automatic re-reads from user ingests.",
+  "status": "estimated",
+  "storyPoints": 8,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2026-12-31",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": null,
+    "tasks": null,
+    "estimatedHours": null
+  },
+  "git": {
+    "commits": 0,
+    "linesAdded": 0,
+    "linesRemoved": 0
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 1,
+    "agentTimeMinutes": 4,
+    "tokens": {
+      "input": 8957,
+      "output": 13147,
+      "reasoning": 6222,
+      "cacheRead": 2265223,
+      "cacheWrite": 45701,
+      "total": 2333028
+    },
+    "costUsd": 0.41
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/2026-12-31-020-reread-loses-scopes-and-expiry-brief.md"
+    ],
+    "files": [],
+    "commits": [],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cbd3-dfd4-7037-9fff-e96df1c17043",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T11-19-49-972Z_01a2cbd3-dfd4-7037-9fff-e96df1c17043.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_11-19-49_01a2cbd3-dfd4-7037-9fff-e96df1c17043.md",
+        "prompts": [
+          {
+            "number": 9,
+            "at": "2026-12-31T12:27:45+00:00",
+            "text": "move it out of S13",
+            "reason": "writes Documentation/Backlog/2026-12-31-020-reread-loses-scopes-and-expiry-brief.md",
+            "share": 1.0
+          },
+          {
+            "number": 10,
+            "at": "2026-12-31T12:38:20+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "follows prompt 9",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 4,
+        "tokens": {
+          "input": 8957,
+          "output": 13147,
+          "reasoning": 6222,
+          "cacheRead": 2265223,
+          "cacheWrite": 45701,
+          "total": 2333028
+        },
+        "costUsd": 0.41
+      }
+    ]
+  }
+}
