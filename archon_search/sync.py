@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import logging
@@ -18,7 +19,12 @@ from typing import TYPE_CHECKING, NamedTuple
 from archon_search._durable_io import atomic_write_json, ensure_private_dir
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.embedder import Embedder, make_embedder
-from archon_search.store import StoreBusyError, is_valid_collection_name, refresh_fts
+from archon_search.store import (
+    StoreBusyError,
+    is_valid_collection_name,
+    other_spelling_in,
+    refresh_fts,
+)
 from archon_search.torch_runtime import AUTO_DEVICE
 
 if TYPE_CHECKING:
@@ -275,6 +281,18 @@ def configured_collection_paths(config: SearchConfig) -> dict[str, str]:
     return _name_resolved(paths, _db_dir(config.db_path))
 
 
+def _resolvable_folder_names(config: SearchConfig, *, warn: bool = True) -> dict[str, str]:
+    """:func:`configured_collection_paths` over the folders that resolve; each other one is left out, logged if *warn*."""
+    resolved: dict[str, None] = {}
+    for path in (*config.pinned_collections, *config.collections):
+        try:
+            resolved[str(Path(path).expanduser().resolve())] = None
+        except (OSError, RuntimeError, ValueError) as exc:  # an unknown ``~user``, a NUL byte
+            if warn:
+                logger.warning("Configured folder %r cannot be resolved and has no collection name: %s", path, exc)
+    return _name_resolved(list(resolved), _db_dir(config.db_path))
+
+
 def reserve_configured_names(store: SearchStore, config: SearchConfig) -> None:
     """Give *store* the names of the configured folders, which only ``default`` may create a collection under.
 
@@ -282,15 +300,25 @@ def reserve_configured_names(store: SearchStore, config: SearchConfig) -> None:
     any other failure is logged and keeps the names the store already has.
     """
     try:
-        resolved: dict[str, None] = {}
-        for path in (*config.pinned_collections, *config.collections):
-            try:
-                resolved[str(Path(path).expanduser().resolve())] = None
-            except (OSError, RuntimeError, ValueError) as exc:  # an unknown ``~user``, a NUL byte
-                logger.warning("The name of configured folder %r is not reserved: %s", path, exc)
-        store.set_reserved_collection_names(_name_resolved(list(resolved), _db_dir(config.db_path)))
+        store.set_reserved_collection_names(_resolvable_folder_names(config))
     except Exception:
         logger.warning("Could not reserve the configured folder names", exc_info=True)
+
+
+def first_listed_collection_name(config: SearchConfig) -> str | None:
+    """The collection name of the first folder of ``config.collections`` that resolves; None with no such folder.
+
+    Never raises: the server's startup asks for it. An unresolvable folder is not logged here:
+    :func:`reserve_configured_names` does that.
+    """
+    try:
+        names = {path: name for name, path in _resolvable_folder_names(config, warn=False).items()}
+        for folder in config.collections:
+            with contextlib.suppress(OSError, RuntimeError, ValueError):
+                return names.get(str(Path(folder).expanduser().resolve()))
+    except Exception:
+        logger.warning("Could not name the first configured folder", exc_info=True)
+    return None
 
 
 def pinned_collection_names(config: SearchConfig) -> list[str]:
@@ -310,11 +338,12 @@ class AddRefusal(Enum):
 
 
 def added_collection_name(
-    config: SearchConfig, folder_path: str, stored_names: Collection[str]
+    config: SearchConfig, folder_path: str, stored_names: Collection[str], table_names: Collection[str] = ()
 ) -> str | AddRefusal:
     """Return the name adding the folder ``folder_path`` (in neither config list yet) saves, or why it is refused.
 
-    ``stored_names`` are the stored collections of all namespaces. Writes nothing.
+    ``stored_names`` are the stored collections of all namespaces and ``table_names`` the tables: a folder may be added
+    over a table without a row, but no name is added that a row or a table holds in another letter case. Writes nothing.
     """
     [added_path] = _resolve_unique((folder_path,))
     # The configured folders keep the names they have, recorded or not.
@@ -324,7 +353,7 @@ def added_collection_name(
     name = next(name for name, path in named.items() if path == added_path)
     if not is_valid_collection_name(name):
         return AddRefusal.NAME_INVALID
-    if name in stored_names:
+    if name in stored_names or other_spelling_in(name, stored_names, table_names) is not None:
         return AddRefusal.NAME_TAKEN
     return name
 
@@ -1626,6 +1655,13 @@ class SearchCollectionSync:
                     "Manually drop it once migration to %r is confirmed.",
                     _LEGACY_COLLECTION,
                     _DEFAULT_SESSIONS_NAME,
+                )
+            except ValueError:
+                logger.warning(
+                    "Could not rename %r to %r; it remains as an unmanaged collection",
+                    _LEGACY_COLLECTION,
+                    _DEFAULT_SESSIONS_NAME,
+                    exc_info=True,
                 )
         elif has_legacy and has_sessions:
             logger.warning(

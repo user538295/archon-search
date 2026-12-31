@@ -25,6 +25,7 @@ from archon_search.sync import (
     added_collection_name,
     collection_sync_failed_detail,
     configured_collection_paths,
+    first_listed_collection_name,
     forget_folder_name,
     path_to_collection_name,
     record_folder_names,
@@ -6428,3 +6429,29 @@ async def test_snapshotFolder_vanishedFileSkippedAlone(tmp_path: Path, monkeypat
     monkeypatch.setattr(sync, "_iter_eligible_files", lambda _path: [kept.with_name("gone.md"), kept])
 
     assert await sync.snapshot_folder(tmp_path) == {str(kept): kept.stat().st_mtime}
+
+
+def test_firstListedName_skipsAFolderThatDoesNotResolve_withoutLoggingItAgain(tmp_path, caplog):
+    config = SearchConfig(
+        collections=["~no_such_user_archon/x", str(tmp_path / "docs")], db_path=str(tmp_path / "db")
+    )
+
+    with caplog.at_level(logging.WARNING, logger="archon_search.sync"):
+        assert first_listed_collection_name(config) == "docs"
+
+    assert "no_such_user_archon" not in caplog.text
+
+
+async def test_maybeMigrate_targetTakenInAnotherSpelling_keepsLegacyTable(tmp_path):
+    store = SearchStore(tmp_path / "db")
+    await store.connect()
+    try:
+        await store.ensure_collection("archon-history", 4)
+        await store.ensure_collection("Sessions", 4)
+
+        await SearchCollectionSync._maybe_migrate(None, store, {"archon-history", "Sessions"}, tmp_path / "m.json")
+
+        assert await store.other_spelling("sessions") == "Sessions"
+        await store.drop_collection("archon-history", namespace=DEFAULT_NAMESPACE)
+    finally:
+        await store.disconnect()

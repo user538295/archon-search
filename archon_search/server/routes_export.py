@@ -589,11 +589,10 @@ async def _ensure_collection_absent(
             await search_store.drop_collection(job.collection, namespace=job.namespace, _locked_by_caller=True)
         except (KeyError, RuntimeError):
             pass  # table may not exist in LanceDB; that's fine
-        if existing_meta is None:
-            return
+        # A reserved name keeps (or gets) a row, or the import could not create it again.
         if search_store.is_reserved_from(job.collection, job.namespace):
             await search_store.write_claim_row(job.collection, job.namespace, embedding_model)
-        else:
+        elif existing_meta is not None:
             await search_store.delete_collection_meta(job.collection, job.namespace)
     finally:
         if isinstance(lock, asyncio.Lock) and lock.locked():

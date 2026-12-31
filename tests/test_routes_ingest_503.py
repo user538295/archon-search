@@ -36,6 +36,7 @@ def _make_app_and_client(tmp_path: Path):  # type: ignore[no-untyped-def]
     mock_store = MagicMock()
     mock_store.assert_collection_access = AsyncMock()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
+    mock_store.table_names = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()

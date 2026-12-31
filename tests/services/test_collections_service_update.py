@@ -62,6 +62,9 @@ class _UpdateStore(_Store):
         self.locks: list[str] = []
         self.writes: list[CollectionMeta] = []
 
+    async def other_spelling(self, name: str) -> str | None:
+        return None
+
     @asynccontextmanager
     async def locked_collection_meta(self, collection: str, namespace: str) -> AsyncIterator[CollectionMeta | None]:
         self.locks.append(collection)

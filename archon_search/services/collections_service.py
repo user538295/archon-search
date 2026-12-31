@@ -457,7 +457,7 @@ class CollectionsService:
 
         Call it under the collection lock: the folders and the rows of all namespaces are read again, so a deleted
         folder is not brought back, another folder that took its name gets no row, and a name stored by another
-        namespace is not taken.
+        namespace, or in another letter case, is not taken.
         """
         try:
             rows = await self._search_store.get_all_collections_meta()
@@ -470,6 +470,8 @@ class CollectionsService:
             stored_in_any_namespace=any(row.name == name for row in rows),
             configured=self._configured_paths().get(name) == folder,
         ):
+            return None
+        if await self._search_store.other_spelling(name) is not None:
             return None
         has_chunk_table = await self._search_store.get_stored_vector_dimension(name, namespace=namespace) is not None
         return CollectionMeta(

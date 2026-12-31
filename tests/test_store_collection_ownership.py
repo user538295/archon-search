@@ -14,6 +14,7 @@ Ownership rule under test:
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from pathlib import Path
 import pytest
 
 from archon_search._types import ChunkRecord
+from archon_search.collection_meta import CollectionMeta
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.store import CollectionOwnershipError, SearchStore
 
@@ -301,7 +303,9 @@ async def test_creationCheck_reservedName_anyCaseRefused(store: SearchStore) -> 
             await store.assert_collection_creatable(variant, _INTRUDER)
         with pytest.raises(CollectionOwnershipError):
             await store.ensure_collection(variant, _DIM, namespace=_INTRUDER)
-        await store.assert_collection_creatable(variant, DEFAULT_NAMESPACE)
+        with pytest.raises(CollectionOwnershipError):
+            await store.assert_collection_creatable(variant, DEFAULT_NAMESPACE)
+    await store.assert_collection_creatable("Docs", DEFAULT_NAMESPACE)
     await store.assert_collection_creatable("docs2", _INTRUDER)
 
 
@@ -319,3 +323,89 @@ async def test_claimRow_firstWriteIsCountedLikeANewClaim(store: SearchStore) -> 
     assert meta is not None
     assert (meta.doc_count, meta.chunk_count, meta.needs_recompute) == (1, 1, False)
     assert meta.centroid is not None
+
+
+# ---------------------------------------------------------------------------
+# A name is taken in every letter case (one table on a case-insensitive filesystem)
+# ---------------------------------------------------------------------------
+
+_OTHER_SPELLING = _COLLECTION.upper()
+
+
+async def _row_only(store: SearchStore) -> None:
+    await store.update_collection_meta(
+        CollectionMeta(name=_COLLECTION, namespace=_OWNER, active_embedding_model=_MODEL)
+    )
+
+
+async def _with_rows(store: SearchStore) -> None:
+    await _owned_by(store, _OWNER)
+
+
+@pytest.mark.parametrize("stored", [_with_rows, _row_only, _orphan], ids=["rows", "row-only", "orphan-table"])
+@pytest.mark.parametrize("namespace", [_INTRUDER, DEFAULT_NAMESPACE, _OWNER])
+async def test_otherSpellingOfATakenName_isRefused(store: SearchStore, stored, namespace: str) -> None:
+    await stored(store)
+
+    for attempt in (
+        store.assert_collection_access(_OTHER_SPELLING, namespace),
+        store.assert_collection_creatable(_OTHER_SPELLING, namespace),
+        store.ensure_collection(_OTHER_SPELLING, _DIM, namespace=namespace),
+        store.ingest_chunks(
+            _OTHER_SPELLING, [_chunk(_doc_id("x"), "x")], embedding_model=_MODEL, namespace=namespace
+        ),
+        store.drop_collection(_OTHER_SPELLING, namespace=namespace),
+    ):
+        with pytest.raises(CollectionOwnershipError):
+            await attempt
+    assert await store.collection_owners(_OTHER_SPELLING) == set()
+
+
+async def test_twoSpellingsCreatedAtOnce_onlyOneIsStored(store: SearchStore) -> None:
+    async def create(name: str, namespace: str) -> None:
+        await store.ensure_collection(name, _DIM, namespace=namespace)
+        await store.ingest_chunks(name, [_chunk(_doc_id(name), name)], embedding_model=_MODEL, namespace=namespace)
+
+    outcomes = await asyncio.gather(
+        create(_COLLECTION, _OWNER), create(_OTHER_SPELLING, _INTRUDER), return_exceptions=True
+    )
+
+    assert sum(isinstance(outcome, CollectionOwnershipError) for outcome in outcomes) == 1, outcomes
+
+
+async def test_rowsOfTwoSpellings_keepTheirOwners(store: SearchStore) -> None:
+    # A case-sensitive filesystem may already hold both; each stays its owner's.
+    for name, namespace in ((_COLLECTION, _OWNER), (_OTHER_SPELLING, _INTRUDER)):
+        await store.update_collection_meta(
+            CollectionMeta(name=name, namespace=namespace, active_embedding_model=_MODEL)
+        )
+
+    await store.assert_collection_access(_COLLECTION, _OWNER)
+    await store.assert_collection_access(_OTHER_SPELLING, _INTRUDER)
+
+
+async def test_otherSpellingOfAReservedName_isNotCreatable_byDefaultEither(store: SearchStore) -> None:
+    store.set_reserved_collection_names([_COLLECTION])
+
+    for attempt in (
+        store.assert_collection_creatable(_OTHER_SPELLING, DEFAULT_NAMESPACE),
+        store.ensure_collection(_OTHER_SPELLING, _DIM, namespace=DEFAULT_NAMESPACE),
+    ):
+        with pytest.raises(CollectionOwnershipError):
+            await attempt
+    await store.assert_collection_creatable(_COLLECTION, DEFAULT_NAMESPACE)
+
+
+async def test_orphanStoredUnderAnotherSpellingOfAReservedName_staysWritableByDefault(store: SearchStore) -> None:
+    await _orphan(store)
+    store.set_reserved_collection_names([_OTHER_SPELLING])
+
+    await store.assert_collection_creatable(_COLLECTION, DEFAULT_NAMESPACE)
+
+
+async def test_renameToATakenSpelling_isRefused(store: SearchStore) -> None:
+    await _with_rows(store)
+    await store.ensure_collection("source", _DIM)
+
+    with pytest.raises(ValueError, match="already exists"):
+        await store.rename_collection("source", _OTHER_SPELLING)

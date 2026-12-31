@@ -27,7 +27,12 @@ from archon_search.services.collections_service import (
     supported_model_dimension,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import STORE_SCHEMA_VERSION, is_valid_collection_name
+from archon_search.store import (
+    STORE_SCHEMA_VERSION,
+    CollectionOwnershipError,
+    is_valid_collection_name,
+    other_spelling_in,
+)
 from archon_search.sync import (
     AddRefusal,
     added_collection_name,
@@ -283,7 +288,9 @@ class CollectionRegistryService:
             # Taken before the stub write and then held for the ingest task, so no other write of this name interleaves.
             lock = await self._acquire_lock(name)
             # An ingest may have stored the name since the first read; its row must not be overwritten by the stub.
-            if name in await self._stored_names():
+            # A table without a row counts too when its name differs only in letter case.
+            row_names, table_names = await self._stored_names()
+            if name in row_names or other_spelling_in(name, row_names, table_names) is not None:
                 raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_NAME_REGISTERED_DETAIL)
             # A new collection starts with no graph data, also before it has any content.
             try:
@@ -401,14 +408,14 @@ class CollectionRegistryService:
         config = self._config
         if resolved in _resolved_paths(config.collections + config.pinned_collections):
             raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_REGISTERED_DETAIL)
-        stored_names = await self._stored_names()
+        row_names, table_names = await self._stored_names()
 
         # No await from here to the name record: a concurrent add sees this one in the config and the record.
         current = configured_collection_paths(config)
         # Checked again: another add may have registered the path during the read above.
         if resolved in current.values():
             raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_REGISTERED_DETAIL)
-        name = added_collection_name(config, resolved, stored_names)
+        name = added_collection_name(config, resolved, row_names, table_names)
         if isinstance(name, AddRefusal):
             raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, ADD_REFUSAL_DETAILS[name])
         # Before the list changes, the current folders' names: a lost or never-written record renames none of them.
@@ -428,10 +435,12 @@ class CollectionRegistryService:
         reserve_configured_names(self._search_store, self._config)
         return name
 
-    async def _stored_names(self) -> set[str]:
-        """The stored collection names of all namespaces (a name is global); ``ADD_FAILED`` if they cannot be read."""
+    async def _stored_names(self) -> tuple[set[str], set[str]]:
+        """The names with a meta row (all namespaces; a name is global) and the table names; ``ADD_FAILED`` if they
+        cannot be read."""
         try:
-            return {meta.name for meta in await self._search_store.get_all_collections_meta()}
+            row_names = {meta.name for meta in await self._search_store.get_all_collections_meta()}
+            return row_names, set(await self._search_store.table_names())
         except Exception as exc:
             logger.exception("Failed to read the stored collection names for an add")
             raise ServiceError(ServiceErrorKind.ADD_FAILED) from exc
@@ -551,7 +560,12 @@ class CollectionRegistryService:
             await self._search_store.drop_collection_graph(name)
             # KeyError: there is no table.
             with contextlib.suppress(KeyError):
-                await self._search_store.drop_collection(name, namespace=namespace, _locked_by_caller=True)
+                try:
+                    await self._search_store.drop_collection(name, namespace=namespace, _locked_by_caller=True)
+                except CollectionOwnershipError:
+                    # Stored only in another letter case: nothing of this name to drop, the folder is just delisted.
+                    if await self._search_store.other_spelling(name) is None:
+                        raise
         except BaseException as exc:
             if restore_config_lists is not None:
                 restore_config_lists()

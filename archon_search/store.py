@@ -9,10 +9,18 @@ import logging
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+)
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from itertools import chain
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -270,6 +278,14 @@ _ORPHAN_LOG_NAME_LIMIT = 20
 def is_valid_collection_name(name: str) -> bool:
     """Whether *name* can be the name of a collection: what every store method validates before it touches a table."""
     return _COLLECTION_RE.fullmatch(name) is not None
+
+
+def other_spelling_in(name: str, row_names: Collection[str], table_names: Collection[str]) -> str | None:
+    """The spelling of *name* among the stored names when they hold it only in another letter case, else None."""
+    if name in row_names or name in table_names:
+        return None
+    folded = name.casefold()
+    return next((held for held in chain(row_names, table_names) if held.casefold() == folded), None)
 
 
 _RRF_K = 60
@@ -686,8 +702,7 @@ class SearchStore:
         self._db: lancedb.db.AsyncConnection | None = None
         # Per-collection ingest/reindex lock map. Reads do not acquire any
         # lock — LanceDB handles read concurrency. Independent from
-        # ``SearchCollectionSync._collection_locks`` (same key space, different
-        # call paths).
+        # ``SearchCollectionSync._collection_locks``, which is keyed by the exact name.
         self._collection_locks: dict[str, asyncio.Lock] = {}
         # Held while the shared metadata table is created: the per-collection locks do not cover it.
         self._meta_create_lock = asyncio.Lock()
@@ -705,18 +720,21 @@ class SearchStore:
         # Stops a collection's background graph work (``MaintenanceLoop.stop_graph_work``, set by the server) before
         # ``drop_collection_graph`` removes its tables. None: there is nothing to stop.
         self.stop_graph_work: Callable[[str], Awaitable[None]] | None = None
-        # The names of the configured folders (``set_reserved_collection_names``): empty in CLI and eval.
+        # The names of the configured folders (``set_reserved_collection_names``), exact and case-folded: empty in CLI
+        # and eval.
         self._reserved_names: frozenset[str] = frozenset()
+        self._reserved_folded: frozenset[str] = frozenset()
         self._ping_cache: tuple[float, bool] | None = None
         from archon_search.config import SearchConfig as _SearchConfig
         self._config: _SearchConfig = config if config is not None else _SearchConfig()
 
     def lock_for(self, collection: str) -> asyncio.Lock:
-        """Lazily create and return the lock for *collection*."""
-        lock = self._collection_locks.get(collection)
+        """Lazily create and return the lock for *collection*, one for every letter case of the name."""
+        key = collection.casefold()
+        lock = self._collection_locks.get(key)
         if lock is None:
             lock = asyncio.Lock()
-            self._collection_locks[collection] = lock
+            self._collection_locks[key] = lock
         return lock
 
     def description_version(self, collection: str) -> int:
@@ -745,9 +763,10 @@ class SearchStore:
         (3.13 in CI, 3.14, 3.15) and guarded by
         ``test_discard_lock_keeps_a_lock_a_woken_waiter_has_not_yet_acquired`` in ``tests/test_store_lock.py``.
         """
-        lock = self._collection_locks.get(collection)
+        key = collection.casefold()
+        lock = self._collection_locks.get(key)
         if lock is not None and not lock.locked() and not lock._waiters:
-            del self._collection_locks[collection]
+            del self._collection_locks[key]
 
     def has_active_writer(self, collection: str) -> bool:
         """Whether a :meth:`collection_writer` block for *collection* is running (a plain read, any namespace)."""
@@ -1004,7 +1023,7 @@ class SearchStore:
 
         The one ownership rule every shared write path goes through (see :class:`CollectionOwnershipError`): a
         meta row names the owner; without one, a non-empty table is ``default``-namespace data and an empty or
-        absent one is free to claim.
+        absent one is free to claim. A name taken in another letter case (:meth:`other_spelling`) is nobody's.
 
         Returns the namespaces holding a meta row for *collection*; empty means nobody owns it yet (a writer that
         goes on to write rows must record its claim first, see :meth:`ingest_chunks`).
@@ -1018,6 +1037,12 @@ class SearchStore:
                 )
                 raise CollectionOwnershipError(collection, namespace)
             return owners
+        spelling = await self.other_spelling(collection)
+        if spelling is not None:
+            logger.warning(
+                "namespace %r refused access to collection %r: the name is taken as %r", namespace, collection, spelling
+            )
+            raise CollectionOwnershipError(collection, namespace)
         if namespace == DEFAULT_NAMESPACE:
             return owners
         try:
@@ -1031,6 +1056,32 @@ class SearchStore:
             )
             raise CollectionOwnershipError(collection, namespace)
         return owners
+
+    async def other_spelling(self, collection: str) -> str | None:
+        """The name *collection* is already taken by in another letter case, or None.
+
+        None when *collection* itself has a meta row or a table: a case-sensitive filesystem may hold both. Otherwise a
+        second spelling is refused: on a case-insensitive one (macOS) the two share one LanceDB table.
+
+        Raises:
+            RuntimeError: if the store is not connected.
+        """
+        db = self._require_connected()
+        return other_spelling_in(collection, await self._meta_names(db), await list_all_table_names(db))
+
+    async def _meta_names(self, db: lancedb.db.AsyncConnection) -> set[str]:
+        """The names holding a meta row in any namespace."""
+        table = await self._open_meta_table(db)
+        rows = [] if table is None else await table.query().select(["name"]).to_list()
+        return {row["name"] for row in rows}
+
+    async def table_names(self) -> list[str]:
+        """Every table name, the internal ones included.
+
+        Raises:
+            RuntimeError: if the store is not connected.
+        """
+        return await list_all_table_names(self._require_connected())
 
     async def assert_collection_access(self, collection: str, namespace: str) -> None:
         """Raise :class:`CollectionOwnershipError` unless *namespace* may write *collection* (a lock-free, early check).
@@ -1052,23 +1103,34 @@ class SearchStore:
 
         Set by the server at startup and with every change of its config lists.
         """
-        self._reserved_names = frozenset(name.casefold() for name in names)
+        self._reserved_names = frozenset(names)
+        self._reserved_folded = frozenset(name.casefold() for name in self._reserved_names)
 
     def is_reserved_from(self, collection: str, namespace: str) -> bool:
-        """Whether *collection* is a configured folder's name that *namespace* may not create (names case-folded)."""
-        return namespace != DEFAULT_NAMESPACE and collection.casefold() in self._reserved_names
+        """Whether *collection* is a configured folder's name that *namespace* may not create.
+
+        Names are compared case-folded: on a case-insensitive filesystem (macOS) ``DOCS`` and ``docs`` are one chunk
+        table. ``default`` may create only the exact name of a folder, any other namespace no spelling of it.
+        """
+        if collection.casefold() not in self._reserved_folded:
+            return False
+        return namespace != DEFAULT_NAMESPACE or collection not in self._reserved_names
 
     async def _require_collection_creation(
         self, db: lancedb.db.AsyncConnection, collection: str, namespace: str
     ) -> set[str]:
         """:meth:`_require_collection_access`, for a path that can create a collection.
 
-        It also refuses a non-``default`` namespace a reserved name that no namespace has stored (no meta row): that
-        name belongs to the configured folder's future collection. Names are compared case-folded: on a case-insensitive
-        filesystem (macOS) ``DOCS`` and ``docs`` are one chunk table. Reads, drops and graph removal do not use it.
+        It also refuses a name reserved from *namespace* (:meth:`is_reserved_from`) that no namespace has stored (no
+        meta row): that name belongs to the configured folder's future collection. ``default`` may still write a table
+        it already holds under another spelling. Reads, drops and graph removal do not use it.
         """
         owners = await self._require_collection_access(db, collection, namespace)
-        if not owners and self.is_reserved_from(collection, namespace):
+        if (
+            not owners
+            and self.is_reserved_from(collection, namespace)
+            and not (namespace == DEFAULT_NAMESPACE and collection in await list_all_table_names(db))
+        ):
             logger.warning(
                 "namespace %r refused a new collection %r: the name is a configured folder's", namespace, collection
             )
@@ -1080,7 +1142,7 @@ class SearchStore:
 
         Raises:
             CollectionOwnershipError: if another namespace owns *collection*, or it is a configured folder's name with
-                nothing stored and *namespace* is not ``default``.
+                nothing stored that is reserved from *namespace* (:meth:`is_reserved_from`).
             RuntimeError: if the store is not connected.
             ValueError: if *collection* or *namespace* is invalid.
         """
@@ -1113,6 +1175,8 @@ class SearchStore:
         if collection in await list_all_table_names(db):
             return
         async with self.locked_collection(collection):
+            # Again under the lock: another spelling of the name may have been created while waiting for it.
+            await self._require_collection_creation(db, collection, namespace)
             try:
                 await self.drop_orphan_graph(collection)
             except Exception:
@@ -1215,8 +1279,9 @@ class SearchStore:
         Raises:
             RuntimeError: if the store is not connected.
             KeyError: if *old* does not exist in LanceDB.
-            ValueError: if *new* already exists in LanceDB, or if *new* is not
-                a valid collection name.
+            ValueError: if *new* already exists in LanceDB, if a collection other
+                than *old* holds it in another letter case, or if *new* is not a
+                valid collection name.
             NotImplementedError: if the installed LanceDB version lacks ``rename_table``.
         """
         self._validate_collection(new)
@@ -1227,7 +1292,9 @@ class SearchStore:
             names: list[str] = await list_all_table_names(db)
             if old not in names:
                 raise KeyError(old)
-            if new in names:
+            folded = new.casefold()
+            held = chain(await self._meta_names(db), names)
+            if new in names or any(name != old and name.casefold() == folded for name in held):
                 raise ValueError(f"Target collection already exists: {new!r}")
             try:
                 await db.rename_table(old, new)

@@ -61,6 +61,13 @@ from tests._job_store_faults import (
 from tests._parked_lock import parked_waiters, reaping, until_parked
 
 
+def _mock_store() -> MagicMock:
+    """A mock search store with no tables, which every add reads."""
+    store = MagicMock()
+    store.table_names = AsyncMock(return_value=[])
+    return store
+
+
 @pytest.fixture
 def tmp_store(tmp_path: Path) -> JobStore:
     return JobStore(path=tmp_path / "jobs.json")
@@ -76,7 +83,7 @@ def config(tmp_path: Path) -> SearchConfig:
 @pytest.fixture
 def client(config: SearchConfig, tmp_store: JobStore, auth_headers: dict[str, str]) -> TestClient:
     app = create_app(config, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
@@ -109,7 +116,7 @@ def test_list_collections_shows_configured(tmp_path: Path, tmp_store: JobStore) 
     app = create_app(cfg, tmp_store)
 
     # No meta rows — collection with no meta row is included for DEFAULT_NAMESPACE
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -151,7 +158,7 @@ def test_list_collections_returns_real_chunk_count(
     app = create_app(cfg, tmp_store)
 
     name = path_to_collection_name(str(src))
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(
         return_value=[CollectionMeta(name=name, namespace=DEFAULT_NAMESPACE)]
     )
@@ -194,7 +201,7 @@ def test_list_collections_counts_each_collection_independently(
     name_b = path_to_collection_name(str(b))
     counts = {name_a: 7, name_b: 11}
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(
         return_value=[
             CollectionMeta(name=name_a, namespace=DEFAULT_NAMESPACE),
@@ -232,7 +239,7 @@ def test_list_collections_forwards_nondefault_namespace(
     app = create_app(cfg, tmp_store)
 
     name = path_to_collection_name(str(src))
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(
         return_value=[CollectionMeta(name=name, namespace="tenantA")]
     )
@@ -262,7 +269,7 @@ def test_list_collections_metaless_skips_count_chunks(
     cfg.collections = [str(src)]
     app = create_app(cfg, tmp_store)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])  # no meta row
     # If the guard were removed, this non-zero count would surface for a metaless entry.
     mock_store.count_chunks = AsyncMock(return_value=999)
@@ -297,7 +304,7 @@ def test_list_collections_chunk_count_zero_on_store_error(
     app = create_app(cfg, tmp_store)
 
     name = path_to_collection_name(str(src))
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(
         return_value=[CollectionMeta(name=name, namespace=DEFAULT_NAMESPACE)]
     )
@@ -330,7 +337,7 @@ def test_add_collection_persists_and_starts_ingest(
     src = tmp_path / "myproject"
     src.mkdir()
     app = create_app(config, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -368,7 +375,7 @@ def test_add_duplicate_collection_returns_409(
     src = tmp_path / "myproject"
     src.mkdir()
     app = create_app(config, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -434,7 +441,7 @@ def test_remove_collection_deletes_config_and_data(
 
     from archon_search.collection_meta import CollectionMeta as _CM
     _meta = _CM(name=path_to_collection_name(str(src)), namespace="default")
-    mock_search_store = MagicMock()
+    mock_search_store = _mock_store()
     mock_search_store.get_collection_meta = AsyncMock(return_value=_meta)
     mock_search_store.drop_collection = AsyncMock()
     mock_search_store.drop_collection_graph = AsyncMock()
@@ -481,7 +488,7 @@ def test_remove_pinned_only_collection_rejected(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_search_store = MagicMock()
+    mock_search_store = _mock_store()
     mock_search_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_search_store.migrate_namespace = AsyncMock()
     mock_search_store.connect = AsyncMock()
@@ -517,7 +524,7 @@ def test_get_collection_info(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model=cfg.embedding_model)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
@@ -568,7 +575,7 @@ def test_reindex_returns_ingest_job(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -624,7 +631,7 @@ def test_collection_info_doc_count_real(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=3)
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     app.state.search_store = mock_store
@@ -652,7 +659,7 @@ def test_collection_info_doc_count_zero_on_store_error(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(side_effect=RuntimeError("db error"))
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     app.state.search_store = mock_store
@@ -680,7 +687,7 @@ def test_collection_info_chunk_count_real(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=3)
     mock_store.count_chunks = AsyncMock(return_value=17)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
@@ -711,7 +718,7 @@ def test_collection_info_chunk_count_zero_on_store_error(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=3)
     mock_store.count_chunks = AsyncMock(side_effect=RuntimeError("db error"))
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
@@ -742,7 +749,7 @@ def test_collection_info_centroid_present_true(
     app = create_app(cfg, tmp_store)
 
     meta = CollectionMeta(name=path_to_collection_name(str(src)), centroid=[0.1, 0.2])
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     app.state.search_store = mock_store
@@ -770,7 +777,7 @@ def test_collection_info_centroid_present_false(
     app = create_app(cfg, tmp_store)
 
     meta = CollectionMeta(name=path_to_collection_name(str(src)), centroid=None)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     app.state.search_store = mock_store
@@ -814,7 +821,7 @@ def test_list_collections_filters_by_namespace(tmp_path: Path, tmp_store: JobSto
     meta_a = CollectionMeta(name=name_a, namespace="tenantA", description="Tenant A docs")
     meta_b = CollectionMeta(name=name_b, namespace="tenantB", description="Tenant B secret")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[meta_a, meta_b])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -848,7 +855,7 @@ def test_list_collections_no_meta_default_ns(tmp_path: Path, tmp_store: JobStore
     app = create_app(cfg, tmp_store)
 
     # No meta rows at all
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -892,7 +899,7 @@ def test_list_collections_single_key_backward_compat(tmp_path: Path, tmp_store: 
     meta1 = CollectionMeta(name=name1, namespace="default")
     meta2 = CollectionMeta(name=name2, namespace="default")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[meta1, meta2])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -927,7 +934,7 @@ def test_routes_list_collections_namespace(tmp_path: Path, tmp_store: JobStore) 
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[meta])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -963,7 +970,7 @@ def test_routes_get_collection_namespace(tmp_path: Path, tmp_store: JobStore) ->
     app = create_app(cfg, tmp_store)
 
     meta = CollectionMeta(name=path_to_collection_name(str(src)))
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.migrate_namespace = AsyncMock()
@@ -1012,7 +1019,7 @@ def test_add_collection_global_uniqueness_409(
     name = path_to_collection_name(str(src))
     existing_meta = CollectionMeta(name=name, namespace="other-ns")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[existing_meta])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -1042,7 +1049,7 @@ def test_add_collection_unknown_embedding_model_returns_422(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -1076,7 +1083,7 @@ def test_add_collection_writes_stub_meta(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -1112,7 +1119,7 @@ def test_add_collection_rollback_on_meta_failure(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock(side_effect=RuntimeError("disk error"))
     mock_store.migrate_namespace = AsyncMock()
@@ -1144,7 +1151,7 @@ def test_add_collection_cross_namespace_race_returns_409(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     stored_meanwhile = CollectionMeta(name=path_to_collection_name(str(src)), namespace="other")
     mock_store.get_all_collections_meta = AsyncMock(side_effect=[[], [stored_meanwhile]])
     mock_store.update_collection_meta = AsyncMock()
@@ -1182,7 +1189,7 @@ def test_add_collection_job_has_correct_namespace(
     cfg.db_path = str(tmp_path / "search")
     cfg.namespaces = {caller_key: caller_ns}
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -1234,7 +1241,7 @@ def test_remove_collection_cross_namespace_404(
     name = path_to_collection_name(str(src))
     # get_collection_meta filters by namespace in the real store.
     # Since the meta belongs to "tenantOther", a query for "tenantC" returns None.
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -1271,7 +1278,7 @@ def test_remove_collection_deletes_meta_row(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
     mock_store.drop_collection_graph = AsyncMock()
@@ -1320,7 +1327,7 @@ def test_remove_collection_success_drops_table_and_meta(
     async def _delete_meta(n: str, ns: str) -> None:
         deleted["done"] = True
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(side_effect=_get_meta)
     mock_store.drop_collection = AsyncMock()
     mock_store.drop_collection_graph = AsyncMock()
@@ -1371,7 +1378,7 @@ def test_delete_collection_503_when_lock_held(
     # Pre-acquire the lock so the service's lock wait times out.
     held_lock = _asyncio.Lock()
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
     mock_store.drop_collection_graph = AsyncMock()
@@ -1453,7 +1460,7 @@ def test_delete_collection_lock_released_on_exception(
 
     real_lock = _asyncio.Lock()
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
     mock_store.drop_collection_graph = AsyncMock()
@@ -1486,7 +1493,7 @@ def test_delete_collection_lock_released_on_exception(
 def _make_mock_search_store_for_delete(collection_name: str, ns: str = "default") -> MagicMock:
     """Return a mock SearchStore that reports `collection_name` as existing (for DELETE tests)."""
     meta = CollectionMeta(name=collection_name, namespace=ns)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
     mock_store.drop_collection_graph = AsyncMock()
@@ -2892,7 +2899,7 @@ def test_get_collection_info_cross_namespace_404(
 
     app = create_app(cfg, tmp_store)
     # meta row belongs to tenantB — namespace filter returns None for tenantA caller
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -2925,7 +2932,7 @@ def test_get_collection_info_namespace_in_response(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.migrate_namespace = AsyncMock()
@@ -2965,7 +2972,7 @@ def test_get_collection_info_centroid_from_namespace_meta(
     # centroid_present would be False if the handler did a second bare lookup.
     meta = CollectionMeta(name=name, namespace=caller_ns, centroid=[0.1, 0.2, 0.3])
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=5)
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.migrate_namespace = AsyncMock()
@@ -3005,7 +3012,7 @@ def test_reindex_cross_namespace_404(
     cfg.namespaces = {caller_key: "tenantR"}
 
     # meta row belongs to tenantOther — namespace filter returns None for tenantR
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -3043,7 +3050,7 @@ def test_reindex_same_namespace_succeeds(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -3087,7 +3094,7 @@ def test_reindex_job_namespace(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace=caller_ns)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -3129,7 +3136,7 @@ def test_add_collection_rollback_save_failure(
     # Set a config_path so the config is saved
     cfg_file = tmp_path / "search.toml"
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock(side_effect=RuntimeError("disk error"))
     mock_store.migrate_namespace = AsyncMock()
@@ -3184,7 +3191,7 @@ def test_add_collection_persist_failure_rolls_back_with_sanitized_500(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -3223,7 +3230,7 @@ def _remove_app(
     cfg.pinned_collections = [str(src)]
     name = path_to_collection_name(str(src))
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(
         return_value=CollectionMeta(name=name, namespace="default") if with_meta else None
     )
@@ -3335,7 +3342,7 @@ def test_add_collection_error_status_preserved_when_rollback_save_fails(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     stored_meanwhile = CollectionMeta(name=path_to_collection_name(str(src)), namespace="other")
     mock_store.get_all_collections_meta = AsyncMock(side_effect=[[], [stored_meanwhile]])
     mock_store.update_collection_meta = AsyncMock()
@@ -3401,7 +3408,7 @@ def _stateful_meta_store(initial: list[CollectionMeta]) -> tuple[MagicMock, dict
         meta = rows.get(name)
         return meta if meta is not None and meta.namespace == namespace else None
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(side_effect=lambda: list(rows.values()))
     mock_store.get_collection_meta = AsyncMock(side_effect=_get)
     mock_store.update_collection_meta = AsyncMock(side_effect=_update)
@@ -3831,7 +3838,7 @@ def _reindex_app(tmp_path: Path, tmp_store: JobStore) -> tuple[object, MagicMock
     cfg.collections = [str(src)]
     name = path_to_collection_name(str(src))
 
-    search_store = MagicMock()
+    search_store = _mock_store()
     search_store.get_collection_meta = AsyncMock(return_value=CollectionMeta(name=name, namespace="default"))
     search_store.update_collection_meta = AsyncMock()
     search_store.migrate_namespace = AsyncMock()
@@ -3955,7 +3962,7 @@ def test_add_collection_rejects_dotdot_path(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -3978,7 +3985,7 @@ def test_add_collection_uses_validator_returned_path(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -4061,7 +4068,7 @@ def test_add_collection_ingest_body_keeps_the_submitted_path(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -4097,7 +4104,7 @@ def test_add_collection_rejects_relative_path(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -4118,7 +4125,7 @@ def test_add_collection_rejects_empty_path(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -4140,7 +4147,7 @@ def test_add_collection_unauth_takes_precedence(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -4165,7 +4172,7 @@ def test_add_collection_accepts_legitimate_absolute_path(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -4240,7 +4247,7 @@ def test_collection_add_oserror_returns_500_envelope(
     import asyncio as _asyncio
 
     # search_store.update_collection_meta must succeed so execution reaches store.create
-    search_store = MagicMock()
+    search_store = _mock_store()
     search_store.get_all_collections_meta = AsyncMock(return_value=[])
     search_store.update_collection_meta = AsyncMock()
     search_store.migrate_namespace = AsyncMock()
@@ -4273,7 +4280,7 @@ def test_create_collection_returns_503_on_ingest_lock_timeout(
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
@@ -4314,7 +4321,7 @@ def _make_patch_app(
     cfg.collections = [str(src)]
     app = create_app(cfg, tmp_store)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=count_chunks)
     mock_store.update_collection_meta = AsyncMock()
@@ -4348,7 +4355,7 @@ def test_patch_returns_200_on_model_change(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4403,7 +4410,7 @@ def test_patch_returns_409_on_active_reindex(
         namespace="default",
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4445,7 +4452,7 @@ def test_patch_returns_422_on_unknown_model(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=0)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4480,7 +4487,7 @@ def test_patch_different_dimension_returns_422(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=384)
@@ -4519,7 +4526,7 @@ def test_patch_idempotent_same_active_model(
     model = "BAAI/bge-small-en-v1.5"
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model=model)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=384)
@@ -4557,7 +4564,7 @@ def test_patch_namespace_isolation(
 
     app = create_app(cfg, tmp_store)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     # Returns None — namespace mismatch
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
@@ -4597,7 +4604,7 @@ def test_patch_state_c_revert(
         needs_reindex=True,
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=384)
@@ -4647,7 +4654,7 @@ def test_patch_state_d_replace_pending(
         needs_reindex=True,
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4695,7 +4702,7 @@ def test_patch_empty_collection_sets_active_directly(
         description_embedding=[0.1, 0.2],
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=0)  # empty collection
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4754,7 +4761,7 @@ def test_patch_stale_reindex_job_id_auto_cleared(
         namespace="default",
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4812,7 +4819,7 @@ def test_patch_stale_cancelled_reindex_job_id_auto_cleared(
         namespace="default",
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4869,7 +4876,7 @@ def test_patch_stale_failed_reindex_job_id_auto_cleared(
         namespace="default",
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -4920,7 +4927,7 @@ def test_patch_state_a_prime_same_pending(
         needs_reindex=True,
     )
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
@@ -5009,7 +5016,7 @@ def test_patch_empty_string_embedding_model_returns_422(
     cfg.collections = [str(src)]
     app = create_app(cfg, tmp_store)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
@@ -5031,7 +5038,7 @@ def test_patch_nonexistent_collection_returns_404(
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -5066,7 +5073,7 @@ def _make_post_app(
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -5183,7 +5190,7 @@ def test_get_collection_returns_active_embedding_model(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="model-X")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
@@ -5214,7 +5221,7 @@ def test_get_collection_pending_null_before_patch(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
@@ -5252,7 +5259,7 @@ def test_get_collection_reflects_patch_state(
         pending_embedding_model="BAAI/bge-base-en-v1.5",
         needs_reindex=True,
     )
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=5)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
@@ -5291,7 +5298,7 @@ def test_get_collection_reflects_reindex_completion(
         needs_reindex=False,
         reindex_job_id=None,
     )
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=5)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
@@ -5329,7 +5336,7 @@ def test_list_collections_includes_active_embedding_model(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[meta])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -5362,7 +5369,7 @@ def test_list_collections_includes_needs_reindex(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", needs_reindex=True)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[meta])
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -5398,7 +5405,7 @@ def _make_reindex_app(tmp_path: Path, tmp_store: JobStore, meta_kwargs: dict | N
     extra = meta_kwargs or {}
     meta = CollectionMeta(name=name, namespace="default", **extra)
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.update_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
@@ -5624,7 +5631,7 @@ def _make_migrations_pending_app(
     if meta_override is None:
         meta_override = CollectionMeta(name=name, namespace="default")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta_override)
     mock_store.pending_migrations = AsyncMock(return_value=pending_migrations_result or [])
     mock_store.migrate_namespace = AsyncMock()
@@ -5701,7 +5708,7 @@ def test_get_migrations_pending_404_unknown_collection(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -5730,7 +5737,7 @@ def test_get_migrations_pending_unauthenticated_returns_401(
     cfg.collections = [str(src)]
     name = _ptn(str(src))
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -5844,7 +5851,7 @@ def _make_migrate_app(
     if meta_override is None:
         meta_override = CollectionMeta(name=name, namespace="default")
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta_override)
     mock_store.pending_migrations = AsyncMock(return_value=pending_migrations_result or [])
     mock_store.apply_in_place_migrations = AsyncMock()
@@ -6028,7 +6035,7 @@ def test_post_migrate_in_place_404_unknown_collection(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -6057,7 +6064,7 @@ def test_post_migrate_unauthenticated_returns_401(
     cfg.collections = [str(src)]
     name = _ptn(str(src))
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -6243,7 +6250,7 @@ def _make_migrate_app_with_reindex(
     if reindex_job is not None:
         tmp_store.create_job(reindex_job)  # type: ignore[arg-type]
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta_override)
     mock_store.pending_migrations = AsyncMock(return_value=pending_migrations_result or [])
     mock_store.apply_in_place_migrations = AsyncMock()
@@ -6465,7 +6472,7 @@ async def test_migration_task_marks_failed_on_apply_rewrite_exception(tmp_path: 
     The caller (route or scheduler) is responsible for transitioning the job to
     RUNNING before invoking _migration_task; we simulate that here.
     """
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock
 
     from archon_search.jobs.store import JobStore
     from archon_search.server.routes_collections import (
@@ -6482,7 +6489,7 @@ async def test_migration_task_marks_failed_on_apply_rewrite_exception(tmp_path: 
 
     spec = MigrationSpec(name="rebuild", kind=MigrationKind.REWRITE, description="test", introduced_at=1)
 
-    mock_search_store = MagicMock()
+    mock_search_store = _mock_store()
     mock_search_store.apply_rewrite_migration = AsyncMock(side_effect=RuntimeError("lancedb crashed"))
 
     await _migration_task(job=running_job, job_store=job_store, search_store=mock_search_store, spec=spec)
@@ -6515,7 +6522,7 @@ async def test_migration_task_writes_the_meta_row_before_done(tmp_path: Path) ->
         status_at_meta_write.append(job_store.get(running_job.job_id).status)  # type: ignore[union-attr]
         return 7
 
-    search_store = MagicMock()
+    search_store = _mock_store()
     search_store.apply_rewrite_migration = AsyncMock(side_effect=apply_rewrite_migration)
 
     await _migration_task(job=running_job, job_store=job_store, search_store=search_store, spec=spec)
@@ -6532,7 +6539,7 @@ async def test_migration_task_spec_none_fetches_pending_and_uses_first_rewrite(t
 
     This exercises the scheduler resume path where the job arrives already RUNNING.
     """
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock
 
     from archon_search.jobs.store import JobStore
     from archon_search.server.routes_collections import _migration_task
@@ -6546,7 +6553,7 @@ async def test_migration_task_spec_none_fetches_pending_and_uses_first_rewrite(t
 
     spec = MigrationSpec(name="rebuild", kind=MigrationKind.REWRITE, description="test", introduced_at=1)
 
-    mock_search_store = MagicMock()
+    mock_search_store = _mock_store()
     mock_search_store.pending_migrations = AsyncMock(return_value=[spec])
     mock_search_store.apply_rewrite_migration = AsyncMock(return_value=42)
 
@@ -6570,7 +6577,7 @@ async def test_migration_task_spec_none_no_rewrite_pending_marks_failed(
     expected failure is logged as a warning, without a traceback.
     """
     import logging
-    from unittest.mock import AsyncMock, MagicMock
+    from unittest.mock import AsyncMock
 
     from archon_search.jobs.store import JobStore
     from archon_search.server.routes_collections import _migration_task
@@ -6582,7 +6589,7 @@ async def test_migration_task_spec_none_no_rewrite_pending_marks_failed(
     running_job = job_store.transition(queued_job.job_id, {JobStatus.QUEUED}, JobStatus.RUNNING)
     assert running_job is not None
 
-    mock_search_store = MagicMock()
+    mock_search_store = _mock_store()
     mock_search_store.pending_migrations = AsyncMock(return_value=[])
 
     with caplog.at_level(logging.WARNING, logger="archon_search.server.routes_collections"):
@@ -6633,7 +6640,7 @@ def _app_with_meta_store(
         if has_meta
         else None
     )
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[] if meta is None else [meta])
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_documents = AsyncMock(return_value=0)
@@ -6777,7 +6784,7 @@ def _make_reindex_metadata_app(
     extra = meta_kwargs or {}
     meta = CollectionMeta(name=name, namespace="default", **extra) if has_meta else None
 
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.get_all_collections_meta = AsyncMock(return_value=[] if meta is None else [meta])
     mock_store.update_collection_meta = AsyncMock()
@@ -7044,7 +7051,7 @@ def test_reindex_metadata_task_clears_job_id_before_terminal_status(
     job = tmp_store.create_metadata_reindex(collection="col")
     meta = CollectionMeta(name="col", namespace="default", metadata_reindex_job_id=job.job_id)
     status_at_clear: list[JobStatus] = []
-    search_store = MagicMock()
+    search_store = _mock_store()
     search_store.reindex_metadata = AsyncMock(**reindex_outcome)
     search_store.get_collection_meta = AsyncMock(return_value=meta)
     with_locked_collection_meta(search_store)
@@ -7071,7 +7078,7 @@ def test_reindex_metadata_task_done_write_failure_ends_failed_after_clearing_the
 
     job = tmp_store.create_metadata_reindex(collection="col")
     meta = CollectionMeta(name="col", namespace="default", metadata_reindex_job_id=job.job_id)
-    search_store = MagicMock()
+    search_store = _mock_store()
     search_store.reindex_metadata = AsyncMock(
         return_value=MagicMock(processed=1, updated=1, skipped=0, ts_normalized=0, warnings=[])
     )
@@ -7113,7 +7120,7 @@ async def test_reindex_metadata_task_cancelled_clears_the_pointer_and_leaves_the
         reindexing.set()
         await asyncio.Event().wait()
 
-    search_store = MagicMock()
+    search_store = _mock_store()
     search_store.reindex_metadata = AsyncMock(side_effect=reindex_until_cancelled)
     search_store.get_collection_meta = AsyncMock(return_value=meta)
     with_locked_collection_meta(search_store)
@@ -7237,7 +7244,7 @@ def test_get_collection_info_includes_ttl_and_schema_version(
         default_ttl_seconds=3600,
         schema_version=1,
     )
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.count_chunks = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
@@ -7272,7 +7279,7 @@ def test_get_collection_info_ttl_null_when_not_set(
 
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model=cfg.embedding_model)
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.count_chunks = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
@@ -7316,7 +7323,7 @@ async def test_dispatch_ingest_raises_for_nonexistent_path() -> None:
         collection="test-col",
         path="/nonexistent/archon/s284/path",
     )
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.assert_collection_creatable = AsyncMock()
     mock_embedder_cache = MagicMock()
@@ -7381,7 +7388,7 @@ def test_s630_config_only_collection_listed_but_info_and_remove_404(
     app = create_app(cfg, tmp_store)
 
     # Config path registered, but NO meta row anywhere (default namespace).
-    mock_store = MagicMock()
+    mock_store = _mock_store()
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.count_chunks = AsyncMock(return_value=0)

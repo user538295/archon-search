@@ -109,7 +109,7 @@ from archon_search.server.provider_dependency import check_provider_package
 from archon_search.server.schemas import StartupSyncResult, WarmupResult
 from archon_search.server.warmup import run_model_warmup, run_warmup_recovery
 from archon_search.store import SearchStore
-from archon_search.sync import reserve_configured_names
+from archon_search.sync import first_listed_collection_name, reserve_configured_names
 from archon_search.sync_suppression import (
     get_sync_suppressed_file,
     write_sync_suppressed_sentinel,
@@ -1058,9 +1058,7 @@ def create_app(
                         from archon_search.server.mcp import create_mcp_http_app
                         mcp_starlette = create_mcp_http_app(
                             pipeline=app.state.pipeline,
-                            default_collection=(
-                                config.collections[0] if config.collections else "default"
-                            ),
+                            default_collection=first_listed_collection_name(config) or "default",
                             writer=app.state.telemetry_writer,
                             config=config,
                             embedder_cache=app.state.embedder_cache,

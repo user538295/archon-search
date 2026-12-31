@@ -56,6 +56,7 @@ def _make_client(
     ]
 
     mock_store = MagicMock()
+    mock_store.table_names = AsyncMock(return_value=[])
     mock_store.assert_collection_access = AsyncMock()
     mock_store.get_all_collections_meta = AsyncMock(return_value=pinned_meta)
     # Stateful meta so a deleted collection stops resolving — mirrors the real
