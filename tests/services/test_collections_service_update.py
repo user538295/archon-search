@@ -5,17 +5,20 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
+from archon_search.jobs.store import JobStatus, JobStore
 from archon_search.model_specs import EMBEDDER_SPECS
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collections_service import (
     CollectionsService,
     CollectionUpdateCommand,
 )
+from archon_search.services.container import build_collections_service_from_state
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import StoreBusyError
 from tests.services.test_collections_service import _Store
@@ -40,9 +43,11 @@ class _UpdateStore(_Store):
         busy: bool = False,
         fail_locked_read: bool = False,
         unconfigured_under_lock: SearchConfig | None = None,
+        writing: bool = False,
         **kwargs,
     ) -> None:
         super().__init__(rows, **kwargs)
+        self.writing = writing
         self.dimension = dimension
         self.gone_under_lock = gone_under_lock
         self.busy = busy
@@ -72,12 +77,31 @@ class _UpdateStore(_Store):
     async def get_stored_vector_dimension(self, collection: str, namespace: str) -> int | None:
         return self.dimension
 
+    def has_active_writer(self, collection: str) -> bool:
+        return self.writing
 
-def _service(store: _UpdateStore, tmp_path: Path, *folders: str) -> CollectionsService:
-    config = SearchConfig(
+
+def _folders(tmp_path: Path, *folders: str) -> SearchConfig:
+    return SearchConfig(
         collections=[str(tmp_path / f) for f in folders], embedding_model=_MODEL_A, db_path=str(tmp_path / "db")
     )
-    return CollectionsService(store, config)
+
+
+def _service(
+    store: _UpdateStore, tmp_path: Path, *folders: str, job_store: JobStore | None = None
+) -> CollectionsService:
+    return CollectionsService(store, _folders(tmp_path, *folders), job_store=job_store)
+
+
+def _jobs(tmp_path: Path) -> JobStore:
+    return JobStore(path=tmp_path / "jobs.json")
+
+
+def _reindex(jobs: JobStore, status: JobStatus) -> str:
+    """The id of a reindex job of ``docs`` in *status*."""
+    job = jobs.create_reindex("docs")
+    jobs.update(job.job_id, status=status)
+    return job.job_id
 
 
 def _row(name: str = "docs", **kwargs) -> CollectionMeta:
@@ -216,3 +240,100 @@ async def test_update_notVisibleAndFailures(tmp_path: Path) -> None:
         refused, detail = await _refusal(_service(store, tmp_path), _command(default_ttl_seconds=10))
         assert (refused, store.writes) == (kind, [])
         assert "/secret" not in detail
+
+
+@pytest.mark.parametrize("status", [JobStatus.PENDING, JobStatus.RUNNING, JobStatus.CANCELLING])
+async def test_update_runningReindex_conflictsOnlyOnModelStateChange(tmp_path: Path, status: JobStatus) -> None:
+    jobs = _jobs(tmp_path)
+    job_id = _reindex(jobs, status)
+
+    # Nothing pending: another model is refused, with chunks (pending) and without (at once).
+    row = _row(reindex_job_id=job_id)
+    for chunks in (3, 0):
+        store = _UpdateStore([row], chunks={"docs": chunks})
+        service = _service(store, tmp_path, "docs", job_store=jobs)
+        refused, _ = await _refusal(service, _command(embedding_model=_MODEL_B, default_ttl_seconds=10))
+        assert (refused, store.writes) == (ServiceErrorKind.REINDEX_IN_PROGRESS, [])
+    assert await service.update(_command(embedding_model=_MODEL_A), DEFAULT) is not None
+    assert store.writes == []
+
+    # A pending switch: cancelling it is refused; the pending model again and an expiry change are accepted.
+    pending = replace(row, pending_embedding_model=_MODEL_B, needs_reindex=True)
+    store = _UpdateStore([pending], chunks={"docs": 3})
+    service = _service(store, tmp_path, "docs", job_store=jobs)
+    refused, _ = await _refusal(service, _command(embedding_model=_MODEL_A))
+    assert (refused, store.writes) == (ServiceErrorKind.REINDEX_IN_PROGRESS, [])
+    assert await service.update(_command(embedding_model=_MODEL_B), DEFAULT) is not None
+    assert store.writes == []
+    assert await service.update(_command(default_ttl_seconds=10), DEFAULT) is not None
+    assert store.writes == [replace(pending, default_ttl_seconds=10)]
+
+
+async def test_update_reindexPointer(tmp_path: Path) -> None:
+    jobs = _jobs(tmp_path)
+
+    cancelling = _row(reindex_job_id=_reindex(jobs, JobStatus.CANCELLING))
+    store = _UpdateStore([cancelling], chunks={"docs": 3})
+    await _service(store, tmp_path, "docs", job_store=jobs).update(_command(default_ttl_seconds=10), DEFAULT)
+    assert store.writes == [replace(cancelling, default_ttl_seconds=10)]
+
+    stale = [_reindex(jobs, status) for status in (JobStatus.DONE, JobStatus.FAILED, JobStatus.CANCELLED)]
+    for job_id in (*stale, "no-such-job"):
+        for command, changed in (
+            ({}, {}),
+            ({"default_ttl_seconds": 10}, {"default_ttl_seconds": 10}),
+            ({"embedding_model": _MODEL_B}, {"pending_embedding_model": _MODEL_B, "needs_reindex": True}),
+        ):
+            row = _row(reindex_job_id=job_id)
+            store = _UpdateStore([row], chunks={"docs": 3})
+            detail = await _service(store, tmp_path, "docs", job_store=jobs).update(_command(**command), DEFAULT)
+            assert store.writes == [replace(row, reindex_job_id=None, **changed)]
+            assert detail is not None and detail.reindex_job_id is None
+
+
+@pytest.mark.parametrize("busy", ["writer", "job"])
+async def test_update_switchAtOnceDuringWrite_storeBusy(tmp_path: Path, busy: str) -> None:
+    jobs = _jobs(tmp_path)
+    if busy == "job":
+        # A write of another namespace's job goes into the same table.
+        job = jobs.create(namespace="alice", collection="docs")
+        jobs.update(job.job_id, status=JobStatus.RUNNING)
+    row = _row()
+    store = _UpdateStore([row], writing=busy == "writer")
+    service = _service(store, tmp_path, "docs", job_store=jobs)
+
+    refused = await _refusal(service, _command(embedding_model=_MODEL_B, default_ttl_seconds=10))
+
+    assert refused == (ServiceErrorKind.STORE_BUSY, "collection is busy with another write; retry later")
+    assert store.writes == []
+
+    # Only a switch at once waits for the write: an expiry, and a switch that stays pending, are saved.
+    assert await service.update(_command(default_ttl_seconds=10), DEFAULT) is not None
+    store.chunks = {"docs": 3}
+    assert await service.update(_command(embedding_model=_MODEL_B), DEFAULT) is not None
+    expiring = replace(row, default_ttl_seconds=10)
+    assert store.writes == [expiring, replace(expiring, pending_embedding_model=_MODEL_B, needs_reindex=True)]
+
+
+async def test_update_withoutJobStore_skipsJobChecks(tmp_path: Path) -> None:
+    jobs = _jobs(tmp_path)
+    row = _row(reindex_job_id=_reindex(jobs, JobStatus.RUNNING))
+    switch = _command(embedding_model=_MODEL_B)
+
+    # No job store: the pointer is not judged, so it is kept and blocks nothing; a registered writer still does.
+    store = _UpdateStore([row], chunks={"docs": 3})
+    await _service(store, tmp_path, "docs").update(_command(default_ttl_seconds=10), DEFAULT)
+    await _service(store, tmp_path, "docs").update(switch, DEFAULT)
+    expiring = replace(row, default_ttl_seconds=10)
+    assert store.writes == [expiring, replace(expiring, pending_embedding_model=_MODEL_B, needs_reindex=True)]
+    refused, _ = await _refusal(_service(_UpdateStore([row], writing=True), tmp_path, "docs"), switch)
+    assert refused == ServiceErrorKind.STORE_BUSY
+
+    # The factory passes the app's job store when there is one.
+    state = SimpleNamespace(
+        search_store=_UpdateStore([row], chunks={"docs": 3}), config=_folders(tmp_path, "docs"), job_store=jobs
+    )
+    refused, _ = await _refusal(build_collections_service_from_state(state), switch)
+    assert refused == ServiceErrorKind.REINDEX_IN_PROGRESS
+    del state.job_store
+    assert await build_collections_service_from_state(state).update(switch, DEFAULT) is not None

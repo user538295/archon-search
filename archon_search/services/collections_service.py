@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Final
 from archon_search.collection_meta import visible_description_status
 from archon_search.config import resolve_active_model
 from archon_search.constants import DEFAULT_NAMESPACE, TTL_SECONDS_MAX, TTL_SECONDS_MIN
+from archon_search.jobs.store import may_write_collection
 from archon_search.model_specs import EMBEDDER_SPECS
 from archon_search.model_validation import (
     ModelValidationError,
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
         DescriptionStatusOverlay,
     )
     from archon_search.config import SearchConfig
+    from archon_search.jobs.store import JobStore
     from archon_search.progress import IndexingStateStore, IndexingStatus
     from archon_search.services.authz import AuthIdentity
     from archon_search.store import SearchStore
@@ -307,11 +309,13 @@ class CollectionsService:
         config: SearchConfig | None = None,
         state_store: IndexingStateStore | None = None,
         *,
+        job_store: JobStore | None = None,
         description_lifecycle: DescriptionStatusOverlay | None = None,
     ) -> None:
         self._search_store = search_store
         self._config = config
         self._state_store = state_store
+        self._job_store = job_store
         self._description_lifecycle = description_lifecycle
 
     async def list(self, caller: AuthIdentity) -> CollectionsListOutcome:
@@ -364,7 +368,9 @@ class CollectionsService:
         it.  A configured folder without a row is "not visible" here: there is no row to change.
 
         Raises ``ServiceError``: ``VALIDATION`` (expiry out of range, unknown model, no source folder, another vector
-        size), ``STORE_BUSY`` (the collection lock was not free in time) or ``METADATA_STORE_ERROR``.
+        size), ``REINDEX_IN_PROGRESS`` (a model change while the collection's reindex may still write), ``STORE_BUSY``
+        (the collection lock was not free in time, or a switch at once met a write in progress) or
+        ``METADATA_STORE_ERROR``.  Without a job store no job is consulted.
         """
         name = command.collection
         try:
@@ -401,6 +407,8 @@ class CollectionsService:
                 changes: dict[str, Any] = {}
                 if command.embedding_model is not None:
                     changes = await self._model_changes(meta, command.embedding_model, dimension)
+                if self._check_running_work(meta, changes):
+                    changes["reindex_job_id"] = None
                 ttl = command.default_ttl_seconds
                 if ttl is not Unchanged.UNCHANGED and ttl != meta.default_ttl_seconds:
                     changes["default_ttl_seconds"] = ttl
@@ -449,6 +457,27 @@ class CollectionsService:
             "needs_reindex": False,
             "reindex_job_id": None,
         }
+
+    def _check_running_work(self, meta: CollectionMeta, model_changes: Mapping[str, Any]) -> bool:
+        """Refuse *model_changes* that a running reindex or write forbids; give whether the reindex pointer is stale.
+
+        A reindex promotes its own target, so no change of the model state is accepted while its job may still write.
+        A switch at once also waits for any other write, which may be embedding with the old model.  Without a job
+        store the pointer is not judged and only registered writers are seen.
+        """
+        jobs = self._job_store
+        stale = False
+        if jobs is not None and meta.reindex_job_id is not None:
+            job = jobs.get(meta.reindex_job_id)
+            stale = job is None or not may_write_collection(job)
+            if model_changes and not stale:
+                raise ServiceError(ServiceErrorKind.REINDEX_IN_PROGRESS)
+        if "active_embedding_model" in model_changes and (
+            self._search_store.has_active_writer(meta.name)
+            or (jobs is not None and jobs.find_active_collection_job(meta.name, meta.namespace) is not None)
+        ):
+            raise ServiceError(ServiceErrorKind.STORE_BUSY)
+        return stale
 
     async def detail_of(self, name: str, row: CollectionMeta, *, lifecycle_overlay: bool) -> CollectionDetailRecord:
         """The detail of *name* for a caller that already authorised *row*, its row there: no visibility check.

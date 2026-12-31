@@ -99,3 +99,24 @@ def test_update_sizeAndStuckSwitch_realStore(tmp_path: Path, monkeypatch: pytest
         client.portal.call(store.update_collection_meta, stuck)
         assert refused() == refusal
         assert client.portal.call(store.get_collection_meta, name, "default") == stuck
+
+
+def test_update_switchWhileRealWriterHoldsCollection_storeBusy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with _added_folder(tmp_path, monkeypatch, files=0) as (client, name, _headers):
+        state = client.app.state
+        store = state.search_store
+        service = build_collections_service_from_state(state)
+        command = CollectionUpdateCommand(collection=name, embedding_model=_MODEL_B)
+        caller = AuthIdentity(namespace="default", admin=True)
+        row = client.portal.call(store.get_collection_meta, name, "default")
+
+        with client.portal.wrap_async_context_manager(store.collection_writer(name)):
+            with pytest.raises(ServiceError) as raised:
+                client.portal.call(service.update, command, caller)
+            assert raised.value.kind == ServiceErrorKind.STORE_BUSY
+            assert client.portal.call(store.get_collection_meta, name, "default") == row
+
+        detail = client.portal.call(service.update, command, caller)
+        assert (detail.active_embedding_model, detail.pending_embedding_model) == (_MODEL_B, None)

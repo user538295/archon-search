@@ -115,7 +115,7 @@ flowchart LR
         - #unit_test — `test_update_notVisibleAndFailures` — foreign name (admin included), row gone under the lock, lock timeout, unreadable metadata (S14, S19)
         - #integration_test — `test_update_sizeAndStuckSwitch_realStore` — on a real store another size is still refused after all documents were deleted, and a stuck switch seeded by a direct metadata write is refused when asked again (S8, S11)
 
-- [ ] **BE-3** — Add the running-reindex and write-in-progress guards to `update` (rules 5 and 6) and pass it the job store #backend-role
+- [x] **BE-3** — Add the running-reindex and write-in-progress guards to `update` (rules 5 and 6) and pass it the job store #backend-role
     - Use Case · 4.0h
     - needs BE-2 · completes S12, S18
     - `build_collections_service` and `build_collections_service_from_state` in [container.py](../../../archon_search/services/container.py) take an optional job store; without one, rule 5, the job half of rule 6 and the pointer clearing are skipped.

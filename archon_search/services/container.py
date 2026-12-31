@@ -151,26 +151,30 @@ def build_collections_service(
     config: SearchConfig | None = None,
     state_store: IndexingStateStore | None = None,
     *,
+    job_store: JobStore | None = None,
     description_lifecycle: DescriptionStatusOverlay | None = None,
 ) -> CollectionsService:
     """Build a :class:`CollectionsService`.
 
     Without a ``config`` there are no configured folders and no global model; without a ``state_store`` there is no
-    recorded progress.
+    recorded progress; without a ``job_store`` an update consults no job.
     """
-    return CollectionsService(search_store, config, state_store, description_lifecycle=description_lifecycle)
+    return CollectionsService(
+        search_store, config, state_store, job_store=job_store, description_lifecycle=description_lifecycle
+    )
 
 
 def build_collections_service_from_state(state: Any) -> CollectionsService:
     """Build a :class:`CollectionsService` from an application state object (``request.app.state``), read afresh on every call.
 
-    ``search_store`` is required; the config, the state store and the description lifecycle are optional and default to
-    ``None`` when absent from *state*.
+    ``search_store`` is required; the config, the state store, the job store and the description lifecycle are optional
+    and default to ``None`` when absent from *state*.
     """
     return build_collections_service(
         state.search_store,
         getattr(state, "config", None),
         getattr(state, "state_store", None),
+        job_store=getattr(state, "job_store", None),
         description_lifecycle=getattr(state, "description_lifecycle", None),
     )
 
