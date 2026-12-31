@@ -518,6 +518,7 @@ async def _owns_collection(
 
 async def _ensure_collection_absent(
     job: ImportJob, store: JobStore, search_store: SearchStore, *, refusal: str, may_drop: bool,
+    embedding_model: str, resuming: bool = False,
 ) -> None:
     """Refuse *job*'s collection when it exists, or drop it when *may_drop*.
 
@@ -527,6 +528,11 @@ async def _ensure_collection_absent(
     ``DELETE /collections/{name}`` makes): such a job holds no lock for its whole run, and would write into the dropped
     table or re-insert its meta row. Nothing exists to drop for an absent collection, so a job never blocks that: an
     import creates its target by design.
+
+    A drop of a name reserved from the job's namespace (a configured folder's) replaces the meta row with a bare
+    ownership row naming *embedding_model* (the archive's) instead of deleting it: unstored, the name could not be
+    created again by its owner, and an existing row keeps its model through the writes that follow. When *resuming*,
+    such a row (no documents, no chunks, *embedding_model*) counts as absent: the failed run left it.
 
     Raises:
         ArchiveRejectedError: with *refusal* as its message, when the collection exists and *may_drop* is false;
@@ -550,6 +556,16 @@ async def _ensure_collection_absent(
         # Check both the meta table and the underlying LanceDB table for existence.
         existing_meta = await search_store.get_collection_meta(job.collection, job.namespace)
         if existing_meta is None and await search_store.count_chunks(job.collection, job.namespace) == 0:
+            return
+        if (
+            resuming
+            and existing_meta is not None
+            and search_store.is_reserved_from(job.collection, job.namespace)
+            and existing_meta.active_embedding_model == embedding_model
+            and existing_meta.doc_count == 0
+            and existing_meta.chunk_count == 0
+            and await search_store.count_chunks(job.collection, job.namespace) == 0
+        ):
             return
         if not may_drop:
             raise ArchiveRejectedError(refusal)
@@ -575,7 +591,11 @@ async def _ensure_collection_absent(
             await search_store.drop_collection(job.collection, namespace=job.namespace, _locked_by_caller=True)
         except (KeyError, RuntimeError):
             pass  # table may not exist in LanceDB; that's fine
-        if existing_meta is not None:
+        if existing_meta is None:
+            return
+        if search_store.is_reserved_from(job.collection, job.namespace):
+            await search_store.write_claim_row(job.collection, job.namespace, embedding_model)
+        else:
             await search_store.delete_collection_meta(job.collection, job.namespace)
     except CollectionOwnershipError as exc:
         # Raised by the store's own check under the lock: another namespace claimed the name since the early check.
@@ -795,7 +815,8 @@ async def _restore_description(
     The writer sets status ``ok`` and leaves the baseline unset, and embeds the text with the collection's own
     embedder (kept without a vector when that fails). It builds on the collection's metadata row, which an archive
     without chunks does not have yet: one is created for it, and removed again when the write does not land, so a
-    failed empty import leaves nothing behind and can be retried.
+    failed empty import can be retried. (The ownership row a ``force_overwrite`` of a reserved name leaves is not this
+    function's and stays.)
 
     A write that cannot take the collection lock in time raises, failing the job (it is resumable and the restore
     runs again). A resume restores unconditionally, so a description the operator set by hand between the failure and
@@ -877,6 +898,7 @@ async def _import_task(
                 job, store, search_store,
                 refusal=f"collection {job.collection!r} already exists; use force_overwrite=true to overwrite",
                 may_drop=job.force_overwrite,
+                embedding_model=manifest["active_embedding_model"],
             )
         # The first valid doc sets the embedding dimension (needed to create the LanceDB table before
         # ingesting) and identifies the collection a previous run of this job wrote.
@@ -894,6 +916,8 @@ async def _import_task(
                     "start a new import with force_overwrite=true"
                 ),
                 may_drop=False,
+                embedding_model=manifest["active_embedding_model"],
+                resuming=True,
             )
             resume = _FRESH_START
 

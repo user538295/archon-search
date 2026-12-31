@@ -38,6 +38,7 @@ from archon_search.constants import (
 )
 from archon_search.jobs.store import PROCESS_RESTART_ERROR
 from archon_search.store import (
+    COLLECTION_UNAVAILABLE_DETAIL,
     FTSIndexNotFoundError,
     doc_id_for_source_path,
     parse_metadata,
@@ -123,7 +124,8 @@ def _unretriable_reason(job: IngestJob) -> str | None:
     chunks every scope filter matches. A job a client asked to cancel (``cancel_requested``) and that then failed must
     not be re-run against that request. A ``PROCESS_RESTART_ERROR`` job — the exact text ``JobStore``'s load recovery
     writes — was running when the process died, so re-running it could re-enter the workload the startup crash-loop
-    guard keeps the server out of.
+    guard keeps the server out of. A ``COLLECTION_UNAVAILABLE_DETAIL`` job was refused the collection name (ownership):
+    a retry could claim it once it is free, e.g. after a configured folder leaves the list.
     """
     if job.ingest_options is None:
         return "has no stored ingest options (its original request is unknown)"
@@ -131,6 +133,8 @@ def _unretriable_reason(job: IngestJob) -> str | None:
         return "was cancelled by a client (DELETE /jobs/{id})"
     if job.error == PROCESS_RESTART_ERROR:
         return "was running when the previous process died (a retry could re-enter the workload that killed it)"
+    if job.error == COLLECTION_UNAVAILABLE_DETAIL:
+        return "was refused the collection name (a retry could claim it once it is free)"
     return None
 
 

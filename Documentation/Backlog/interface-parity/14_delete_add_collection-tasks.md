@@ -334,7 +334,7 @@ flowchart LR
         - #integration_test — `test_ingestPaths_reservedName_refused` — file, directory, `documents`, missing path, MCP tools, two at once and with the sync (S39)
         - #integration_test — `test_import_reservedName_refused` — also empty with a description (S39)
 
-- [ ] **BE-16** — Keep ownership across a `force_overwrite` of a reserved name, and never retry an ownership refusal #backend-role
+- [x] **BE-16** — Keep ownership across a `force_overwrite` of a reserved name, and never retry an ownership refusal #backend-role
     - Interface Adapter (with Frameworks & Drivers) · 4.0h
     - needs BE-14 · completes S39, S41
     - `_ensure_collection_absent` in [routes_export.py](../../../archon_search/server/routes_export.py) takes the manifest's model and leaves a bare ownership row; `_unretriable_reason` in [maintenance_loop.py](../../../archon_search/jobs/maintenance_loop.py) matches the ownership refusal.

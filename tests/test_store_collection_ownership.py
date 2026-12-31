@@ -303,3 +303,19 @@ async def test_creationCheck_reservedName_anyCaseRefused(store: SearchStore) -> 
             await store.ensure_collection(variant, _DIM, namespace=_INTRUDER)
         await store.assert_collection_creatable(variant, DEFAULT_NAMESPACE)
     await store.assert_collection_creatable("docs2", _INTRUDER)
+
+
+async def test_claimRow_firstWriteIsCountedLikeANewClaim(store: SearchStore) -> None:
+    """An import that stops after its first batch over a bare claim row must not leave the row counting nothing."""
+    await store.ensure_collection(_COLLECTION, _DIM, namespace=_OWNER)
+    async with store.lock_for(_COLLECTION):
+        await store.write_claim_row(_COLLECTION, _OWNER, _MODEL)
+
+    await store.ingest_chunks(
+        _COLLECTION, [_chunk(_doc_id("claim"), "claim")], embedding_model=_MODEL, namespace=_OWNER
+    )
+
+    meta = await store.get_collection_meta(_COLLECTION, _OWNER)
+    assert meta is not None
+    assert (meta.doc_count, meta.chunk_count, meta.needs_recompute) == (1, 1, False)
+    assert meta.centroid is not None

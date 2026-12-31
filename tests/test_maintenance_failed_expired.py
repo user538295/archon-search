@@ -21,6 +21,7 @@ import pytest
 from archon_search.config import MaintenanceConfig
 from archon_search.jobs.maintenance_loop import MaintenanceLoop
 from archon_search.jobs.store import JobStore
+from archon_search.store import CollectionOwnershipError
 from archon_search.types import IngestJob, IngestOptions, JobStatus
 
 #: The POST /ingest request a retryable job carries (a job without one is never retried).
@@ -451,3 +452,17 @@ async def test_failed_expired_transition_write_failure_keeps_job_failed(
     assert expired is not None
     assert expired.status == JobStatus.FAILED_EXPIRED
     assert persisted_statuses(jobs_path)[aged.job_id] == JobStatus.FAILED_EXPIRED.value
+
+
+@pytest.mark.asyncio
+async def test_unretriable_ownershipRefusal(tmp_path: Path) -> None:
+    """S39: the retry pass ends the chain of a job refused the collection name; no maintenance job is made."""
+    job = _make_failed_ingest_job("/data/file.txt", namespace="tenant")
+    job.error = str(CollectionOwnershipError("docs", "tenant"))
+    js = MagicMock()
+    js.list.return_value = [job]
+
+    await _make_loop(tmp_path, job_store=js)._run_failed_ingest_retry({})
+
+    js.create.assert_not_called()
+    js.transition.assert_called_once_with(job.job_id, from_statuses={JobStatus.FAILED}, to_status=JobStatus.FAILED_EXPIRED)

@@ -1054,6 +1054,10 @@ class SearchStore:
         """
         self._reserved_names = frozenset(name.casefold() for name in names)
 
+    def is_reserved_from(self, collection: str, namespace: str) -> bool:
+        """Whether *collection* is a configured folder's name that *namespace* may not create (names case-folded)."""
+        return namespace != DEFAULT_NAMESPACE and collection.casefold() in self._reserved_names
+
     async def _require_collection_creation(
         self, db: lancedb.db.AsyncConnection, collection: str, namespace: str
     ) -> set[str]:
@@ -1064,7 +1068,7 @@ class SearchStore:
         filesystem (macOS) ``DOCS`` and ``docs`` are one chunk table. Reads, drops and graph removal do not use it.
         """
         owners = await self._require_collection_access(db, collection, namespace)
-        if not owners and namespace != DEFAULT_NAMESPACE and collection.casefold() in self._reserved_names:
+        if not owners and self.is_reserved_from(collection, namespace):
             logger.warning(
                 "namespace %r refused a new collection %r: the name is a configured folder's", namespace, collection
             )
@@ -2498,6 +2502,29 @@ class SearchStore:
             return False
 
         existing = None if claimed else await self._do_read_meta_unlocked(db, collection, namespace=namespace)
+        # A bare claim row an earlier call left (``write_claim_row``) whose table holds only this batch: the batch is the
+        # whole collection, so it is counted as a new claim's is, keeping the row's other fields.
+        if (
+            existing is not None
+            and existing.needs_recompute
+            and existing.chunk_count == 0
+            and existing.centroid_sum is None
+            and existing.active_embedding_model == embedding_model
+            and _batch_vectors_valid(batch_vectors)
+            and await (await db.open_table(collection)).count_rows() == len(batch_vectors)
+        ):
+            batch_sum = elementwise_sum(batch_vectors)
+            n = len(batch_vectors)
+            await self._do_write_meta_unlocked(db, collection, replace(
+                existing,
+                centroid=[v / n for v in batch_sum],
+                centroid_sum=batch_sum,
+                doc_count=distinct_doc_count,
+                chunk_count=n,
+                mutations_since_recompute=n,
+                needs_recompute=False,
+            ))
+            return False
         if existing is not None:
             if not _batch_vectors_valid(batch_vectors):
                 logger.warning("Collection %r batch vectors contain NaN/inf; skipping centroid maintenance", collection)
@@ -2705,6 +2732,18 @@ class SearchStore:
         finally:
             if lock is not None:
                 lock.release()
+
+    async def write_claim_row(self, collection: str, namespace: str, embedding_model: str) -> None:
+        """Replace *collection*'s meta row in *namespace* with a bare claim row (:meth:`_do_claim_collection`).
+
+        The caller holds ``lock_for(collection)`` and has checked that *namespace* owns the collection.
+
+        Raises:
+            CollectionLockNotHeldError: if ``lock_for(collection)`` is not held.
+        """
+        if not self.lock_for(collection).locked():
+            raise CollectionLockNotHeldError(f"write_claim_row: lock_for({collection!r}) is not held")
+        await self._do_claim_collection(self._require_connected(), collection, namespace, embedding_model)
 
     async def _do_claim_collection(
         self, db: lancedb.db.AsyncConnection, collection: str, namespace: str, embedding_model: str | None
