@@ -1,0 +1,213 @@
+{
+  "version": 1,
+  "id": "12-DOCS",
+  "name": "S12 Expiring documents on REST, MCP and CLI",
+  "description": "One shared service lists expiring files of a collection for REST, a new MCP tool and a new CLI command: one row per file, overdue files included, document access rules applied, complete ordered paging, bad markers rejected, and a breaking change of the REST answer.",
+  "effort": "New service method and shared render, a store read rewritten to group all chunks by file with access filtering, a breaking REST change, an MCP tool, a CLI command, parity, guards, rewritten tests and docs. No storage change or migration. Risk: completeness and cost on large collections.",
+  "status": "estimated",
+  "storyPoints": 8,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2026-12-31",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": 5,
+    "tasks": 9,
+    "estimatedHours": 44.0
+  },
+  "git": {
+    "commits": 0,
+    "linesAdded": 0,
+    "linesRemoved": 0
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 3,
+    "agentTimeMinutes": 59,
+    "tokens": {
+      "input": 46655,
+      "output": 768604,
+      "reasoning": 430032,
+      "cacheRead": 140274388,
+      "cacheWrite": 4680373,
+      "total": 145770020
+    },
+    "costUsd": 63.23
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/12_expiring_chunks-brief.md",
+      "Documentation/Backlog/interface-parity/12_expiring_chunks-team-plan.md",
+      "Documentation/Backlog/interface-parity/12_expiring_chunks-tasks.md"
+    ],
+    "files": [
+      "archon_search/store.py",
+      "archon_search/_types.py",
+      "archon_search/constants.py",
+      "archon_search/services/documents_service.py",
+      "tests/services/test_documents_service.py",
+      "archon_search/services/container.py",
+      "archon_search/server/schemas.py",
+      "archon_search/server/routes_collections.py",
+      "tests/server/openapi_snapshot.json",
+      "tests/contract/openapi_snapshot.json",
+      "tests/parity/registry.py",
+      "tests/test_adapter_thinness.py",
+      "tests/test_e2a_be1_store_schema.py",
+      "tests/test_e2a_be4_rest_routes.py",
+      "tests/integration/test_e2a_t1_ingest_ttl_e2e.py",
+      "tests/test_e2a_be5_mcp_ingest_ttl.py",
+      "archon_search/server/mcp.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "tests/test_readme_contract.py",
+      "tests/test_mcp_export.py",
+      "tests/server/test_mcp_explain.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/integration/test_collection_info_e2e.py",
+      "tests/integration/test_mcp_slice1_be3.py",
+      "tests/integration/test_lcd_be32_mcp_description_tools.py",
+      "tests/smoke/test_job_resume_cancel.py",
+      "tests/smoke/test_rest.py",
+      "tests/server/test_mcp_fail_closed.py",
+      "tests/server/test_no_internal_error_leak_mcp.py",
+      "tests/server/test_mcp_error_responses.py",
+      "archon_search/cli/document.py",
+      "archon_search/cli/_helpers.py",
+      "tests/cli/test_main.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/field_parity.py",
+      "tests/parity/test_field_parity.py",
+      "tests/parity/test_parity.py",
+      "tests/integration/test_list_documents_e2e.py",
+      "tests/integration/test_e0c_t2_list_documents_e2e.py",
+      "archon_search/pipeline.py",
+      "archon_search/acl.py",
+      "archon_search/services/list_limits.py",
+      "archon_search/services/collections_service.py",
+      "archon_search/sync.py",
+      "archon_search/services/service_error.py",
+      "tsp_contract/12_expiring_chunks-c1-expiring-page.tsp",
+      "tsp_contract/12_expiring_chunks-c2-documents-service-expiring.tsp",
+      "tsp_contract/12_expiring_chunks-c3-rest-expiring.tsp",
+      "tsp_contract/12_expiring_chunks-c3-rest-expiring.openapi.yaml",
+      "tsp_contract/12_expiring_chunks-c4-mcp-list-expiring-documents-tool.tsp",
+      "tsp_contract/12_expiring_chunks-c5-cli-document-expiring.tsp",
+      "tests/test_layer_import_boundary.py",
+      "tests/integration/conftest.py",
+      "tests/_cli_testclient_bridge.py",
+      "tests/integration/test_e2a_t2_maintenance_prune_e2e.py"
+    ],
+    "commits": [],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cb3f-0946-726b-8808-148307added9",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T08-37-15-719Z_01a2cb3f-0946-726b-8808-148307added9.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_08-37-15_01a2cb3f-0946-726b-8808-148307added9.md",
+        "prompts": [
+          {
+            "number": 3,
+            "at": "2026-12-31T09:04:10+00:00",
+            "text": "A",
+            "reason": "writes Documentation/Backlog/interface-parity/12_expiring_chunks-brief.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 3,
+        "tokens": {
+          "input": 6843,
+          "output": 11912,
+          "reasoning": 4183,
+          "cacheRead": 1345021,
+          "cacheWrite": 60534,
+          "total": 1424310
+        },
+        "costUsd": 0.51
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cb5a-9df7-7535-a739-b522d0132706",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T09-07-23-255Z_01a2cb5a-9df7-7535-a739-b522d0132706.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_09-07-23_01a2cb5a-9df7-7535-a739-b522d0132706.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T09:08:13+00:00",
+            "text": "/plan-maker-for-team Documentation/Backlog/interface-parity/",
+            "reason": "names Documentation/Backlog/interface-parity/12_expiring_chunks-brief.md; writes Documentation/Backlog/interface-parity/12_expiring_chunks-team-plan.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-31T10:01:33+00:00",
+            "text": "is there any open questions?",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 39,
+        "tokens": {
+          "input": 27163,
+          "output": 552782,
+          "reasoning": 306538,
+          "cacheRead": 88279891,
+          "cacheWrite": 3492218,
+          "total": 92352054
+        },
+        "costUsd": 43.3
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cb8c-68bf-7124-a4d6-77e4d2c0fc71",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T10-01-46-431Z_01a2cb8c-68bf-7124-a4d6-77e4d2c0fc71.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_10-01-46_01a2cb8c-68bf-7124-a4d6-77e4d2c0fc71.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T10:02:17+00:00",
+            "text": "[IMPORTANT: User invoked the \"create-tasks\" skill; follow it",
+            "reason": "before prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-31T10:02:56+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "writes Documentation/Backlog/interface-parity/12_expiring_chunks-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 17,
+        "tokens": {
+          "input": 12649,
+          "output": 203910,
+          "reasoning": 119311,
+          "cacheRead": 50649476,
+          "cacheWrite": 1127621,
+          "total": 51993656
+        },
+        "costUsd": 19.42
+      }
+    ]
+  }
+}
