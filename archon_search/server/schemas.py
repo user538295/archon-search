@@ -793,6 +793,14 @@ class PatchCollectionBody(BaseModel):
     # explicit null clears the collection default).
     default_ttl_seconds: int | None = Field(default=None)
 
+    @field_validator("default_ttl_seconds", mode="before")
+    @classmethod
+    def refuse_boolean_ttl(cls, v: object) -> object:
+        # Pydantic reads ``true`` as 1, which the range check would accept.
+        if isinstance(v, bool):
+            raise ValueError("default_ttl_seconds must be an integer, not a boolean")  # noqa: TRY004 — pydantic answers 422 for ValueError only
+        return v
+
     @field_validator("embedding_model")
     @classmethod
     def validate_embedding_model_not_empty(cls, v: str | None) -> str | None:

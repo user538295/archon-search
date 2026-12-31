@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import logging
 from collections.abc import Callable
 from pathlib import Path
@@ -99,7 +98,10 @@ from archon_search.server.schemas import (
     render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
-from archon_search.services.collections_service import lookup_visible
+from archon_search.services.collections_service import (
+    CollectionUpdateCommand,
+    lookup_visible,
+)
 from archon_search.services.container import (
     build_collections_service_from_state,
     build_documents_service_from_state,
@@ -348,7 +350,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
 
     The service has already logged the failure with its exception; the wire body carries only the error's fixed,
     sanitized detail.  The collections and documents services raise ``METADATA_STORE_ERROR`` (``503``), the documents
-    service also ``VALIDATION`` (``422``) and ``STORE_BUSY`` (``503`` with ``Retry-After``); ``REINDEX_IN_PROGRESS``
+    service and the collections update also ``VALIDATION`` (``422``) and ``STORE_BUSY`` (``503`` with ``Retry-After``);
+    ``REINDEX_IN_PROGRESS``
     (``409``) is the collections service's conflict with a running reindex.  Every other kind is an unreachable row
     that keeps the table exhaustive.
     """
@@ -957,119 +960,35 @@ _ERROR_401_404_409_422_503 = {
     404: {"model": ErrorDetail},
     409: {"model": ErrorDetail},
     422: {"model": ErrorDetail},
-    503: {"model": ErrorDetail, "description": STORE_BUSY_503_DESCRIPTION},
+    503: {
+        "model": ErrorDetail,
+        "description": (
+            f"{STORE_BUSY_503_DESCRIPTION}, or the model would switch at once while the collection is being written; "
+            "or the collection metadata could not be read"
+        ),
+    },
 }
 
 
 @router.patch("/{name}", response_model=CollectionDetail, responses=_ERROR_401_404_409_422_503)
 async def patch_collection(name: str, body: PatchCollectionBody, request: Request) -> CollectionDetail | JSONResponse:
-    """Update a collection's embedding model and/or default TTL. Triggers reindex when the model changes.
+    """Update a collection's embedding model and/or default TTL, on every collection the caller can see.
 
-    The row is changed under the collection lock, on a row read under it: 404 when a concurrent DELETE dropped the
-    collection meanwhile (no row is re-inserted), 503 ``store_busy`` when the lock is not acquired in time.
+    A model change on stored chunks is pending until a reindex. 422 for a refused value or model change, 409 while a
+    reindex runs, 503 ``store_busy`` when the collection is being written, 503 if its metadata cannot be read.
     """
-    config: SearchConfig = request.app.state.config
-    search_store = request.app.state.search_store
-    job_store: JobStore = request.app.state.job_store
-    ns: str = request.state.namespace
-
-    # 404 if collection not in config
-    path_to_name = configured_collection_paths(config)
-    if name not in path_to_name:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    # 404 if meta not found for this namespace (read again under the lock below, where it is authoritative)
-    if await search_store.get_collection_meta(name, namespace=ns) is None:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    # Determine which fields were explicitly provided in the request body.
-    payload = body.model_dump(exclude_unset=True)
-
-    # Validate embedding model (only when field is explicitly set AND non-null) — 422 on ModelValidationError.
-    # Before the lock: loading a model can take long, and the lock blocks every write to the collection.
-    changes_embedding_model = "embedding_model" in payload and body.embedding_model is not None
-    if changes_embedding_model:
-        try:
-            await validate_embedding_model(body.embedding_model)
-        except ModelValidationError as e:
-            raise HTTPException(status_code=422, detail=str(e))
-
-    # Read-modify-write under the collection lock, on a row read under it: update_collection_meta upserts, so a write
-    # from a row read before a concurrent DELETE dropped the collection would re-insert the dropped collection's row.
-    try:
-        async with search_store.locked_collection_meta(name, ns) as meta:
-            if meta is None:
-                raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-            # --- Embedding model logic ---
-            stale_cleared = False
-            if changes_embedding_model:
-                # 409 guard: check if reindex job is still active
-                if meta.reindex_job_id is not None:
-                    job = job_store.get(meta.reindex_job_id)
-                    if job is not None and job.status in (JobStatus.RUNNING, JobStatus.PENDING):
-                        return JSONResponse(
-                            {"detail": "reindex in progress; wait for job to complete before changing embedding model"},
-                            status_code=409,
-                        )
-                    # Stale (DONE/FAILED/CANCELLED) — clear it (must persist below)
-                    meta.reindex_job_id = None
-                    stale_cleared = True
-
-                requested = body.embedding_model
-                active = meta.active_embedding_model
-                pending = meta.pending_embedding_model
-
-                # State machine
-                if active == requested and pending is None:
-                    # (a) no-op — persist only if stale reindex_job_id was cleared
-                    if stale_cleared:
-                        await search_store.update_collection_meta(meta, _locked_by_caller=True)
-                elif pending == requested:
-                    # (a') no-op — persist only if stale reindex_job_id was cleared
-                    if stale_cleared:
-                        await search_store.update_collection_meta(meta, _locked_by_caller=True)
-                elif pending is not None and active == requested:
-                    # (c) revert: clear pending and any stale reindex_job_id
-                    meta.pending_embedding_model = None
-                    meta.needs_reindex = False
-                    meta.reindex_job_id = None
-                    await search_store.update_collection_meta(meta, _locked_by_caller=True)
-                else:
-                    # (b) or (d): new model requested
-                    chunk_count = await search_store.count_chunks(name, namespace=ns)
-                    if chunk_count > 0:
-                        meta.pending_embedding_model = requested
-                        meta.needs_reindex = True
-                    else:
-                        # No chunks to re-embed, so the model switches at once; the description vector belongs to
-                        # the old model and must not route against the new one.
-                        meta.description_embedding = None
-                        meta.active_embedding_model = requested
-                        meta.pending_embedding_model = None
-                        meta.needs_reindex = False
-                        meta.reindex_job_id = None
-                    await search_store.update_collection_meta(meta, _locked_by_caller=True)
-            elif "embedding_model" not in payload:
-                # No embedding_model field at all — check for stale reindex_job_id (for TTL-only path)
-                if meta.reindex_job_id is not None:
-                    job = job_store.get(meta.reindex_job_id)
-                    if job is None or job.status not in (JobStatus.RUNNING, JobStatus.PENDING):
-                        meta.reindex_job_id = None
-                        stale_cleared = True
-
-            # --- default_ttl_seconds (explicit null = clear; absent = no change) ---
-            if "default_ttl_seconds" in payload:
-                meta = dataclasses.replace(meta, default_ttl_seconds=body.default_ttl_seconds)
-                await search_store.update_collection_meta(meta, _locked_by_caller=True)
-            elif stale_cleared and "embedding_model" not in payload:
-                # Persist stale-cleared reindex_job_id even when no other field changed
-                await search_store.update_collection_meta(meta, _locked_by_caller=True)
-    except StoreBusyError:
-        return store_busy_503(STORE_BUSY_DETAIL)
-
+    command = CollectionUpdateCommand(collection=name, **body.model_dump(exclude_unset=True))
     service = build_collections_service_from_state(request.app.state)
-    return render_collection_detail(await service.detail_of(name, meta, lifecycle_overlay=True))
+    try:
+        record = await service.update(command, caller_identity(request))
+    except ServiceError as error:
+        if error.kind is ServiceErrorKind.STORE_BUSY:
+            # This route's published body, not the service's text.
+            return store_busy_503(STORE_BUSY_DETAIL)
+        return _error_response(error)
+    if record is None:
+        raise _collection_not_found(name)
+    return render_collection_detail(record)
 
 
 _ERROR_DESCRIPTION_CHANGE = {

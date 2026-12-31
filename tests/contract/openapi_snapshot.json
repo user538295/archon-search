@@ -5104,7 +5104,7 @@
         "summary": "Get Collection Info"
       },
       "patch": {
-        "description": "Update a collection's embedding model and/or default TTL. Triggers reindex when the model changes.\n\nThe row is changed under the collection lock, on a row read under it: 404 when a concurrent DELETE dropped the\ncollection meanwhile (no row is re-inserted), 503 ``store_busy`` when the lock is not acquired in time.",
+        "description": "Update a collection's embedding model and/or default TTL, on every collection the caller can see.\n\nA model change on stored chunks is pending until a reindex. 422 for a refused value or model change, 409 while a\nreindex runs, 503 ``store_busy`` when the collection is being written, 503 if its metadata cannot be read.",
         "operationId": "patch_collection_collections__name__patch",
         "parameters": [
           {
@@ -5186,7 +5186,7 @@
                 }
               }
             },
-            "description": "Store busy (code store_busy): the collection lock was not acquired in time"
+            "description": "Store busy (code store_busy): the collection lock was not acquired in time, or the model would switch at once while the collection is being written; or the collection metadata could not be read"
           }
         },
         "security": [

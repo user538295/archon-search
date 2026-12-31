@@ -208,7 +208,7 @@ async def test_patch_racing_delete_answers_404_and_does_not_reinsert_the_meta_ro
     gate = _Gate()
     _pause_after_first_meta_read(monkeypatch, env.store, gate)
 
-    with patch("archon_search.server.routes_collections.validate_embedding_model", AsyncMock(return_value=_DIM)):
+    with patch("archon_search.services.collections_service.validate_embedding_model", AsyncMock(return_value=_DIM)):
         delete_response, response = await _race_delete(
             monkeypatch, env, gate, lambda client: client.patch(f"/collections/{env.name}", json=body)
         )
@@ -228,7 +228,7 @@ async def test_patch_writes_the_row_it_read_under_the_lock_not_the_stale_one(
     lock = env.store.lock_for(env.name)
     described = "written while the PATCH waited"
 
-    with patch("archon_search.server.routes_collections.validate_embedding_model", AsyncMock(return_value=_DIM)):
+    with patch("archon_search.services.collections_service.validate_embedding_model", AsyncMock(return_value=_DIM)):
         async with _client(env.app) as client:
             request = asyncio.create_task(client.patch(f"/collections/{env.name}", json=body))
             async with reaping({request}):
@@ -261,7 +261,7 @@ async def test_patch_answers_503_store_busy_when_the_lock_is_not_acquired_in_tim
 
     await lock.acquire()
     try:
-        with patch("archon_search.server.routes_collections.validate_embedding_model", AsyncMock(return_value=_DIM)):
+        with patch("archon_search.services.collections_service.validate_embedding_model", AsyncMock(return_value=_DIM)):
             async with _client(env.app) as client:
                 response = await asyncio.wait_for(
                     client.patch(f"/collections/{env.name}", json=body), timeout=_STEP_TIMEOUT_S

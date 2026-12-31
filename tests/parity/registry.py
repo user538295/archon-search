@@ -353,7 +353,7 @@ REGISTRY = [
     },
     {
         "name": "S13 Patch collection",
-        "service_method": None,
+        "service_method": "CollectionsService.update",
         "claims": [
             {
                 "surface": "rest",

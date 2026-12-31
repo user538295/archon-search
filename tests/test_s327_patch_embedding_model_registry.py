@@ -1,7 +1,7 @@
 """S327: ``PATCH /collections/{name}`` must not 422 a documented, shipped model.
 
 ``UserManual/50_ingestion_and_collections.md`` §"Per-collection embedding model" documents
-"indexed data + different model" as *setting* ``pending_embedding_model`` with
+"indexed data + different model" (of the same vector size) as *setting* ``pending_embedding_model`` with
 ``needs_reindex = true`` — the only documented 422 on this surface is an unknown
 model name at creation. ``BAAI/bge-base-en-v1.5`` is the ``balanced`` profile's
 embedder (``UserManual/10_installation.md`` §"Install profiles (C0)";
@@ -28,7 +28,7 @@ from archon_search.server.app import create_app
 from archon_search.sync import path_to_collection_name
 from tests._collection_lock_stub import with_locked_collection_meta
 
-ACTIVE_MODEL = "BAAI/bge-small-en-v1.5"
+ACTIVE_MODEL = "BAAI/bge-base-en"  # the same vector size as the requested one
 REQUESTED_MODEL = "BAAI/bge-base-en-v1.5"
 REQUESTED_MODEL_DIM = 768
 
@@ -58,6 +58,7 @@ def test_patch_indexed_collection_to_shipped_model_sets_pending(
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
+    mock_store.get_stored_vector_dimension = AsyncMock(return_value=REQUESTED_MODEL_DIM)
     mock_store.count_documents = AsyncMock(return_value=1)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.update_collection_meta = AsyncMock()

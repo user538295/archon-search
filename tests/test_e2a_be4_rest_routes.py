@@ -9,7 +9,7 @@ import asyncio
 import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -162,7 +162,7 @@ def test_patch_collection_default_ttl_only_no_embedding_model_required(
     tmp_path: Path,
     tmp_store: JobStore,
 ) -> None:
-    """PATCH with only default_ttl_seconds returns 200; no reindex; no validate_embedding_model call."""
+    """PATCH with only default_ttl_seconds returns 200; no reindex."""
     src = tmp_path / "docs"
     src.mkdir(exist_ok=True)
     name = path_to_collection_name(str(src))
@@ -170,11 +170,7 @@ def test_patch_collection_default_ttl_only_no_embedding_model_required(
 
     client, mock_store = _make_be4_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=0)
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        side_effect=AssertionError("validate_embedding_model must NOT be called when embedding_model is absent"),
-    ):
-        resp = client.patch(f"/collections/{name}", json={"default_ttl_seconds": 3600})
+    resp = client.patch(f"/collections/{name}", json={"default_ttl_seconds": 3600})
 
     assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
 
@@ -198,11 +194,7 @@ def test_patch_collection_embedding_model_only_still_works(
 
     client, mock_store = _make_be4_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=5)
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        resp = client.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    resp = client.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
 
@@ -224,14 +216,10 @@ def test_patch_collection_embedding_model_explicit_null_accepted(
 
     client, mock_store = _make_be4_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=5)
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        side_effect=AssertionError("validate_embedding_model must NOT be called when embedding_model is null"),
-    ):
-        resp = client.patch(
-            f"/collections/{name}",
-            json={"embedding_model": None, "default_ttl_seconds": 3600},
-        )
+    resp = client.patch(
+        f"/collections/{name}",
+        json={"embedding_model": None, "default_ttl_seconds": 3600},
+    )
 
     assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
 

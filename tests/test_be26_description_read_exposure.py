@@ -12,7 +12,7 @@ import asyncio
 import os
 from collections.abc import Callable
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -211,8 +211,7 @@ def test_list_and_detail_overlay_pending_while_a_run_is_in_flight(tmp_path: Path
 def test_patch_response_carries_source_and_status(tmp_path: Path) -> None:
     client, name = _app(tmp_path, _stored("generated", "ok"), pending=True)
 
-    with patch("archon_search.server.routes_collections.validate_embedding_model", return_value=768):
-        response = client.patch(f"/collections/{name}", json={"embedding_model": _NEW_MODEL})
+    response = client.patch(f"/collections/{name}", json={"embedding_model": _NEW_MODEL})
 
     assert response.status_code == 200
     body = response.json()

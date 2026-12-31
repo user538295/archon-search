@@ -2796,6 +2796,7 @@ def test_reindex_left_pending_by_a_restart_blocks_nothing(
         [CollectionMeta(name=name, namespace="default", active_embedding_model="model-A", reindex_job_id=stranded.job_id)]
     )
     mock_store.count_chunks = AsyncMock(return_value=3)
+    mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
     mock_store.count_documents = AsyncMock(return_value=1)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.pending_migrations = AsyncMock(
@@ -2810,7 +2811,7 @@ def test_reindex_left_pending_by_a_restart_blocks_nothing(
     app.state.pipeline = MagicMock()
 
     with (
-        patch("archon_search.server.routes_collections.validate_embedding_model", new=AsyncMock()),
+        patch("archon_search.services.collections_service.validate_embedding_model", new=AsyncMock(return_value=384)),
         patch("archon_search.server.routes_collections.asyncio.create_task",
               side_effect=lambda coro: (coro.close(), MagicMock())[1]),
     ):
@@ -4379,8 +4380,6 @@ def _make_patch_app(
     *,
     meta,
     count_chunks: int = 5,
-    validate_model_dim: int = 384,
-    validate_model_raises: Exception | None = None,
 ) -> tuple[TestClient, MagicMock]:
     """Helper: build an app with a mock search_store wired for PATCH tests."""
     src = tmp_path / "docs"
@@ -4404,19 +4403,8 @@ def _make_patch_app(
 
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
 
-    if validate_model_raises is not None:
-        validate_patch = patch(
-            "archon_search.server.routes_collections.validate_embedding_model",
-            side_effect=validate_model_raises,
-        )
-    else:
-        validate_patch = patch(
-            "archon_search.server.routes_collections.validate_embedding_model",
-            return_value=validate_model_dim,
-        )
-
     client = TestClient(app, headers={"Authorization": f"Bearer {key}"})
-    return client, mock_store, validate_patch
+    return client, mock_store
 
 
 def test_patch_returns_200_on_model_change(
@@ -4451,11 +4439,7 @@ def test_patch_returns_200_on_model_change(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert response.status_code == 200
     mock_store.update_collection_meta.assert_called_once()
@@ -4515,11 +4499,7 @@ def test_patch_returns_409_on_active_reindex(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=384,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert response.status_code == 409
 
@@ -4527,9 +4507,8 @@ def test_patch_returns_409_on_active_reindex(
 def test_patch_returns_422_on_unknown_model(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """PATCH returns 422 when validate_embedding_model raises ModelValidationError."""
+    """PATCH returns 422 for a model that is not registered."""
     from archon_search.collection_meta import CollectionMeta
-    from archon_search.model_validation import ModelValidationError
 
     src = tmp_path / "docs"
     src.mkdir()
@@ -4555,24 +4534,15 @@ def test_patch_returns_422_on_unknown_model(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        side_effect=ModelValidationError("unknown model"),
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "unknown/model"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "unknown/model"})
 
     assert response.status_code == 422
 
 
-def test_patch_different_dimension_sets_pending_model(
+def test_patch_different_dimension_returns_422(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """PATCH with a model whose dimensions differ from stored vectors sets
-    pending_embedding_model and needs_reindex=true (S327).
-
-    The documented behavior is to defer the model change to a reindex, not
-    reject it with 422.
-    """
+    """PATCH with a model of another vector size than the stored vectors is refused and writes nothing."""
     from archon_search.collection_meta import CollectionMeta
 
     src = tmp_path / "docs"
@@ -4588,6 +4558,7 @@ def test_patch_different_dimension_sets_pending_model(
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.count_chunks = AsyncMock(return_value=5)
+    mock_store.get_stored_vector_dimension = AsyncMock(return_value=384)
     mock_store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(mock_store)
     mock_store.count_documents = AsyncMock(return_value=1)
@@ -4600,18 +4571,10 @@ def test_patch_different_dimension_sets_pending_model(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,  # different from stored 384
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
-    assert response.status_code == 200
-    mock_store.update_collection_meta.assert_called_once()
-    saved_meta = mock_store.update_collection_meta.call_args[0][0]
-    assert saved_meta.pending_embedding_model == "BAAI/bge-base-en-v1.5"
-    assert saved_meta.needs_reindex is True
-    assert saved_meta.active_embedding_model == "BAAI/bge-small-en-v1.5"
+    assert response.status_code == 422, response.text
+    mock_store.update_collection_meta.assert_not_called()
 
 
 def test_patch_idempotent_same_active_model(
@@ -4647,11 +4610,7 @@ def test_patch_idempotent_same_active_model(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=384,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": model})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": model})
 
     assert response.status_code == 200
     # No update should be written for a no-op
@@ -4684,11 +4643,7 @@ def test_patch_namespace_isolation(
     c = TestClient(app, headers={"Authorization": f"Bearer {caller_key}"})
     name = path_to_collection_name(str(src))
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=384,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-small-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-small-en-v1.5"})
 
     assert response.status_code == 404
 
@@ -4733,11 +4688,7 @@ def test_patch_state_c_revert(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=384,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": active_model})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": active_model})
 
     assert response.status_code == 200
     mock_store.update_collection_meta.assert_called_once()
@@ -4787,11 +4738,7 @@ def test_patch_state_d_replace_pending(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=384,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": new_model})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": new_model})
 
     assert response.status_code == 200
     mock_store.update_collection_meta.assert_called_once()
@@ -4829,6 +4776,7 @@ def test_patch_empty_collection_sets_active_directly(
     mock_store.get_stored_vector_dimension = AsyncMock(return_value=None)
     mock_store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(mock_store)
+    mock_store.has_active_writer = MagicMock(return_value=False)
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
     mock_store.migrate_namespace = AsyncMock()
@@ -4839,11 +4787,7 @@ def test_patch_empty_collection_sets_active_directly(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert response.status_code == 200
     mock_store.update_collection_meta.assert_called_once()
@@ -4905,11 +4849,7 @@ def test_patch_stale_reindex_job_id_auto_cleared(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert response.status_code == 200
     # reindex_job_id should be cleared
@@ -4967,11 +4907,7 @@ def test_patch_stale_cancelled_reindex_job_id_auto_cleared(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert response.status_code == 200
     saved_meta = mock_store.update_collection_meta.call_args[0][0]
@@ -5028,11 +4964,7 @@ def test_patch_stale_failed_reindex_job_id_auto_cleared(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": "BAAI/bge-base-en-v1.5"})
 
     assert response.status_code == 200
     saved_meta = mock_store.update_collection_meta.call_args[0][0]
@@ -5079,11 +5011,7 @@ def test_patch_state_a_prime_same_pending(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=768,
-    ):
-        response = c.patch(f"/collections/{name}", json={"embedding_model": pending_model})
+    response = c.patch(f"/collections/{name}", json={"embedding_model": pending_model})
 
     assert response.status_code == 200
     # No-op: should NOT write
@@ -5101,14 +5029,9 @@ def test_patch_missing_embedding_model_accepted(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
 
-    # _make_patch_app returns (client, mock_store, validate_patch_ctx); unpack all 3
-    client, _, _validate_patch_ctx = _make_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=0)
+    client, _ = _make_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=0)
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        side_effect=AssertionError("must not be called when embedding_model is absent"),
-    ):
-        response = client.patch(f"/collections/{name}", json={})
+    response = client.patch(f"/collections/{name}", json={})
     assert response.status_code == 200, f"expected 200, got {response.status_code}: {response.text}"
 
 
@@ -5123,7 +5046,7 @@ def test_patch_collection_response_chunk_count_real(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
 
-    client, _, _ = _make_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=9)
+    client, _ = _make_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=9)
 
     # default_ttl_seconds-only PATCH skips embedding-model validation entirely.
     response = client.patch(f"/collections/{name}", json={"default_ttl_seconds": 3600})
@@ -5144,13 +5067,9 @@ def test_patch_null_embedding_model_accepted(
     name = path_to_collection_name(str(src))
     meta = CollectionMeta(name=name, namespace="default", active_embedding_model="BAAI/bge-small-en-v1.5")
 
-    client, _, _validate_patch_ctx = _make_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=0)
+    client, _ = _make_patch_app(tmp_path, tmp_store, meta=meta, count_chunks=0)
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        side_effect=AssertionError("must not be called when embedding_model is null"),
-    ):
-        response = client.patch(f"/collections/{name}", json={"embedding_model": None})
+    response = client.patch(f"/collections/{name}", json={"embedding_model": None})
     assert response.status_code == 200, f"expected 200, got {response.status_code}: {response.text}"
 
 
@@ -5182,12 +5101,13 @@ def test_patch_empty_string_embedding_model_returns_422(
 def test_patch_nonexistent_collection_returns_404(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """PATCH for a collection name not in config returns 404."""
+    """PATCH for an unknown collection name returns 404."""
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
     app = create_app(cfg, tmp_store)
 
     mock_store = MagicMock()
+    mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
@@ -5196,11 +5116,7 @@ def test_patch_nonexistent_collection_returns_404(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch(
-        "archon_search.server.routes_collections.validate_embedding_model",
-        return_value=384,
-    ):
-        response = c.patch("/collections/nonexistent-collection", json={"embedding_model": "BAAI/bge-small-en-v1.5"})
+    response = c.patch("/collections/nonexistent-collection", json={"embedding_model": "BAAI/bge-small-en-v1.5"})
 
     assert response.status_code == 404
 

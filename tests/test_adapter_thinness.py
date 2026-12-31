@@ -164,6 +164,16 @@ _EXPIRING_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {
 # The MCP tool is named like a banned store method and passes that name to its render, which names it in the schema error:
 # that one string is allowed.
 _OWN_NAME_CALLS = frozenset({"_render_detail", "_schema_error"})
+# Update scope (roadmap S13): the patch body holds none of the detail names, no row write or lock, no size or model
+# check and no job store; ``CollectionsService.update`` owns them.
+_UPDATE_ROUTE_HANDLER = "patch_collection"
+_UPDATE_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
+    "locked_collection_meta",
+    "update_collection_meta",
+    "get_stored_vector_dimension",
+    "validate_embedding_model",
+    "job_store",
+}
 # What a helper a list, detail or documents body calls may name: the factory passes the state store on to the service.
 _SERVICE_HELPER_ALLOWED = {
     "_shared_collections_service": frozenset({"state_store", "store"}),
@@ -468,6 +478,7 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         mcp_source, _MCP, _DETAIL_MCP_TOOL, _DETAIL_BANNED_NAMES, "detail", own_name_calls=_OWN_NAME_CALLS
     )
     found |= service_name_violations(collections_route_source, _ROUTES_COLLECTIONS, _DETAIL_ROUTE_HANDLER, _DETAIL_BANNED_NAMES, "detail")
+    found |= service_name_violations(collections_route_source, _ROUTES_COLLECTIONS, _UPDATE_ROUTE_HANDLER, _UPDATE_BANNED_NAMES, "update")
     for source, file, function in (
         (mcp_source, _MCP, _DOCUMENTS_MCP_TOOL),
         (collections_route_source, _ROUTES_COLLECTIONS, _DOCUMENTS_ROUTE_HANDLER),
@@ -644,6 +655,14 @@ async def get_collection_meta(name):
 """
 
 
+_CLEAN_UPDATE_ROUTE = """\
+@router.patch("/{name}")
+async def patch_collection(name, body, request):
+    record = await service.update(CollectionUpdateCommand(collection=name), caller_identity(request))
+    return render_collection_detail(record)
+"""
+
+
 _CLEAN_DOCUMENTS_ROUTE = """\
 @router.get("/{name}/documents")
 async def list_collection_documents(name, request):
@@ -700,7 +719,7 @@ async def list_expiring_documents(collection):
 
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
-    bodies, the two document list, two document delete and two expiring list bodies get their clean
+    bodies, the patch body, the two document list, two document delete and two expiring list bodies get their clean
     handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
@@ -721,6 +740,8 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_DETAIL_TOOL}"
         if relative == _ROUTES_COLLECTIONS and "def get_collection_info(" not in source:
             source += f"\n\n{_CLEAN_DETAIL_ROUTE}"
+        if relative == _ROUTES_COLLECTIONS and "def patch_collection(" not in source:
+            source += f"\n\n{_CLEAN_UPDATE_ROUTE}"
         if relative == _MCP and "def list_documents(" not in source:
             source += f"\n\n{_CLEAN_DOCUMENTS_TOOL}"
         if relative == _MCP and "def list_expiring_documents(" not in source:
@@ -1357,6 +1378,20 @@ def test_thinness_scan_refuses_a_tree_without_a_detail_body(tmp_path: Path, file
     path.write_text(path.read_text(encoding="utf-8").replace(f"def {function}(", "def renamed("), encoding="utf-8")
     with pytest.raises(LookupError, match=f"exactly one function named '{function}'"):
         scan_adapters(root)
+
+
+@pytest.mark.parametrize("form", ["direct", "helper"])
+@pytest.mark.parametrize("name", sorted(_UPDATE_BANNED_NAMES - _DETAIL_BANNED_NAMES))
+def test_updateAdapter_isThin(tmp_path: Path, name: str, form: str) -> None:
+    preamble, statement, reported = "", f"x = store.{name}", f"update {name}"
+    if form == "helper":
+        preamble = f"def _inner():\n    return store.{name}\n\n\n"
+        statement, reported = "_inner()", "update helper _inner"
+    source = preamble + _inject(_CLEAN_UPDATE_ROUTE, _UPDATE_ROUTE_HANDLER, statement)
+
+    found = scan_adapters(_list_tree(tmp_path, _ROUTES_COLLECTIONS, source))
+
+    assert found == {ThinnessViolation(_ROUTES_COLLECTIONS, reported, f"function {_UPDATE_ROUTE_HANDLER}")}
 
 
 _DOCUMENT_SITES = (

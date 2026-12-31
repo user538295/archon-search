@@ -26,10 +26,8 @@ pytestmark = pytest.mark.integration
 
 # Both models are registered 384-dim models, matching the 384-dim vectors the stubbed
 # ``ModelEmbedder.encode`` (tests/conftest.py) returns for them.
-# validate_embedding_model is patched so the tests control the dimension it reports.
 _MODEL_A = "BAAI/bge-small-en-v1.5"  # matches SearchConfig.embedding_model default
 _MODEL_B = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
-_STUB_DIM = 384
 
 
 def _auth(api_key: str) -> dict[str, str]:
@@ -93,17 +91,11 @@ def test_full_lifecycle_patch_reindex_get(
         ingest_file_via_path(client, col_name, str(doc), api_key=api_key)
 
         # PATCH: set a new embedding model.
-        # validate_embedding_model is patched so it does not attempt a real model probe.
-        with patch.object(
-            _routes_collections,
-            "validate_embedding_model",
-            return_value=_STUB_DIM,
-        ):
-            patch_resp = client.patch(
-                f"/collections/{col_name}",
-                json={"embedding_model": _MODEL_B},
-                headers=_auth(api_key),
-            )
+        patch_resp = client.patch(
+            f"/collections/{col_name}",
+            json={"embedding_model": _MODEL_B},
+            headers=_auth(api_key),
+        )
 
         assert patch_resp.status_code == 200, (
             f"PATCH expected 200, got {patch_resp.status_code}: {patch_resp.text}"
@@ -200,16 +192,11 @@ def test_reindex_task_vectors_intact_after_failure(
         assert results_before, "expected search results after initial ingest"
 
         # PATCH to set model-B as pending (chunk_count > 0 → needs_reindex path).
-        with patch.object(
-            _routes_collections,
-            "validate_embedding_model",
-            return_value=_STUB_DIM,
-        ):
-            patch_resp = client.patch(
-                f"/collections/{col_name}",
-                json={"embedding_model": _MODEL_B},
-                headers=_auth(api_key),
-            )
+        patch_resp = client.patch(
+            f"/collections/{col_name}",
+            json={"embedding_model": _MODEL_B},
+            headers=_auth(api_key),
+        )
         assert patch_resp.status_code == 200
         assert patch_resp.json()["needs_reindex"] is True
 
@@ -348,16 +335,11 @@ def test_search_remains_available_during_reindex_and_model_updates_after_done(
         assert results_initial, "expected results from initial ingest"
 
         # PATCH to set model-B as pending.
-        with patch.object(
-            _routes_collections,
-            "validate_embedding_model",
-            return_value=_STUB_DIM,
-        ):
-            patch_resp = client.patch(
-                f"/collections/{col_name}",
-                json={"embedding_model": _MODEL_B},
-                headers=_auth(api_key),
-            )
+        patch_resp = client.patch(
+            f"/collections/{col_name}",
+            json={"embedding_model": _MODEL_B},
+            headers=_auth(api_key),
+        )
         assert patch_resp.status_code == 200
         assert patch_resp.json()["needs_reindex"] is True
 
@@ -463,16 +445,11 @@ def test_reindex_409_when_already_in_progress(
 
         ingest_file_via_path(client, col_name, str(doc), api_key=api_key)
 
-        with patch.object(
-            _routes_collections,
-            "validate_embedding_model",
-            return_value=_STUB_DIM,
-        ):
-            client.patch(
-                f"/collections/{col_name}",
-                json={"embedding_model": _MODEL_B},
-                headers=_auth(api_key),
-            )
+        client.patch(
+            f"/collections/{col_name}",
+            json={"embedding_model": _MODEL_B},
+            headers=_auth(api_key),
+        )
 
         # Start first reindex (slow).
         with patch.object(
@@ -539,14 +516,7 @@ def test_patch_empty_collection_promotes_model_immediately(
         # Simulate all documents deleted: count_chunks returns 0 so the
         # PATCH handler takes the immediate-promotion branch.
         search_store = client.app.state.search_store
-        with (
-            patch.object(search_store, "count_chunks", new=AsyncMock(return_value=0)),
-            patch.object(
-                _routes_collections,
-                "validate_embedding_model",
-                return_value=_STUB_DIM,
-            ),
-        ):
+        with patch.object(search_store, "count_chunks", new=AsyncMock(return_value=0)):
             patch_resp = client.patch(
                 f"/collections/{col_name}",
                 json={"embedding_model": _MODEL_B},

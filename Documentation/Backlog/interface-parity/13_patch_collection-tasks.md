@@ -127,7 +127,7 @@ flowchart LR
         - #unit_test — `test_update_withoutJobStore_skipsJobChecks` — and the factory passes the app's job store when there is one
         - #integration_test — `test_update_switchWhileRealWriterHoldsCollection_storeBusy` — a real collection writer on a collection without chunks (S18)
 
-- [ ] **BE-4** — Cut REST `PATCH /collections/{name}` over to `CollectionsService.update` (C2) #backend-role
+- [x] **BE-4** — Cut REST `PATCH /collections/{name}` over to `CollectionsService.update` (C2) #backend-role
     - Interface Adapter · 7.0h
     - needs BE-3 · completes C2, S1, S6, S14, S19
     - `patch_collection` in [routes_collections.py](../../../archon_search/server/routes_collections.py) builds the command from the fields that were sent, renders with `render_collection_detail`, and branches `STORE_BUSY` to `store_busy_503(STORE_BUSY_DETAIL)` before `_error_response`, which would send the service text.
