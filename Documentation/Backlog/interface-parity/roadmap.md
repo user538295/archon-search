@@ -71,7 +71,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 - [x] **S9 Collection info**: converge. REST, MCP and `collection info --json` answer the same detail from one `CollectionsService`; the MCP tool `get_collections_meta` is removed, with no REST route for all-collection metadata (the S8 list answers that). [Brief](./09_collection_info-brief.md), [Plan](./09_collection_info-team-plan.md), [Tasks](./09_collection_info-tasks.md)
 - [x] **S10 List documents**: converge (cursor, total, 404); CLI new. REST, MCP and `document list` answer every visible document, ordered by path, from one `DocumentsService`. [Brief](./10_list_documents-brief.md), [Plan](./10_list_documents-team-plan.md), [Tasks](./10_list_documents-tasks.md)
 - [x] **S11 Delete document**: REST new; CLI new. REST `DELETE /collections/{name}/documents/{doc_id}`, MCP `delete_document` and `document delete` remove one document from one `DocumentsService`; an admin key deletes in any namespace (D11). [Brief](./11_delete_document-brief.md), [Plan](./11_delete_document-team-plan.md), [Tasks](./11_delete_document-tasks.md)
-- [ ] **S12 Expiring chunks**: MCP new; CLI new.
+- [x] **S12 Expiring documents**: MCP new; CLI new. REST, MCP `list_expiring_documents` and `document expiring` list every visible file that is overdue or expires within the window, soonest first, from one `DocumentsService`. [Brief](./12_expiring_chunks-brief.md), [Plan](./12_expiring_chunks-team-plan.md), [Tasks](./12_expiring_chunks-tasks.md)
 - [ ] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new.
 - [ ] **S14 Delete collection**: MCP new.
 - [ ] **S15 Add collection (admin)**: MCP new.

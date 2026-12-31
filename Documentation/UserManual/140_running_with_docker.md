@@ -322,6 +322,7 @@ All commands that contact the running server via HTTP work identically inside th
 | `archon-search collection list --api-url <url> --api-key <key>` | Proxies `GET /collections/` |
 | `archon-search collection info <name> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search document list <name> --api-url <url> --api-key <key>` | HTTP |
+| `archon-search document expiring <collection> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search document delete <collection> <doc_id> --api-url <url> --api-key <key>` | HTTP |
 | `archon-search collection add <path> --wait --api-url <url> --api-key <key>` | HTTP; use `--wait` to confirm job completion |
 | `archon-search ingest --path <file> --collection <name> --wait --api-url <url> --api-key <key>` | HTTP; use `--wait` to confirm job completion |

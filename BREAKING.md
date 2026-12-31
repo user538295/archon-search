@@ -8,6 +8,32 @@
 
 ## Changelog
 
+### [next release] — `GET /collections/{name}/expiring` answers one row per file, overdue included, and MCP `list_expiring_documents` and `document expiring` are new (2026-12-31)
+
+**Surface**: the REST route `GET /collections/{name}/expiring` and its OpenAPI schemas; the new MCP tool `list_expiring_documents` on `/mcp`; the new CLI command `archon-search document expiring`; Python imports from `archon_search`. The route path, the bounds of `within_hours` (1 to 8760) and `limit` (1 to 200) and their `422` list do not change. The cleanup of expired chunks and `expired_chunk_count` of `GET /status` do not change.
+
+**What changed:**
+
+- **One row per file** (it was one row per chunk). The row field `chunk_id` is removed; `expires_at` is renamed to `earliest_expires_at` (the earliest date of the file's chunks); `expiring_chunk_count`, `chunk_count` and `overdue` are new; `doc_id` and `source_path` stay.
+- **Page fields**: `page_count` is removed; `total` (all matching files you may see) and `within_hours` (the window applied) are new.
+- **Overdue files are listed**, whatever the window (expired content was left out).
+- **`within_hours` is optional** (it was required): without it the cursor's window applies, else 24 hours.
+- **Hidden content is left out**: a file or chunk that the chunk ACL hides from your key is neither listed nor counted (it was listed).
+- **Complete**: every matching file is listed whatever the collection size. The route read at most 10,000 chunks before sorting, so larger results were cut and misordered.
+- **Order** is by earliest expiry date, then document ID, so overdue files come first (it was chunk expiry date, then chunk ID).
+- **Marker**: `next_cursor` is an opaque token that starts with `e1.` and carries the window. A marker issued before this change and any other unrecognised or empty value is `422` `cursor is not an expiring-list marker; restart the listing without a cursor` (an unrecognised one answered page 1). A `within_hours` that differs from the marker's is `422` too.
+- **Status codes**: a configured folder that was never ingested is an empty page in the default namespace (it was `404`; other namespaces still get `404`). An invalid or over-long collection name is `404` (it was `500`), or an empty page when it is the derived name of a default-namespace configured folder. Unreadable collection data is `503` `{"detail", "code": "metadata_store_error"}`, never an empty list (unreadable metadata was a plain-text `500`).
+- **OpenAPI**: the schemas `ExpiringChunkItem` and `ExpiringChunksResponse` are replaced by `ExpiringDocumentItem` and `ExpiringDocumentsResponse`; the `operationId` `get_expiring_chunks_collections__name__expiring_get` is now `list_expiring_documents_collections__name__expiring_get` and the summary "Get Expiring Chunks" is "List Expiring Documents". The declared `422` is `anyOf` `HTTPValidationError` or `ErrorDetail` (it was `ErrorDetail`), and `503` is declared.
+- **New MCP tool** `list_expiring_documents(collection, within_hours, limit, cursor)`: the same body as REST, or `{error, code}` with `not_found`, `validation_error`, `metadata_store_error`, `schema_validation_error` or `internal_error`. `true` or `false` for `within_hours` or `limit` is `validation_error`, not read as 1 or 0. There are now 27 tools (23 without a key store), up from 26 (22), and 22 are schema-validated, up from 21.
+- **New CLI command**: `archon-search document expiring <collection>` with `--within-hours`, `--limit`, `--cursor`, `--json`, `--api-url` and `--api-key`. Against an older server it fails: without `--within-hours` it prints that server's missing-field error, with it an "unexpected response" line.
+- **Python API**: `SearchStore.query_expiring_chunks`, `ExpiringChunkItem` and `ExpiringChunksResponse` are removed.
+
+**Migration**: restart any paging without a cursor and pass `next_cursor` back unchanged, without `within_hours` or with the same value. Read one item per file: use `earliest_expires_at`, `expiring_chunk_count` and `overdue`, and `total` instead of `page_count`. If you only want upcoming expiry, skip items with `overdue: true`. Regenerate clients built from the OpenAPI document. Handle `503` / `metadata_store_error`, and treat an empty page, not `404`, as the answer for a never-ingested folder. Python callers use `DocumentsService.list_expiring` (`services/documents_service.py`).
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP `delete_document` requires `collection` and answers "not found", admin keys delete in any namespace, and REST and `document delete` are new (2026-12-31)
 
 **Surface**: the MCP tool `delete_document` on `/mcp`; the new REST route `DELETE /collections/{name}/documents/{doc_id}`; the new CLI command `archon-search document delete`; Python imports from `archon_search`. The tool name, the tool count and the `{"deleted": int}` success body do not change.

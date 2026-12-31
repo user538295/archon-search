@@ -283,6 +283,24 @@ Each row holds the full document ID, the chunk count, the indexing time to the s
 
 A large collection can take longer than the command's 5-second timeout, because each page reads the whole collection.
 
+### `archon-search document expiring <collection>`
+
+Proxies `GET /collections/{name}/expiring` and prints one page of the files that are overdue or expire within a window, soonest first. See [`130_ttl_and_scoping.md`](./130_ttl_and_scoping.md#viewing-upcoming-expirations).
+
+```bash
+archon-search document expiring docs
+archon-search document expiring docs --within-hours 168 --limit 200
+archon-search document expiring docs --cursor <marker>   # the value on the "Next page:" line
+```
+
+Each row holds the full document ID, the earliest expiry date to the second (UTC), "N of M" chunks expiring, `overdue` when it is, and the file path (never cut). Below the rows: `Showing N of T files overdue or expiring within 24h.` and, when more follow, `Next page: --cursor <marker>`. When nothing matches it prints `No files are overdue or expiring within 24h.`
+
+- `--within-hours` is the window, 1 to 8760; the default is the marker's window, else 24.
+- `--limit` is the page size, 1 to 200, default 50.
+- `--cursor` continues after a marker. Do not add a different `--within-hours`.
+- `--json` prints the REST body as the only stdout, with the same exit codes.
+- Every failure is one line on stderr with exit `1`; an option out of range exits `2`.
+
 ### `archon-search document delete <collection> <doc_id>`
 
 Proxies `DELETE /collections/{name}/documents/{doc_id}` and removes all chunks of one document from the search index. Take the `doc_id` from `document list`. There is no confirmation prompt.

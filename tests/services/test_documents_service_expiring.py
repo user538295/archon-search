@@ -315,3 +315,16 @@ async def test_listExpiring_noCeiling(store: SearchStore) -> None:
     assert ([f.doc_id for f in first.items], first.total) == ([_doc(2)], 2)
     assert [(f.doc_id, f.expiring_chunk_count, f.chunk_count) for f in second.items] == [(_doc(1), bulk, bulk)]
     assert second.next_cursor is None
+
+
+@pytest.mark.integration
+async def test_listExpiring_markerFromAnotherCollection(store: SearchStore) -> None:
+    """The marker carries no collection: another collection's one is a position, not an error."""
+    soon, later = _in(2), _in(10)
+    await _seed(store, [_chunk(1, 0, soon), _chunk(3, 0, later)])
+    await _seed(store, [_chunk(2, 0, soon), _chunk(4, 0, later)], name="other")
+    first = await _list(store, limit=1)
+
+    page = await _list(store, collection="other", cursor=first.next_cursor)
+
+    assert ([f.doc_id for f in page.items], page.total) == ([_doc(2), _doc(4)], 2)

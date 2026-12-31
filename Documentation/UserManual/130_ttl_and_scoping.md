@@ -76,13 +76,28 @@ curl -s -X PATCH http://localhost:8765/collections/my-collection \
 
 ### Viewing upcoming expirations
 
-`GET /collections/{name}/expiring` lists chunks due to expire within a window. `within_hours` is required and must be between 1 and 8760 (one hour to one year):
+You can list the files of a collection that are **overdue** (past their expiry date and not yet removed) or expire within a window, soonest first. The same list is available on all three interfaces:
 
 ```bash
-# Chunks expiring in the next 24 hours:
+# CLI:
+archon-search document expiring my-collection                      # next 24 hours, plus overdue files
+archon-search document expiring my-collection --within-hours 168   # next 7 days
+archon-search document expiring my-collection --cursor <marker>    # the value on the "Next page:" line
+
+# REST:
 curl -s "http://localhost:8765/collections/my-collection/expiring?within_hours=24" \
   -H "Authorization: Bearer <your-api-key>" | python3 -m json.tool
 ```
+
+Over MCP the tool is `list_expiring_documents(collection, within_hours, limit, cursor)`.
+
+- **One row per file**: its path, document ID, earliest expiry date, how many of its chunks expire ("N of M": overdue or within the window, out of all) and whether it is overdue. Files without an expiry date never appear.
+- **Window**: `within_hours` is 1 to 8760 (one hour to one year) and optional; the default is 24. Overdue files are listed whatever the window. The answer names the window it used.
+- **Pages**: `limit` is 1 to 200, default 50; `total` counts all matching files. A next page keeps the window of the marker, so leave `within_hours` out; a different value is an error.
+- **Access rules**: files and chunks your key may not see are neither listed nor counted. Cleanup removes them all the same.
+- **Not the same as `expired_chunk_count`**: that number in `GET /status` counts overdue *chunks* in all collections, without access rules, so it does not add up to this list.
+
+An overdue file stays listed, and its content still turns up in search, until cleanup removes it (see below). A collection that has not been migrated to expiry support answers with an empty list. A very large collection can take longer than the CLI's 5-second timeout.
 
 ## Automatic pruning (maintenance loop)
 

@@ -412,7 +412,7 @@ curl -s http://localhost:8765/status \
   -H "Authorization: Bearer <your-api-key>" | python3 -m json.tool | grep -A 5 '"maintenance"'
 # Look for expired_chunk_count (live point-in-time count) and last_expired_pruned_at
 
-# Preview chunks expiring within the next 24 hours:
+# Preview the files that are overdue or expire within the next 24 hours:
 curl -s "http://localhost:8765/collections/<name>/expiring?within_hours=24" \
   -H "Authorization: Bearer <your-api-key>" | python3 -m json.tool
 ```
