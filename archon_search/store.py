@@ -321,7 +321,7 @@ STORE_SCHEMA_VERSION: int = 1
 # Number of chunks processed between progress_cb calls in apply_rewrite_migration.
 _MIGRATION_PROGRESS_INTERVAL: int = 100
 
-# Hard ceiling for query_expiring_chunks scan to avoid runaway scans on large collections.
+# Batch size of prune_expired_chunks: the expired rows one pass reads, to avoid runaway scans on large collections.
 _EXPIRING_SCAN_CEILING: int = 10_000
 
 # ---------------------------------------------------------------------------
@@ -3267,105 +3267,6 @@ class SearchStore:
                 columns.append("acl")
             rows = await table.query().select(columns).to_arrow()
             return await asyncio.to_thread(_expiring_documents, rows, namespace, now, cutoff)
-
-    async def query_expiring_chunks(
-        self,
-        collection: str,
-        namespace: str,
-        within_seconds: int,
-        limit: int = 50,
-        cursor: str | None = None,
-    ) -> tuple[list[dict], str | None]:
-        """Return chunks expiring within *within_seconds* seconds from now.
-
-        Excludes already-expired chunks (``expires_at < now``) and chunks with
-        ``expires_at = null`` (no expiry).
-
-        Returns ``(items, next_cursor)`` where items are dicts with keys:
-        ``chunk_id``, ``doc_id``, ``source_path``, ``expires_at``.
-
-        Cursor is a composite opaque string ``"{expires_at_iso}::{chunk_id}"``.
-        Results are sorted by ``(expires_at ASC, chunk_id ASC)``.
-
-        Pre-migration guard: if the ``expires_at`` column is absent, returns ``([], None)``.
-
-        At most ``_EXPIRING_SCAN_CEILING`` rows are fetched from the store to avoid runaway
-        scans on very large collections.
-        """
-        self._validate_collection(collection)
-        if within_seconds <= 0:
-            raise ValueError(f"within_seconds must be positive, got {within_seconds!r}")
-        db = self._require_connected()
-        try:
-            table = await db.open_table(collection)
-        except ValueError:
-            return [], None
-
-        schema = await table.schema()
-        if "expires_at" not in schema.names:
-            return [], None
-
-        now = datetime.now(UTC)
-        cutoff = now + timedelta(seconds=within_seconds)
-        now_iso = normalize_iso_utc(now)
-        cutoff_iso = normalize_iso_utc(cutoff)
-
-        base_pred = (
-            "expires_at IS NOT NULL AND expires_at >= " + _sql_quote_str(now_iso)
-            + " AND expires_at <= " + _sql_quote_str(cutoff_iso)
-        )
-
-        if cursor is not None:
-            # cursor format: "{expires_at_iso}::{chunk_id}"
-            sep_idx = cursor.find("::")
-            if sep_idx == -1:
-                predicate = base_pred
-            else:
-                cursor_expires_at = cursor[:sep_idx]
-                cursor_chunk_id = cursor[sep_idx + 2:]
-                predicate = (
-                    "(" + base_pred + ") AND ("
-                    + "expires_at > " + _sql_quote_str(cursor_expires_at)
-                    + " OR (expires_at = " + _sql_quote_str(cursor_expires_at)
-                    + " AND chunk_id > " + _sql_quote_str(cursor_chunk_id) + "))"
-                )
-        else:
-            predicate = base_pred
-
-        # Fetch all matching rows up to hard ceiling (no ORDER BY in LanceDB where), sort Python-side.
-        # Using limit + 1 would be wrong here because LanceDB's .limit() is a scan-level cap applied
-        # before Python-side sort — fetching only limit+1 rows in storage order and sorting them would
-        # produce wrong pagination results for large datasets.
-        raw_rows = (
-            await table.query()
-            .where(predicate)
-            .select(["chunk_id", "doc_id", "source_path", "expires_at"])
-            .limit(_EXPIRING_SCAN_CEILING)
-            .to_list()
-        )
-
-        # Sort by (expires_at ASC, chunk_id ASC) Python-side
-        raw_rows.sort(key=lambda r: (r["expires_at"] or "", r["chunk_id"]))
-
-        next_cursor: str | None
-        if len(raw_rows) > limit:
-            page_rows = raw_rows[:limit]
-            last = page_rows[-1]
-            next_cursor = (last["expires_at"] or "") + "::" + last["chunk_id"]
-        else:
-            page_rows = raw_rows
-            next_cursor = None
-
-        items = [
-            {
-                "chunk_id": r["chunk_id"],
-                "doc_id": r["doc_id"],
-                "source_path": r["source_path"],
-                "expires_at": r["expires_at"],
-            }
-            for r in page_rows
-        ]
-        return items, next_cursor
 
     async def prune_expired_chunks(self, collection: str, namespace: str) -> list[str]:
         """Delete expired chunks and return doc_ids whose chunks are all gone.

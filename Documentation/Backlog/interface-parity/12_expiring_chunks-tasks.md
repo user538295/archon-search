@@ -99,7 +99,7 @@ flowchart LR
         - #integration_test — `test_listExpiring_visibilityAndFailures` — never-ingested folder reads no chunks and is not visible to another namespace; ownership race is "not visible"; unreadable metadata or table is `METADATA_STORE_ERROR` (S19, S23, S24, S25)
         - #integration_test — `test_listExpiring_removesNothing` — overdue files stay listed after repeated listing, with cleanup off (S39)
 
-- [ ] **BE-3** — Cut REST `GET /collections/{name}/expiring` over to the service and remove the chunk-level read (C1, C3) #backend-role
+- [x] **BE-3** — Cut REST `GET /collections/{name}/expiring` over to the service and remove the chunk-level read (C1, C3) #backend-role
     - Interface Adapter · 6.0h
     - needs BE-2 · completes C1, C3, S2, S6, S8, S9, S16, S17, S18, S21, S23, S29, S35, S39, S41
     - Characterize first what stays (FastAPI's list-shaped `422` for the bounds, empty answer before migration), and write failing route tests for the hidden-file leak and the 10,000-chunk cut.

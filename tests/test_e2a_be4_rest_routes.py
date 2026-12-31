@@ -1,6 +1,6 @@
 """Tests for E2a BE-4: REST route changes for TTL, scoping, and expiry endpoint.
 
-Unit tests (1–8) use a mock search_store; integration tests (9–13) use
+The unit tests use a mock search_store or none; the integration tests use
 make_real_app + direct store injection.
 """
 from __future__ import annotations
@@ -19,11 +19,7 @@ from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
 from archon_search.server.app import create_app
 from archon_search.server.routes_jobs import IngestRequest
-from archon_search.server.schemas import (
-    ExpiringChunkItem,
-    ExpiringChunksResponse,
-    PatchCollectionBody,
-)
+from archon_search.server.schemas import PatchCollectionBody
 from archon_search.sync import path_to_collection_name
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests.integration.conftest import make_real_app
@@ -37,7 +33,6 @@ MAX_SCOPE_ITEM_LEN: int = 255
 MAX_SCOPE_LIST_ITEMS: int = 100
 SECONDS_PER_HOUR: int = 3_600
 MIN_WITHIN_HOURS: int = 1
-MAX_WITHIN_HOURS: int = 8_760
 EMBEDDING_DIM: int = 4  # stub embedder uses 4-dim vectors
 
 pytestmark = pytest.mark.integration  # integration marker for the file's slow tests
@@ -71,34 +66,6 @@ def _make_be4_patch_app(
     with_locked_collection_meta(mock_store)
     mock_store.count_documents = AsyncMock(return_value=0)
     mock_store.get_acl_stats = AsyncMock(return_value=(0, 0))
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-    mock_store.query_expiring_chunks = AsyncMock(return_value=([], None))
-    app.state.search_store = mock_store
-
-    key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
-    client = TestClient(app, headers={"Authorization": f"Bearer {key}"})
-    return client, mock_store
-
-
-def _make_expiring_app(
-    tmp_path: Path,
-    tmp_store: JobStore,
-    *,
-    meta: CollectionMeta | None = None,
-    query_result: tuple[list[dict], str | None] = ([], None),
-) -> tuple[TestClient, MagicMock]:
-    """Create a TestClient for GET /collections/{name}/expiring tests."""
-    src = tmp_path / "docs"
-    src.mkdir(exist_ok=True)
-    cfg = SearchConfig()
-    cfg.db_path = str(tmp_path / "search")
-    app = create_app(cfg, tmp_store)
-
-    mock_store = MagicMock()
-    mock_store.get_collection_meta = AsyncMock(return_value=meta)
-    mock_store.query_expiring_chunks = AsyncMock(return_value=query_result)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
@@ -184,42 +151,6 @@ def test_ingest_request_scope_list_max_items() -> None:
     too_many = ["scope"] * (MAX_SCOPE_LIST_ITEMS + 1)
     with pytest.raises(ValidationError):
         IngestRequest(collection="col", chunk_scopes=too_many)
-
-
-# ---------------------------------------------------------------------------
-# Unit tests — 4. ExpiringChunksResponse schema
-# ---------------------------------------------------------------------------
-
-
-def test_expiring_chunks_response_schema() -> None:
-    """ExpiringChunksResponse has items, next_cursor, and page_count fields."""
-    item = ExpiringChunkItem(
-        chunk_id="cid-001",
-        doc_id="did-001",
-        source_path="/tmp/doc.txt",
-        expires_at="2030-01-01T00:00:00.000000Z",
-    )
-    resp = ExpiringChunksResponse(items=[item], next_cursor=None, page_count=1)
-    assert resp.items[0].chunk_id == "cid-001"
-    assert resp.next_cursor is None
-    assert resp.page_count == 1
-
-
-# ---------------------------------------------------------------------------
-# Unit tests — 5. GET /collections/{name}/expiring validation
-# ---------------------------------------------------------------------------
-
-
-def test_get_expiring_within_hours_ge1(
-    tmp_path: Path,
-    tmp_store: JobStore,
-) -> None:
-    """within_hours=0 raises 422 (ge=1 constraint)."""
-    meta = CollectionMeta(name="col", namespace="default")
-    client, _ = _make_expiring_app(tmp_path, tmp_store, meta=meta)
-
-    resp = client.get("/collections/col/expiring", params={"within_hours": 0})
-    assert resp.status_code == 422, f"expected 422, got {resp.status_code}: {resp.text}"
 
 
 # ---------------------------------------------------------------------------
@@ -411,11 +342,11 @@ def test_get_expiring_returns_correct_window(
         assert data["items"][0]["doc_id"] == soon_doc_id
 
 
-def test_get_expiring_excludes_already_expired(
+def test_get_expiring_includes_already_expired(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Already-expired chunks (expires_at < now) are excluded from GET /expiring (S11)."""
+    """A file whose chunks are already expired is listed first and marked overdue (S11)."""
     from archon_search._types import normalize_iso_utc
 
     col = "be4-already-expired"
@@ -448,16 +379,17 @@ def test_get_expiring_excludes_already_expired(
         )
         assert resp.status_code == 200, f"expected 200, got {resp.status_code}: {resp.text}"
         data = resp.json()
-        chunk_ids = {item["doc_id"] for item in data["items"]}
-        assert past_doc_id not in chunk_ids, "already-expired chunk must not appear in /expiring"
-        assert soon_doc_id in chunk_ids, "chunk expiring in 30 min must appear in /expiring"
+        assert [(item["doc_id"], item["overdue"]) for item in data["items"]] == [
+            (past_doc_id, True),
+            (soon_doc_id, False),
+        ]
 
 
-def test_get_expiring_chunks_cursor_pagination(
+def test_get_expiring_documents_cursor_pagination(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Cursor pagination: 3 expiring chunks with limit=1 yields 3 pages with correct items (S12)."""
+    """Cursor pagination: 3 expiring files with limit=1 yields 3 pages in date order (S12)."""
     from archon_search._types import normalize_iso_utc
 
     col = "be4-expiring-pagination"
@@ -467,7 +399,7 @@ def test_get_expiring_chunks_cursor_pagination(
 
         import hashlib
 
-        # 3 chunks expiring at different times within the next hour
+        # 3 files expiring at different times within the next hour
         chunks = []
         doc_ids = []
         for i in range(3):
@@ -511,9 +443,9 @@ def test_get_expiring_chunks_cursor_pagination(
         assert len(page3["items"]) == 1, f"expected 1 item on page 3, got {len(page3['items'])}"
         assert page3["next_cursor"] is None, "page 3 (last) must have next_cursor=None"
 
-        # All 3 doc_ids must appear exactly once across 3 pages
-        seen = {page1["items"][0]["doc_id"], page2["items"][0]["doc_id"], page3["items"][0]["doc_id"]}
-        assert seen == set(doc_ids), f"expected all 3 doc_ids across pages, got {seen}"
+        # The pages follow the expiry order, each file exactly once
+        walked = [page["items"][0]["doc_id"] for page in (page1, page2, page3)]
+        assert walked == doc_ids, f"expected the files in date order, got {walked}"
 
 
 def test_patch_collection_default_ttl_new_ingest_picks_it_up(
@@ -615,75 +547,3 @@ def test_patch_collection_default_ttl_seconds_validation() -> None:
     # INT32_MAX + 1 is rejected
     with pytest.raises(ValidationError):
         PatchCollectionBody(default_ttl_seconds=INT32_MAX + 1)
-
-
-# ---------------------------------------------------------------------------
-# Integration test — tiebreak pagination when chunks share the same expires_at
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.integration
-def test_get_expiring_chunks_cursor_tiebreak_same_expires_at(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Pagination uses chunk_id as tiebreaker when two chunks share the same expires_at (E2a BE-4)."""
-    from archon_search._types import normalize_iso_utc
-
-    col = "be4-tiebreak-col"
-
-    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
-        store = client.app.state.search_store
-
-        import hashlib
-
-        # Create two chunks with IDENTICAL expires_at (same second precision)
-        shared_expires_at = normalize_iso_utc(datetime.now(UTC) + timedelta(hours=1))
-
-        path_a = "/docs/tiebreak_a.txt"
-        doc_id_a = hashlib.sha256(path_a.encode()).hexdigest()
-
-        path_b = "/docs/tiebreak_b.txt"
-        doc_id_b = hashlib.sha256(path_b.encode()).hexdigest()
-
-        chunk_a = _make_chunk(doc_id_a, 0, "chunk a text", path_a, expires_at=shared_expires_at)
-        chunk_b = _make_chunk(doc_id_b, 0, "chunk b text", path_b, expires_at=shared_expires_at)
-
-        asyncio.run(_inject_chunks(store, col, [chunk_a, chunk_b]))
-
-        # Page 1: limit=1, expect exactly one item
-        resp1 = client.get(
-            f"/collections/{col}/expiring",
-            params={"within_hours": 2, "limit": 1},
-            headers=_auth(api_key),
-        )
-        assert resp1.status_code == 200, f"page 1 failed: {resp1.status_code} {resp1.text}"
-        page1 = resp1.json()
-        assert len(page1["items"]) == 1, f"expected 1 item on page 1, got {page1['items']}"
-        assert page1["next_cursor"] is not None, "page 1 must have a next_cursor (2nd chunk pending)"
-        chunk_id_1 = page1["items"][0]["chunk_id"]
-
-        # Page 2: follow cursor, expect the second item
-        resp2 = client.get(
-            f"/collections/{col}/expiring",
-            params={"within_hours": 2, "limit": 1, "cursor": page1["next_cursor"]},
-            headers=_auth(api_key),
-        )
-        assert resp2.status_code == 200, f"page 2 failed: {resp2.status_code} {resp2.text}"
-        page2 = resp2.json()
-        assert len(page2["items"]) == 1, f"expected 1 item on page 2, got {page2['items']}"
-        assert page2["next_cursor"] is None, "page 2 (last) must have next_cursor=None"
-        chunk_id_2 = page2["items"][0]["chunk_id"]
-
-        # The two pages must return different chunks and together cover both chunks
-        assert chunk_id_1 != chunk_id_2, "pages must return different chunks"
-        # Ordering: chunk_id is the tiebreaker, so page 1 must have the lexicographically smaller id
-        assert chunk_id_1 < chunk_id_2, (
-            f"chunk_id tiebreak violated: page1={chunk_id_1!r} >= page2={chunk_id_2!r}"
-        )
-        # Both chunk_ids must correspond to one of our injected chunks
-        expected_chunk_ids = {chunk_a.chunk_id, chunk_b.chunk_id}
-        seen_chunk_ids = {chunk_id_1, chunk_id_2}
-        assert seen_chunk_ids == expected_chunk_ids, (
-            f"expected chunk_ids {expected_chunk_ids}, got {seen_chunk_ids}"
-        )

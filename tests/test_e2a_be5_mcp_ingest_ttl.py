@@ -420,8 +420,8 @@ def test_mcp_ingest_file_with_ttl_stores_expires_at(tmp_path: Any, monkeypatch: 
         )
 
         # TTL verification: the chunk appears in the /expiring endpoint (within_hours=3 > 2h TTL).
-        # The /expiring route only requires the collection to exist in the namespace
-        # meta table — no config-path registration needed.
+        # The collection has a metadata row in the caller's namespace, so it is visible
+        # without a config-path registration.
         expiring_resp = client.get(
             f"/collections/{collection}/expiring?within_hours=3",
             headers={"Authorization": f"Bearer {api_key}"},
@@ -435,8 +435,8 @@ def test_mcp_ingest_file_with_ttl_stores_expires_at(tmp_path: Any, monkeypatch: 
             f"Expected at least one chunk in /expiring after ingest with chunk_ttl_seconds=7200; "
             f"got empty list. expiring_data={expiring_data!r}"
         )
-        # Verify expires_at is present on the item
+        # Verify the expiry date is present on the item
         first_item = items[0]
-        assert first_item.get("expires_at") is not None, (
-            f"expires_at must not be null on expiring item; got: {first_item!r}"
+        assert first_item.get("earliest_expires_at") is not None, (
+            f"earliest_expires_at must not be null on expiring item; got: {first_item!r}"
         )

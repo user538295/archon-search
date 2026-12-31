@@ -27,6 +27,8 @@ from archon_search.config import SearchConfig, save_config
 from archon_search.constants import (
     DESCRIBE_MANUAL_DETAIL,
     DESCRIBE_NOT_CONFIGURED_DETAIL,
+    EXPIRING_MAX_WITHIN_HOURS,
+    EXPIRING_MIN_WITHIN_HOURS,
 )
 from archon_search.description_change import (
     DescriptionChangeStatus,
@@ -82,8 +84,7 @@ from archon_search.server.schemas import (
     DocumentDeleteResponse,
     DocumentListResponse,
     ErrorDetail,
-    ExpiringChunkItem,
-    ExpiringChunksResponse,
+    ExpiringDocumentsResponse,
     JobResponse,
     MigrateInPlaceResponse,
     MigrateRequest,
@@ -92,8 +93,10 @@ from archon_search.server.schemas import (
     PatchCollectionBody,
     SetDescriptionBody,
     documents_422_response,
+    expiring_422_response,
     render_collection_detail,
     render_collection_summary,
+    render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
 from archon_search.services.collections_service import lookup_visible
@@ -103,6 +106,7 @@ from archon_search.services.container import (
 )
 from archon_search.services.documents_service import (
     DocumentsDeleteCommand,
+    DocumentsExpiringCommand,
     DocumentsListCommand,
 )
 from archon_search.services.service_error import (
@@ -901,42 +905,48 @@ async def delete_collection_document(name: str, doc_id: str, request: Request) -
     return DocumentDeleteResponse(deleted=outcome.deleted)
 
 
-_SECONDS_PER_HOUR: int = 3_600
-
-
 @router.get(
     "/{name}/expiring",
-    response_model=ExpiringChunksResponse,
-    responses={**_ERROR_401_404, 422: {"model": ErrorDetail}},
+    response_model=ExpiringDocumentsResponse,
+    responses={
+        **_ERROR_401_404,
+        422: expiring_422_response(),
+        503: {"model": ErrorDetail, "description": "The collection metadata or its chunks could not be read"},
+    },
 )
-async def get_expiring_chunks(
+async def list_expiring_documents(
     name: str,
     request: Request,
-    within_hours: int = Query(ge=1, le=8760),
+    within_hours: int | None = Query(
+        default=None,
+        ge=EXPIRING_MIN_WITHIN_HOURS,
+        le=EXPIRING_MAX_WITHIN_HOURS,
+        description="absent: the cursor's window, else 24",
+    ),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None),
-) -> ExpiringChunksResponse:
-    """List chunks expiring within *within_hours* hours (E2a BE-4).
+) -> ExpiringDocumentsResponse | JSONResponse:
+    """List the files of a collection that are overdue or expire within the window, soonest first.
 
-    - ``within_hours``: 1–8760 (1 hour to 1 year); required.
+    - One row per file, counted over the chunks the caller may see; files without an expiry date never appear.
+    - ``within_hours``: 1–8760; absent, the cursor's window, else 24.
     - ``limit``: 1–200, default 50.
-    - ``cursor``: opaque cursor from a previous response's ``next_cursor``.
-    - Returns 404 when the collection does not exist in the caller's namespace.
-    - Already-expired chunks are excluded; chunks with no expiry are excluded.
+    - ``cursor``: the opaque ``next_cursor`` of the previous response. It keeps that page's window; naming a
+      different ``within_hours``, or passing anything that is not such a marker, is 422.
+    - A configured folder never synced is an empty page in the default namespace.
+    - Returns 404 when the caller cannot see the collection, 503 if it cannot be read.
     """
-    ns: str = request.state.namespace
-    search_store = request.app.state.search_store
-
-    meta = await search_store.get_collection_meta(name, namespace=ns)
-    if meta is None:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    within_seconds = within_hours * _SECONDS_PER_HOUR
-    items_raw, next_cursor = await search_store.query_expiring_chunks(
-        name, ns, within_seconds, limit, cursor
-    )
-    items = [ExpiringChunkItem(**row) for row in items_raw]
-    return ExpiringChunksResponse(items=items, next_cursor=next_cursor, page_count=len(items))
+    service = build_documents_service_from_state(request.app.state)
+    try:
+        outcome = await service.list_expiring(
+            DocumentsExpiringCommand(collection=name, within_hours=within_hours, limit=limit, cursor=cursor),
+            caller_identity(request),
+        )
+    except ServiceError as error:
+        return _error_response(error)
+    if outcome is None:
+        raise _collection_not_found(name)
+    return render_documents_expiring_outcome(outcome)
 
 
 _ERROR_401_404_409_422_503 = {

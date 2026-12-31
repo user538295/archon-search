@@ -331,8 +331,8 @@ REGISTRY = [
         ],
     },
     {
-        "name": "S12 Expiring chunks",
-        "service_method": None,
+        "name": "S12 Expiring documents",
+        "service_method": "DocumentsService.list_expiring",
         "claims": [
             {
                 "surface": "rest",

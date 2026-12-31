@@ -137,7 +137,7 @@ def test_ingest_with_ttl_appears_in_expiring_endpoint(
         )
 
         # Verify expires_at ≈ now + 3600s (request-level wins, NOT collection default 7200s).
-        raw_expires_at = data["items"][0]["expires_at"]
+        raw_expires_at = data["items"][0]["earliest_expires_at"]
         actual_expires_at = datetime.fromisoformat(raw_expires_at)
         if actual_expires_at.tzinfo is None:
             actual_expires_at = actual_expires_at.replace(tzinfo=UTC)
@@ -214,7 +214,7 @@ def test_patch_collection_default_ttl_applies_to_new_ingest(
         )
 
         # Verify expires_at ≈ now + 3600s.
-        raw_expires_at = data["items"][0]["expires_at"]
+        raw_expires_at = data["items"][0]["earliest_expires_at"]
         actual_expires_at = datetime.fromisoformat(raw_expires_at)
         if actual_expires_at.tzinfo is None:
             actual_expires_at = actual_expires_at.replace(tzinfo=UTC)

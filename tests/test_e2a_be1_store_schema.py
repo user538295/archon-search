@@ -235,8 +235,8 @@ async def test_schema_version_upgrade_0_to_1_runs_both_migrations(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_query_expiring_chunks_real_store(tmp_path):
-    """Ingest chunk with expires_at; query_expiring_chunks returns it within the window."""
+async def test_list_expiring_documents_real_store(tmp_path):
+    """Ingest chunk with expires_at; list_expiring_documents returns it within the window."""
     from datetime import UTC
 
     store = SearchStore(tmp_path / "db")
@@ -278,20 +278,19 @@ async def test_query_expiring_chunks_real_store(tmp_path):
             "scopes": None,
         }])
 
-        # Query with 2-hour window
-        items, next_cursor = await store.query_expiring_chunks("testcol", "default", within_seconds=7200, limit=10)
-        assert len(items) == 1
-        assert items[0]["chunk_id"] == chunk_id
-        assert items[0]["expires_at"] == future_expires
-        assert next_cursor is None
+        # Read with a 2-hour window
+        files = await store.list_expiring_documents(
+            "testcol", "default", now_iso, normalize_iso_utc(now + timedelta(hours=2))
+        )
+        assert [(f.doc_id, f.earliest_expires_at, f.overdue) for f in files] == [(doc_id, future_expires, False)]
     finally:
         await store.disconnect()
 
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_query_expiring_chunks_returns_within_window(tmp_path):
-    """Chunks outside the window are excluded from query_expiring_chunks."""
+async def test_list_expiring_documents_returns_within_window(tmp_path):
+    """Chunks outside the window are excluded from list_expiring_documents."""
     from datetime import UTC
 
     store = SearchStore(tmp_path / "db")
@@ -335,73 +334,18 @@ async def test_query_expiring_chunks_returns_within_window(tmp_path):
             },
         ])
 
-        items, _ = await store.query_expiring_chunks("col", "default", within_seconds=7200, limit=10)
-        returned_chunk_ids = [item["chunk_id"] for item in items]
-        assert c1_id + "-000000" in returned_chunk_ids
-        assert c2_id + "-000000" not in returned_chunk_ids
+        files = await store.list_expiring_documents(
+            "col", "default", now_iso, normalize_iso_utc(now + timedelta(hours=2))
+        )
+        assert [f.doc_id for f in files] == [c1_id]
     finally:
         await store.disconnect()
 
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_query_expiring_chunks_excludes_already_expired(tmp_path):
-    """Chunks with expires_at < now are excluded from query_expiring_chunks."""
-    from datetime import UTC
-
-    store = SearchStore(tmp_path / "db")
-    await store.connect()
-    try:
-        await store._run_startup_migrations()
-        await store.ensure_collection("col", embedding_dim=4)
-        pending = await store.pending_migrations("col", "default")
-        if pending:
-            await store.apply_in_place_migrations("col", "default", pending)
-
-        now = datetime.now(UTC)
-        now_iso = normalize_iso_utc(now)
-        db = store._require_connected()
-        table = await db.open_table("col")
-
-        # Chunk already expired
-        c_id = "d" * 64
-        c_expires = normalize_iso_utc(now - timedelta(hours=1))
-        # Valid chunk within window — proves the method can return results and we are not just checking an empty list
-        valid_id = "da" * 32
-        valid_expires = normalize_iso_utc(now + timedelta(hours=1))
-
-        await table.add([
-            {
-                "doc_id": c_id, "chunk_id": c_id + "-000000",
-                "text": "expired", "vector": [0.1, 0.2, 0.3, 0.4],
-                "source_path": "/e.txt", "indexed_at": now_iso,
-                "file_type": "", "language": "", "metadata": "{}",
-                "custom_score": None, "ingested_by": "cli", "updated_at": now_iso,
-                "acl": None, "expires_at": c_expires, "scopes": None,
-            },
-            {
-                "doc_id": valid_id, "chunk_id": valid_id + "-000000",
-                "text": "valid", "vector": [0.1, 0.2, 0.3, 0.4],
-                "source_path": "/e2.txt", "indexed_at": now_iso,
-                "file_type": "", "language": "", "metadata": "{}",
-                "custom_score": None, "ingested_by": "cli", "updated_at": now_iso,
-                "acl": None, "expires_at": valid_expires, "scopes": None,
-            },
-        ])
-
-        items, _ = await store.query_expiring_chunks("col", "default", within_seconds=7200, limit=10)
-        chunk_ids = [item["chunk_id"] for item in items]
-        # The valid chunk must appear; the expired chunk must not
-        assert valid_id + "-000000" in chunk_ids
-        assert not any(item["chunk_id"] == c_id + "-000000" for item in items)
-    finally:
-        await store.disconnect()
-
-
-@pytest.mark.asyncio
-@pytest.mark.integration
-async def test_query_expiring_chunks_excludes_null_expires(tmp_path):
-    """Chunks with expires_at=null are excluded from query_expiring_chunks."""
+async def test_list_expiring_documents_excludes_null_expires(tmp_path):
+    """Chunks with expires_at=null are excluded from list_expiring_documents."""
     from datetime import UTC
 
     store = SearchStore(tmp_path / "db")
@@ -442,11 +386,11 @@ async def test_query_expiring_chunks_excludes_null_expires(tmp_path):
             },
         ])
 
-        items, _ = await store.query_expiring_chunks("col", "default", within_seconds=7200, limit=10)
-        chunk_ids = [item["chunk_id"] for item in items]
-        # The valid chunk must appear; the null-expires chunk must not
-        assert valid_id + "-000000" in chunk_ids
-        assert not any(item["chunk_id"] == c_id + "-000000" for item in items)
+        files = await store.list_expiring_documents(
+            "col", "default", now_iso, normalize_iso_utc(now + timedelta(hours=2))
+        )
+        # The valid chunk's file must appear; the null-expires one must not
+        assert [f.doc_id for f in files] == [valid_id]
     finally:
         await store.disconnect()
 
@@ -641,68 +585,8 @@ async def test_list_documents_on_pre_e2a_store_returns_empty_scopes(tmp_path):
 
 @pytest.mark.asyncio
 @pytest.mark.integration
-async def test_query_expiring_chunks_cursor_pagination(tmp_path):
-    """query_expiring_chunks cursor pagination returns chunks in (expires_at, chunk_id) order."""
-    from datetime import UTC
-
-    from archon_search._types import normalize_iso_utc
-
-    store = SearchStore(tmp_path / "db")
-    await store.connect()
-    try:
-        await store._run_startup_migrations()
-        await store.ensure_collection("col", embedding_dim=4)
-        pending = await store.pending_migrations("col", "default")
-        if pending:
-            await store.apply_in_place_migrations("col", "default", pending)
-
-        now = datetime.now(UTC)
-        db = store._require_connected()
-        table = await db.open_table("col")
-
-        # 3 chunks with different expires_at, 1h apart
-        chunks_data = [
-            ("c" * 64, normalize_iso_utc(now + timedelta(hours=1))),
-            ("d" * 64, normalize_iso_utc(now + timedelta(hours=2))),
-            ("e" * 64, normalize_iso_utc(now + timedelta(hours=3))),
-        ]
-        now_iso = normalize_iso_utc(now)
-        for doc_id, expires in chunks_data:
-            await table.add([{
-                "doc_id": doc_id, "chunk_id": doc_id + "-000000",
-                "text": "test", "vector": [0.1, 0.2, 0.3, 0.4],
-                "source_path": "/i.txt", "indexed_at": now_iso,
-                "file_type": "", "language": "", "metadata": "{}",
-                "custom_score": None, "ingested_by": "cli", "updated_at": now_iso,
-                "acl": None, "expires_at": expires, "scopes": None,
-            }])
-
-        # Page 1: limit=1
-        items1, cursor1 = await store.query_expiring_chunks("col", "default", within_seconds=4 * 3600, limit=1)
-        assert len(items1) == 1
-        assert cursor1 is not None
-        # First chunk should be the one expiring soonest
-        assert items1[0]["expires_at"] == chunks_data[0][1]
-
-        # Page 2
-        items2, cursor2 = await store.query_expiring_chunks("col", "default", within_seconds=4 * 3600, limit=1, cursor=cursor1)
-        assert len(items2) == 1
-        assert cursor2 is not None
-        assert items2[0]["expires_at"] == chunks_data[1][1]
-
-        # Page 3
-        items3, cursor3 = await store.query_expiring_chunks("col", "default", within_seconds=4 * 3600, limit=1, cursor=cursor2)
-        assert len(items3) == 1
-        assert cursor3 is None  # last page
-        assert items3[0]["expires_at"] == chunks_data[2][1]
-    finally:
-        await store.disconnect()
-
-
-@pytest.mark.asyncio
-@pytest.mark.integration
-async def test_query_expiring_chunks_pre_migration_returns_empty(tmp_path):
-    """query_expiring_chunks on a table without expires_at column returns ([], None)."""
+async def test_list_expiring_documents_pre_migration_returns_empty(tmp_path):
+    """list_expiring_documents on a table without expires_at column returns []."""
     import lancedb
     import pyarrow as pa
 
@@ -730,28 +614,10 @@ async def test_query_expiring_chunks_pre_migration_returns_empty(tmp_path):
     store = SearchStore(db_path)
     await store.connect()
     try:
-        items, cursor = await store.query_expiring_chunks("oldcol", "default", within_seconds=3600, limit=10)
-        assert items == []
-        assert cursor is None
-    finally:
-        await store.disconnect()
-
-
-@pytest.mark.asyncio
-@pytest.mark.integration
-async def test_query_expiring_chunks_raises_on_nonpositive_within_seconds(tmp_path):
-    """query_expiring_chunks raises ValueError for within_seconds <= 0."""
-    store = SearchStore(tmp_path / "db")
-    await store.connect()
-    try:
-        await store._run_startup_migrations()
-        await store.ensure_collection("col", embedding_dim=4)
-
-        import pytest as _pytest
-        with _pytest.raises(ValueError, match="within_seconds must be positive"):
-            await store.query_expiring_chunks("col", "default", within_seconds=0, limit=10)
-
-        with _pytest.raises(ValueError, match="within_seconds must be positive"):
-            await store.query_expiring_chunks("col", "default", within_seconds=-1, limit=10)
+        now = datetime.now(UTC)
+        files = await store.list_expiring_documents(
+            "oldcol", "default", normalize_iso_utc(now), normalize_iso_utc(now + timedelta(hours=1))
+        )
+        assert files == []
     finally:
         await store.disconnect()

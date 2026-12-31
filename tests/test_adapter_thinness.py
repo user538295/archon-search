@@ -53,6 +53,10 @@ The delete bodies (S11), ``delete_collection_document`` of ``routes_collections.
 ``mcp.py``, are scanned for those document names plus ``delete_document``, ``pipeline``, ``collection_owners`` and
 ``is_valid_doc_id`` (:data:`_DELETE_BANNED_NAMES`); the tool's own-name string is allowed too.
 
+The expiring list body (S12), ``list_expiring_documents`` of ``routes_collections.py``, is scanned for the document names
+plus the two expiring store method names, ``datetime``, ``timedelta``, ``normalize_iso_utc`` and the default window
+(:data:`_EXPIRING_BANNED_NAMES`): the window and the clock are the service's.
+
 Accepted blind spots of the import scan (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a
 module, ``from pkg import *``, a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
 attribute of an allowed one (``services.container`` re-exporting it). A violation whose module reads ``helper X`` means the
@@ -145,6 +149,17 @@ _DOCUMENT_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
 _DELETE_ROUTE_HANDLER = "delete_collection_document"
 _DELETE_MCP_TOOL = "delete_document"
 _DELETE_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {"delete_document", "pipeline", "collection_owners", "is_valid_doc_id"}
+# Expiring scope: the expiring list body also holds no expiring store read and no clock or date arithmetic. The handler
+# is itself named like the new store method; a function's own definition name is not a use.
+_EXPIRING_ROUTE_HANDLER = "list_expiring_documents"
+_EXPIRING_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {
+    "list_expiring_documents",
+    "query_expiring_chunks",
+    "datetime",
+    "timedelta",
+    "normalize_iso_utc",
+    "EXPIRING_DEFAULT_WITHIN_HOURS",
+}
 # The MCP tool is named like a banned store method and passes that name to its render, which names it in the schema error:
 # that one string is allowed.
 _OWN_NAME_CALLS = frozenset({"_render_detail", "_schema_error"})
@@ -466,6 +481,9 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         found |= service_name_violations(
             source, file, function, _DELETE_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
         )
+    found |= service_name_violations(
+        collections_route_source, _ROUTES_COLLECTIONS, _EXPIRING_ROUTE_HANDLER, _EXPIRING_BANNED_NAMES, "documents"
+    )
     return found
 
 
@@ -660,10 +678,18 @@ async def delete_collection_document(name, doc_id, request):
 """
 
 
+_CLEAN_EXPIRING_ROUTE = """\
+@router.get("/{name}/expiring")
+async def list_expiring_documents(name, request):
+    outcome = await service.list_expiring(name, caller_identity(request))
+    return render_documents_expiring_outcome(outcome)
+"""
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
-    bodies and the two document list and two document delete bodies get their clean handlers unless the given source
-    defines its own."""
+    bodies, the two document list and two document delete bodies and the expiring list route body get their clean
+    handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
         path = root / relative
@@ -691,6 +717,8 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_DOCUMENTS_ROUTE}"
         if relative == _ROUTES_COLLECTIONS and "def delete_collection_document(" not in source:
             source += f"\n\n{_CLEAN_DELETE_ROUTE}"
+        if relative == _ROUTES_COLLECTIONS and "def list_expiring_documents(" not in source:
+            source += f"\n\n{_CLEAN_EXPIRING_ROUTE}"
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -1380,3 +1408,35 @@ def test_documentDeleteAdapters_areThin(tmp_path: Path, file: str, clean: str, f
 
     # ``in``: a banned name that is also a fixture tool's name adds a ``helper`` violation beside the direct one.
     assert ThinnessViolation(file, f"documents {name}", f"function {function}") in found
+
+
+@pytest.mark.parametrize("form", ["direct", "alias", "helper"])
+@pytest.mark.parametrize(
+    "name",
+    [
+        *_DOCUMENT_NAMES,
+        "list_expiring_documents",
+        "query_expiring_chunks",
+        "datetime",
+        "timedelta",
+        "normalize_iso_utc",
+        "EXPIRING_DEFAULT_WITHIN_HOURS",
+    ],
+)
+def test_expiringAdapters_areThin(tmp_path: Path, name: str, form: str) -> None:
+    """S12: each store read, visibility, default or clock use in a fake expiring list body is reported,
+    also through a module-level alias or a chain of helpers."""
+    literal = name == "default"
+    expression = '"default"' if literal else f"reader.{name}"
+    preamble, statement, reported = "", f"x = {expression}", f"documents {name}"
+    if form == "alias":
+        preamble = f"_alias = {expression}\n" if literal else f"from archon_search.constants import {name} as _alias\n"
+        statement = "x = _alias"
+    elif form == "helper":
+        preamble = f"def _inner():\n    return {expression}\n\n\ndef _outer():\n    return _inner()\n\n\n"
+        statement, reported = "_outer()", "documents helper _outer"
+    source = preamble + _inject(_CLEAN_EXPIRING_ROUTE, _EXPIRING_ROUTE_HANDLER, statement)
+
+    found = scan_adapters(_list_tree(tmp_path, _ROUTES_COLLECTIONS, source))
+
+    assert found == {ThinnessViolation(_ROUTES_COLLECTIONS, reported, f"function {_EXPIRING_ROUTE_HANDLER}")}

@@ -53,7 +53,10 @@ if TYPE_CHECKING:
         CollectionDetailRecord,
         CollectionRecord,
     )
-    from archon_search.services.documents_service import DocumentsListOutcome
+    from archon_search.services.documents_service import (
+        DocumentsExpiringOutcome,
+        DocumentsListOutcome,
+    )
     from archon_search.services.explain_service import (
         ExplainHit,
         ExplainOutcome,
@@ -360,31 +363,31 @@ class SearchStatusDetail(BaseModel):
     context_window_max: int
 
 
-class ExpiringChunkItem(BaseModel):
-    """One entry in an ExpiringChunksResponse (E2a BE-4).
+class ExpiringDocumentItem(BaseModel):
+    """One file of an ExpiringDocumentsResponse, counted over the chunks the caller may see.
 
-    Mirrors the dict shape returned by ``SearchStore.query_expiring_chunks``.
+    Mirrors the public fields of ``archon_search._types.ExpiringDocumentInfo``.
     """
 
-    chunk_id: str
     doc_id: str
     source_path: str
-    expires_at: str
+    earliest_expires_at: str
+    expiring_chunk_count: int
+    chunk_count: int
+    overdue: bool
 
 
-class ExpiringChunksResponse(BaseModel):
-    """Response for GET /collections/{name}/expiring (E2a BE-4).
+class ExpiringDocumentsResponse(BaseModel):
+    """Response for GET /collections/{name}/expiring: one page of files that are overdue or expire in the window.
 
-    ``items`` contains the current page of expiring chunks sorted by
-    ``(expires_at ASC, chunk_id ASC)``.  ``next_cursor`` is the opaque
-    cursor for the next page (``None`` on the last page).  ``page_count``
-    is the count of items in the current page (scan-bounded endpoint —
-    unlike ``DocumentListResponse.total``, there is no full-collection count).
+    ``within_hours`` is the window applied, ``next_cursor`` the opaque marker of the next page (``None`` on the last)
+    and ``total`` the count of matching files visible to the caller, independent of pagination.
     """
 
-    items: list[ExpiringChunkItem]
+    within_hours: int
+    items: list[ExpiringDocumentItem]
     next_cursor: str | None
-    page_count: int
+    total: int
 
 
 class DocumentInfoItem(BaseModel):
@@ -748,6 +751,15 @@ def documents_422_response() -> dict[str, Any]:
     return _validation_or_detail_422(
         "Request validation failure (`HTTPValidationError`, e.g. a `limit` outside 1-200); or a `cursor` "
         "the route rejects itself, with a string `detail` (`ErrorDetail`)."
+    )
+
+
+def expiring_422_response() -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for the 422 of GET /collections/{name}/expiring."""
+    return _validation_or_detail_422(
+        "Request validation failure (`HTTPValidationError`, e.g. a `within_hours` or `limit` out of bounds); or a "
+        "`cursor`, or a `within_hours` that differs from the cursor's, the route rejects itself, with a string "
+        "`detail` (`ErrorDetail`)."
     )
 
 
@@ -1603,6 +1615,16 @@ def render_documents_list_outcome(outcome: DocumentsListOutcome) -> DocumentList
     """The one render from a document list outcome to the list response, called by REST and MCP."""
     return DocumentListResponse(
         items=[DocumentInfoItem.model_validate(document, from_attributes=True) for document in outcome.items],
+        next_cursor=outcome.next_cursor,
+        total=outcome.total,
+    )
+
+
+def render_documents_expiring_outcome(outcome: DocumentsExpiringOutcome) -> ExpiringDocumentsResponse:
+    """The one render from an expiring-files outcome to its response."""
+    return ExpiringDocumentsResponse(
+        within_hours=outcome.within_hours,
+        items=[ExpiringDocumentItem.model_validate(document, from_attributes=True) for document in outcome.items],
         next_cursor=outcome.next_cursor,
         total=outcome.total,
     )

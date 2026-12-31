@@ -1178,20 +1178,28 @@
         "title": "ExcludedCollectionSchema",
         "type": "object"
       },
-      "ExpiringChunkItem": {
-        "description": "One entry in an ExpiringChunksResponse (E2a BE-4).\n\nMirrors the dict shape returned by ``SearchStore.query_expiring_chunks``.",
+      "ExpiringDocumentItem": {
+        "description": "One file of an ExpiringDocumentsResponse, counted over the chunks the caller may see.\n\nMirrors the public fields of ``archon_search._types.ExpiringDocumentInfo``.",
         "properties": {
-          "chunk_id": {
-            "title": "Chunk Id",
-            "type": "string"
+          "chunk_count": {
+            "title": "Chunk Count",
+            "type": "integer"
           },
           "doc_id": {
             "title": "Doc Id",
             "type": "string"
           },
-          "expires_at": {
-            "title": "Expires At",
+          "earliest_expires_at": {
+            "title": "Earliest Expires At",
             "type": "string"
+          },
+          "expiring_chunk_count": {
+            "title": "Expiring Chunk Count",
+            "type": "integer"
+          },
+          "overdue": {
+            "title": "Overdue",
+            "type": "boolean"
           },
           "source_path": {
             "title": "Source Path",
@@ -1199,20 +1207,22 @@
           }
         },
         "required": [
-          "chunk_id",
           "doc_id",
           "source_path",
-          "expires_at"
+          "earliest_expires_at",
+          "expiring_chunk_count",
+          "chunk_count",
+          "overdue"
         ],
-        "title": "ExpiringChunkItem",
+        "title": "ExpiringDocumentItem",
         "type": "object"
       },
-      "ExpiringChunksResponse": {
-        "description": "Response for GET /collections/{name}/expiring (E2a BE-4).\n\n``items`` contains the current page of expiring chunks sorted by\n``(expires_at ASC, chunk_id ASC)``.  ``next_cursor`` is the opaque\ncursor for the next page (``None`` on the last page).  ``page_count``\nis the count of items in the current page (scan-bounded endpoint \u2014\nunlike ``DocumentListResponse.total``, there is no full-collection count).",
+      "ExpiringDocumentsResponse": {
+        "description": "Response for GET /collections/{name}/expiring: one page of files that are overdue or expire in the window.\n\n``within_hours`` is the window applied, ``next_cursor`` the opaque marker of the next page (``None`` on the last)\nand ``total`` the count of matching files visible to the caller, independent of pagination.",
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/ExpiringChunkItem"
+              "$ref": "#/components/schemas/ExpiringDocumentItem"
             },
             "title": "Items",
             "type": "array"
@@ -1228,17 +1238,22 @@
             ],
             "title": "Next Cursor"
           },
-          "page_count": {
-            "title": "Page Count",
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "within_hours": {
+            "title": "Within Hours",
             "type": "integer"
           }
         },
         "required": [
+          "within_hours",
           "items",
           "next_cursor",
-          "page_count"
+          "total"
         ],
-        "title": "ExpiringChunksResponse",
+        "title": "ExpiringDocumentsResponse",
         "type": "object"
       },
       "ExplainNearMiss": {
@@ -5631,8 +5646,8 @@
     },
     "/collections/{name}/expiring": {
       "get": {
-        "description": "List chunks expiring within *within_hours* hours (E2a BE-4).\n\n- ``within_hours``: 1\u20138760 (1 hour to 1 year); required.\n- ``limit``: 1\u2013200, default 50.\n- ``cursor``: opaque cursor from a previous response's ``next_cursor``.\n- Returns 404 when the collection does not exist in the caller's namespace.\n- Already-expired chunks are excluded; chunks with no expiry are excluded.",
-        "operationId": "get_expiring_chunks_collections__name__expiring_get",
+        "description": "List the files of a collection that are overdue or expire within the window, soonest first.\n\n- One row per file, counted over the chunks the caller may see; files without an expiry date never appear.\n- ``within_hours``: 1\u20138760; absent, the cursor's window, else 24.\n- ``limit``: 1\u2013200, default 50.\n- ``cursor``: the opaque ``next_cursor`` of the previous response. It keeps that page's window; naming a\n  different ``within_hours``, or passing anything that is not such a marker, is 422.\n- A configured folder never synced is an empty page in the default namespace.\n- Returns 404 when the caller cannot see the collection, 503 if it cannot be read.",
+        "operationId": "list_expiring_documents_collections__name__expiring_get",
         "parameters": [
           {
             "in": "path",
@@ -5644,14 +5659,23 @@
             }
           },
           {
+            "description": "absent: the cursor's window, else 24",
             "in": "query",
             "name": "within_hours",
-            "required": true,
+            "required": false,
             "schema": {
-              "maximum": 8760,
-              "minimum": 1,
-              "title": "Within Hours",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "maximum": 8760,
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "absent: the cursor's window, else 24",
+              "title": "Within Hours"
             }
           },
           {
@@ -5688,7 +5712,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ExpiringChunksResponse"
+                  "$ref": "#/components/schemas/ExpiringDocumentsResponse"
                 }
               }
             },
@@ -5718,11 +5742,28 @@
             "content": {
               "application/json": {
                 "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/HTTPValidationError"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ErrorDetail"
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Request validation failure (`HTTPValidationError`, e.g. a `within_hours` or `limit` out of bounds); or a `cursor`, or a `within_hours` that differs from the cursor's, the route rejects itself, with a string `detail` (`ErrorDetail`)."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
                   "$ref": "#/components/schemas/ErrorDetail"
                 }
               }
             },
-            "description": "Unprocessable Entity"
+            "description": "The collection metadata or its chunks could not be read"
           }
         },
         "security": [
@@ -5730,7 +5771,7 @@
             "BearerAuth": []
           }
         ],
-        "summary": "Get Expiring Chunks"
+        "summary": "List Expiring Documents"
       }
     },
     "/collections/{name}/export": {
