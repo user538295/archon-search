@@ -47,7 +47,7 @@ from archon_search.services.container import (
     build_collection_registry_service_from_state,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import SearchStore
+from archon_search.store import CollectionOwnershipError, SearchStore
 from archon_search.sync import record_folder_names
 from archon_search.types import IngestJob
 from tests._parked_lock import parked_waiters, reaping
@@ -938,3 +938,86 @@ async def test_add_graphRemovalFails_stillAccepted(
     assert server.config.collections == [folder]
     assert await server.has_row("docs")
     assert any(r.levelno == logging.WARNING and "old graph data" in r.getMessage() for r in caplog.records)
+
+
+async def test_reservedNames_followAddDeleteAndRollback(server: _Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def free() -> bool:
+        try:
+            await server.store.assert_collection_creatable("docs", "tenant")
+        except CollectionOwnershipError:
+            return False
+        return True
+
+    folder = server.folder("docs")
+    with monkeypatch.context() as patch:
+        _fail_once(patch, server.job_store, "create")
+        await _add_refusal(server, folder)
+    assert await free(), "a failed add leaves the name free"
+
+    await _add(server, folder)
+    await server.runtime.free_slots_taken()
+    await server.store.delete_collection_meta("docs", "default")
+    assert not await free()
+
+    async def fail_drop(name: str) -> None:
+        assert await free(), "the delete delisted the folder"
+        raise OSError("drop")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server.store, "drop_collection_graph", fail_drop)
+        assert (await server.refusal("docs", _ADMIN)).kind is ServiceErrorKind.COLLECTION_DROP_FAILED
+    assert not await free(), "a failed drop lists the folder again"
+
+    with monkeypatch.context() as patch:
+        _fail_once(patch, collection_registry_service, "save_config")
+        assert (await server.refusal("docs", _ADMIN)).kind is ServiceErrorKind.CONFIG_PERSIST_FAILED
+    assert not await free()
+
+    assert await server.delete("docs", _ADMIN) == CollectionDeleteOutcome("docs")
+    assert await free()
+
+
+async def test_reservedNamesFailure_isLoggedAndKeepsTheRollback(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail(names: object) -> None:
+        raise OSError("reserve")
+
+    folder = server.folder("docs")
+    monkeypatch.setattr(server.store, "set_reserved_collection_names", fail)
+    with monkeypatch.context() as patch:
+        _fail_once(patch, server.job_store, "create")
+        assert (await _add_refusal(server, folder)).kind is ServiceErrorKind.ADD_FAILED
+    await _assert_add_taken_back(server)
+
+    await _add(server, folder)
+    await server.runtime.free_slots_taken()
+
+    async def fail_drop(name: str) -> None:
+        raise OSError("drop")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(server.store, "drop_collection_graph", fail_drop)
+        assert (await server.refusal("docs", _ADMIN)).kind is ServiceErrorKind.COLLECTION_DROP_FAILED
+    assert _saved_folders(server) == [folder]
+    assert "Could not reserve the configured folder names" in caplog.text
+
+
+@pytest.mark.parametrize("own_work", ["ingest", "graph_cleanup"])
+async def test_add_whileOwnWorkRunsBeforeTheRow_succeeds(server: _Server, own_work: str) -> None:
+    """S40: the namespace's ingest or graph cleanup of the name, with no row yet, does not turn its add away."""
+    folder = server.folder("docs")
+    if own_work == "ingest":
+        async with server.store.collection_writer("docs", "other"):
+            await server.store.ensure_collection("docs", _DIM, namespace="other")
+            await _add(server, folder, _OTHER_ADMIN)
+    else:
+        async with server.store.locked_collection("docs"):
+            addition = asyncio.create_task(_add(server, folder, _OTHER_ADMIN))
+            await _parked(server.store.lock_for("docs"), addition)
+            await server.store.drop_collection_graph("docs")
+        await addition
+
+    assert await server.store.collection_owners("docs") == {"other"}
+    await server.store.assert_collection_creatable("docs", "other")
+    await server.runtime.free_slots_taken()

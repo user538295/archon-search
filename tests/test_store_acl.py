@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pyarrow as pa
 import pytest
@@ -256,6 +256,7 @@ async def test_app_lifespan_calls_startup_migrations(tmp_path):
     # Replace the real store with a mock.
     mock_store = AsyncMock()
     mock_store.disconnect = AsyncMock()
+    mock_store.set_reserved_collection_names = MagicMock()
     app.state.search_store = mock_store
 
     # Patch telemetry writer attribute to avoid AttributeError in shutdown path.

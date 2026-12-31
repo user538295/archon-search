@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from archon_search.collection_meta import CollectionMeta
 from archon_search.config import load_config
 from archon_search.constants import INGEST_LOCK_TIMEOUT_S
 from archon_search.types import IngestJob, JobStatus
@@ -96,6 +97,9 @@ def test_restDelete_nonAdminRefused_nothingIndexedAndOwnListedName(
     ) as (client, _, key):
         config_path = persisting(client, tmp_path, key)
         user = client.portal.call(client.app.state.key_store.create, "default", None, None).token
+        # The team's collection was stored before the folder took the name: a new one would be refused.
+        row = CollectionMeta(name="taken", namespace="team", active_embedding_model=client.app.state.config.embedding_model)
+        client.portal.call(client.app.state.search_store.update_collection_meta, row)
         ingest_doc(client, "taken", "team text", str(tmp_path / "team.txt"), api_key=team_key)
 
         for name, caller in (("empty", user), ("taken", team_key)):

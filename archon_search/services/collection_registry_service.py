@@ -35,6 +35,7 @@ from archon_search.sync import (
     forget_folder_name,
     manifest_remove_entry,
     record_folder_names,
+    reserve_configured_names,
     sync_manifest_path,
 )
 from archon_search.types import IngestJob, JobStatus
@@ -351,6 +352,9 @@ class CollectionRegistryService:
             logger.exception("Failed to persist collection change to the config file")
             raise ServiceError(ServiceErrorKind.CONFIG_PERSIST_FAILED) from exc
         record_folder_names(config.db_path, {resolved: name})
+        # Reserved from here, but the caller takes the lock and writes the stub row later: until then nothing is stored,
+        # so a non-``default`` ingest of this name (the adding admin's namespace included) is refused.
+        reserve_configured_names(self._search_store, self._config)
         return name
 
     async def _stored_names(self) -> set[str]:
@@ -385,6 +389,7 @@ class CollectionRegistryService:
             config.collections.remove(resolved)
         if resolved not in _resolved_paths(config.collections + config.pinned_collections):
             forget_folder_name(config.db_path, resolved)
+        reserve_configured_names(self._search_store, self._config)
         self._save_config_after_rollback("a failed add")
 
     async def _acquire_lock(self, name: str) -> asyncio.Lock:
@@ -464,6 +469,7 @@ class CollectionRegistryService:
                 restore_config_lists()
                 logger.exception("Failed to persist collection change to the config file")
                 raise ServiceError(ServiceErrorKind.CONFIG_PERSIST_FAILED) from exc
+            reserve_configured_names(self._search_store, self._config)
         # With or without a row: a configured folder's leftover table goes too. An unstorable name has no table.
         if not is_valid_collection_name(name):
             return
@@ -476,6 +482,7 @@ class CollectionRegistryService:
         except BaseException as exc:
             if restore_config_lists is not None:
                 restore_config_lists()
+                reserve_configured_names(self._search_store, self._config)
                 self._save_config_after_rollback("collection drop failure")
             if not isinstance(exc, Exception):
                 raise

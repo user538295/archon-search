@@ -31,6 +31,7 @@ if TYPE_CHECKING:
         IndexingState,
         IndexingStateStore,
     )
+    from archon_search.store import SearchStore
 
 logger = logging.getLogger(__name__)
 
@@ -272,6 +273,24 @@ def configured_collection_paths(config: SearchConfig) -> dict[str, str]:
     """Return {collection_name: resolved_path} over the pinned then the plain folders of ``config``."""
     paths = _resolve_unique((*config.pinned_collections, *config.collections))
     return _name_resolved(paths, _db_dir(config.db_path))
+
+
+def reserve_configured_names(store: SearchStore, config: SearchConfig) -> None:
+    """Give *store* the names of the configured folders, which only ``default`` may create a collection under.
+
+    Never raises: a path that cannot be resolved is logged and left out, so the other folders' names stay reserved, and
+    any other failure is logged and keeps the names the store already has.
+    """
+    try:
+        resolved: dict[str, None] = {}
+        for path in (*config.pinned_collections, *config.collections):
+            try:
+                resolved[str(Path(path).expanduser().resolve())] = None
+            except (OSError, RuntimeError, ValueError) as exc:  # an unknown ``~user``, a NUL byte
+                logger.warning("The name of configured folder %r is not reserved: %s", path, exc)
+        store.set_reserved_collection_names(_name_resolved(list(resolved), _db_dir(config.db_path)))
+    except Exception:
+        logger.warning("Could not reserve the configured folder names", exc_info=True)
 
 
 def pinned_collection_names(config: SearchConfig) -> list[str]:

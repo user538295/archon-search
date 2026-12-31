@@ -705,6 +705,8 @@ class SearchStore:
         # Stops a collection's background graph work (``MaintenanceLoop.stop_graph_work``, set by the server) before
         # ``drop_collection_graph`` removes its tables. None: there is nothing to stop.
         self.stop_graph_work: Callable[[str], Awaitable[None]] | None = None
+        # The names of the configured folders (``set_reserved_collection_names``): empty in CLI and eval.
+        self._reserved_names: frozenset[str] = frozenset()
         self._ping_cache: tuple[float, bool] | None = None
         from archon_search.config import SearchConfig as _SearchConfig
         self._config: _SearchConfig = config if config is not None else _SearchConfig()
@@ -1045,14 +1047,50 @@ class SearchStore:
         self._validate_collection(collection)
         await self._require_collection_access(self._require_connected(), collection, namespace)
 
+    def set_reserved_collection_names(self, names: Iterable[str]) -> None:
+        """Replace the names only ``default`` may create a collection under: those of the configured folders.
+
+        Set by the server at startup and with every change of its config lists.
+        """
+        self._reserved_names = frozenset(name.casefold() for name in names)
+
+    async def _require_collection_creation(
+        self, db: lancedb.db.AsyncConnection, collection: str, namespace: str
+    ) -> set[str]:
+        """:meth:`_require_collection_access`, for a path that can create a collection.
+
+        It also refuses a non-``default`` namespace a reserved name that no namespace has stored (no meta row): that
+        name belongs to the configured folder's future collection. Names are compared case-folded: on a case-insensitive
+        filesystem (macOS) ``DOCS`` and ``docs`` are one chunk table. Reads, drops and graph removal do not use it.
+        """
+        owners = await self._require_collection_access(db, collection, namespace)
+        if not owners and namespace != DEFAULT_NAMESPACE and collection.casefold() in self._reserved_names:
+            logger.warning(
+                "namespace %r refused a new collection %r: the name is a configured folder's", namespace, collection
+            )
+            raise CollectionOwnershipError(collection, namespace)
+        return owners
+
+    async def assert_collection_creatable(self, collection: str, namespace: str) -> None:
+        """:meth:`assert_collection_access` for an edge that may create *collection* (a lock-free, early check).
+
+        Raises:
+            CollectionOwnershipError: if another namespace owns *collection*, or it is a configured folder's name with
+                nothing stored and *namespace* is not ``default``.
+            RuntimeError: if the store is not connected.
+            ValueError: if *collection* or *namespace* is invalid.
+        """
+        self._validate_collection(collection)
+        await self._require_collection_creation(self._require_connected(), collection, namespace)
+
     async def ensure_collection(
         self, collection: str, embedding_dim: int, namespace: str = DEFAULT_NAMESPACE
     ) -> None:
         """Create the LanceDB table for *collection* if it does not already exist.
 
         Idempotent: a pre-existing table with the same name is left untouched, even if its embedding dimension
-        differs, and no lock is taken. Another namespace's collection is refused
-        (:meth:`assert_collection_access`) — before anything is created, so a refusal changes nothing. The check is
+        differs, and no lock is taken. Another namespace's collection and a reserved name are refused
+        (:meth:`assert_collection_creatable`) — before anything is created, so a refusal changes nothing. The check is
         lock-free: this call writes no row, and the writers that do re-check under the lock.
 
         A missing table is created under ``lock_for(collection)``, after :meth:`drop_orphan_graph`: whatever graph
@@ -1060,14 +1098,14 @@ class SearchStore:
         created anyway. The caller holds no lock of the collection (it is not reentrant).
 
         Raises:
-            CollectionOwnershipError: if another namespace owns *collection*.
+            CollectionOwnershipError: if *namespace* may not create or write *collection*.
             RuntimeError: if the store is not connected.
             StoreBusyError: if the table is missing and the lock cannot be acquired within ``INGEST_LOCK_TIMEOUT_S``.
             ValueError: if *collection* is not a valid collection name.
         """
         self._validate_collection(collection)
         db = self._require_connected()
-        await self._require_collection_access(db, collection, namespace)
+        await self._require_collection_creation(db, collection, namespace)
         if collection in await list_all_table_names(db):
             return
         async with self.locked_collection(collection):
@@ -2617,8 +2655,8 @@ class SearchStore:
             collection metadata when centroid incremental updates are enabled.
         namespace:
             The caller's namespace (default ``DEFAULT_NAMESPACE``). It must own *collection* — or *collection* has no
-            meta row yet and is empty (a new collection: this write claims it) — else
-            :class:`CollectionOwnershipError` is raised under the lock, before any row or meta is written.
+            meta row yet and is empty (a new collection: this write claims it; a reserved name only ``default`` may
+            claim) — else :class:`CollectionOwnershipError` is raised under the lock, before any row or meta is written.
         """
         self._validate_collection(collection)
         db = self._require_connected()
@@ -2635,7 +2673,7 @@ class SearchStore:
             except TimeoutError as e:
                 raise StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S) from e
         try:
-            owners = await self._require_collection_access(db, collection, namespace)
+            owners = await self._require_collection_creation(db, collection, namespace)
             # No owner on record yet: this write claims the collection, and the claim is recorded BEFORE the rows
             # land. The meta row is the only record of the owner, so a crash or a failed meta write after the rows
             # would leave a table every non-default namespace — its creator included — is refused.

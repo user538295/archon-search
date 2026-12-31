@@ -109,6 +109,7 @@ from archon_search.server.provider_dependency import check_provider_package
 from archon_search.server.schemas import StartupSyncResult, WarmupResult
 from archon_search.server.warmup import run_model_warmup, run_warmup_recovery
 from archon_search.store import SearchStore
+from archon_search.sync import reserve_configured_names
 from archon_search.sync_suppression import (
     get_sync_suppressed_file,
     write_sync_suppressed_sentinel,
@@ -711,6 +712,8 @@ def create_app(
 
         # Startup: connect search store
         await app.state.search_store.connect()
+        # Before any request is served: a configured folder's name is kept from other namespaces.
+        await asyncio.to_thread(reserve_configured_names, app.state.search_store, config)
         await app.state.search_store._run_startup_migrations()
 
         # Startup: warn when gc_rebuild_cpu_priority is non-normal on non-Linux platforms

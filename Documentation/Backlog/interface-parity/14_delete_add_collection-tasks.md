@@ -316,7 +316,7 @@ flowchart LR
 
 ### Phase 6 · A configured folder's name is kept from other namespaces *(nobody else claims the collection the folder is indexed into)*
 
-- [ ] **BE-14** — Give the store the reserved names and a creation check, set at startup and with every config change #backend-role
+- [x] **BE-14** — Give the store the reserved names and a creation check, set at startup and with every config change #backend-role
     - Frameworks & Drivers · 6.0h
     - needs BE-2, BE-5 · completes S40
     - In [store.py](../../../archon_search/store.py) beside `_require_collection_access`; used by `ensure_collection`, `ingest_chunks` and a public early check; `assert_collection_access` stays for reads, drops, export, `collection_writer` and the lock helper. [app.py](../../../archon_search/server/app.py) sets the names right after the store connects; the service sets them again on every change and rollback.

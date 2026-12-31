@@ -244,3 +244,62 @@ async def test_an_empty_orphan_table_is_claimable_by_any_namespace(store: Search
 
 def test_the_error_message_is_fixed_so_it_cannot_reveal_an_owner() -> None:
     assert str(CollectionOwnershipError(_COLLECTION, _INTRUDER)) == str(CollectionOwnershipError("other", "x"))
+
+
+# --- reserved (configured folder) names ----------------------------------------------------------------------
+
+
+async def test_creationCheck_unstoredReservedName_nonDefaultRefused(store: SearchStore) -> None:
+    store.set_reserved_collection_names([_COLLECTION])
+    chunk = _chunk(_doc_id("claim"), "claim")
+
+    async def _refused_everywhere() -> None:
+        with pytest.raises(CollectionOwnershipError):
+            await store.assert_collection_creatable(_COLLECTION, _INTRUDER)
+        with pytest.raises(CollectionOwnershipError):
+            await store.ensure_collection(_COLLECTION, _DIM, namespace=_INTRUDER)
+        with pytest.raises(CollectionOwnershipError):
+            await store.ingest_chunks(_COLLECTION, [chunk], embedding_model=_MODEL, namespace=_INTRUDER)
+        assert await store.collection_owners(_COLLECTION) == set()
+
+    await _refused_everywhere()
+    assert await store.get_stored_vector_dimension(_COLLECTION, DEFAULT_NAMESPACE) is None
+    # Reads, drops and the writer registration keep the ownership rule alone.
+    await store.assert_collection_access(_COLLECTION, _INTRUDER)
+    async with store.collection_writer(_COLLECTION, _INTRUDER):
+        pass
+
+    # An empty chunk table changes nothing.
+    await store.ensure_collection(_COLLECTION, _DIM)
+    await _refused_everywhere()
+    assert await store.count_chunks(_COLLECTION, DEFAULT_NAMESPACE) == 0
+
+    # ``default`` writes as before; a stored name follows the ownership rule, so its owner keeps writing.
+    await store.assert_collection_creatable(_COLLECTION, DEFAULT_NAMESPACE)
+    await store.ingest_chunks(_COLLECTION, [chunk], embedding_model=_MODEL, namespace=DEFAULT_NAMESPACE)
+    with pytest.raises(CollectionOwnershipError):
+        await store.assert_collection_creatable(_COLLECTION, _INTRUDER)
+    await store.drop_collection(_COLLECTION, namespace=DEFAULT_NAMESPACE)
+    await store.delete_collection_meta(_COLLECTION, DEFAULT_NAMESPACE)
+
+    store.set_reserved_collection_names([])
+    await _owned_by(store, _OWNER)
+    store.set_reserved_collection_names([_COLLECTION])
+    await store.assert_collection_creatable(_COLLECTION, _OWNER)
+    await store.ensure_collection(_COLLECTION, _DIM, namespace=_OWNER)
+    await store.ingest_chunks(
+        _COLLECTION, [_chunk(_doc_id("more"), "more")], embedding_model=_MODEL, namespace=_OWNER
+    )
+
+
+async def test_creationCheck_reservedName_anyCaseRefused(store: SearchStore) -> None:
+    """A case-insensitive filesystem (macOS) gives ``DOCS`` and ``docs`` one chunk table."""
+    store.set_reserved_collection_names(["Docs"])
+
+    for variant in ("docs", "DOCS"):
+        with pytest.raises(CollectionOwnershipError):
+            await store.assert_collection_creatable(variant, _INTRUDER)
+        with pytest.raises(CollectionOwnershipError):
+            await store.ensure_collection(variant, _DIM, namespace=_INTRUDER)
+        await store.assert_collection_creatable(variant, DEFAULT_NAMESPACE)
+    await store.assert_collection_creatable("docs2", _INTRUDER)
