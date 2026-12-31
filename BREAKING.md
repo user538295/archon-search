@@ -8,6 +8,26 @@
 
 ## Changelog
 
+### [next release] — MCP `delete_document` requires `collection` and answers "not found", admin keys delete in any namespace, and REST and `document delete` are new (2026-12-31)
+
+**Surface**: the MCP tool `delete_document` on `/mcp`; the new REST route `DELETE /collections/{name}/documents/{doc_id}`; the new CLI command `archon-search document delete`; Python imports from `archon_search`. The tool name, the tool count and the `{"deleted": int}` success body do not change.
+
+**What changed:**
+
+- **MCP arguments**: `collection` is required (it fell back to the server's default collection) and the `namespace` argument is removed, so the tool no longer answers `forbidden` for a mismatch. A missing `collection` or an extra `namespace` is refused by FastMCP's own argument validation.
+- **MCP errors**: an unknown collection, another namespace's collection (non-admin key) and an invalid name are `not_found` `Collection '<name>' not found` (they were `internal_error`). A malformed document ID is `not_found` `Document not found` (it was `internal_error`), and so is an unknown or already deleted one (it was a success, `{"deleted": 0}`). Unreadable collection data is `metadata_store_error`. The `store_busy` text is now `collection is busy with another write; retry later`.
+- **Hidden documents**: a non-admin key can no longer delete a document whose every chunk its ACL hides from it; the answer is `Document not found` and nothing is removed. A partly hidden document is still removed whole.
+- **Admin reach**: an admin key, the default key included, on MCP too, now deletes any document, hidden ones included, in any namespace's collection (another namespace's collection was refused). Counts, graph entries and the description follow-up use the owner's namespace, and the server logs one audit line. Admin keys gain no reach in any other action.
+- **New REST route**: `DELETE /collections/{name}/documents/{doc_id}` answers `200` `{"deleted": n}`, `401`, `404` (`Collection '<name>' not found` or `Document not found`) and `503` (`store_busy` with `Retry-After`, or `metadata_store_error`).
+- **New CLI command**: `archon-search document delete <collection> <doc_id>` with `--json`, `--api-url` and `--api-key`. There is no confirmation prompt, and the file on disk is kept.
+- **Python API**: `DeleteDocumentSchema` of `server/mcp_schemas.py` is removed (use `DocumentDeleteResponse` of `server/schemas.py`). `DocumentsService` takes a required keyword-only `pipeline`. `SearchPipeline.delete_document` no longer raises `ValueError` for a collection without metadata in the namespace: it raises `CollectionOwnershipError` when another namespace owns the collection (or it is an orphan table with rows and the namespace is not `default`), and otherwise answers the removed chunk count (0 without a table or such a document). `SearchStore.delete_document` raises `StoreReadError` when the ownership or ACL read fails, rejects an invalid namespace, and takes `visible_to`, raising `DocumentHidden`. A document ID with a trailing newline is now refused by `SearchStore`.
+
+**Migration**: over MCP send `collection` and drop `namespace`; treat `not_found` for a document as "nothing to delete" where you relied on `{"deleted": 0}`; handle `metadata_store_error` and do not match on the old `store_busy` text. Give agents a non-admin key: a caller with the default key can delete hidden documents and other namespaces' documents.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP `list_documents` answers like REST, the document list is complete and ordered by path, and `document list` is new (2026-12-30)
 
 **Surface**: REST `GET /collections/{name}/documents`; the MCP tool `list_documents` on `/mcp`; the new CLI command `archon-search document list`; Python imports from `archon_search`. The route, the field names and types of the REST success body and the `limit` bounds of REST do not change. The tool name, its `collection` parameter name and the tool count do not change.

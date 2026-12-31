@@ -216,7 +216,7 @@ flowchart LR
 
 ### Phase 4 · Close-out
 
-- [ ] **T-3** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-3** — Project close-out & acceptance fact-check #tester-role
     - — · 8.0h
     - needs all prior tasks · completes (acceptance gate)
     - Tests

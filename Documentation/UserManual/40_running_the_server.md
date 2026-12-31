@@ -67,7 +67,7 @@ Auth is `Bearer` on all routes except the two probes. This is a compact map — 
 | Status | `GET /status`, `GET /indexing-state` | bearer |
 | Search / search with context / route / explain | `POST /search`, `POST /search-with-context`, `POST /route`, `POST /explain` | bearer |
 | Ingest / jobs | `POST /ingest` (202), `GET /jobs`, `GET /jobs/{id}`, `POST /jobs/{id}/resume`, `DELETE /jobs/{id}` | bearer |
-| Collections | `GET`/`POST` `/collections/`, `GET`/`DELETE`/`PATCH` `/collections/{name}`, `PUT`/`DELETE` `/collections/{name}/description`, `POST` `/collections/{name}/describe`, `.../documents`, `.../expiring`, `.../reindex`, `.../reindex-metadata`, `.../migrate`, `.../migrations/pending`, `.../export`, `.../import` | bearer |
+| Collections | `GET`/`POST` `/collections/`, `GET`/`DELETE`/`PATCH` `/collections/{name}`, `PUT`/`DELETE` `/collections/{name}/description`, `POST` `/collections/{name}/describe`, `.../documents`, `DELETE .../documents/{doc_id}`, `.../expiring`, `.../reindex`, `.../reindex-metadata`, `.../migrate`, `.../migrations/pending`, `.../export`, `.../import` | bearer |
 | Sync / backup / maintenance | `POST /sync`, `POST /backup/trigger`, `POST /maintenance/trigger` | bearer |
 | Graph | `POST /graph/{collection}/rebuild-communities` (202), `GET /graph/{collection}`, `GET /graph/{collection}/view` (HTML), `GET /graph/{collection}/impact/{symbol}`, `GET /graph/cross-collection` | bearer |
 | Keys | `POST /keys`, `GET /keys`, `DELETE /keys/{key_id}`, `POST /keys/rotate` | bearer |
@@ -114,6 +114,7 @@ Write operations from the CLI submit jobs to the running server. These commands 
 
 - `collection add <path>` — proxies `POST /collections/`
 - `collection remove <name>` — proxies `DELETE /collections/{name}`
+- `document delete <collection> <doc_id>` — proxies `DELETE /collections/{name}/documents/{doc_id}`
 - `collection reindex <name>` — proxies `POST /collections/{name}/reindex`
 - `collection reindex-metadata <name>` — proxies `POST /collections/{name}/reindex-metadata`
 - `collection migrate <name>` — proxies `POST /collections/{name}/migrate`

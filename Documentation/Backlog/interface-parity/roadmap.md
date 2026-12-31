@@ -40,6 +40,7 @@ The contract every slice follows is [Brief 00](./00_service_layer_foundation_bri
 - **D8** (2026-10-30): Authorization is enforced once, inside the service. Adapters pass the caller identity.
 - **D9** (2026-11-01): Agents (MCP) get no tool to rewrite a collection's description; they can only set or clear one by hand. The description feature's own plan chose this (ADR 19 lists a describe MCP tool as out of scope). The parity registry carries a permanent waiver for it.
 - **D10** (2026-11-09): S3 widened from "CLI new" to full convergence of explain onto one `ExplainService`. REST behaviour is the reference, except the owner-decided `404` for an invalid collection name and the telemetry statuses (explain plan Q4, Q8); MCP keeps its specific error codes and its never-echo-the-query rule. The REST 422 query echo is fixed for every route in its own slice (X1), not in S3.
+- **D11** (2026-12-31): Extends D3. An admin key may delete a document in any namespace's collection, hidden documents included, over REST, MCP or CLI; the delete runs under the owner's namespace. The reach is delete only: search, ingest, list, `collection info`, `collection remove`, export and import stay in the key's own namespace.
 
 ## Slices
 
@@ -69,7 +70,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 - [x] **S8 List collections**: converge. REST also listed the folders named in the config file that were never ingested (the "config-path collections") and MCP listed stored collections only; both now answer from one `CollectionsService`, and `collection list` gains `--json` and status. [Brief](./08_list_collections-brief.md), [Plan](./08_list_collections-team-plan.md), [Tasks](./08_list_collections-tasks.md)
 - [x] **S9 Collection info**: converge. REST, MCP and `collection info --json` answer the same detail from one `CollectionsService`; the MCP tool `get_collections_meta` is removed, with no REST route for all-collection metadata (the S8 list answers that). [Brief](./09_collection_info-brief.md), [Plan](./09_collection_info-team-plan.md), [Tasks](./09_collection_info-tasks.md)
 - [x] **S10 List documents**: converge (cursor, total, 404); CLI new. REST, MCP and `document list` answer every visible document, ordered by path, from one `DocumentsService`. [Brief](./10_list_documents-brief.md), [Plan](./10_list_documents-team-plan.md), [Tasks](./10_list_documents-tasks.md)
-- [ ] **S11 Delete document**: REST new; CLI new.
+- [x] **S11 Delete document**: REST new; CLI new. REST `DELETE /collections/{name}/documents/{doc_id}`, MCP `delete_document` and `document delete` remove one document from one `DocumentsService`; an admin key deletes in any namespace (D11). [Brief](./11_delete_document-brief.md), [Plan](./11_delete_document-team-plan.md), [Tasks](./11_delete_document-tasks.md)
 - [ ] **S12 Expiring chunks**: MCP new; CLI new.
 - [ ] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new.
 - [ ] **S14 Delete collection**: MCP new.

@@ -91,6 +91,8 @@ def test_documentDelete_errors(flags: tuple[str, ...]) -> None:
             httpx.Response(503, json={"detail": "collection is busy"}, headers={"Retry-After": "5"}),
             "Error: collection is busy (retry after 5s)",
         ),
+        (httpx.Response(500, text="Internal Server Error"), "Error: Internal Server Error"),
+        (httpx.Response(418), "Error: the server answered 418 without an error message."),
     ):
         result, _ = _delete(response, *flags)
         assert (result.exit_code, result.stdout, result.stderr) == (1, "", line + "\n")
@@ -116,6 +118,9 @@ def test_documentDelete_againstTheApp(tmp_path: Path, monkeypatch: pytest.Monkey
             after = cli.invoke(document, ["list", "docs", "--json"])
             repeat = cli.invoke(document, ["delete", "docs", _doc_id(gone)])
             odd = [cli.invoke(document, ["delete", "docs", value]) for value in ("..", "?", "#", f"{_doc_id(kept)}?")]
+            elsewhere = {
+                value: cli.invoke(document, ["delete", value, _doc_id(kept)]) for value in ("..", "?", "#")
+            }
             end = cli.invoke(document, ["list", "docs", "--json"])
 
     assert first.exit_code == 0, first.output
@@ -124,4 +129,7 @@ def test_documentDelete_againstTheApp(tmp_path: Path, monkeypatch: pytest.Monkey
     for refused in (repeat, *odd):
         assert refused.exit_code == 1, refused.output
         assert "Error: Document not found" in refused.output
+    for value, refused in elsewhere.items():
+        assert refused.exit_code == 1, refused.output
+        assert f"Error: Collection '{value}' not found" in refused.output
     assert json.loads(end.stdout) == json.loads(after.stdout)
