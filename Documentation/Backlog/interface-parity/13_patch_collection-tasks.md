@@ -214,7 +214,7 @@ flowchart LR
         - #unit_test — `test_collectionUpdateFields_matchAcrossInterfaces` — REST, MCP and CLI request fields; REST and MCP response fields
         - #unit_test — `test_patchRow_namesCollectionsService` — all three surfaces claimed without waiver
 
-- [ ] **T-2** — Prove the change on all three interfaces, in `tests/integration/test_patch_collection_e2e.py` and `tests/integration/test_patch_collection_manual_checklist.md` #tester-role
+- [x] **T-2** — Prove the change on all three interfaces, in `tests/integration/test_patch_collection_e2e.py` and `tests/integration/test_patch_collection_manual_checklist.md` #tester-role
     - — · 9.0h
     - needs BE-7, FE-1 · completes S1, S2, S4, S5, S7, S9, S22
     - Detail-equality helpers are in [test_collection_info_e2e.py](../../../tests/integration/test_collection_info_e2e.py). Same-size pair: `BAAI/bge-small-en-v1.5` and `sentence-transformers/all-MiniLM-L6-v2`; other size: `BAAI/bge-base-en-v1.5`. Fetch the second model into the cache before the offline manual run.
