@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import threading
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -11,6 +12,7 @@ import pytest
 
 from archon_search.watcher import (
     CollectionWatcher,
+    WatcherManager,
     _DebounceHandler,
     _log_future_exception,
 )
@@ -818,3 +820,288 @@ def test_collection_watcher_integration(tmp_path: Path):
 
     assert calls, f"on_change was not called within {_EVENT_DELIVERY_DEADLINE_SECONDS}s"
     assert set(calls) == {"intcol"}
+
+
+# ---------------------------------------------------------------------------
+# Run-time entries: record with hold, start off the loop, release, remove
+# ---------------------------------------------------------------------------
+
+_GATE_TIMEOUT_SECONDS = 5.0
+_SETTLE_SECONDS = 0.05
+
+
+class _FakeObserver:
+    """Stand-in for the watchdog ``Observer``: ``start`` and ``stop`` can block on a gate, ``start`` can fail."""
+
+    def __init__(
+        self,
+        *,
+        gate: threading.Event | None = None,
+        stop_gate: threading.Event | None = None,
+        error: Exception | None = None,
+    ) -> None:
+        self.gate = gate
+        self.stop_gate = stop_gate
+        self.error = error
+        self.entered = threading.Event()
+        self.handler: _DebounceHandler | None = None
+        self.path: str | None = None
+        self.alive = False
+
+    def schedule(self, handler: _DebounceHandler, path: str, *, recursive: bool) -> None:
+        self.handler = handler
+        self.path = path
+
+    def start(self) -> None:
+        self.entered.set()
+        if self.gate is not None:
+            assert self.gate.wait(_GATE_TIMEOUT_SECONDS), "the test never opened the gate"
+        if self.error is not None:
+            raise self.error
+        self.alive = True
+
+    def stop(self) -> None:
+        if self.stop_gate is not None:
+            assert self.stop_gate.wait(_GATE_TIMEOUT_SECONDS), "the test never opened the stop gate"
+        self.alive = False
+
+    def join(self, timeout: float | None = None) -> None:
+        pass
+
+    def is_alive(self) -> bool:
+        return self.alive
+
+
+async def _change_fires(observer: _FakeObserver) -> None:
+    """A debounce timer of *observer* expires, and the loop runs what it submitted."""
+    assert observer.handler is not None
+    observer.handler._fire()
+    await asyncio.sleep(_SETTLE_SECONDS)
+
+
+async def test_watcher_heldChangesThenReleaseSyncsOnce(tmp_path: Path) -> None:
+    """A recorded entry ignores changes until released; the release syncs once and later changes sync again."""
+    calls: list[str] = []
+
+    async def _on_change(name: str) -> None:
+        calls.append(name)
+
+    observer = _FakeObserver()
+    with patch("archon_search.watcher.Observer", return_value=observer):
+        mgr = WatcherManager(on_change=_on_change, loop=asyncio.get_running_loop())
+        assert mgr.record("col", tmp_path) is True
+        assert mgr.path_of("col") == tmp_path
+        assert mgr.watching_names() == set()  # recorded, no observer yet
+        assert await mgr.start("col") is True
+        assert mgr.watching_names() == {"col"}
+
+        await _change_fires(observer)
+        await _change_fires(observer)
+        assert calls == []
+
+        mgr.release("col", sync=True)
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert calls == ["col"]
+
+        await _change_fires(observer)
+        assert calls == ["col", "col"]
+        await mgr.stop_all()
+
+
+async def test_watcher_release_without_sync_only_ends_the_hold(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    async def _on_change(name: str) -> None:
+        calls.append(name)
+
+    observer = _FakeObserver()
+    with patch("archon_search.watcher.Observer", return_value=observer):
+        mgr = WatcherManager(on_change=_on_change, loop=asyncio.get_running_loop())
+        mgr.record("col", tmp_path)
+        await mgr.start("col")
+
+        mgr.release("col", sync=False)
+        mgr.release("unknown", sync=True)
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert calls == []
+
+        await _change_fires(observer)
+        assert calls == ["col"]
+        await mgr.stop_all()
+
+
+def test_watcher_record_refuses_what_is_not_a_directory(tmp_path: Path) -> None:
+    """A file or a missing path is not watched at run time, and nothing is recorded."""
+    loop = asyncio.new_event_loop()
+    file_path = tmp_path / "one.md"
+    file_path.write_text("x")
+    mgr = WatcherManager(on_change=_make_async_callback()[0], loop=loop)
+
+    assert mgr.record("file", file_path) is False
+    assert mgr.record("missing", tmp_path / "missing") is False
+    assert mgr.path_of("file") is None
+    assert mgr.path_of("missing") is None
+    loop.close()
+
+
+async def test_watcher_slowOrFailedStart_andRemoveDuringStart(tmp_path: Path) -> None:
+    """S37: a start never blocks the loop; a failed one leaves no entry; a removal during it leaves no observer."""
+    on_change = _make_async_callback()[0]
+    loop = asyncio.get_running_loop()
+
+    # Slow: the loop keeps running while the observer starts.
+    slow = _FakeObserver(gate=threading.Event())
+    with patch("archon_search.watcher.Observer", return_value=slow):
+        mgr = WatcherManager(on_change=on_change, loop=loop)
+        mgr.record("slow", tmp_path)
+        starting = asyncio.create_task(mgr.start("slow"))
+        assert await asyncio.to_thread(slow.entered.wait, _GATE_TIMEOUT_SECONDS)
+        assert not starting.done()
+        assert mgr.watching_names() == set()
+        slow.gate.set()
+        assert await starting is True
+        assert mgr.watching_names() == {"slow"}
+        await mgr.stop_all()
+        assert not slow.alive
+
+    # Failed (the inotify limit): False, and the entry is gone.
+    failing = _FakeObserver(error=OSError("inotify watch limit reached"))
+    with patch("archon_search.watcher.Observer", return_value=failing):
+        mgr = WatcherManager(on_change=on_change, loop=loop)
+        mgr.record("failing", tmp_path)
+        assert await mgr.start("failing") is False
+        assert mgr.path_of("failing") is None
+        await mgr.stop_all()
+
+    # Removed while starting: the entry goes at once and the observer that then comes up is stopped.
+    removed = _FakeObserver(gate=threading.Event())
+    with patch("archon_search.watcher.Observer", return_value=removed):
+        mgr = WatcherManager(on_change=on_change, loop=loop)
+        mgr.record("removed", tmp_path)
+        starting = asyncio.create_task(mgr.start("removed"))
+        assert await asyncio.to_thread(removed.entered.wait, _GATE_TIMEOUT_SECONDS)
+        mgr.remove("removed")
+        assert mgr.path_of("removed") is None
+        removed.gate.set()
+        assert await starting is False
+        await mgr.stop_all()
+        assert not removed.alive
+
+
+async def test_watcher_stop_all_waits_for_a_starting_observer(tmp_path: Path) -> None:
+    observer = _FakeObserver(gate=threading.Event())
+    with patch("archon_search.watcher.Observer", return_value=observer):
+        mgr = WatcherManager(on_change=_make_async_callback()[0], loop=asyncio.get_running_loop())
+        mgr.record("col", tmp_path)
+        starting = asyncio.create_task(mgr.start("col"))
+        assert await asyncio.to_thread(observer.entered.wait, _GATE_TIMEOUT_SECONDS)
+
+        stopping = asyncio.create_task(mgr.stop_all())
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert not stopping.done()
+
+        observer.gate.set()
+        await stopping
+        assert not observer.alive
+        assert await starting is False
+
+
+async def test_watcher_start_waits_for_a_pending_stop_of_the_same_path(tmp_path: Path) -> None:
+    """macOS refuses a second watch of a path while the old one still exists: the new observer must start after it."""
+    old = _FakeObserver(stop_gate=threading.Event())
+    new = _FakeObserver()
+    with patch("archon_search.watcher.Observer", side_effect=[old, new]):
+        mgr = WatcherManager(on_change=_make_async_callback()[0], loop=asyncio.get_running_loop())
+        mgr.record("col", tmp_path)
+        await mgr.start("col")
+        mgr.remove("col")
+        mgr.record("renamed", tmp_path)
+
+        starting = asyncio.create_task(mgr.start("renamed"))
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert not new.entered.is_set()
+
+        old.stop_gate.set()
+        assert await starting is True
+        assert mgr.watching_names() == {"renamed"}
+        await mgr.stop_all()
+
+
+@pytest.mark.parametrize("error", [RuntimeError("cannot start thread"), ValueError("bad watch")])
+async def test_watcher_start_returns_false_on_any_start_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    with patch("archon_search.watcher.Observer", return_value=_FakeObserver(error=error)):
+        mgr = WatcherManager(on_change=_make_async_callback()[0], loop=asyncio.get_running_loop())
+        mgr.record("col", tmp_path)
+
+        with caplog.at_level(logging.WARNING, logger="archon_search.watcher"):
+            assert await mgr.start("col") is False
+            await mgr.stop_all()
+
+    assert mgr.path_of("col") is None
+    assert [str(error) in record.getMessage() for record in caplog.records] == [True]
+
+
+async def test_watcher_event_during_hold_does_not_sync_after_release(tmp_path: Path) -> None:
+    """A change whose debounce would expire after the release is covered by the release's one sync."""
+    calls: list[str] = []
+    debounce_seconds = 0.1
+
+    async def _on_change(name: str) -> None:
+        calls.append(name)
+
+    observer = _FakeObserver()
+    with patch("archon_search.watcher.Observer", return_value=observer):
+        mgr = WatcherManager(
+            on_change=_on_change, loop=asyncio.get_running_loop(), debounce_seconds=debounce_seconds
+        )
+        mgr.record("col", tmp_path)
+        await mgr.start("col")
+        assert observer.handler is not None
+
+        observer.handler.on_any_event(_make_file_event())
+        mgr.release("col", sync=True)
+        await asyncio.sleep(debounce_seconds * 3)
+        assert calls == ["col"]
+
+        observer.handler.on_any_event(_make_file_event())
+        await asyncio.sleep(debounce_seconds * 3)
+        assert calls == ["col", "col"]
+        await mgr.stop_all()
+
+
+async def test_watcher_cancelled_start_leaves_no_entry_and_no_observer(tmp_path: Path) -> None:
+    observer = _FakeObserver(gate=threading.Event())
+    with patch("archon_search.watcher.Observer", return_value=observer):
+        mgr = WatcherManager(on_change=_make_async_callback()[0], loop=asyncio.get_running_loop())
+        mgr.record("col", tmp_path)
+        starting = asyncio.create_task(mgr.start("col"))
+        assert await asyncio.to_thread(observer.entered.wait, _GATE_TIMEOUT_SECONDS)
+
+        starting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await starting
+        assert mgr.path_of("col") is None
+
+        stopping = asyncio.create_task(mgr.stop_all())
+        await asyncio.sleep(_SETTLE_SECONDS)
+        assert not stopping.done()  # the thread of the cancelled start is still running
+
+        observer.gate.set()
+        await stopping
+        assert not observer.alive
+
+
+async def test_watcher_stop_all_returns_when_a_finished_stop_was_not_collected_yet() -> None:
+    """A thread task can be done while its done callback is still queued; stop_all must yield to it, not spin."""
+    loop = asyncio.get_running_loop()
+    mgr = WatcherManager(on_change=_make_async_callback()[0], loop=loop)
+    finished = loop.create_future()
+    finished.set_result(None)
+    mgr._observer_tasks.add(finished)
+    finished.add_done_callback(mgr._observer_tasks.discard)
+
+    await mgr.stop_all()
+
+    assert not mgr._observer_tasks

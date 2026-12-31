@@ -269,7 +269,7 @@ flowchart LR
 
 ### Phase 5 · An added folder is kept up to date at once *(no restart, also on a server that started with no folder)*
 
-- [ ] **BE-10** — Give `WatcherManager` run-time record-with-hold, start, release, remove and path lookup, and create it whenever watching is on #backend-role
+- [x] **BE-10** — Give `WatcherManager` run-time record-with-hold, start, release, remove and path lookup, and create it whenever watching is on #backend-role
     - Frameworks & Drivers · 8.0h
     - needs K1 · completes C2, S12, S37
     - In [watcher.py](../../../archon_search/watcher.py) and [app.py](../../../archon_search/server/app.py): resolve paths at event time; start off the event loop; `CollectionWatcher.start` swallows `OSError`, so check liveness; an unwatch during a start leaves no live observer; `stop_all` waits for starting and stopping threads.

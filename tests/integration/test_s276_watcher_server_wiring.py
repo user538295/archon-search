@@ -322,3 +322,43 @@ async def test_sync_collection_genuine_chunk_size_change_is_tagged_reindex(
         )
 
     await store.disconnect()
+
+
+@pytest.mark.parametrize("watch", [True, False])
+def test_watchOn_noFolder_managerRuns_watchOff_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, watch: bool
+) -> None:
+    """S12: with watching on the manager exists also with no configured folder; with watching off there is none."""
+    toml = f"[collections]\nwatch = {str(watch).lower()}\n"
+
+    with make_real_app(tmp_path, monkeypatch, toml_content=toml) as (client, _cfg, api_key):
+        resp = client.get("/status", headers={"Authorization": f"Bearer {api_key}"})
+
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["readiness"]["watcher"] == {"running": watch, "watching": []}
+        assert (client.app.state.watcher_manager is not None) is watch
+
+
+def test_watch_callback_resolves_a_run_time_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The lifespan's watcher callback syncs a folder recorded after startup, at the path it was recorded with."""
+    folder = tmp_path / "added"
+    folder.mkdir()
+    synced: list[tuple[str, str]] = []
+
+    async def _record_sync(app: object, col_name: str, source_path: str) -> None:
+        synced.append((col_name, source_path))
+
+    monkeypatch.setattr("archon_search.server.app._sync_watched_collection", _record_sync)
+
+    with make_real_app(tmp_path, monkeypatch, toml_content="[collections]\nwatch = true\n") as (client, _cfg, _key):
+        watcher_manager = client.app.state.watcher_manager
+
+        async def _change() -> None:
+            await watcher_manager._wrapped_callback("added")  # not recorded yet: ignored
+            assert watcher_manager.record("added", folder) is True
+            watcher_manager.release("added", sync=False)
+            await watcher_manager._wrapped_callback("added")
+
+        client.portal.call(_change)
+
+    assert synced == [("added", str(folder))]

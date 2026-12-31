@@ -147,8 +147,8 @@ def _clear_degraded_sync_state(app_state: State) -> None:
     ):
         app_state.sync_result = StartupSyncResult.DONE
         app_state._startup_sync_failed = False
-    # Outside the branch on purpose. The boot guard is gated on ``all_cols``
-    # (``app.py``), so a server with no collections configured never reaches
+    # Outside the branch on purpose. The boot guard is gated on ``all_cols`` or a
+    # running watcher (``app.py``), so a server with neither never reaches
     # SUPPRESSED — a sentinel left behind by an earlier configuration would
     # otherwise be unclearable by the sanctioned resume path and would suppress
     # the first boot after collections are added back. ``unlink(missing_ok=True)``

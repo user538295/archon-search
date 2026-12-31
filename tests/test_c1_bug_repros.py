@@ -2164,8 +2164,8 @@ def test_clear_sync_suppressed_sentinel_is_idempotent_when_absent() -> None:
 def test_clean_sync_clears_stale_sentinel_even_when_sync_result_is_not_degraded() -> None:
     """A stale sentinel must be clearable on a server with no collections configured.
 
-    The boot guard in ``app.py`` is gated on ``all_cols``, so a server with no
-    ``[collections]`` never reaches ``SUPPRESSED`` — ``sync_result`` stays
+    The boot guard in ``app.py`` is gated on ``all_cols`` or a running watcher, so
+    a server with no ``[collections]`` and watching off never reaches ``SUPPRESSED`` — ``sync_result`` stays
     ``None``. If ``_clear_degraded_sync_state`` only cleared the sentinel inside
     its degraded-state branch, a sentinel left behind by an earlier
     configuration could never be removed by the sanctioned resume path, and
@@ -2554,6 +2554,33 @@ async def test_sync_suppression_persists_across_second_reboot(tmp_path: Path) ->
     assert sync_calls_2 == [], (
         f"boot 2's suppressed startup sync still called collection_sync.sync({sync_calls_2!r})"
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("watch", [True, False])
+async def test_crash_marker_suppresses_a_folderless_server_only_when_it_watches(tmp_path: Path, watch: bool) -> None:
+    """A watching server with no folder can get one at run time, so its watcher must see the suppression too."""
+    from archon_search.server.app import create_app
+    from archon_search.server.schemas import StartupSyncResult
+    from archon_search.sync_suppression import get_sync_suppressed_file
+
+    jobs_path = tmp_path / "jobs.json"
+    _seed_crashed_ingest_jobs_file(jobs_path)
+
+    cfg = SearchConfig()
+    cfg.db_path = str(tmp_path / "search")
+    cfg.collections = []
+    cfg.watch = watch
+
+    sync_calls, recording_sync = _make_recording_sync()
+    with ExitStack() as stack:
+        _enter_startup_sync_lifespan_patches(stack, recording_sync)
+        app = create_app(cfg, JobStore(path=jobs_path))
+        sync_task = await _run_lifespan_and_capture_sync_task(app, sync_calls)
+
+    assert sync_task is None
+    assert app.state.sync_result == (StartupSyncResult.SUPPRESSED if watch else None)
+    assert get_sync_suppressed_file().exists() is watch
 
 
 @pytest.mark.asyncio

@@ -223,11 +223,10 @@ async def _sync_watched_collection(app: FastAPI, col_name: str, source_path: str
 
     The sync creates no job, so it registers as a writer of the collection (``SearchStore.collection_writer``) for its
     whole run: ``DELETE /collections/{name}`` refuses meanwhile instead of dropping a collection the sync would
-    re-create. The watcher's ``{collection: path}`` snapshot is taken at startup and a DELETE leaves it alone, so the
-    name and path are checked against the live config after the registration (made under the collection lock the DELETE
-    holds while it edits the config): a collection deleted meanwhile — or earlier — is ignored, not re-created from
-    changes its stale indexing state still reports, and a folder added back under another name is not written under
-    the old one.
+    re-create. The watcher holds the path each name had when it was recorded, which may be stale, so the name and path
+    are checked against the live config after the registration (made under the collection lock the DELETE holds while
+    it edits the config): a collection deleted meanwhile — or earlier — is ignored, not re-created from changes its
+    stale indexing state still reports, and a folder added back under another name is not written under the old one.
 
     Raises:
         StoreBusyError: if the collection lock is not acquired within ``INGEST_LOCK_TIMEOUT_S``; the change is
@@ -1078,7 +1077,8 @@ def create_app(
                         exc_info=True,
                     )
 
-                # Startup: create filesystem watcher when watch=True.
+                # Startup: create filesystem watcher when watch=True, also with no
+                # configured folder, so a folder added later can be watched.
                 # The WatcherManager fires a callback when files change in a
                 # collection's source directory; the callback calls
                 # collection_sync.sync_collection(), which tags the resulting
@@ -1091,36 +1091,32 @@ def create_app(
                             list(config.pinned_collections) + list(config.collections)
                         )
                         desired = app.state.collection_sync.build_desired(all_collections)
-                        if desired:
-                            loop = asyncio.get_running_loop()
-                            # Capture desired in the closure so the callback can resolve
-                            # collection_name → source_path without a round-trip to config.
-                            _desired_snapshot = dict(desired)
 
-                            async def _watch_callback(col_name: str) -> None:
-                                path_str = _desired_snapshot.get(col_name)
-                                if path_str is None:
-                                    logger.warning(
-                                        "Watcher fired for unknown collection %r; skipping",
-                                        col_name,
-                                    )
-                                    return
-                                # Crash-loop guard, watcher half, and the collection-writer registration: see
-                                # _sync_watched_collection.
-                                await _sync_watched_collection(app, col_name, path_str)
+                        async def _watch_callback(col_name: str) -> None:
+                            # Resolved now, not from a startup snapshot: folders come and go at run time.
+                            source_path = wm.path_of(col_name)
+                            if source_path is None:
+                                logger.info(
+                                    "Watcher fired for unknown collection %r; skipping",
+                                    col_name,
+                                )
+                                return
+                            # Crash-loop guard, watcher half, and the collection-writer registration: see
+                            # _sync_watched_collection.
+                            await _sync_watched_collection(app, col_name, str(source_path))
 
-                            wm = WatcherManager(
-                                on_change=_watch_callback,
-                                loop=loop,
-                            )
-                            for col_name, path_str in _desired_snapshot.items():
-                                wm.add(col_name, Path(path_str))
-                            app.state.watcher_manager = wm
-                            logger.info(
-                                "Filesystem watcher started for %d collection(s): %s",
-                                len(_desired_snapshot),
-                                sorted(_desired_snapshot),
-                            )
+                        wm = WatcherManager(
+                            on_change=_watch_callback,
+                            loop=asyncio.get_running_loop(),
+                        )
+                        for col_name, path_str in desired.items():
+                            wm.add(col_name, Path(path_str))
+                        app.state.watcher_manager = wm
+                        logger.info(
+                            "Filesystem watcher started for %d collection(s): %s",
+                            len(desired),
+                            sorted(desired),
+                        )
                     except Exception:
                         logger.warning(
                             "Filesystem watcher failed to start; continuing without watching",
@@ -1143,7 +1139,9 @@ def create_app(
                 # crashed_ingest_on_load alone would silently re-arm the loop
                 # under any supervisor that restarts more than once. Read only
                 # — .exists() is not slow work, so this stays safe before yield.
-                sync_suppressed = all_cols and (
+                # A watching server with no folder counts too: a folder added at run time is watched, and the watcher
+                # reads the same state.
+                sync_suppressed = (all_cols or app.state.watcher_manager is not None) and (
                     job_store.crashed_ingest_on_load
                     or get_sync_suppressed_file().exists()
                 )
