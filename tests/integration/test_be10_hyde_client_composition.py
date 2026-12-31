@@ -46,7 +46,7 @@ _TIMEOUT_SECONDS = 10.0
 _CONFIGURED_WINDOW = 8192
 _MODEL_MAXIMUM = 32768
 _ABOVE_THE_MAXIMUM = 65536
-_WINDOW_WAIT_SECONDS = 30.0
+_STARTUP_WAIT_SECONDS = 30.0
 _POLL_SECONDS = 0.01
 _COMPOSITION_LOGGER = llm_composition.__name__
 _LLAMA_CPP_LOGGER = llama_cpp_client.__name__
@@ -72,24 +72,27 @@ def _hyde_toml(*, base_url: str, enabled: bool = True, context: int | None = Non
     return "\n".join(lines) + "\n"
 
 
-def _await_window_resolution(client: TestClient) -> None:
-    """Block until the lifespan's background window resolution has finished (it runs on the portal thread's loop)."""
-    task = client.app.state._llm_window_task
-    deadline = time.monotonic() + _WINDOW_WAIT_SECONDS
-    while not task.done():
+def _await_startup_provider_calls(client: TestClient) -> None:
+    """Block until the lifespan's background calls to a provider have ended (they run on the portal thread's loop): the
+    window resolution and the model validation, which probes a llama-server's ``/v1/models``. A fake server that exits
+    while such a call is still connecting resets the connection, and asyncio then leaves the socket unclosed (macOS); the
+    garbage collector reports it in a later test."""
+    state = client.app.state
+    deadline = time.monotonic() + _STARTUP_WAIT_SECONDS
+    while not (state._llm_window_task.done() and state.model_validation is not None):
         if time.monotonic() > deadline:
-            raise TimeoutError(f"context windows were not resolved within {_WINDOW_WAIT_SECONDS}s")
+            raise TimeoutError(f"startup provider calls did not end within {_STARTUP_WAIT_SECONDS}s")
         time.sleep(_POLL_SECONDS)
 
 
 @pytest.fixture
 def boot(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Boot]:
-    """Boot a real app on a TOML, wait for the window resolution, and close the app at the end of the test."""
+    """Boot a real app on a TOML, wait for its startup provider calls, and close the app at the end of the test."""
     with contextlib.ExitStack() as stack:
 
         def _boot(toml: str) -> tuple[TestClient, SearchConfig]:
             client, config, _api_key = stack.enter_context(make_real_app(tmp_path, monkeypatch, toml_content=toml))
-            _await_window_resolution(client)
+            _await_startup_provider_calls(client)
             return client, config
 
         yield _boot
