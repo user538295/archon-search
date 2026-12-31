@@ -9,7 +9,7 @@ import logging
 import math
 import re
 import time
-from collections.abc import AsyncIterator, Callable, Iterable, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -49,6 +49,7 @@ from archon_search.description_write import (
     ExpectedState,
     WriteGuard,
 )
+from archon_search.graph_store import graph_tables_of_collection
 from archon_search.lance_session import list_all_table_names, new_lance_session
 from archon_search.observability import _stage_recorder, record_stage
 from archon_search.store_filters import _sql_quote_str, build_where
@@ -75,6 +76,14 @@ class ChunkIngestResult:
 
     chunks_ingested: int
     needs_recompute: bool
+
+
+@dataclass
+class GraphRemoval:
+    """Outcome of ``SearchStore.drop_collection_graph``."""
+
+    collection: str
+    dropped: int  # graph tables dropped; 0 is a normal answer
 
 
 class StoreBusyError(Exception):
@@ -228,7 +237,8 @@ class FTSIndexNotFoundError(RuntimeError):
 
 
 class CollectionLockNotHeldError(RuntimeError):
-    """Raised by ``update_collection_meta(meta, _locked_by_caller=True)`` while ``lock_for(meta.name)`` is not held.
+    """Raised by ``update_collection_meta(meta, _locked_by_caller=True)`` and ``drop_collection_graph`` while the
+    collection's ``lock_for`` lock is not held.
 
     A programming error, not a store failure: callers that map store failures to a response let it propagate.
     """
@@ -692,6 +702,9 @@ class SearchStore:
         # pruned (a dropped entry would restart at zero and a version remembered earlier could match again). Collection
         # churn under ever-new names grows it without bound, slowly; requests for names without a row do not.
         self._description_versions: dict[str, int] = {}
+        # Stops a collection's background graph work (``MaintenanceLoop.stop_graph_work``, set by the server) before
+        # ``drop_collection_graph`` removes its tables. None: there is nothing to stop.
+        self.stop_graph_work: Callable[[str], Awaitable[None]] | None = None
         self._ping_cache: tuple[float, bool] | None = None
         from archon_search.config import SearchConfig as _SearchConfig
         self._config: _SearchConfig = config if config is not None else _SearchConfig()
@@ -1093,6 +1106,33 @@ class SearchStore:
                 # after the release, and discard_lock keeps a lock a waiter still queues
                 # on; a caller holding the lock discards the entry itself once it releases.
                 self.discard_lock(name)
+
+    async def drop_collection_graph(self, collection: str) -> GraphRemoval:
+        """Drop every graph table of *collection*: all namespaces and the tables of releases without namespaces.
+
+        The caller holds ``lock_for(collection)``. The collection's background graph work is stopped first
+        (:attr:`stop_graph_work`), as it would re-create the tables. It goes through this store's own connection, so it
+        works with the graph off or the ``GraphStore`` not connected. Only exact names match
+        (``graph_tables_of_collection``); a name that cannot have graph tables drops none.
+
+        A drop that fails leaves the graph work stopped: its pending runs are lost until the next trigger (an ingest or
+        a maintenance pass) schedules them again. Accepted.
+
+        Raises:
+            CollectionLockNotHeldError: if ``lock_for(collection)`` is not held; nothing is stopped or dropped.
+            RuntimeError: if the store is not connected.
+            ValueError: if *collection* is not a valid collection name.
+        """
+        self._validate_collection(collection)
+        db = self._require_connected()
+        if not self.lock_for(collection).locked():
+            raise CollectionLockNotHeldError(f"drop_collection_graph({collection!r}) needs lock_for({collection!r})")
+        if self.stop_graph_work is not None:
+            await self.stop_graph_work(collection)
+        tables = graph_tables_of_collection(await list_all_table_names(db), collection)
+        for table in tables:
+            await db.drop_table(table)
+        return GraphRemoval(collection, len(tables))
 
     async def rename_collection(self, old: str, new: str) -> None:
         """Rename a LanceDB table from *old* to *new*.

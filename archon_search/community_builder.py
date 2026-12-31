@@ -178,6 +178,16 @@ def _get_rebuild_lock(ns: str, collection: str) -> asyncio.Lock:
     return lock
 
 
+def discard_rebuild_locks(collection: str) -> None:
+    """Forget the idle rebuild locks of *collection* in every namespace; never one that is held or waited on
+    (as ``SearchStore.discard_lock``)."""
+    idle = [
+        key for key, lock in _rebuild_locks.items() if key[1] == collection and not lock.locked() and not lock._waiters
+    ]
+    for key in idle:
+        del _rebuild_locks[key]
+
+
 # ---------------------------------------------------------------------------
 # MMR helpers
 # ---------------------------------------------------------------------------

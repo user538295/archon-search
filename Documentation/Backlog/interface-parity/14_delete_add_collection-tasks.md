@@ -226,7 +226,7 @@ flowchart LR
 
 ### Phase 3 · A delete leaves no graph data behind *(nothing of a deleted, dropped or overwritten collection stays in the graph)*
 
-- [ ] **BE-7** — Add exact-name graph table removal to the store and stopping of a collection's background graph work #backend-role
+- [x] **BE-7** — Add exact-name graph table removal to the store and stopping of a collection's background graph work #backend-role
     - Frameworks & Drivers · 6.0h
     - needs K1 · completes C3, S20, S30
     - `SearchStore.drop_collection_graph` and its hook in [store.py](../../../archon_search/store.py); the name matcher next to `_table_name` in [graph_store.py](../../../archon_search/graph_store.py); `stop_graph_work` in [maintenance_loop.py](../../../archon_search/jobs/maintenance_loop.py) removes the pending state before it cancels, so no done-callback respawns; [app.py](../../../archon_search/server/app.py) sets the hook.

@@ -40,6 +40,7 @@ from archon_search.lance_session import list_all_table_names, new_lance_session
 from archon_search.store_filters import _sql_quote_str
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
     from datetime import datetime, timedelta
 
     import lancedb
@@ -55,6 +56,9 @@ logger = logging.getLogger(__name__)
 _COLLECTION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 _ARCHON_PREFIX = "_archon_"
 _GRAPH_TABLE_PREFIX = _ARCHON_PREFIX + "graph_"
+# The tables a collection has per namespace (the last segment of each table name).
+_NODES, _EDGES, _COMMUNITIES, _MENTIONS = "nodes", "edges", "communities", "mentions"
+_GRAPH_TABLE_SUFFIXES = (_NODES, _EDGES, _COMMUNITIES, _MENTIONS)
 _GC_DELETE_BATCH_SIZE = 500
 
 # E2g BE-3: def/ref edges (calls/imports/defines/inherits, produced by
@@ -165,6 +169,33 @@ def _where_in(col: str, values: list[str]) -> str:
 
 
 # ---------------------------------------------------------------------------
+# Table names
+# ---------------------------------------------------------------------------
+
+
+def graph_tables_of_collection(table_names: Iterable[str], collection: str) -> list[str]:
+    """The names among *table_names* that are graph tables of exactly *collection*.
+
+    Those of every namespace, and those of releases without namespaces (``_archon_graph_{col}_{suffix}``).
+    A collection name that holds ``__`` or ends with ``_`` cannot have graph tables and matches none: read as a
+    table name without namespace, ``a__b`` would be namespace ``a``'s collection ``b``.
+    """
+    try:
+        _validate_segment_safe(collection, "collection name")
+    except ValueError:
+        return []
+    tails = {f"{collection}_{suffix}" for suffix in _GRAPH_TABLE_SUFFIXES}
+    matches = []
+    for name in table_names:
+        if name.startswith(_GRAPH_TABLE_PREFIX):
+            # A namespace holds no "__" and does not end with "_", so the first "__" ends it.
+            head, separator, tail = name.removeprefix(_GRAPH_TABLE_PREFIX).partition("__")
+            if (tail if separator else head) in tails:
+                matches.append(name)
+    return matches
+
+
+# ---------------------------------------------------------------------------
 # GraphStore
 # ---------------------------------------------------------------------------
 
@@ -228,20 +259,20 @@ class GraphStore:
         _validate_segment_safe(collection, "collection name")
 
     def _table_name(self, collection: str, ns: str, suffix: str) -> str:
-        # Note: _NEW_PATTERN_RE (below) must stay in sync with this format
+        # Note: _NEW_PATTERN_RE (below) and graph_tables_of_collection must stay in sync with this format
         return _ARCHON_PREFIX + "graph_" + ns + "__" + collection + "_" + suffix
 
     def _nodes_table_name(self, collection: str, ns: str) -> str:
-        return self._table_name(collection, ns, "nodes")
+        return self._table_name(collection, ns, _NODES)
 
     def _edges_table_name(self, collection: str, ns: str) -> str:
-        return self._table_name(collection, ns, "edges")
+        return self._table_name(collection, ns, _EDGES)
 
     def _communities_table_name(self, collection: str, ns: str) -> str:
-        return self._table_name(collection, ns, "communities")
+        return self._table_name(collection, ns, _COMMUNITIES)
 
     def _mentions_table_name(self, collection: str, ns: str) -> str:
-        return self._table_name(collection, ns, "mentions")
+        return self._table_name(collection, ns, _MENTIONS)
 
     @staticmethod
     def _nodes_schema():  # type: ignore[return]
@@ -2447,7 +2478,7 @@ _LEGACY_GRAPH_PREFIX = _ARCHON_PREFIX + "graph_"
 # Must stay in sync with _table_name above
 _NEW_PATTERN_RE = re.compile(
     re.escape(_LEGACY_GRAPH_PREFIX)
-    + r"[a-zA-Z0-9][a-zA-Z0-9_-]*__[a-zA-Z0-9][a-zA-Z0-9_-]*_(?:nodes|edges|communities|mentions)$"
+    + r"[a-zA-Z0-9][a-zA-Z0-9_-]*__[a-zA-Z0-9][a-zA-Z0-9_-]*_(?:" + "|".join(_GRAPH_TABLE_SUFFIXES) + r")$"
 )
 
 

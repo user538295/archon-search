@@ -961,6 +961,8 @@ def create_app(
             on_documents_removed=app.state.pipeline.finalize_after_removal,
         )
         app.state.maintenance_loop = maintenance_loop
+        # Removing a collection's graph tables first stops the loop's graph tasks for it (the store imports no jobs/).
+        app.state.search_store.stop_graph_work = maintenance_loop.stop_graph_work
         maintenance_task = asyncio.create_task(maintenance_loop.run())
         app.state._background_tasks.add(maintenance_task)
         maintenance_task.add_done_callback(app.state._background_tasks.discard)

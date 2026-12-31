@@ -306,7 +306,8 @@ class MaintenanceLoop:
         self._synonym_state: dict[tuple[str, str], RebuildState] = {}
         # E2f BE-5: collections pending community rebuild after synonym enrichment.
         # Producer: schedule_synonym_enrichment / _run_synonym_enrichment add to this set.
-        # Consumer: _drain_communities_pending_rebuild (called in _run_one_pass) removes from it.
+        # Removers: _drain_communities_pending_rebuild (called in _run_one_pass) takes entries to rebuild them;
+        # stop_graph_work discards those of a collection whose graph data goes.
         self._communities_pending_rebuild: set[tuple[str, str]] = set()
         # E2g BE-7: PageRank recompute state tracking (separate from _rebuild_state/
         # _synonym_state). Maps (namespace, collection) → RebuildState for in-flight
@@ -900,6 +901,27 @@ class MaintenanceLoop:
                         exc,
                     )
 
+    async def stop_graph_work(self, collection: str) -> None:
+        """Stop the community rebuild, synonym enrichment and PageRank tasks of *collection* in every namespace, and
+        drop its queued rebuilds: they have no job or registered writer and would re-create its graph tables.
+
+        The state entries go before the tasks are cancelled: a done-callback spawns the next run while its entry says
+        ``pending``.
+        """
+        self._communities_pending_rebuild -= {key for key in self._communities_pending_rebuild if key[1] == collection}
+        tasks = []
+        for states in (self._rebuild_state, self._synonym_state, self._pagerank_state):
+            for key in [key for key in states if key[1] == collection]:
+                task = states.pop(key).task
+                task.cancel()
+                tasks.append(task)
+        await asyncio.gather(*tasks, return_exceptions=True)
+
+        # Only now: a cancelled rebuild releases its lock as it unwinds.
+        from archon_search.community_builder import discard_rebuild_locks
+
+        discard_rebuild_locks(collection)
+
     # ------------------------------------------------------------------
     # E2f BE-5: Synonym enrichment — scheduling, debounce, and run
     # ------------------------------------------------------------------
@@ -1050,8 +1072,9 @@ class MaintenanceLoop:
         for each pending (ns, collection) pair.
 
         Called once per maintenance pass in ``_run_one_pass``.  Producer is
-        ``schedule_synonym_enrichment`` / ``_run_synonym_enrichment``; this method is
-        the sole consumer.  The producer ONLY adds; this method ONLY removes.
+        ``schedule_synonym_enrichment`` / ``_run_synonym_enrichment``, which only adds;
+        this method is the only consumer that rebuilds (``stop_graph_work`` discards
+        the entries of one collection).
         """
         if not self._communities_pending_rebuild:
             return
