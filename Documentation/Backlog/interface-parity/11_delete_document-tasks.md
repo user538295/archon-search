@@ -174,7 +174,7 @@ flowchart LR
         - #unit_test — `test_documentDelete_errors` — rejected key, both `404` texts, busy with retry hint, transport failure, wrong body shapes: one stderr line, exit 1, in both modes
         - #integration_test — `test_documentDelete_againstTheApp` — delete, list, repeat through `cli_against_app`; `..`, `?` and `#` values answer "not found" and leave the other documents intact (S26)
 
-- [ ] **BE-7** — Add request and response field parity for document delete in [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py) #backend-role
+- [x] **BE-7** — Add request and response field parity for document delete in [field_registry.py](../../../tests/parity/field_registry.py) and [field_parity.py](../../../tests/parity/field_parity.py) #backend-role
     - Interface Adapter · 1.5h
     - needs BE-4, FE-1 · completes C3, C4, C5
     - It needs the CLI command: request parity reads its Click parameters. `--json`, `--api-url` and `--api-key` are transport exemptions, as for the list.

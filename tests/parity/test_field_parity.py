@@ -22,6 +22,7 @@ from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
     COLLECTION_DETAIL_SURFACES,
     COLLECTIONS_LIST_SURFACES,
+    DOCUMENTS_DELETE_SURFACES,
     DOCUMENTS_LIST_SURFACES,
     EXPLAIN_SURFACES,
     JOBS_CANCEL_SURFACES,
@@ -64,6 +65,9 @@ from tests.parity.field_parity import (
 from tests.parity.field_registry import (
     COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS,
     COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS,
+    DOCUMENTS_DELETE_REQUEST_FIELD_MAPPINGS,
+    DOCUMENTS_DELETE_RESPONSE_FIELD_MAPPINGS,
+    DOCUMENTS_DELETE_TRANSPORT_EXEMPTIONS,
     DOCUMENTS_LIST_REQUEST_FIELD_MAPPINGS,
     DOCUMENTS_LIST_RESPONSE_FIELD_MAPPINGS,
     DOCUMENTS_LIST_TRANSPORT_EXEMPTIONS,
@@ -1655,6 +1659,21 @@ def test_documentsListFields_matchAcrossInterfaces() -> None:
     )
     response = verify_response(
         DOCUMENTS_LIST_RESPONSE_FIELD_MAPPINGS, collect_documents_response_fields(DOCUMENTS_LIST_SURFACES)
+    )
+
+    assert request == []
+    assert response == []
+
+
+def test_documentDeleteFields_matchAcrossInterfaces() -> None:
+    """C3, C4, C5: REST, MCP and the CLI carry the same request fields of a document delete; REST and MCP the same response fields."""
+    request = verify_request(
+        DOCUMENTS_DELETE_REQUEST_FIELD_MAPPINGS,
+        collect_documents_request_fields(DOCUMENTS_DELETE_SURFACES),
+        DOCUMENTS_DELETE_TRANSPORT_EXEMPTIONS,
+    )
+    response = verify_response(
+        DOCUMENTS_DELETE_RESPONSE_FIELD_MAPPINGS, collect_documents_response_fields(DOCUMENTS_DELETE_SURFACES)
     )
 
     assert request == []

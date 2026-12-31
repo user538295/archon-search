@@ -15,7 +15,9 @@ data is ``field_registry.py``. The collection list (``tsp_contract/08_list_colle
 only: :class:`CollectionFieldSurfaces` with :func:`collect_collections_list_response_fields`; the collection detail
 (roadmap S9) too, with :func:`collect_collection_detail_response_fields`. The document list (roadmap S10) has request and response
 fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_request_fields` and
-:func:`collect_documents_response_fields`.
+:func:`collect_documents_response_fields`; the document delete (roadmap S11,
+``tsp_contract/11_delete_document-c3-rest-delete-document.tsp``, ``-c4-mcp-delete-document.tsp`` and
+``-c5-cli-document-delete.tsp``) uses the same surface set type.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -51,7 +53,7 @@ import secrets
 import tempfile
 import types
 import typing
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, fields, is_dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -81,6 +83,7 @@ from archon_search.server.routes_search_with_context import (
 from archon_search.server.schemas import (
     CollectionDetail,
     CollectionSummary,
+    DocumentDeleteResponse,
     DocumentListResponse,
     ExplainRequest,
     ExplainResponse,
@@ -104,6 +107,8 @@ from archon_search.services.collections_service import (
     build_collection_record,
 )
 from archon_search.services.documents_service import (
+    DocumentsDeleteCommand,
+    DocumentsDeleteOutcome,
     DocumentsListCommand,
     DocumentsListOutcome,
 )
@@ -788,14 +793,14 @@ def collect_keys_response_fields(surfaces: KeysFieldParitySurfaces) -> LiveField
 
 
 # ---------------------------------------------------------------------------
-# Documents list (roadmap S10): REST takes path and query parameters, read from the live OpenAPI document; the MCP tool
-# declares a plain dict, so its response fields are read from what it answers.
+# Documents list (roadmap S10) and delete (roadmap S11): REST takes path and query parameters, read from the live OpenAPI
+# document; the MCP tools declare plain dicts, so their response fields are read from what they answer.
 # ---------------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
 class DocumentsFieldParitySurfaces:
-    """The live types and names of the document list: what each surface is read from."""
+    """The live types and names of one document operation: what each surface is read from."""
 
     command: type
     outcome: type
@@ -803,18 +808,9 @@ class DocumentsFieldParitySurfaces:
     rest_method: str
     rest_response: type
     mcp_tool: str
+    mcp_response_fields: Callable[[str], frozenset[str]]
+    """Reads the leaf keys of what the real MCP tool (named by ``mcp_tool``) answers."""
     cli_command_path: tuple[str, ...]
-
-
-DOCUMENTS_LIST_SURFACES = DocumentsFieldParitySurfaces(
-    command=DocumentsListCommand,
-    outcome=DocumentsListOutcome,
-    rest_path="/collections/{name}/documents",
-    rest_method="get",
-    rest_response=DocumentListResponse,
-    mcp_tool="list_documents",
-    cli_command_path=("document", "list"),
-)
 
 
 def _mcp_document_list_fields(tool_name: str) -> frozenset[str]:
@@ -823,6 +819,14 @@ def _mcp_document_list_fields(tool_name: str) -> frozenset[str]:
     service = MagicMock()
     service.list = AsyncMock(return_value=DocumentsListOutcome(items=(document,), next_cursor=None, total=1))
     answer = _mcp_answer("build_documents_service", tool_name, service, {"collection": "c"})
+    return _answer_leaf_names(answer)
+
+
+def _mcp_document_delete_fields(tool_name: str) -> frozenset[str]:
+    """The leaf keys the real MCP tool answers, over a service that removes one chunk."""
+    service = MagicMock()
+    service.delete = AsyncMock(return_value=DocumentsDeleteOutcome(deleted=1))
+    answer = _mcp_answer("build_documents_service", tool_name, service, {"collection": "c", "doc_id": "d"})
     return _answer_leaf_names(answer)
 
 
@@ -840,6 +844,28 @@ def _answer_leaf_names(answer: Mapping[str, Any], prefix: str = "") -> frozenset
     return frozenset(names)
 
 
+DOCUMENTS_LIST_SURFACES = DocumentsFieldParitySurfaces(
+    command=DocumentsListCommand,
+    outcome=DocumentsListOutcome,
+    rest_path="/collections/{name}/documents",
+    rest_method="get",
+    rest_response=DocumentListResponse,
+    mcp_tool="list_documents",
+    mcp_response_fields=_mcp_document_list_fields,
+    cli_command_path=("document", "list"),
+)
+DOCUMENTS_DELETE_SURFACES = DocumentsFieldParitySurfaces(
+    command=DocumentsDeleteCommand,
+    outcome=DocumentsDeleteOutcome,
+    rest_path="/collections/{name}/documents/{doc_id}",
+    rest_method="delete",
+    rest_response=DocumentDeleteResponse,
+    mcp_tool="delete_document",
+    mcp_response_fields=_mcp_document_delete_fields,
+    cli_command_path=("document", "delete"),
+)
+
+
 def collect_documents_request_fields(surfaces: DocumentsFieldParitySurfaces) -> LiveFields:
     """The live request fields: the command, REST's path and query parameters, the MCP tool's inputs and the Click parameters."""
     return {
@@ -855,5 +881,5 @@ def collect_documents_response_fields(surfaces: DocumentsFieldParitySurfaces) ->
     return {
         Surface.COMMAND: leaf_names(surfaces.outcome),
         Surface.REST: leaf_names(surfaces.rest_response),
-        Surface.MCP: _mcp_document_list_fields(surfaces.mcp_tool),
+        Surface.MCP: surfaces.mcp_response_fields(surfaces.mcp_tool),
     }
