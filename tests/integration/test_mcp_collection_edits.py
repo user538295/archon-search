@@ -11,7 +11,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.constants import DEFAULT_NAMESPACE, INGEST_LOCK_TIMEOUT_S
-from archon_search.model_validation import ModelValidationError
+from archon_search.model_specs import EMBEDDER_SPECS
+from archon_search.model_validation import (
+    ModelValidationError,
+    validate_embedding_model,
+)
 from archon_search.server.mcp import NO_AUTH_CONTEXT_DETAIL
 from archon_search.store import StoreBusyError
 from archon_search.types import JobStatus
@@ -50,7 +54,9 @@ def _app(
         with make_real_app(tmp_path, monkeypatch, mcp_enabled=True, toml_content=toml, **kwargs) as app:
             client, config, key = app
             _await_startup_sync(client.app)
-            monkeypatch.setattr("archon_search.server.mcp.validate_embedding_model", AsyncMock(return_value=384))
+            # No background description may write a row while a test compares rows or details.
+            client.portal.call(client.app.state.description_lifecycle.drain)
+            monkeypatch.setattr("archon_search.services.collections_service.validate_embedding_model", AsyncMock(return_value=384))
             yield client, config, key
 
 
@@ -164,9 +170,13 @@ def test_mcpEdits_refusalsUnchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPa
         def update(name: str, api_key: str = key, api_session: str = session) -> dict[str, Any]:
             return _call(client, api_key, api_session, _UPDATE, collection_name=name, embedding_model=_OTHER_MODEL)
 
-        # not in the config (stored or unknown) and configured but not stored
-        for name in ("unknown", "unlisted", "configured"):
-            assert update(name) == not_found(name)
+        assert update("unknown") == not_found("unknown")
+        # stored but not in the config: visible, with nothing for a reindex to read
+        assert update("unlisted") == {
+            "error": "collection has no source folder, so a reindex has nothing to read; "
+            "the embedding model cannot be changed",
+            "code": "validation_error",
+        }
         assert update("synced", _OTHER_KEY, other_session) == not_found("synced")
         for name in ("unknown", "configured"):
             assert _call(client, key, session, _SET, collection_name=name, description=_TEXT) == not_found(name)
@@ -178,10 +188,13 @@ def test_mcpEdits_refusalsUnchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
         with monkeypatch.context() as patched:
             patched.setattr(
-                "archon_search.server.mcp.validate_embedding_model",
+                "archon_search.services.collections_service.validate_embedding_model",
                 AsyncMock(side_effect=ModelValidationError("unknown model")),
             )
-            assert update("synced") == {"error": "unknown model", "code": "validation_error"}
+            assert update("synced") == {
+                "error": f"unsupported model {_OTHER_MODEL!r}; supported: {', '.join(sorted(EMBEDDER_SPECS))}",
+                "code": "validation_error",
+            }
 
         with monkeypatch.context() as patched:
             patched.setattr(store, "get_stored_vector_dimension", AsyncMock(return_value=768))
@@ -195,17 +208,17 @@ def test_mcpEdits_refusalsUnchanged(tmp_path: Path, monkeypatch: pytest.MonkeyPa
 
         jobs = client.app.state.job_store
         row = client.portal.call(store.get_collection_meta, "synced", DEFAULT_NAMESPACE)
-        row.reindex_job_id = "job-1"
+        job = jobs.create_reindex("synced")
+        jobs.update(job.job_id, status=JobStatus.RUNNING)
+        row.reindex_job_id = job.job_id
         client.portal.call(store.update_collection_meta, row)
         before = rows()
-        with monkeypatch.context() as patched:
-            patched.setattr(jobs, "get", lambda job_id: type("Job", (), {"status": JobStatus.RUNNING})())
-            assert update("synced") == {
-                "error": "reindex in progress; wait for job to complete before changing embedding model",
-                "code": "conflict",
-            }
+        assert update("synced") == {
+            "error": "reindex in progress; wait for job to complete before changing embedding model",
+            "code": "conflict",
+        }
 
-        busy = {"error": str(StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S)), "code": "store_busy"}
+        busy = {"error": "collection is busy with another write; retry later", "code": "store_busy"}
         with monkeypatch.context() as patched:
             patched.setattr(store, "get_collection_meta", AsyncMock(return_value=row))
 
@@ -239,3 +252,60 @@ def test_mcpEdits_countFailureAfterWrite_succeed(tmp_path: Path, monkeypatch: py
             assert "error" not in answer, (tool, answer)
             assert (answer["doc_count"], answer["chunk_count"]) == (0, 0), tool
             assert (answer["acl_protected_count"], answer["acl_open_count"]) == (0, 0), tool
+
+
+def test_mcpUpdate_matchesRest(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _app(tmp_path, monkeypatch) as (client, _config, key):
+        # The real check, so both interfaces meet the registry's sizes and unknown names.
+        monkeypatch.setattr(
+            "archon_search.services.collections_service.validate_embedding_model", validate_embedding_model
+        )
+        _store_row(client, "unlisted")
+        session = _mcp_initialize(client, key)
+        store = client.app.state.search_store
+
+        def rows() -> Any:
+            return client.portal.call(store.get_all_collections_meta)
+
+        def patch_detail(name: str, body: dict[str, Any], status: int) -> str:
+            response = client.patch(f"/collections/{name}", json=body, headers=_auth(key))
+            assert response.status_code == status, response.text
+            return response.json()["detail"]
+
+        def update(name: str, **arguments: Any) -> dict[str, Any]:
+            return _call(client, key, session, _UPDATE, collection_name=name, **arguments)
+
+        before = rows()
+        same_size = "sentence-transformers/all-MiniLM-L6-v2"
+        for name, model, status, code in (
+            ("unknown", same_size, 404, "not_found"),
+            ("synced", "no-such-model", 422, "validation_error"),
+            ("synced", "BAAI/bge-base-en-v1.5", 422, "validation_error"),
+            ("unlisted", same_size, 422, "validation_error"),
+        ):
+            detail = patch_detail(name, {"embedding_model": model}, status)
+            assert update(name, embedding_model=model) == {"error": detail, "code": code}, (name, model)
+
+        # neither setting
+        for arguments in ({}, {"embedding_model": None}):
+            assert update("synced", **arguments) == _get(client, key, "synced")
+        assert rows() == before
+
+        answer = update("synced", embedding_model=same_size, default_ttl_seconds=3600)
+        assert answer == _get(client, key, "synced")
+        assert (answer["pending_embedding_model"], answer["default_ttl_seconds"]) == (same_size, 3600)
+        removed = update("synced", default_ttl_seconds=None)
+        assert removed == _get(client, key, "synced")
+        assert (removed["pending_embedding_model"], removed["default_ttl_seconds"]) == (same_size, None)
+
+        reads = AsyncMock(return_value=None)
+        for method in ("get_collection_meta", "get_all_collections_meta", "count_chunks"):
+            monkeypatch.setattr(store, method, reads)
+
+        def no_request() -> None:
+            raise RuntimeError("no request")
+
+        monkeypatch.setattr("archon_search.server.mcp.get_http_request", no_request)
+        result = _mcp_call_tool(client, key, session, _UPDATE, {"collection_name": "synced"})["result"]
+        assert result["isError"] and NO_AUTH_CONTEXT_DETAIL in result["content"][0]["text"], result
+        reads.assert_not_awaited()

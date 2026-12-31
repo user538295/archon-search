@@ -1637,6 +1637,13 @@ def _get_single_collection_tool_fn(tool_name: str, meta, pipeline_override=None,
     return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
 
 
+def _get_update_tool_fn(meta, pipeline):
+    """``update_collection`` over an app whose config names ``col1``, so its model can change."""
+    return _get_single_collection_tool_fn(
+        "update_collection", meta, pipeline_override=pipeline, config=SearchConfig(collections=["/data/col1"])
+    )
+
+
 def _detail_pipeline(meta) -> MagicMock:
     pipeline = MagicMock()
     pipeline.store.get_collection_meta = AsyncMock(return_value=meta)
@@ -1699,20 +1706,18 @@ def test_update_collection_excludes_internal_fields() -> None:
     store.get_acl_stats = AsyncMock(return_value=(0, 0))
     store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(store)
+    store.has_active_writer = MagicMock(return_value=False)
 
     pipeline = MagicMock()
     pipeline.store = store
 
-    tool_fn = _get_single_collection_tool_fn("update_collection", meta, pipeline_override=pipeline)
-
-    ctx = MagicMock()
-    ctx.meta = {"namespace": "default"}
+    tool_fn = _get_update_tool_fn(meta, pipeline)
 
     with patch(
-        "archon_search.server.mcp.validate_embedding_model",
+        "archon_search.services.collections_service.validate_embedding_model",
         new=AsyncMock(return_value=384),
     ):
-        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))
+        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model"))
 
     assert result["active_embedding_model"] == "new-model", result  # the success path, not an error dict
     for field in _INTERNAL_FIELDS - {"namespace", "needs_reindex", "reindex_job_id"}:  # REST's detail carries these
@@ -1731,21 +1736,19 @@ def test_update_collection_no_op_same_model() -> None:
     store.get_stored_vector_dimension = AsyncMock(return_value=None)
     store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(store)
+    store.has_active_writer = MagicMock(return_value=False)
 
     pipeline = MagicMock()
     pipeline.store = store
 
-    tool_fn = _get_single_collection_tool_fn("update_collection", meta, pipeline_override=pipeline)
-
-    ctx = MagicMock()
-    ctx.meta = {"namespace": "default"}
+    tool_fn = _get_update_tool_fn(meta, pipeline)
 
     with patch(
-        "archon_search.server.mcp.validate_embedding_model",
+        "archon_search.services.collections_service.validate_embedding_model",
         new=AsyncMock(return_value=384),
     ):
         # Request the same model that is already active -> no-op
-        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="text-embed-v2", ctx=ctx))
+        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="text-embed-v2"))
 
     assert isinstance(result, dict)
     assert "error" not in result
@@ -1783,20 +1786,18 @@ def test_update_collection_pending_model_path() -> None:
     store.count_chunks = AsyncMock(return_value=10)  # has chunks -> pending path
     store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(store)
+    store.has_active_writer = MagicMock(return_value=False)
 
     pipeline = MagicMock()
     pipeline.store = store
 
-    tool_fn = _get_single_collection_tool_fn("update_collection", meta, pipeline_override=pipeline)
-
-    ctx = MagicMock()
-    ctx.meta = {"namespace": "default"}
+    tool_fn = _get_update_tool_fn(meta, pipeline)
 
     with patch(
-        "archon_search.server.mcp.validate_embedding_model",
+        "archon_search.services.collections_service.validate_embedding_model",
         new=AsyncMock(return_value=384),
     ):
-        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))
+        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model"))
 
     assert isinstance(result, dict)
     assert "error" not in result
@@ -1833,23 +1834,21 @@ def test_update_collection_schema_drift_returns_schema_validation_error() -> Non
     store.get_acl_stats = AsyncMock(return_value=(0, 0))
     store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(store)
+    store.has_active_writer = MagicMock(return_value=False)
 
     pipeline = MagicMock()
     pipeline.store = store
 
-    tool_fn = _get_single_collection_tool_fn("update_collection", meta, pipeline_override=pipeline)
-
-    ctx = MagicMock()
-    ctx.meta = {"namespace": "default"}
+    tool_fn = _get_update_tool_fn(meta, pipeline)
 
     with patch(
-        "archon_search.server.mcp.validate_embedding_model",
+        "archon_search.services.collections_service.validate_embedding_model",
         new=AsyncMock(return_value=384),
     ), patch(
         "archon_search.server.mcp.render_collection_detail",
         side_effect=_fake_err,
     ):
-        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))
+        result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model"))
 
     assert isinstance(result, dict)
     assert result.get("code") == _ERR_SCHEMA

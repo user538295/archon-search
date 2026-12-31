@@ -178,7 +178,7 @@ flowchart LR
 
 ### Phase 3 · Change a collection's settings over MCP *(an agent makes the same change)*
 
-- [ ] **BE-7** — Cut MCP `update_collection` in [mcp.py](../../../archon_search/server/mcp.py) over to the service, with `default_ttl_seconds` and an optional `embedding_model` (C4) #backend-role
+- [x] **BE-7** — Cut MCP `update_collection` in [mcp.py](../../../archon_search/server/mcp.py) over to the service, with `default_ttl_seconds` and an optional `embedding_model` (C4) #backend-role
     - Interface Adapter · 6.0h
     - needs BE-4 · completes C4, S4, S6, S12, S21
     - A `default_factory` sentinel as the Python default keeps omitted apart from `null` and shows no schema default; normalise anything that is not `None` or an `int` to "absent", because direct calls receive the field object. Reuse the `_bool_as_zero` validator so a boolean fails the range check.

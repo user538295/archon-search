@@ -27,6 +27,7 @@ from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
 from archon_search.server._ingest_lock import STORE_BUSY_DETAIL
 from archon_search.server.app import create_app
+from archon_search.services.authz import AuthIdentity
 from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import STORE_SCHEMA_VERSION, SearchStore, StoreBusyError
 from archon_search.sync import path_to_collection_name
@@ -350,7 +351,9 @@ def _mcp_update_collection(env: _Env) -> Callable[..., Awaitable[dict[str, Any]]
     tool = app.tools["update_collection"]
 
     async def call() -> dict[str, Any]:
-        return await tool(collection_name=env.name, embedding_model=_NEW_MODEL, ctx=MagicMock())
+        identity = AuthIdentity(namespace="default", admin=False)
+        with patch("archon_search.server.mcp._get_request_identity", return_value=identity):
+            return await tool(collection_name=env.name, embedding_model=_NEW_MODEL)
 
     return call
 
@@ -365,7 +368,7 @@ async def test_mcp_update_collection_racing_delete_answers_not_found_and_does_no
     async def call(_client: httpx.AsyncClient) -> dict[str, Any]:
         return await update_collection()
 
-    with patch("archon_search.server.mcp.validate_embedding_model", AsyncMock(return_value=_DIM)):
+    with patch("archon_search.services.collections_service.validate_embedding_model", AsyncMock(return_value=_DIM)):
         delete_response, result = await _race_delete(monkeypatch, env, gate, call)
 
     _assert_collection_stayed_dropped(env, delete_response, await _meta_rows(env.store, env.name))
@@ -381,7 +384,7 @@ async def test_mcp_update_collection_answers_store_busy_when_the_lock_is_not_acq
 
     await lock.acquire()
     try:
-        with patch("archon_search.server.mcp.validate_embedding_model", AsyncMock(return_value=_DIM)):
+        with patch("archon_search.services.collections_service.validate_embedding_model", AsyncMock(return_value=_DIM)):
             result = await asyncio.wait_for(update_collection(), timeout=_STEP_TIMEOUT_S)
     finally:
         lock.release()

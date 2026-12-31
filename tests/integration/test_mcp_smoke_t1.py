@@ -433,12 +433,7 @@ def test_mcp_smoke_delete_document(tmp_path, monkeypatch) -> None:
 
 
 def test_mcp_smoke_update_collection(smoke_env) -> None:
-    """calls update_collection, response non-empty (S3).
-
-    update_collection checks config.collections first. Because SearchConfig() defaults
-    to collections={} (empty dict), the collection will not be found and the tool returns
-    a graceful not_found error dict — this is the expected response for this smoke test.
-    """
+    """calls update_collection, response non-empty (S3): the detail of the visible collection, or not_found."""
     client, cfg, api_key, session_id, smoke_col = smoke_env
     result = _mcp_call_tool(client, api_key, session_id, "update_collection", {
         "collection_name": smoke_col,
@@ -448,7 +443,7 @@ def test_mcp_smoke_update_collection(smoke_env) -> None:
     assert isinstance(parsed, dict), (
         f"update_collection must return a dict, got: {type(parsed)!r}"
     )
-    # With empty config.collections the tool always returns not_found — verify the shape
+    # The smoke collection may not be stored — verify the shape
     if "error" in parsed:
         assert parsed.get("code") == "not_found", (
             f"update_collection error must have code='not_found', got: {parsed!r}"

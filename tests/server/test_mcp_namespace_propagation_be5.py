@@ -527,7 +527,7 @@ async def test_delete_document_uses_resolved_namespace() -> None:
 
 @pytest.mark.asyncio
 async def test_update_collection_uses_resolved_namespace() -> None:
-    """update_collection tool uses _get_request_namespace() instead of ctx.meta."""
+    """update_collection reads and writes under the authenticated namespace."""
     import archon_search.server.mcp as mcp_module
     from archon_search.collection_meta import CollectionMeta
 
@@ -546,27 +546,21 @@ async def test_update_collection_uses_resolved_namespace() -> None:
     store.update_collection_meta = AsyncMock()
     store.get_stored_vector_dimension = AsyncMock(return_value=None)
 
-    with (
-        stubbed_fastmcp(),
-        patch("archon_search.server.mcp.validate_embedding_model", AsyncMock(return_value=384)),
-    ):
+    with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
         fn = app.tools["update_collection"]
 
-    ctx = MagicMock()
-    ctx.meta = {}  # empty meta — namespace must come from _get_request_namespace(), not ctx.meta
+    with _patch_identity("ns-update"):
+        await fn(collection_name="col1", embedding_model="BAAI/bge-small-en-v1.5")
 
-    with _patch_namespace("ns-update"):
-        await fn(collection_name="col1", embedding_model="BAAI/bge-small-en-v1.5", ctx=ctx)
-
-    # Both reads (the early 404 check and the one under the collection lock) use the resolved namespace.
+    # Both reads (the visibility check and the one under the collection lock) use the resolved namespace.
     assert store.get_collection_meta.await_count == 2
     for call_args in store.get_collection_meta.call_args_list:
         ns_passed = call_args.kwargs.get("namespace") or (
             call_args.args[1] if len(call_args.args) > 1 else None
         )
         assert ns_passed == "ns-update", (
-            f"update_collection must use _get_request_namespace() → 'ns-update', got {call_args}"
+            f"update_collection must use the authenticated namespace 'ns-update', got {call_args}"
         )
 
 

@@ -101,7 +101,6 @@ from tests._internal_error_leak import (
 _SCHEMA_ERROR_CODE = "schema_validation_error"
 _INTERNAL_ERROR_CODE = "internal_error"
 _STORE_BUSY_TIMEOUT_S = 30.0
-_EMBEDDING_DIM = 384
 
 
 class _ResponseProbe(BaseModel):
@@ -219,9 +218,8 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   "store.list_expiring_documents", True, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("delete_document", "delete_document", {"doc_id": _DOC_ID, "collection": "col"}, "delete_document",
                   False, INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("update_collection", "update_collection",
-                  {"collection_name": "col", "embedding_model": "m", "ctx": None}, "store.get_collection_meta", False,
-                  INTERNAL_ERROR_DETAIL),
+    _CatchAllCase("update_collection", "update_collection", {"collection_name": "col", "default_ttl_seconds": 5},
+                  "store.update_collection_meta", False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("get_graph", "get_graph", {"collection": "col"}, "get_collection_meta", True, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("get_graph_cross_collection", "get_graph_cross_collection", {"collections": ["a", "b"]},
                   "get_collection_meta", True, INTERNAL_ERROR_DETAIL),
@@ -238,6 +236,8 @@ async def test_catch_all_internal_error_does_not_echo_exception(
     raiser = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
     if case.tool in ("list_documents", "list_expiring_documents", "delete_document"):
         _setup_detail(pipeline)  # the chunk table is reached only for a stored collection
+    if case.tool == "update_collection":
+        _setup_update_collection(pipeline)  # the row is written only when it is stored
     owner = pipeline.store if case.raiser_attr.startswith("store.") else pipeline
     setattr(owner, case.raiser_attr.removeprefix("store."), raiser)
     extra: dict[str, Any] = {"config": _graph_config(), "graph_store": MagicMock()} if case.needs_graph else {}
@@ -443,7 +443,7 @@ def _setup_update_collection(pipeline: MagicMock) -> None:
     pipeline.store.get_collection_meta = AsyncMock(
         return_value=CollectionMeta(name="col", namespace="default", active_embedding_model="m")
     )
-    pipeline.store.get_stored_vector_dimension = AsyncMock(return_value=None)
+    pipeline.store.update_collection_meta = AsyncMock()
     with_locked_collection_meta(pipeline.store)
 
 
@@ -493,7 +493,7 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                 lambda: patch.object(_mcp_module(), "DocumentDeleteResponse",
                                      MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("update_collection", "update_collection",
-                {"collection_name": "col", "embedding_model": "m", "ctx": None}, _setup_update_collection,
+                {"collection_name": "col", "default_ttl_seconds": 5}, _setup_update_collection,
                 lambda: patch.object(_mcp_module(), "render_collection_detail",
                                      MagicMock(side_effect=_schema_validation_error()))),
 ]
@@ -505,9 +505,7 @@ async def test_schema_validation_error_does_not_echo_input_value(
 ) -> None:
     pipeline = mock_pipeline()
     case.setup(pipeline)
-    module = _mcp_module()
-    with patch.object(module, "validate_embedding_model", AsyncMock(return_value=_EMBEDDING_DIM)), \
-            case.patcher() as hook, caplog.at_level(logging.ERROR):
+    with case.patcher() as hook, caplog.at_level(logging.ERROR):
         result, wire = await _wire(_tools(pipeline, tool=case.tool), case.tool, **case.kwargs)
 
     assert hook.called, "the response-schema construction must have been reached"
