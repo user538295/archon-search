@@ -7733,3 +7733,61 @@ async def test_update_collection_meta_concurrent_first_writes_both_land(tmp_path
         assert sorted(meta.name for meta in await store.get_all_collections_meta()) == ["first", "second"]
     finally:
         await store.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_meta_access_waits_for_an_in_flight_first_creation(tmp_path: Path, monkeypatch) -> None:
+    """LanceDB lists a table before its first version is committed: a writer or reader there waits, not fails."""
+    from archon_search.collection_meta import CollectionMeta
+
+    store = SearchStore(tmp_path / "db")
+    await store.connect()
+    try:
+        db = store._db
+        create_table, open_table = db.create_table, db.open_table
+        half_created, finish_creation, both_blocked = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        failed_opens = 0
+
+        async def paused_create(name, **kwargs):
+            (tmp_path / "db" / f"{name}.lance").mkdir(parents=True, exist_ok=True)
+            half_created.set()
+            await finish_creation.wait()
+            return await create_table(name, **kwargs)
+
+        async def counting_open(name, **kwargs):
+            nonlocal failed_opens
+            try:
+                return await open_table(name, **kwargs)
+            except ValueError:
+                failed_opens += 1
+                if failed_opens == 2:
+                    both_blocked.set()
+                raise
+
+        monkeypatch.setattr(db, "create_table", paused_create)
+        monkeypatch.setattr(db, "open_table", counting_open)
+
+        first = asyncio.create_task(store.update_collection_meta(CollectionMeta(name="first", namespace="default")))
+        await asyncio.wait_for(half_created.wait(), timeout=10)
+        second = asyncio.create_task(store.update_collection_meta(CollectionMeta(name="second", namespace="default")))
+        reader = asyncio.create_task(store.get_collection_meta("other", "default"))
+        await asyncio.wait_for(both_blocked.wait(), timeout=10)
+        finish_creation.set()
+
+        assert await asyncio.gather(first, second, reader) == [None, None, None]
+        assert sorted(meta.name for meta in await store.get_all_collections_meta()) == ["first", "second"]
+    finally:
+        await store.disconnect()
+
+
+@pytest.mark.asyncio
+async def test_unopenable_meta_table_is_a_failure_not_an_empty_store(tmp_path: Path) -> None:
+    """With no creation in flight, a listed metadata table that cannot be opened raises: it is never read as absent."""
+    (tmp_path / "db" / "_archon_collection_meta.lance").mkdir(parents=True)
+    store = SearchStore(tmp_path / "db")
+    await store.connect()
+    try:
+        with pytest.raises(ValueError, match="was not found"):
+            await store.collection_owners("first")
+    finally:
+        await store.disconnect()

@@ -638,6 +638,8 @@ class SearchStore:
         # ``SearchCollectionSync._collection_locks`` (same key space, different
         # call paths).
         self._collection_locks: dict[str, asyncio.Lock] = {}
+        # Held while the shared metadata table is created: the per-collection locks do not cover it.
+        self._meta_create_lock = asyncio.Lock()
         # Collections an MCP ingest or a sync (startup, POST /sync, watcher) is writing, with the number of writers each
         # (``collection_writer``).
         self._active_writers: dict[str, int] = {}
@@ -920,9 +922,9 @@ class SearchStore:
         Reads only the ``name`` and ``namespace`` columns of the rows named *collection*: this runs on every ownership
         check, and the other columns (centroid, centroid sum, description embedding) are large JSON strings.
         """
-        if _META_TABLE not in await list_all_table_names(db):
+        table = await self._open_meta_table(db)
+        if table is None:
             return set()
-        table = await db.open_table(_META_TABLE)
         schema_names = (await table.schema()).names
         # A meta table from before the namespace column existed has none: every row of it is ``default``'s.
         columns = [column for column in ("name", "namespace") if column in schema_names]
@@ -1201,11 +1203,9 @@ class SearchStore:
         """
         self._validate_collection(name)
         _validate_namespace(namespace)
-        db = self._require_connected()
-        all_names: list[str] = await list_all_table_names(db)
-        if _META_TABLE not in all_names:
+        table = await self._open_meta_table(self._require_connected())
+        if table is None:
             return None
-        table = await db.open_table(_META_TABLE)
         # Fetch all rows and filter in Python to avoid SQL injection concerns
         rows = await table.query().to_list()
         matching = [
@@ -1229,11 +1229,9 @@ class SearchStore:
         """
         self._validate_collection(name)
         _validate_namespace(namespace)
-        db = self._require_connected()
-        all_names: list[str] = await list_all_table_names(db)
-        if _META_TABLE not in all_names:
+        table = await self._open_meta_table(self._require_connected())
+        if table is None:
             return
-        table = await db.open_table(_META_TABLE)
         # name validated by _COLLECTION_RE, namespace by _validate_namespace; _where_eq is defense-in-depth
         row_filter = _where_eq("name", name) + " AND " + _where_eq("namespace", namespace)
         if not await table.count_rows(row_filter):
@@ -1250,11 +1248,9 @@ class SearchStore:
         Raises:
             RuntimeError: if the store is not connected.
         """
-        db = self._require_connected()
-        all_names: list[str] = await list_all_table_names(db)
-        if _META_TABLE not in all_names:
+        table = await self._open_meta_table(self._require_connected())
+        if table is None:
             return []
-        table = await db.open_table(_META_TABLE)
         rows = await table.query().to_list()
         return [self._row_to_meta(row) for row in rows]
 
@@ -1970,12 +1966,29 @@ class SearchStore:
             if meta is None:
                 self.discard_lock(collection)
 
+    async def _open_meta_table(self, db: lancedb.db.AsyncConnection) -> lancedb.table.AsyncTable | None:
+        """Open the shared metadata table; ``None`` if it has never been created.
+
+        LanceDB lists a table from the moment its directory exists, before the first version is committed and the
+        table can be opened: an open that fails waits for an in-flight creation and tries once more. A table that
+        still cannot be opened raises, never reads as absent (that would drop every ownership row).
+        """
+        if _META_TABLE not in await list_all_table_names(db):
+            return None
+        try:
+            return await db.open_table(_META_TABLE)
+        except ValueError:
+            async with self._meta_create_lock:
+                return await db.open_table(_META_TABLE)
+
     async def _open_or_create_meta_table(self, db: lancedb.db.AsyncConnection) -> lancedb.table.AsyncTable:
         """Open the shared metadata table, creating it on first use."""
-        if _META_TABLE in await list_all_table_names(db):
-            return await db.open_table(_META_TABLE)
-        # exist_ok: the write locks are per collection, so another collection's first write may create it meanwhile.
-        return await db.create_table(_META_TABLE, schema=self._meta_schema(), exist_ok=True)
+        table = await self._open_meta_table(db)
+        if table is not None:
+            return table
+        async with self._meta_create_lock:
+            # exist_ok: another collection's first write may have created it while this one waited for the lock.
+            return await db.create_table(_META_TABLE, schema=self._meta_schema(), exist_ok=True)
 
     async def update_collection_meta(self, meta: CollectionMeta, *, _locked_by_caller: bool = False) -> None:
         """Upsert *meta* into the shared metadata table, by ``meta.name``.
@@ -2183,10 +2196,9 @@ class SearchStore:
         self, db: lancedb.db.AsyncConnection, collection: str, namespace: str = DEFAULT_NAMESPACE
     ) -> CollectionMeta | None:
         # Caller must hold lock_for(collection)
-        all_names: list[str] = await list_all_table_names(db)
-        if _META_TABLE not in all_names:
+        table = await self._open_meta_table(db)
+        if table is None:
             return None
-        table = await db.open_table(_META_TABLE)
         rows = await table.query().to_list()
         row = next(
             (
@@ -2201,10 +2213,9 @@ class SearchStore:
         self, db: lancedb.db.AsyncConnection, collection: str, namespace: str
     ) -> None:
         # Caller must hold lock_for(collection).
-        all_names: list[str] = await list_all_table_names(db)
-        if _META_TABLE not in all_names:
+        meta_tbl = await self._open_meta_table(db)
+        if meta_tbl is None:
             return
-        meta_tbl = await db.open_table(_META_TABLE)
         all_meta_rows = await meta_tbl.query().to_list()
         conflict_row = next(
             (
