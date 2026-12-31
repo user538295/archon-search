@@ -139,7 +139,7 @@ flowchart LR
         - #integration_test — `test_mcpDeleteDocument_busyAndMetadataFailure` — held lock gives the new `store_busy` text; unreadable metadata gives `metadata_store_error`; nothing removed (S17, S18)
         - #integration_test — `test_mcpDeleteDocument_collectionChangedMeanwhile` — re-created by another namespace is "collection not found", only removed is `Document not found`
 
-- [ ] **BE-5** — Add `DELETE /collections/{name}/documents/{doc_id}` in [routes_collections.py](../../../archon_search/server/routes_collections.py) (C3) #backend-role
+- [x] **BE-5** — Add `DELETE /collections/{name}/documents/{doc_id}` in [routes_collections.py](../../../archon_search/server/routes_collections.py) (C3) #backend-role
     - Interface Adapter · 4.0h
     - needs BE-4 · completes C3, S1, S3, S4, S5, S16, S17, S18
     - `caller_identity`, `_collection_not_found`, `404` `Document not found`, `_error_response`; declares `401`, `404`, `503`; no admin dependency.

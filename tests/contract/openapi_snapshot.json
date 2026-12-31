@@ -927,6 +927,20 @@
         "title": "DisabledResponse",
         "type": "object"
       },
+      "DocumentDeleteResponse": {
+        "description": "Response of a document delete; ``deleted`` counts the removed chunks.",
+        "properties": {
+          "deleted": {
+            "title": "Deleted",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted"
+        ],
+        "title": "DocumentDeleteResponse",
+        "type": "object"
+      },
       "DocumentInfoItem": {
         "description": "One document entry in a DocumentListResponse (E0c BE-6).\n\nMirrors the public fields of ``archon_search._types.DocumentInfo``.",
         "properties": {
@@ -5529,6 +5543,90 @@
           }
         ],
         "summary": "List Collection Documents"
+      }
+    },
+    "/collections/{name}/documents/{doc_id}": {
+      "delete": {
+        "description": "Remove one document from a collection's search index; ``deleted`` counts the removed chunks.\n\n- Only the index changes: the file stays on disk, and a later sync or reindex can add the document again.\n- ``doc_id`` comes from the document list.\n- Returns 404 for a collection the caller cannot see and for an unknown document (an already deleted or malformed\n  ID included), 503 if the collection is busy or cannot be read.",
+        "operationId": "delete_collection_document_collections__name__documents__doc_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "doc_id",
+            "required": true,
+            "schema": {
+              "title": "Doc Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentDeleteResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Unauthorized"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Not Found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "The collection is busy, or its metadata or chunks could not be read"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ],
+        "summary": "Delete Collection Document"
       }
     },
     "/collections/{name}/expiring": {

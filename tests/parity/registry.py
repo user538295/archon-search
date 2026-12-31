@@ -6,7 +6,6 @@ the live surfaces report it, or waived; ``service_method`` is ``None`` until the
 When a slice lands, replace its pending waiver with the new surface identifier.
 """
 
-_REASON_1 = "No REST route yet"
 _NO_CLI_COMMAND_YET = "No CLI command yet"
 _NO_MCP_TOOL_YET = "No MCP tool yet"
 _REASON_2 = (
@@ -312,16 +311,12 @@ REGISTRY = [
     },
     {
         "name": "S11 Delete document",
-        "service_method": None,
+        "service_method": "DocumentsService.delete",
         "claims": [
             {
                 "surface": "rest",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _REASON_1,
-                    "pending_slice": "S11",
-                },
+                "identifier": "DELETE /collections/{name}/documents/{doc_id}",
+                "waiver": None,
             },
             {
                 "surface": "mcp",

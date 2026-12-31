@@ -79,6 +79,7 @@ from archon_search.server.schemas import (
     CollectionDetail,
     CollectionSummary,
     DeleteResponse,
+    DocumentDeleteResponse,
     DocumentListResponse,
     ErrorDetail,
     ExpiringChunkItem,
@@ -100,8 +101,12 @@ from archon_search.services.container import (
     build_collections_service_from_state,
     build_documents_service_from_state,
 )
-from archon_search.services.documents_service import DocumentsListCommand
+from archon_search.services.documents_service import (
+    DocumentsDeleteCommand,
+    DocumentsListCommand,
+)
 from archon_search.services.service_error import (
+    DOCUMENT_NOT_FOUND_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
     ServiceErrorKind,
@@ -866,6 +871,34 @@ async def list_collection_documents(
     if outcome is None:
         raise _collection_not_found(name)
     return render_documents_list_outcome(outcome)
+
+
+@router.delete(
+    "/{name}/documents/{doc_id}",
+    response_model=DocumentDeleteResponse,
+    responses={
+        **_ERROR_401_404,
+        503: {"model": ErrorDetail, "description": "The collection is busy, or its metadata or chunks could not be read"},
+    },
+)
+async def delete_collection_document(name: str, doc_id: str, request: Request) -> DocumentDeleteResponse | JSONResponse:
+    """Remove one document from a collection's search index; ``deleted`` counts the removed chunks.
+
+    - Only the index changes: the file stays on disk, and a later sync or reindex can add the document again.
+    - ``doc_id`` comes from the document list.
+    - Returns 404 for a collection the caller cannot see and for an unknown document (an already deleted or malformed
+      ID included), 503 if the collection is busy or cannot be read.
+    """
+    service = build_documents_service_from_state(request.app.state)
+    try:
+        outcome = await service.delete(DocumentsDeleteCommand(collection=name, doc_id=doc_id), caller_identity(request))
+    except ServiceError as error:
+        return _error_response(error)
+    if outcome is None:
+        raise _collection_not_found(name)
+    if not outcome.deleted:
+        raise HTTPException(status_code=404, detail=DOCUMENT_NOT_FOUND_DETAIL)
+    return DocumentDeleteResponse(deleted=outcome.deleted)
 
 
 _SECONDS_PER_HOUR: int = 3_600

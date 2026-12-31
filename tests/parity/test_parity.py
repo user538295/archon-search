@@ -723,6 +723,20 @@ def test_documentsRow_namesDocumentsService() -> None:
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 
 
+def test_deleteRow_namesDocumentsService() -> None:
+    """The S11 row names the one delete method and claims REST and MCP; only the CLI command is still pending."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S11 "))
+
+    assert row["service_method"] == "DocumentsService.delete"
+    assert callable(getattr(DocumentsService, row["service_method"].partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "DELETE /collections/{name}/documents/{doc_id}"),
+        ("mcp", "delete_document"),
+        ("cli", None),
+    }
+    assert [claim["surface"] for claim in row["claims"] if claim["waiver"] is not None] == ["cli"]
+
+
 def test_registry_s6_row_has_no_pending_waiver_and_claims_both_cli_commands() -> None:
     """S38: the S6 row claims `jobs resume` and `jobs cancel` on the CLI and holds no waiver at all."""
     row = next(row for row in REGISTRY if row["name"].startswith("S6 "))
