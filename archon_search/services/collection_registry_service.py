@@ -446,9 +446,9 @@ class CollectionRegistryService:
         return CollectionDeleteOutcome(name)
 
     async def _unlist_and_drop(self, name: str, folder: str, namespace: str) -> None:
-        """Take *folder* off the config lists, then drop the chunk table of *name*; call under its lock.
+        """Take *folder* off the config lists, then drop the graph tables and chunk table of *name*; call under its lock.
 
-        A failure, and a cancellation during the drop, put the folder back: the list entry of a folder without a row is
+        A failure, and a cancellation during a drop, put the folder back: the list entry of a folder without a row is
         all a repeat of the delete can find.
         """
         restore_config_lists = _drop_path_from_config(self._config, folder)
@@ -463,6 +463,8 @@ class CollectionRegistryService:
         if not is_valid_collection_name(name):
             return
         try:
+            # The graph goes first: its removal is part of the delete, so a failure fails it.
+            await self._search_store.drop_collection_graph(name)
             # KeyError: there is no table.
             with contextlib.suppress(KeyError):
                 await self._search_store.drop_collection(name, namespace=namespace, _locked_by_caller=True)

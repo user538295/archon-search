@@ -31,6 +31,8 @@ def _make_pipeline(
         CollectionInfo(name=n, doc_count=0, chunk_count=0) for n in (collections or [])
     ])
     pipeline.store.drop_collection = AsyncMock()
+    pipeline.store.assert_collection_access = AsyncMock()
+    pipeline.store.drop_collection_graph = AsyncMock()
     pipeline.store.rename_collection = AsyncMock()
     pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
     pipeline.delete_by_source_path = AsyncMock(return_value=1)

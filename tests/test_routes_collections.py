@@ -437,6 +437,7 @@ def test_remove_collection_deletes_config_and_data(
     mock_search_store = MagicMock()
     mock_search_store.get_collection_meta = AsyncMock(return_value=_meta)
     mock_search_store.drop_collection = AsyncMock()
+    mock_search_store.drop_collection_graph = AsyncMock()
     mock_search_store.delete_collection_meta = AsyncMock()
     mock_search_store.lock_for = MagicMock(return_value=_asyncio.Lock())
     mock_search_store.has_active_writer = MagicMock(return_value=False)
@@ -1273,6 +1274,7 @@ def test_remove_collection_deletes_meta_row(
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -1321,6 +1323,7 @@ def test_remove_collection_success_drops_table_and_meta(
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(side_effect=_get_meta)
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock(side_effect=_delete_meta)
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -1371,6 +1374,7 @@ def test_delete_collection_503_when_lock_held(
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -1452,6 +1456,7 @@ def test_delete_collection_lock_released_on_exception(
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock(side_effect=RuntimeError("db failure"))
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -1484,6 +1489,7 @@ def _make_mock_search_store_for_delete(collection_name: str, ns: str = "default"
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
@@ -2165,6 +2171,7 @@ def test_delete_collection_keeps_retries_when_the_drop_fails(tmp_path: Path, tmp
     """A failed table drop leaves the collection in place, so its retries are left as they are."""
     _, client, mock_search_store, name, _ = _ingest_guard_app(tmp_path, tmp_store)
     mock_search_store.drop_collection = AsyncMock(side_effect=RuntimeError("drop failed"))
+    mock_search_store.drop_collection_graph = AsyncMock()
     jobs = _seed_retry_candidates(tmp_store, name)
 
     response = client.delete(f"/collections/{name}")
@@ -2212,6 +2219,7 @@ async def test_delete_collection_cancels_a_retry_parked_on_its_lock(tmp_path: Pa
         await finish_drop.wait()
 
     mock_search_store.drop_collection = AsyncMock(side_effect=drop_collection)
+    mock_search_store.drop_collection_graph = AsyncMock()
     pipeline_fn = AsyncMock()
     app.state.ingest_pipeline = pipeline_fn
     app.state._background_tasks = set()
@@ -2381,6 +2389,7 @@ async def test_job_route_racing_delete_creates_no_job_and_no_meta_row(
 
     mock_store.get_collection_meta = AsyncMock(side_effect=get_collection_meta)
     mock_store.drop_collection = AsyncMock(side_effect=drop_collection)
+    mock_store.drop_collection_graph = AsyncMock()
     discards: list[tuple[str, bool]] = []  # (collection, lock still held) per discard_lock call
     mock_store.discard_lock = MagicMock(side_effect=lambda collection: discards.append((collection, lock.locked())))
 
@@ -3220,6 +3229,7 @@ def _remove_app(
     )
     mock_store.get_all_collections_meta = AsyncMock(return_value=[])
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.delete_collection_meta = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
@@ -3401,6 +3411,7 @@ def _stateful_meta_store(initial: list[CollectionMeta]) -> tuple[MagicMock, dict
     mock_store.update_collection_meta = AsyncMock(side_effect=_update)
     mock_store.delete_collection_meta = AsyncMock(side_effect=_delete)
     mock_store.drop_collection = AsyncMock()
+    mock_store.drop_collection_graph = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()

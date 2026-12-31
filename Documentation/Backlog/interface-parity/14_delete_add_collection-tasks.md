@@ -235,7 +235,7 @@ flowchart LR
         - #unit_test — `test_stopGraphWork_pendingRunDoesNotStart` — rebuild, synonym and PageRank (S30)
         - #integration_test — `test_dropCollectionGraph_realStore_graphOffOrFailed` — S20
 
-- [ ] **BE-8** — Remove graph data at delete, sync drop and `force_overwrite` import #backend-role
+- [x] **BE-8** — Remove graph data at delete, sync drop and `force_overwrite` import #backend-role
     - Use Case (with Interface Adapters) · 6.0h
     - needs BE-7, BE-2 · completes S19, S20, S30, S32, S35, S38
     - Delete: before the chunk table drop, inside the rollback region, and a failure fails the delete. [sync.py](../../../archon_search/sync.py) `_drop_if_idle` and [routes_export.py](../../../archon_search/server/routes_export.py) `_ensure_collection_absent` log and go on.

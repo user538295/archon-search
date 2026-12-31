@@ -88,6 +88,8 @@ def make_mock_pipeline(tmp_path, existing_collections=None, manifest=None):
         CollectionInfo(name=n, doc_count=0, chunk_count=0) for n in (existing_collections or [])
     ])
     pipeline.store.drop_collection = AsyncMock()
+    pipeline.store.assert_collection_access = AsyncMock()
+    pipeline.store.drop_collection_graph = AsyncMock()
     pipeline.store.rename_collection = AsyncMock()
     pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
     # "No record" is a successful read; a plain mock would be awaited and count as a failed one.

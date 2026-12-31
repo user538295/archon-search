@@ -51,6 +51,8 @@ def _pipeline(tmp_path: Path, existing: tuple[str, ...] = ()) -> MagicMock:
     store.get_all_collections_meta = AsyncMock(return_value=[])
     store.get_collection_meta = AsyncMock(return_value=None)
     store.drop_collection = AsyncMock()
+    store.assert_collection_access = AsyncMock()
+    store.drop_collection_graph = AsyncMock()
     store.optimize_fts = AsyncMock()
     store.rebuild_fts_index = AsyncMock()
     store.get_dominant_language = AsyncMock(return_value=None)

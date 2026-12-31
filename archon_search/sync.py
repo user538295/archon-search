@@ -1403,7 +1403,8 @@ class SearchCollectionSync:
             return True, await write()
 
     async def _drop_if_idle(self, name: str, namespace: str) -> bool:
-        """Drop the table of *name*, a collection gone from the config, unless a job or a writer may still write it.
+        """Drop the table and graph data of *name*, a collection gone from the config, unless a job or a writer may
+        still write it. A failed graph removal is logged and the table is dropped all the same.
 
         The check and the drop run under ``lock_for(name)`` — as ``DELETE /collections/{name}``'s do — and make the
         checks it makes: ``JobStore.find_active_collection_job`` (any namespace) and
@@ -1437,6 +1438,16 @@ class SearchCollectionSync:
                         name,
                     )
                     return False
+                # Never removes the graph of a name the drop below refuses.
+                await store.assert_collection_access(name, namespace)
+                try:
+                    await store.drop_collection_graph(name)
+                except Exception:
+                    logger.warning(
+                        "sync: removing the graph data of collection %r failed; dropping it all the same",
+                        name,
+                        exc_info=True,
+                    )
                 await store.drop_collection(name, namespace=namespace, _locked_by_caller=True)
                 return True
         except StoreBusyError:

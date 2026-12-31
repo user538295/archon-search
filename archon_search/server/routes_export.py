@@ -519,11 +519,12 @@ async def _ensure_collection_absent(
 ) -> None:
     """Refuse *job*'s collection when it exists, or drop it when *may_drop*.
 
-    A drop runs under ``lock_for(collection)`` — held across the existence check, the table drop and the meta-row
-    delete — and only while no other job may still write the collection (``JobStore.find_active_collection_job``,
-    the check ``DELETE /collections/{name}`` makes): such a job holds no lock for its whole run, and would write
-    into the dropped table or re-insert its meta row. Nothing exists to drop for an absent collection, so a job
-    never blocks that: an import creates its target by design.
+    A drop removes the graph data too (a failure to do so is logged and the drop goes on). It runs under
+    ``lock_for(collection)`` — held across the existence check, the drops and the meta-row delete — and only while no
+    other job may still write the collection (``JobStore.find_active_collection_job``, the check
+    ``DELETE /collections/{name}`` makes): such a job holds no lock for its whole run, and would write into the dropped
+    table or re-insert its meta row. Nothing exists to drop for an absent collection, so a job never blocks that: an
+    import creates its target by design.
 
     Raises:
         ArchiveRejectedError: with *refusal* as its message, when the collection exists and *may_drop* is false;
@@ -561,6 +562,13 @@ async def _ensure_collection_absent(
                 OVERWRITE_REFUSED_PREFIX + collection_job_in_progress_detail(active_job, job.namespace)
             )
         dropped = True
+        try:
+            await search_store.drop_collection_graph(job.collection)
+        except Exception:
+            logger.warning(
+                "_import_task: removing the graph data of collection %r failed for job %s; overwriting it all the same",
+                job.collection, job.job_id, exc_info=True,
+            )
         try:
             await search_store.drop_collection(job.collection, namespace=job.namespace, _locked_by_caller=True)
         except (KeyError, RuntimeError):
