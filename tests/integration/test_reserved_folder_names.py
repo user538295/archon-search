@@ -10,27 +10,88 @@ import json
 import secrets
 import tarfile
 from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 from unittest.mock import AsyncMock
 
+import anyio
 import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.collection_meta import CollectionMeta
 from archon_search.description_writer import DescriptionWriter
+from archon_search.jobs.export_archive import EXPORT_SCHEMA_VERSION, exports_dir
+from archon_search.jobs.store import _TERMINAL_STATUSES
+from archon_search.lance_session import list_all_table_names
+from archon_search.paths import get_data_dir
+from archon_search.server import routes_export
 from archon_search.server.app import _sync_watched_collection
-from archon_search.store import CollectionOwnershipError
+from archon_search.store import COLLECTION_UNAVAILABLE_DETAIL, CollectionOwnershipError
+from archon_search.types import JobStatus
 from tests.integration._collection_helpers import (
     add_done,
     collections_toml,
     make_folder,
     persisting,
 )
-from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
+from tests.integration.conftest import (
+    ingest_doc,
+    make_real_app,
+    mcp_initialize,
+    mcp_tool_call,
+    wait_for_job_done,
+)
+from tests.integration.test_be38_export_import_description import _chunk, _write_archive
 
 pytestmark = pytest.mark.integration
 
 _TENANT = "tenant"
+_JOB_TIMEOUT_S = 30.0
+
+
+@contextmanager
+def _tenant_admin_app(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, folders: list[str], **app_kwargs: Any
+) -> Iterator[tuple[TestClient, str, str]]:
+    """A real app with *folders* pinned; yields ``(client, default key, tenant admin key)``."""
+    with make_real_app(
+        tmp_path,
+        monkeypatch,
+        namespaces={secrets.token_hex(32): _TENANT},
+        toml_content=collections_toml(pinned=folders),
+        **app_kwargs,
+    ) as (client, _, key):
+        create_key = functools.partial(client.app.state.key_store.create, _TENANT, None, None, admin=True)
+        yield client, key, client.portal.call(create_key).token
+
+
+def _ended(client: TestClient, job_id: str) -> Any:
+    async def _wait() -> Any:
+        with anyio.fail_after(_JOB_TIMEOUT_S):
+            while (job := client.app.state.job_store.get(job_id)).status not in _TERMINAL_STATUSES:
+                await anyio.sleep(0.05)
+        return job
+
+    return client.portal.call(_wait)
+
+
+def _assert_job_refused(client: TestClient, response: Any) -> None:
+    assert response.status_code == 202, response.text
+    job = _ended(client, response.json()["job_id"])
+    assert (job.status, job.error) == (JobStatus.FAILED, COLLECTION_UNAVAILABLE_DETAIL)
+
+
+def _assert_nothing_made(client: TestClient, *names: str) -> None:
+    store = client.app.state.search_store
+
+    async def _tables() -> list[str]:
+        return await list_all_table_names(store._require_connected())
+
+    tables = client.portal.call(_tables)
+    for name in names:
+        assert client.portal.call(store.collection_owners, name) == set(), name
+        assert not [table for table in tables if name in table], (name, tables)
 
 
 def test_allowedWritersUnchanged_exportStays404(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -84,6 +145,94 @@ def test_allowedWritersUnchanged_exportStays404(tmp_path: Path, monkeypatch: pyt
         (Path(shelf) / "new.txt").write_text("changed while watched\n")
         client.portal.call(_sync_watched_collection, client.app, "shelf", shelf)
         assert client.portal.call(store.collection_owners, "shelf") == {"default"}
+
+
+def test_ingestPaths_reservedName_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # "default" is what an MCP ingest without ``collection`` writes when no folder is listed.
+    names = ("docs", "default", "shelf")
+    folders = [make_folder(tmp_path, name, create=False) for name in names]
+    source = Path(make_folder(tmp_path, "source"))
+    with _tenant_admin_app(tmp_path, monkeypatch, folders, mcp_enabled=True) as (client, key, tenant):
+        auth = {"Authorization": f"Bearer {tenant}"}
+
+        def _post(name: str, **body: Any) -> Any:
+            return client.post("/ingest", json={"collection": name, **body}, headers=auth)
+
+        for body in (
+            {"path": str(source / "doc.txt")},
+            {"path": str(source)},
+            {"documents": [{"text": "tenant text", "source_path": "/notes/tenant.md"}]},
+            {"path": str(source / "missing")},
+        ):
+            _assert_job_refused(client, _post("docs", **body))
+
+        session = mcp_initialize(client, tenant)
+        for tool, arguments in (
+            ("ingest_file", {"path": str(source / "doc.txt"), "collection": "docs"}),
+            ("ingest_directory", {"path": str(source), "collection": "docs"}),
+            ("ingest_file", {"path": str(source / "doc.txt")}),
+            ("ingest_directory", {"path": str(source)}),
+        ):
+            answer = mcp_tool_call(client, tenant, session, tool, arguments)
+            assert answer == {"error": COLLECTION_UNAVAILABLE_DETAIL, "code": "collection_unavailable"}, tool
+        _assert_nothing_made(client, *names)
+
+        # Two at once, with the sync storing the folder's collection meanwhile.
+        make_folder(tmp_path, "shelf")
+        first = _post("shelf", path=str(source))
+        sync = client.post("/sync", headers={"Authorization": f"Bearer {key}"})
+        second = _post("shelf", path=str(source / "missing"))
+        _assert_job_refused(client, first)
+        _assert_job_refused(client, second)
+        assert sync.status_code == 202, sync.text
+        wait_for_job_done(client, sync.json()["job_id"], what="sync")
+        # That sync may have skipped the collection a job was writing; the next one stores it.
+        again = client.post("/sync", headers={"Authorization": f"Bearer {key}"})
+        assert again.status_code == 202, again.text
+        wait_for_job_done(client, again.json()["job_id"], what="sync")
+        assert client.portal.call(client.app.state.search_store.collection_owners, "shelf") == {"default"}
+
+
+def test_import_reservedName_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    names = ("docs", "shelf", "kept")
+    folders = [make_folder(tmp_path, name, create=False) for name in names]
+    with _tenant_admin_app(tmp_path, monkeypatch, folders) as (client, _, tenant):
+        store = client.app.state.search_store
+        model = client.app.state.config.embedding_model
+        archives = exports_dir(get_data_dir(), _TENANT)
+        archives.mkdir(parents=True, exist_ok=True)
+
+        def _import(name: str, chunks: list[Any], **manifest: Any) -> Any:
+            archive = archives / f"{name}.tar.gz"
+            fields = {
+                "collection": name,
+                "namespace": _TENANT,
+                "active_embedding_model": model,
+                "schema_version": EXPORT_SCHEMA_VERSION,
+                **manifest,
+            }
+            _write_archive(archive, fields, chunks)
+            return client.post(
+                f"/collections/{name}/import",
+                json={"path": str(archive)},
+                headers={"Authorization": f"Bearer {tenant}"},
+            )
+
+        _assert_job_refused(client, _import("docs", [_chunk(0)]))
+        _assert_job_refused(client, _import("shelf", []))
+        _assert_job_refused(client, _import("kept", [], description="a description"))
+        _assert_nothing_made(client, *names)
+
+        # A folder added after the import's early check: the check under the lock refuses the bare row.
+        claim = routes_export._claim_collection
+
+        def _reserve_then_claim(*args: Any) -> None:
+            claim(*args)
+            store.set_reserved_collection_names([*names, "late"])
+
+        monkeypatch.setattr(routes_export, "_claim_collection", _reserve_then_claim)
+        _assert_job_refused(client, _import("late", [], description="a description"))
+        _assert_nothing_made(client, "late")
 
 
 def test_badConfiguredPath_otherNamesStayReserved(

@@ -151,13 +151,13 @@ async def test_the_owner_still_ingests(connected_store, owned_collection, tmp_pa
 async def test_a_directory_ingest_checks_ownership_once_not_per_file(connected_store, owned_collection, tmp_path):
     pipeline, _ = _spied_pipeline(connected_store)
     checks: list[str] = []
-    original = connected_store.assert_collection_access
+    original = connected_store.assert_collection_creatable
 
     async def counting(collection: str, namespace: str) -> None:
         checks.append(namespace)
         await original(collection, namespace)
 
-    connected_store.assert_collection_access = counting
+    connected_store.assert_collection_creatable = counting
     directory = tmp_path / "many"
     directory.mkdir()
     for index in range(3):
@@ -215,3 +215,29 @@ async def test_post_ingest_takes_the_collection_lock_only_for_a_collection_the_c
 
     assert response.status_code == _ACCEPTED
     assert len(store.locks_taken) == expected_locks
+
+
+@pytest.mark.asyncio
+async def test_earlyCheck_refusesBeforeParseAndEmbed(connected_store, col_name, tmp_path):
+    """A reserved name with nothing stored is refused to a non-``default`` namespace before any work (S39)."""
+    connected_store.set_reserved_collection_names([col_name])
+    pipeline, parser = _spied_pipeline(connected_store)
+    spy_embedder = _SpyEmbedder()
+    locks = _record_locks(connected_store)
+    directory = tmp_path / "docs"
+    directory.mkdir()
+    file = directory / "a.md"
+    file.write_text(_BODY, encoding="utf-8")
+
+    with pytest.raises(CollectionOwnershipError):
+        await pipeline.ingest_file(file, col_name, embedder=spy_embedder, namespace=_INTRUDER)
+    with pytest.raises(CollectionOwnershipError):
+        await pipeline.ingest_directory(directory, col_name, embedder=spy_embedder, namespace=_INTRUDER)
+    with pytest.raises(CollectionOwnershipError):
+        await pipeline.ingest_documents(
+            [{"text": _BODY, "source_path": "/virtual/doc.md"}], col_name, embedder=spy_embedder, namespace=_INTRUDER
+        )
+
+    assert parser.parsed == []
+    assert spy_embedder.calls == 0
+    assert locks == []

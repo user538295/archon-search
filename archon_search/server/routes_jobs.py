@@ -277,11 +277,14 @@ async def _dispatch_ingest(
             if meta is None:
                 from archon_search.collection_meta import CollectionMeta
                 from archon_search.store import STORE_SCHEMA_VERSION
-                try:
-                    # Only while the row is still missing under the collection lock: a concurrent ingest may have
-                    # created the collection since the read above, and the upsert would reset its row.
-                    async with search_store.locked_collection_meta(body.collection, namespace) as current:
-                        if current is None:
+                # Only while the row is still missing under the collection lock: a concurrent ingest may have
+                # created the collection since the read above, and the upsert would reset its row.
+                async with search_store.locked_collection_meta(body.collection, namespace) as current:
+                    if current is None:
+                        # Under the lock, so no claim or reservation made while waiting for it is missed, and outside
+                        # the ``try``, which only logs: a refused name must fail the job with the refusal.
+                        await search_store.assert_collection_creatable(body.collection, namespace)
+                        try:
                             await search_store.update_collection_meta(
                                 CollectionMeta(
                                     name=body.collection,
@@ -291,12 +294,12 @@ async def _dispatch_ingest(
                                 ),
                                 _locked_by_caller=True,
                             )
-                except Exception:
-                    logger.warning(
-                        "_dispatch_ingest: could not write stub meta for %r on path-not-found",
-                        body.collection,
-                        exc_info=True,
-                    )
+                        except Exception:
+                            logger.warning(
+                                "_dispatch_ingest: could not write stub meta for %r on path-not-found",
+                                body.collection,
+                                exc_info=True,
+                            )
             # Echo the caller's raw string: body.path may be the server's ~ / symlink resolution.
             raise IngestPathNotFoundError(body.submitted_path)
     elif body.documents is not None:
@@ -430,7 +433,7 @@ async def _default_ingest_task(
         _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
     except (IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError) as exc:
         # Curated text: the caller's own path, or the fixed COLLECTION_UNAVAILABLE_DETAIL (another namespace owns
-        # the collection; nothing was parsed, embedded or written). Safe as the job error.
+        # the collection, or it is a configured folder's name with nothing stored; nothing was parsed, embedded or written). Safe as the job error.
         logger.warning("Ingest task %s failed: %s", job_id, exc)
         _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
     except Exception:

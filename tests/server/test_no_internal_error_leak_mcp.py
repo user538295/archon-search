@@ -997,6 +997,7 @@ def _real_parse_pipeline() -> SearchPipeline:
     store = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)
     store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     return SearchPipeline(
         store=store,
         embedder=MagicMock(),

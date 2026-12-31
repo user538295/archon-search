@@ -7318,6 +7318,7 @@ async def test_dispatch_ingest_raises_for_nonexistent_path() -> None:
     )
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
+    mock_store.assert_collection_creatable = AsyncMock()
     mock_embedder_cache = MagicMock()
     mock_embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
     mock_config = MagicMock()

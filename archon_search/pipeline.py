@@ -736,10 +736,10 @@ class SearchPipeline:
         :meth:`finalize_collection_change` (without one the method does nothing extra). A caller that ingests many
         files and finalizes once (``ingest_directory``, the sync) passes ``False``.
         """
-        # Ownership before anything else (the parse and the embed are the expensive part, and a foreign namespace
-        # must not get either, nor touch the owner's lock): a batch caller checked once for all its files already.
+        # Ownership before anything else (the parse and the embed are the expensive part, and a foreign namespace,
+        # or one naming a configured folder with nothing stored, must get neither, nor touch the owner's lock): a batch caller checked once for all its files already.
         if not _access_checked:
-            await self.store.assert_collection_access(collection, namespace)
+            await self.store.assert_collection_creatable(collection, namespace)
         doc_id = doc_id_for_source_path(path)
 
         # Skip .acl sidecar files — they are metadata, not indexable content
@@ -1280,9 +1280,10 @@ class SearchPipeline:
         chunk_ttl_seconds: int | None = None,
         chunk_scopes: list[str] | None = None,
     ) -> list[IngestResult]:
-        # Ownership first (once for the whole directory): a foreign namespace is refused before the tree is walked,
+        # Ownership first (once for the whole directory): a foreign namespace, or a configured folder's name
+        # with nothing stored, is refused before the tree is walked,
         # any file is parsed or embedded, or the owner's collection lock is touched.
-        await self.store.assert_collection_access(collection, namespace)
+        await self.store.assert_collection_creatable(collection, namespace)
         # Collect and filter files: the walk runs off the event loop and stops at ``max_discovered_files``.
         files = await asyncio.to_thread(
             _discover_ingest_files, path, glob_pattern, self._path_policy, self._max_discovered_files
@@ -1459,7 +1460,7 @@ class SearchPipeline:
         sidecar is read beside the client-supplied path and the chunks are marked
         as having no backing file for the maintenance orphan sweep.
         """
-        await self.store.assert_collection_access(collection, namespace)
+        await self.store.assert_collection_creatable(collection, namespace)
         if not documents:
             return []
 

@@ -97,6 +97,7 @@ def _search_store() -> MagicMock:
     store = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)
     store.update_collection_meta = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     return with_locked_collection_meta(store)
 
 

@@ -72,7 +72,7 @@ def _existing_meta() -> CollectionMeta:
 
 def _store(meta: CollectionMeta) -> MagicMock:
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=3, needs_recompute=False))

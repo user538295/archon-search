@@ -192,7 +192,7 @@ async def test_pipeline_ingest_file_chunk_ids_sequential(connected_store, col_na
     captured_records: list[ChunkRecord] = []
 
     class CapturingStore:
-        async def assert_collection_access(self, *a: Any, **kw: Any) -> None:
+        async def assert_collection_creatable(self, *a: Any, **kw: Any) -> None:
             pass
 
         from archon_search.config import SearchConfig
@@ -255,7 +255,7 @@ async def test_pipeline_ingest_file_doc_id_is_sha256_hex(connected_store, col_na
     captured_records: list[ChunkRecord] = []
 
     class CapturingStore:
-        async def assert_collection_access(self, *a: Any, **kw: Any) -> None:
+        async def assert_collection_creatable(self, *a: Any, **kw: Any) -> None:
             pass
 
         from archon_search.config import SearchConfig
@@ -528,7 +528,7 @@ async def test_pipeline_ingest_directory_all_failures_skips_fts_rebuild(connecte
     rebuild_called = False
 
     class TrackingStore:
-        async def assert_collection_access(self, *a: Any, **kw: Any) -> None:
+        async def assert_collection_creatable(self, *a: Any, **kw: Any) -> None:
             pass
 
         async def ensure_collection(self, *a: Any, **kw: Any) -> None:
@@ -786,7 +786,7 @@ async def test_ingest_file_records_parse_embed_persist(tmp_path):
     from archon_search.pipeline import SearchPipeline
 
     class StubStore:
-        async def assert_collection_access(self, *a: Any, **kw: Any) -> None:
+        async def assert_collection_creatable(self, *a: Any, **kw: Any) -> None:
             pass
 
         @property
@@ -856,7 +856,7 @@ async def test_pipeline_noop_when_unbound(tmp_path):
     )
 
     class StubStore:
-        async def assert_collection_access(self, *a: Any, **kw: Any) -> None:
+        async def assert_collection_creatable(self, *a: Any, **kw: Any) -> None:
             pass
 
         @property
@@ -1471,7 +1471,7 @@ async def test_ingest_directory_namespace_param(tmp_path) -> None:
     from archon_search.pipeline import SearchPipeline
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=1, needs_recompute=False))
@@ -1517,7 +1517,7 @@ async def test_ingest_directory_default_namespace(tmp_path) -> None:
     from archon_search.pipeline import SearchPipeline
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=1, needs_recompute=False))
@@ -1604,7 +1604,7 @@ async def test_recompute_populates_description_embedding() -> None:
     existing_meta = CollectionMeta(name="my-col", description="some desc", needs_recompute=True)
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=existing_meta)
     store.get_all_vectors = AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4], [0.3, 0.4, 0.5, 0.6]])
     store.count_documents = AsyncMock(return_value=2)
@@ -1644,7 +1644,7 @@ async def test_recompute_no_description_embedding_when_description_none() -> Non
     existing_meta = CollectionMeta(name="my-col", description=None, needs_recompute=True)
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=existing_meta)
     store.get_all_vectors = AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
     store.count_documents = AsyncMock(return_value=1)
@@ -1712,7 +1712,7 @@ async def test_ingest_file_returns_error_on_delete_store_busy(tmp_path) -> None:
     from archon_search.store import StoreBusyError
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(side_effect=StoreBusyError(timeout_s=0.1))
     store.ingest_chunks = AsyncMock()
@@ -1742,7 +1742,7 @@ async def test_ingest_file_returns_error_on_delete_store_busy(tmp_path) -> None:
 def _make_mock_store_for_b5() -> MagicMock:
     """Build a MagicMock store suitable for B5 task 5.2 tests."""
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=2, needs_recompute=False))
@@ -1913,7 +1913,7 @@ async def test_centroid_incremental_path_always_used(tmp_path) -> None:
     from archon_search.pipeline import SearchPipeline
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=2, needs_recompute=False))
@@ -2372,7 +2372,7 @@ def _make_mock_store_c1(existing_meta=None):  # type: ignore[no-untyped-def]
     from archon_search.config import SearchConfig
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=1, needs_recompute=False))
@@ -2497,7 +2497,7 @@ async def test_recompute_collection_meta_preserves_active_embedding_model() -> N
 
     existing_meta = CollectionMeta(name="col", active_embedding_model="model-X", needs_recompute=True)
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=existing_meta)
     store.get_all_vectors = AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
     store.count_documents = AsyncMock(return_value=1)
@@ -2535,7 +2535,7 @@ async def test_recompute_collection_meta_preserves_all_c1_fields() -> None:
         needs_recompute=True,
     )
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=existing_meta)
     store.get_all_vectors = AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
     store.count_documents = AsyncMock(return_value=1)
@@ -2570,7 +2570,7 @@ async def test_recompute_collection_meta_embeds_a_legacy_description_with_the_pa
         name="col", description="desc text", active_embedding_model="global-model", needs_recompute=True
     )
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=existing_meta)
     store.get_all_vectors = AsyncMock(return_value=[[0.1, 0.2, 0.3, 0.4]])
     store.count_documents = AsyncMock(return_value=1)
@@ -2673,7 +2673,7 @@ def _make_mock_store_for_c2(*, plan_b: bool = False) -> MagicMock:
     ``optimize_fts``.  Under Plan A (default), ``optimize_fts`` is called.
     """
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(

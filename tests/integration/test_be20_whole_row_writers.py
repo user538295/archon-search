@@ -20,7 +20,11 @@ import pytest
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
-from archon_search.store import STORE_SCHEMA_VERSION, SearchStore
+from archon_search.store import (
+    STORE_SCHEMA_VERSION,
+    CollectionOwnershipError,
+    SearchStore,
+)
 from archon_search.types import MigrationKind, MigrationSpec
 from tests._parked_lock import parked_waiters, reaping
 
@@ -242,6 +246,36 @@ async def test_ingest_stub_meta_is_not_written_over_a_row_created_meanwhile(
     row = await store.get_collection_meta(new_name, _NAMESPACE)
     assert row is not None
     assert (row.description, row.doc_count) == (_MANUAL_TEXT, 7)
+
+
+@pytest.mark.parametrize("reserved", [False, True], ids=["claimed", "reserved"])
+async def test_ingest_stub_meta_is_refused_for_a_name_taken_while_waiting(
+    store: SearchStore, tmp_path: Path, reserved: bool
+) -> None:
+    """The ownership check of the stub row runs under the lock: a name another namespace claimed, or that became a
+    configured folder's, while the job waited gets no second owner."""
+    from archon_search.server.routes_jobs import IngestRequest, _dispatch_ingest
+
+    new_name = "fresh"
+    body = IngestRequest(collection=new_name, path=str(tmp_path / "does-not-exist"))
+    embedder_cache = MagicMock()
+    embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
+    lock = store.lock_for(new_name)
+    await lock.acquire()
+    task = asyncio.create_task(_dispatch_ingest(body, "tenant", store, embedder_cache, MagicMock(), SearchConfig()))
+    async with reaping({task}):
+        await _until_queued(lock)
+        if reserved:
+            store.set_reserved_collection_names([new_name])
+        else:
+            await store._do_write_meta_unlocked(
+                store._require_connected(), new_name, CollectionMeta(name=new_name, schema_version=1)
+            )
+        lock.release()
+        with pytest.raises(CollectionOwnershipError):
+            await task
+
+    assert await store.collection_owners(new_name) == (set() if reserved else {_NAMESPACE})
 
 
 async def test_ingest_stub_meta_is_written_when_the_collection_is_still_absent(

@@ -60,7 +60,7 @@ class FakeStore:
     _config = SearchConfig()
 
     def __init__(self, *, plan_a: bool = True) -> None:
-        self.assert_collection_access = AsyncMock(return_value=None)
+        self.assert_collection_creatable = AsyncMock(return_value=None)
         self._plan_a = plan_a
         self.optimize_fts = AsyncMock(return_value=None)
         self.rebuild_fts_index = AsyncMock(return_value=None)

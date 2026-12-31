@@ -59,7 +59,7 @@ class FakeStore:
     _config = SearchConfig()
 
     def __init__(self) -> None:
-        self.assert_collection_access = AsyncMock(return_value=None)
+        self.assert_collection_creatable = AsyncMock(return_value=None)
         self.optimize_fts = AsyncMock(return_value=None)
         self.rebuild_fts_index = AsyncMock(return_value=None)
         self.get_dominant_language = AsyncMock(return_value="en")

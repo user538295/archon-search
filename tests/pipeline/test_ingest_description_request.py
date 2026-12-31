@@ -59,7 +59,7 @@ async def _ingest_one(pipeline: SearchPipeline, directory: Path) -> list[IngestR
 
 def _mock_store(existing_meta: CollectionMeta | None = None) -> MagicMock:
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.delete_document = AsyncMock(return_value=0)
     store.ingest_chunks = AsyncMock(return_value=ChunkIngestResult(chunks_ingested=1, needs_recompute=False))

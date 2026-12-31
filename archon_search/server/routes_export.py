@@ -538,16 +538,14 @@ async def _ensure_collection_absent(
         ArchiveRejectedError: with *refusal* as its message, when the collection exists and *may_drop* is false;
             with ``OVERWRITE_REFUSED_PREFIX`` + the cause, when *may_drop* but the collection lock is not acquired
             within ``INGEST_LOCK_TIMEOUT_S`` or another job may still write the collection (nothing is dropped);
-            with ``COLLECTION_UNAVAILABLE_DETAIL``, when another namespace owns the name — whatever *may_drop*
-            says: a ``force_overwrite`` import never drops a collection its namespace does not own, and the text
-            is the same whether the collection is another namespace's or an orphan this one may not touch.
+        CollectionOwnershipError: when another namespace owns the name, or it is a configured folder's name with
+            nothing stored and the job's namespace is not ``default`` — whatever *may_drop* says: a
+            ``force_overwrite`` import never drops a collection its namespace does not own, and the error's text is
+            the same in every case.
     """
     # Refused before the lock is even taken, so a busy lock cannot tell a namespace that a foreign collection of
     # that name exists and is being written: it is the same fixed refusal whoever owns the name.
-    try:
-        await search_store.assert_collection_access(job.collection, job.namespace)
-    except CollectionOwnershipError as exc:
-        raise ArchiveRejectedError(COLLECTION_UNAVAILABLE_DETAIL) from exc
+    await search_store.assert_collection_creatable(job.collection, job.namespace)
     lock = await acquire_collection_lock_or_503(search_store, job.collection) if may_drop else None
     if isinstance(lock, JSONResponse):
         raise ArchiveRejectedError(IMPORT_OVERWRITE_LOCK_BUSY_DETAIL)
@@ -597,9 +595,6 @@ async def _ensure_collection_absent(
             await search_store.write_claim_row(job.collection, job.namespace, embedding_model)
         else:
             await search_store.delete_collection_meta(job.collection, job.namespace)
-    except CollectionOwnershipError as exc:
-        # Raised by the store's own check under the lock: another namespace claimed the name since the early check.
-        raise ArchiveRejectedError(COLLECTION_UNAVAILABLE_DETAIL) from exc
     finally:
         if isinstance(lock, asyncio.Lock) and lock.locked():
             lock.release()
@@ -760,6 +755,8 @@ async def _ensure_meta_row(job: ImportJob, manifest: dict[str, Any], search_stor
     async with search_store.locked_collection_meta(job.collection, job.namespace) as existing:
         if existing is not None:
             return False
+        # The early check was lock-free, and this row claims the name: check again under the lock.
+        await search_store.assert_collection_creatable(job.collection, job.namespace)
         # An archive without chunks has no table yet, so this row is what creates the collection: the graph data
         # left under the name goes first.
         try:
@@ -1002,6 +999,12 @@ async def _import_task(
         logger.warning("_import_task: job %s: a collection lock was not acquired in time", job_id, exc_info=True)
         try:
             store.update(job_id, status=JobStatus.FAILED, error=COLLECTION_BUSY_DETAIL)
+        except (KeyError, OSError):
+            logger.error("_import_task: could not persist FAILED status for job %s", job_id)
+    except CollectionOwnershipError:
+        logger.warning("_import_task: job %s refused: the collection name is not available", job_id, exc_info=True)
+        try:
+            store.update(job_id, status=JobStatus.FAILED, error=COLLECTION_UNAVAILABLE_DETAIL)
         except (KeyError, OSError):
             logger.error("_import_task: could not persist FAILED status for job %s", job_id)
     except (ArchiveRejectedError, PathUnsafeError) as exc:

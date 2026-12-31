@@ -233,7 +233,7 @@ def test_pipeline_calls_on_synonym_edges_written_after_write_graph(tmp_path):
     chunk_ingest_result.needs_recompute = False  # avoids recompute_collection_meta call
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=None)
     store.lock_for = MagicMock(return_value=asyncio.Lock())
@@ -323,7 +323,7 @@ def test_synonym_enrichment_gated_by_enrichment_auto_false(tmp_path):
     chunk_ingest_result.needs_recompute = False
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=None)
     store.lock_for = MagicMock(return_value=asyncio.Lock())
@@ -411,7 +411,7 @@ def test_synonym_enrichment_failure_does_not_propagate(tmp_path):
     chunk_ingest_result.needs_recompute = False
 
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store.ensure_collection = AsyncMock()
     store.get_collection_meta = AsyncMock(return_value=None)
     store.lock_for = MagicMock(return_value=asyncio.Lock())

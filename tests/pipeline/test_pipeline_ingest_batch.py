@@ -38,7 +38,7 @@ def _make_records(n: int, doc_id: str = "test-doc-id") -> list[ChunkRecord]:
 def _make_mock_store(ingest_side_effects=None) -> MagicMock:
     """Return a MagicMock store wired to work with SearchPipeline."""
     store = MagicMock()
-    store.assert_collection_access = AsyncMock()
+    store.assert_collection_creatable = AsyncMock()
     store._config = SearchConfig()
     store.supports_incremental_fts_delete = True
 

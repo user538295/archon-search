@@ -325,7 +325,7 @@ flowchart LR
         - #unit_test — `test_reservedNames_followAddDeleteAndRollback` — S40
         - #integration_test — `test_allowedWritersUnchanged_exportStays404` — S40
 
-- [ ] **BE-15** — Refuse a reserved name on every path that can create a collection #backend-role
+- [x] **BE-15** — Refuse a reserved name on every path that can create a collection #backend-role
     - Interface Adapter (with Frameworks & Drivers) · 6.0h
     - needs BE-14 · completes S39, S40
     - The early checks of [pipeline.py](../../../archon_search/pipeline.py); the missing-path row of [routes_jobs.py](../../../archon_search/server/routes_jobs.py), checked outside the `try` that only logs; the import early check and `_ensure_meta_row` under its lock in [routes_export.py](../../../archon_search/server/routes_export.py).
