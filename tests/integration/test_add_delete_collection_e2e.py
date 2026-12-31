@@ -1,6 +1,7 @@
 """E2e tests of adding and deleting a collection over REST, MCP and CLI (14-ADDDEL)."""
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,7 @@ from tests.integration._collection_helpers import (
     collections_toml,
     list_entries,
     make_folder,
+    name_record,
     persisting,
 )
 from tests.integration.conftest import (
@@ -29,6 +31,7 @@ from tests.integration.conftest import (
     mcp_initialize,
     mcp_tool_call,
     search,
+    wait_for_job_done,
 )
 
 pytestmark = pytest.mark.integration
@@ -228,3 +231,98 @@ def test_e2e_leftoverGraph_goneWhenFolderAddedAgain(
         assert [result["text"].strip() for result in search(client, "docs", "works", api_key=admin)] == [
             "Alice works here."
         ]
+
+
+def test_e2e_add_onAllThree_withAndWithoutModel_searchable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cases = [(interface, model) for interface in _INTERFACES for model in (None, "BAAI/bge-base-en-v1.5")]
+    names = [f"{interface}_{'chosen' if model else 'default'}" for interface, model in cases]
+    folders = [make_folder(tmp_path, name) for name in names]
+
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, config, env_key):
+        config_path = persisting(client, tmp_path, env_key)
+        # A key outside ``default``, so that the namespace of the collection is the key's and not a fallback.
+        create_key = client.app.state.key_store.create
+        admin = client.portal.call(lambda: create_key("tenant", None, None, admin=True)).token
+        session = mcp_initialize(client, admin)
+        assert list_entries(client) == {}
+
+        with cli_against_app(client, admin, monkeypatch) as cli:
+
+            def over_rest(arguments: dict[str, str]) -> Any:
+                response = client.post("/collections/", json=arguments, headers=_auth(admin))
+                assert response.status_code == 202, response.text
+                return response.json()
+
+            def over_mcp(arguments: dict[str, str]) -> Any:
+                return mcp_tool_call(client, admin, session, "add_collection", arguments)
+
+            def over_cli(arguments: dict[str, str]) -> Any:
+                model = arguments.get("embedding_model")
+                options = ["--model", model] if model else []
+                result = cli.invoke(collection, ["add", arguments["path"], "--json", *options])
+                assert result.exit_code == 0, result.output
+                return json.loads(result.stdout)
+
+            adds = {"rest": over_rest, "mcp": over_mcp, "cli": over_cli}
+            for (interface, model), name, folder in zip(cases, names, folders, strict=True):
+                ticket = adds[interface]({"path": folder, **({"embedding_model": model} if model else {})})
+
+                assert (ticket["collection"], ticket["namespace"]) == (name, "tenant"), ticket
+                assert ticket["status"] in ("PENDING", "RUNNING"), ticket
+                wait_for_job_done(client, ticket["job_id"], what=f"{name} add")
+
+                listing = client.get("/collections/", headers=_auth(admin))
+                assert listing.status_code == 200, listing.text
+                entry = {item["name"]: item for item in listing.json()}[name]
+                assert (entry["namespace"], entry["active_embedding_model"], entry["searchable"]) == (
+                    "tenant",
+                    model or config.embedding_model,
+                    True,
+                ), entry
+                hits = search(client, name, "document text", api_key=admin)
+                assert [hit["text"].strip() for hit in hits] == [f"{name} document text."], name
+
+        assert _config_folders(client, config_path) == (folders, [], folders, [])
+
+
+def test_e2e_nonAdminAdd_refusedOnAllThree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    present = make_folder(tmp_path, "present")
+    fresh = make_folder(tmp_path, "fresh")
+
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _, admin):
+        config_path = persisting(client, tmp_path, admin)
+        user = client.portal.call(client.app.state.key_store.create, "default", None, None).token
+        session = mcp_initialize(client, user)
+        # One added collection, so that every part of the state below holds something that could change.
+        add_done(client, present)
+
+        def state() -> tuple[Any, ...]:
+            return (
+                _config_folders(client, config_path),
+                config_path.read_bytes(),
+                name_record(tmp_path),
+                list_entries(client).keys(),
+                [job.job_id for job in client.app.state.job_store.list()],
+            )
+
+        before = state()
+        assert before[0] == ([present], [], [present], [])
+        assert all(before)
+
+        with cli_against_app(client, admin, monkeypatch) as cli:
+            response = client.post("/collections/", json={"path": fresh}, headers=_auth(user))
+            assert (response.status_code, response.json()) == (403, {"detail": ADMIN_REQUIRED_DETAIL})
+            assert state() == before
+
+            answer = mcp_tool_call(client, user, session, "add_collection", {"path": fresh})
+            assert answer == {"error": ADMIN_REQUIRED_DETAIL, "code": "forbidden"}
+            assert state() == before
+
+            result = cli.invoke(collection, ["add", fresh], token=user)
+            assert (result.exit_code, result.stdout) == (1, ""), result.output
+            assert result.stderr == f"Error: {ADMIN_REQUIRED_DETAIL}\n"
+            assert state() == before
+
+        # The same folder is accepted from an admin key, so only the key was refused above.
+        add_done(client, fresh)
+        assert set(list_entries(client)) == {"present", "fresh"}

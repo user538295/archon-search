@@ -217,7 +217,7 @@ flowchart LR
         - #integration_test — `test_mcpAdd_jobTicket_disconnectCompletes` — followed with `get_job` (S1, S25)
         - #integration_test — `test_restAndMcpAddAtOnce_oneJobOneListEntry` — S7
 
-- [ ] **T-2** — e2e: add on all three interfaces #tester-role
+- [x] **T-2** — e2e: add on all three interfaces #tester-role
     - — · 3.0h
     - needs BE-6, FE-2, T-1 · completes S1, S3
     - Tests
