@@ -3,9 +3,19 @@
   "id": "13-PATCH",
   "name": "S13 Change a collection's settings on REST, MCP and CLI",
   "description": "Moves changing a collection's search model and default expiry into one service method used by REST and MCP, adds a CLI update command, refuses impossible model switches, and lets patch and upkeep routes work on every visible collection.",
+  "effort": "One service method holds ordered refusals, race guards and record creation; REST and MCP move to it, plus a new CLI command, a folder sync embedder fix, upkeep visibility, parity guards, end-to-end and real-server manual checks, docs. No migration; risk was namespace visibility and write races.",
+  "status": "delivered",
   "storyPoints": 13,
+  "updatedStoryPoints": 13,
   "estimatedAt": "2026-12-31",
   "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": {
     "harness": "omp",
     "models": [
       "anthropic/claude-sonnet-5-6",
@@ -18,11 +28,23 @@
     "estimatedHours": 71.0
   },
   "git": {
+    "commits": 15,
+    "linesAdded": 3663,
+    "linesRemoved": 1404
   },
   "usage": {
     "matchedBy": "prompt",
+    "sessions": 5,
+    "agentTimeMinutes": 199,
     "tokens": {
+      "input": 301812,
+      "output": 1449341,
+      "reasoning": 692996,
+      "cacheRead": 238697096,
+      "cacheWrite": 8501529,
+      "total": 248949778
     },
+    "costUsd": 97.6
   },
   "sources": {
     "docs": [
@@ -89,6 +111,23 @@
       "tests/test_layer_import_boundary.py",
       "tests/_cli_testclient_bridge.py",
       "tests/integration/test_jobs_resume_cancel_real_app.py"
+    ],
+    "commits": [
+      "3226db90685bbff1252bcbd7994a20780eb9ee97",
+      "2b4a956377d9b1f3dab17e9e97bfe2fa0fbc139e",
+      "3147c5048a29cdf3229fe8f304e8b5071b48aead",
+      "b3668a2c3ffb93d8fbd365bdf2a920a9334813d1",
+      "a161323857fbd46b6b608fefe94f52f9bf9b3b2a",
+      "4f3077973f79c66d15d4db2eb115539bda31fec2",
+      "d54736b55c0b9006c1fc0ebcf7f2b99628bd9843",
+      "981d10b2144734e68d9d5ed8b03769926015a98c",
+      "242862552a0d18b2901ca33eb4674249b1a518a9",
+      "d695de8a22bd6c93dc147a31591dcb90af1f9e11",
+      "ca45c43afe72944d6222f2b6f1f786d6c9b6ddc2",
+      "02c465732ad3bc90d4dda46c762ef9251e8cda56",
+      "6708ccc4fce7486b0871575ede41c904e53a6b96",
+      "e9ed1626655bbd7bda45bc417233728514e47783",
+      "4968801e8ab15b82869d2177d4c11ff51578e765"
     ],
     "sessions": [
       {
@@ -227,8 +266,83 @@
             "share": 1.0
           }
         ],
+        "agentTimeMinutes": 21,
         "tokens": {
+          "input": 11273,
+          "output": 248698,
+          "reasoning": 146488,
+          "cacheRead": 44541384,
+          "cacheWrite": 1398479,
+          "total": 46199834
         },
+        "costUsd": 18.1
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cc55-4711-7518-91fd-416609161084",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T13-41-10-545Z_01a2cc55-4711-7518-91fd-416609161084.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_13-41-10_01a2cc55-4711-7518-91fd-416609161084.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2026-12-31T13:41:29+00:00",
+            "text": "[IMPORTANT: User invoked the \"implement\" skill; follow its i",
+            "reason": "names Documentation/Backlog/interface-parity/13_patch_collection-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2026-12-31T13:41:42+00:00",
+            "text": "[IMPORTANT: User invoked the \"estimate\" skill; follow its in",
+            "reason": "made 15 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 133,
+        "tokens": {
+          "input": 250459,
+          "output": 629436,
+          "reasoning": 261814,
+          "cacheRead": 96112901,
+          "cacheWrite": 3400584,
+          "total": 100393380
+        },
+        "costUsd": 39.05
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cc5d-f464-7146-8d93-72cb71bc08d7",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T13-50-39-204Z_01a2cc5d-f464-7146-8d93-72cb71bc08d7.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_13-50-39_01a2cc5d-f464-7146-8d93-72cb71bc08d7.md",
+        "prompts": [
+          {
+            "number": 2,
+            "at": "2026-12-31T14:51:11+00:00",
+            "text": "A",
+            "reason": "made 1 of its commits",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 10,
+        "tokens": {
+          "input": 4657,
+          "output": 68293,
+          "reasoning": 42428,
+          "cacheRead": 9231814,
+          "cacheWrite": 267249,
+          "total": 9572013
+        },
+        "costUsd": 4.0
       }
     ]
   }
