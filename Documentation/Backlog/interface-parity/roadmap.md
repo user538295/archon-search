@@ -41,6 +41,8 @@ The contract every slice follows is [Brief 00](./00_service_layer_foundation_bri
 - **D9** (2026-11-01): Agents (MCP) get no tool to rewrite a collection's description; they can only set or clear one by hand. The description feature's own plan chose this (ADR 19 lists a describe MCP tool as out of scope). The parity registry carries a permanent waiver for it.
 - **D10** (2026-11-09): S3 widened from "CLI new" to full convergence of explain onto one `ExplainService`. REST behaviour is the reference, except the owner-decided `404` for an invalid collection name and the telemetry statuses (explain plan Q4, Q8); MCP keeps its specific error codes and its never-echo-the-query rule. The REST 422 query echo is fixed for every route in its own slice (X1), not in S3.
 - **D11** (2026-12-31): Extends D3. An admin key may delete a document in any namespace's collection, hidden documents included, over REST, MCP or CLI; the delete runs under the owner's namespace. The reach is delete only: search, ingest, list, `collection info`, `collection remove`, export and import stay in the key's own namespace.
+- **D12** (2026-12-31): A collection the caller can see never answers "not found" only because no folder in the config file has its name (for example one created by a single-file ingest). S13 applies this to patch, pending migrations, migrate and reindex-metadata; S18 and S19 add their MCP tools on top of that rule. A name the caller cannot see still answers "not found".
+- **D13** (2026-12-31): A change to an embedding model with another vector size is refused at once on REST, MCP and CLI, because reindex cannot rebuild a collection at a new size. A model change on a collection with no source folder is refused with that reason; its `default_ttl_seconds` can be set.
 
 ## Slices
 
@@ -72,7 +74,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 - [x] **S10 List documents**: converge (cursor, total, 404); CLI new. REST, MCP and `document list` answer every visible document, ordered by path, from one `DocumentsService`. [Brief](./10_list_documents-brief.md), [Plan](./10_list_documents-team-plan.md), [Tasks](./10_list_documents-tasks.md)
 - [x] **S11 Delete document**: REST new; CLI new. REST `DELETE /collections/{name}/documents/{doc_id}`, MCP `delete_document` and `document delete` remove one document from one `DocumentsService`; an admin key deletes in any namespace (D11). [Brief](./11_delete_document-brief.md), [Plan](./11_delete_document-team-plan.md), [Tasks](./11_delete_document-tasks.md)
 - [x] **S12 Expiring documents**: MCP new; CLI new. REST, MCP `list_expiring_documents` and `document expiring` list every visible file that is overdue or expires within the window, soonest first, from one `DocumentsService`. [Brief](./12_expiring_chunks-brief.md), [Plan](./12_expiring_chunks-team-plan.md), [Tasks](./12_expiring_chunks-tasks.md)
-- [ ] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new.
+- [x] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new (`collection update`). REST and MCP refuse a model with another vector size (D13). Patch, pending migrations, migrate and reindex-metadata stop answering "not found" for a visible collection that is not in the config file (D12). [Brief](./13_patch_collection-brief.md), [Plan](./13_patch_collection-team-plan.md), [Tasks](./13_patch_collection-tasks.md)
 - [ ] **S14 Delete collection**: MCP new.
 - [ ] **S15 Add collection (admin)**: MCP new.
 

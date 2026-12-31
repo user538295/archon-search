@@ -327,3 +327,9 @@ Judgement: readable. Every field is one `key: value` line that fits 80 columns, 
 ## Cleanup
 
 The server was stopped and `$T` removed.
+
+## 5. Documentation sweep (S22; close-out, 2026-12-31): PASS for the documents, one gap in the refusal texts
+
+Grep of `README.md`, `AGENTS.md`, `CLAUDE.md`, `tests/CLAUDE.md`, `archon-search.toml.example` and `Documentation/` (without `Completed/` and `Backlog/`) for `update_collection`, `PATCH`, `default_ttl`, `state machine`, `reindex-metadata`, `collection migrate`, `32 kinds` / `32 ServiceErrorKind`, and the old `404` rules of the upkeep routes. Changed where stale or missing: Architecture 110, 120, 140, 200, 600; ADR 20 (dated amendment); DeveloperGuide 05, 06; UserManual 40, 50, 130, 140; the breaking-changes index; `BREAKING.md`; `README.md`; `AGENTS.md`; `CLAUDE.md`; `tests/CLAUDE.md`. Left as is: Architecture 540 (a dated audit), the resolved rows of Architecture 530, earlier `BREAKING.md` entries, and Architecture 130 (its field descriptions stay true). `archon-search collection update --help` names the three options, the expiry range and the reindex the model needs.
+
+The reading of a real agent and a real terminal is in sections 3 and 4. Gap against S22 ("each says what to do"): the refusals of another vector size and of a missing source folder state the reason but no next step (note 1 of section 3); the texts are fixed by contract C1 and were not changed.

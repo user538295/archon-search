@@ -114,6 +114,7 @@ Write operations from the CLI submit jobs to the running server. These commands 
 
 - `collection add <path>` — proxies `POST /collections/`
 - `collection remove <name>` — proxies `DELETE /collections/{name}`
+- `collection update <name>` — proxies `PATCH /collections/{name}`
 - `document delete <collection> <doc_id>` — proxies `DELETE /collections/{name}/documents/{doc_id}`
 - `collection reindex <name>` — proxies `POST /collections/{name}/reindex`
 - `collection reindex-metadata <name>` — proxies `POST /collections/{name}/reindex-metadata`

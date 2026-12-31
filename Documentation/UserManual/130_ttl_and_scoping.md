@@ -56,10 +56,17 @@ curl -s -X POST http://localhost:8765/ingest \
 
 ### Collection default TTL
 
-Set (or clear) a collection-wide default via `PATCH /collections/{name}`:
+Set (or clear) a collection-wide default with `archon-search collection update`, the MCP `update_collection` tool or `PATCH /collections/{name}` (1 to 2147483647 seconds; any collection you can see, a configured folder with nothing indexed included):
 
 ```bash
-# Set a 24-hour default TTL (forward-only: existing chunks unchanged)
+# Set a 24-hour default TTL (forward-only: existing chunks unchanged); remove it again
+archon-search collection update my-collection --default-ttl 86400
+archon-search collection update my-collection --no-default-ttl
+
+# The same over MCP: update_collection(collection_name="my-collection", default_ttl_seconds=86400)
+# (send null to remove it, leave it out to keep it)
+
+# The same over REST
 curl -s -X PATCH http://localhost:8765/collections/my-collection \
   -H "Authorization: Bearer <your-api-key>" \
   -H "Content-Type: application/json" \

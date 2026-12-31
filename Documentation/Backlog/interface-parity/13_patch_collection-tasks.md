@@ -256,7 +256,7 @@ flowchart LR
 
 ### Phase 6 · Close-out
 
-- [ ] **T-4** — Project close-out & acceptance fact-check #tester-role
+- [x] **T-4** — Project close-out & acceptance fact-check #tester-role
     - — · 7.0h
     - needs all prior tasks · completes (acceptance gate)
     - Tests

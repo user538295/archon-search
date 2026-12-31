@@ -8,6 +8,33 @@
 
 ## Changelog
 
+### [next release] — A collection's settings change by one set of rules on REST, MCP and the new `collection update`, and patch and upkeep work on every visible collection (2026-12-31)
+
+**Surface**: REST `PATCH /collections/{name}`, `GET /collections/{name}/migrations/pending`, `POST /collections/{name}/migrate` and `POST /collections/{name}/reindex-metadata`; the MCP tool `update_collection` on `/mcp`; the new CLI command `archon-search collection update`; folder sync (startup, `POST /sync`, `archon-search sync` and the watcher). The request and success shapes of `PATCH` (a boolean expiry aside), its `404` and `409` texts and its lock-timeout `503` body, MCP's `collection_name` and the tool count do not change. The CLI commands `collection migrate` and `collection reindex-metadata` are unchanged and now work on more collections.
+
+**What changed:**
+
+- **Another vector size is refused on REST** (`422` `dimension mismatch: …`), as MCP already did, also after all documents were deleted (it was accepted as a pending switch that no reindex could finish).
+- **No source folder, no model change**: a model other than the current one on a collection without a `[collections]` entry is `422` / `validation_error` (it was `404` / `not_found`, as every change of such a collection was). Its expiry can be set.
+- **"Not found" only for names you cannot see** (the list's rule) on `PATCH`, MCP `update_collection`, pending migrations, migrate and reindex-metadata: a collection outside the config file, or a configured folder with nothing indexed, is no longer `404`. With this, `migrate` reaches further: its in-place column migrations run over **every** table in the store, other namespaces' included (additive and repeatable), so any key that can see one more collection can now trigger them.
+- **Nothing to do** for a configured folder without a record: pending migrations is empty with `schema_version` `0`, migrate applies nothing, and reindex-metadata answers a job already `DONE` with all counts `0`. `PATCH` creates the record only for an expiry or another model; a configured name the store cannot hold is then `422`.
+- **A boolean `default_ttl_seconds` is `422` on REST** (`true` was saved as 1).
+- **reindex-metadata** on a server without a search store answers `503` `service not ready` before any `404`. On a collection without a chunk table its job ends `DONE` with zero counts (it ended `FAILED`).
+- **`409` only for a change of the model state** (set, switch or cancel a pending model) while the reindex job may still write, `CANCELLING` now included; naming the current model with nothing pending, or the pending one again, is accepted, and so is an expiry change.
+- **The current model is the effective one**: naming the global default on a collection with no model of its own is no change (it became a pending switch), and cancels a pending switch.
+- **A stuck pending model is refused when asked again** (no source folder or another vector size); the current model cancels it.
+- **A switch at once during a write** (a collection with no chunks while an ingest writes it) is refused: `503` `store_busy` / `store_busy`, nothing saved.
+- **Unreadable collection metadata** is `503` `{"detail", "code": "metadata_store_error"}` on `PATCH` (it was `500`).
+- **MCP `update_collection`**: `embedding_model` is optional and `default_ttl_seconds` is new (omitted keeps, `null` removes); a call with neither is accepted and changes nothing (the model was required). `store_busy` now reads `collection is busy with another write; retry later`, and unreadable metadata is `metadata_store_error` (it was `internal_error`).
+- **Folder sync embeds with the collection's recorded model**, also for a folder that has no chunk table yet (it used the global model there). When that model cannot be loaded, or the record cannot be read, the folder is skipped and reported as a sync error (it fell back to the global model); a deletion-only change still applies. The watcher also skips when the collection's namespace cannot be read (it assumed `default`).
+- **New CLI command**: `archon-search collection update <name> [--model <model>] [--default-ttl <seconds> | --no-default-ttl]`, with `--json`, `--api-url` and `--api-key`.
+
+**Migration**: handle `422` / `validation_error` for another vector size or a missing source folder (another vector size needs a new collection and a fresh ingest); send `default_ttl_seconds` as an integer or `null`; treat `409` / `conflict` as "a reindex is running"; match on `code`, not on the old MCP `store_busy` text, and handle `metadata_store_error`. Fix or preload a collection's model if sync reports it as failed. A collection with an unfinishable pending switch: set its current model again to cancel it. Give a key to `migrate` only if it may add columns across namespaces.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `GET /collections/{name}/expiring` answers one row per file, overdue included, and MCP `list_expiring_documents` and `document expiring` are new (2026-12-31)
 
 **Surface**: the REST route `GET /collections/{name}/expiring` and its OpenAPI schemas; the new MCP tool `list_expiring_documents` on `/mcp`; the new CLI command `archon-search document expiring`; Python imports from `archon_search`. The route path, the bounds of `within_hours` (1 to 8760) and `limit` (1 to 200) and their `422` list do not change. The cleanup of expired chunks and `expired_chunk_count` of `GET /status` do not change.
