@@ -1423,26 +1423,10 @@ async def _migration_task(
         _mark_failed(MIGRATION_FAILED_DETAIL)
 
 
-@router.get("/{name}/migrations/pending", response_model=MigrationPendingResponse, responses=_ERROR_401_404)
-async def get_migrations_pending(name: str, request: Request) -> MigrationPendingResponse:
-    """Return the list of pending migrations for a collection.
-
-    Returns 404 if the collection is not found in the caller's namespace.
-    Returns an empty ``pending`` list when the collection schema is current.
-    """
-    config: SearchConfig = request.app.state.config
-    search_store = request.app.state.search_store
-    ns: str = request.state.namespace
-
-    path_to_name = configured_collection_paths(config)
-    if name not in path_to_name:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    meta = await search_store.get_collection_meta(name, namespace=ns)
-    if meta is None:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    pending = await search_store.pending_migrations(name, ns)
+def _migration_pending_response(
+    name: str, meta: CollectionMeta | None, pending: list[MigrationSpec]
+) -> MigrationPendingResponse:
+    """The body of ``GET /migrations/pending`` and of a ``migrate`` dry run; ``schema_version`` 0 without a record."""
     return MigrationPendingResponse(
         collection=name,
         pending=[
@@ -1454,8 +1438,25 @@ async def get_migrations_pending(name: str, request: Request) -> MigrationPendin
             )
             for spec in pending
         ],
-        schema_version=meta.schema_version,
+        schema_version=0 if meta is None else meta.schema_version,
     )
+
+
+@router.get("/{name}/migrations/pending", response_model=MigrationPendingResponse, responses=_ERROR_401_404)
+async def get_migrations_pending(name: str, request: Request) -> MigrationPendingResponse:
+    """Return the list of pending migrations for a collection.
+
+    Returns 404 only when the caller cannot see the collection (the list's rule).
+    Returns an empty ``pending`` list when the collection schema is current, and for a visible collection without a
+    record (with ``schema_version`` 0).
+    """
+    config: SearchConfig = request.app.state.config
+    search_store = request.app.state.search_store
+    ns: str = request.state.namespace
+
+    meta = await _visible_meta_or_404(search_store, name, ns, configured_collection_paths(config))
+    pending = [] if meta is None else await search_store.pending_migrations(name, ns)
+    return _migration_pending_response(name, meta, pending)
 
 
 _MIGRATE_ERROR_RESPONSES = {
@@ -1513,8 +1514,10 @@ async def migrate_collection(
     **export_rebuild migrations:** always returns 422 — D3 does not execute
     export_rebuild; operators must re-ingest manually.
 
-    Returns 404 if the collection is not found in the caller's namespace, also when a concurrent ``DELETE`` dropped
-    it while its in-place migrations ran (no ``schema_version`` is written then).
+    A visible collection without a record has no pending migration: nothing is applied or written.
+
+    Returns 404 only when the caller cannot see the collection, and when a concurrent ``DELETE`` dropped it while its
+    in-place migrations ran (no ``schema_version`` is written then).
     Returns 409 if a ReindexJob is active for the same collection.
     Returns 422 if rewrite/export_rebuild migrations are pending without
     ``backup_confirmed: true``, or if export_rebuild migrations are present.
@@ -1528,33 +1531,12 @@ async def migrate_collection(
     job_store: JobStore = request.app.state.job_store
     ns: str = request.state.namespace
 
-    # Gate 1: config-path check (matches all sibling /{name} routes).
-    path_to_name = configured_collection_paths(config)
-    if name not in path_to_name:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    # Gate 2: namespace-scoped meta check.
-    meta = await search_store.get_collection_meta(name, namespace=ns)
-    if meta is None:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    pending = await search_store.pending_migrations(name, ns)
+    meta = await _visible_meta_or_404(search_store, name, ns, configured_collection_paths(config))
+    pending = [] if meta is None else await search_store.pending_migrations(name, ns)
 
     # dry_run: return pending list, no side effects.
     if body.dry_run:
-        return MigrationPendingResponse(
-            collection=name,
-            pending=[
-                MigrationSpecSchema(
-                    name=spec.name,
-                    kind=spec.kind.value,
-                    description=spec.description,
-                    introduced_at=spec.introduced_at,
-                )
-                for spec in pending
-            ],
-            schema_version=meta.schema_version,
-        )
+        return _migration_pending_response(name, meta, pending)
 
     # Classify pending specs by kind.
     in_place_specs = [s for s in pending if s.kind == MigrationKind.IN_PLACE]
@@ -1757,6 +1739,24 @@ def _record_metadata_reindex_done(job_store: JobStore, job_id: str, result: Rein
     return True
 
 
+def _finished_empty_metadata_reindex(job_store: JobStore, name: str, ns: str, dry_run: bool) -> JSONResponse:
+    """The reindex-metadata answer for a visible collection without a record: its job, already DONE with zero counts.
+
+    No meta pointer, duplicate guard or store call: there is nothing to refresh. The job is created RUNNING, so when
+    the DONE write fails it is marked FAILED — left RUNNING it would block DELETE until a restart.
+    """
+    try:
+        job = job_store.create_metadata_reindex(collection=name, namespace=ns, dry_run=dry_run)
+    except Exception:
+        logger.exception("reindex_metadata: failed to create the job for collection %r", name)
+        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
+    if not _record_metadata_reindex_done(job_store, job.job_id, ReindexResult()):
+        _persist_job_status(
+            job_store, job.job_id, JobStatus.FAILED, context="reindex_metadata", error=METADATA_REINDEX_FAILED_DETAIL
+        )
+    return JSONResponse(job_to_dict(job_store.get(job.job_id)), status_code=202)
+
+
 @router.post(
     "/{name}/reindex-metadata",
     name="reindex_metadata",
@@ -1774,11 +1774,12 @@ async def reindex_metadata(
     -> return 202 with the full JobResponse body, so the response reports RUNNING.
 
     Returns:
-    - 202: JobResponse-shaped body, status RUNNING.
-    - 404: Collection not found in config or meta record absent (also when a DELETE dropped it meanwhile).
+    - 202: JobResponse-shaped body, status RUNNING. A visible collection without a record has nothing to refresh:
+      its job is answered already DONE with all counts 0 (no record is written).
+    - 404: The caller cannot see the collection (also when a DELETE dropped it meanwhile).
     - 409: A metadata reindex is already in progress for this collection.
     - 500: The job could not be saved (sanitized ``{"detail": "internal error"}``).
-    - 503: ``service not ready`` — no search store (checked after the config 404); or ``store_busy`` — the
+    - 503: ``service not ready`` — no search store (checked before any 404); or ``store_busy`` — the
       collection lock was not acquired within ``INGEST_LOCK_TIMEOUT_S``.
     """
     config: SearchConfig = request.app.state.config
@@ -1786,17 +1787,15 @@ async def reindex_metadata(
     job_store: JobStore = request.app.state.job_store
     ns: str = request.state.namespace
 
-    # Guard 1: collection must be in the configured path list.
-    path_to_name = configured_collection_paths(config)
-    if name not in path_to_name:
-        raise HTTPException(status_code=404, detail=f"Collection {name!r} not found")
-
-    # Readiness, before the first store access: without a search store no meta row, lock or job can be used. After
-    # Guard 1, whose 404 holds whatever the readiness (a name absent from the config never becomes reindexable).
+    # Readiness, before the first store access: the visibility rule reads the store.
     if search_store is None:
         return JSONResponse({"detail": SERVICE_NOT_READY_DETAIL}, status_code=503)
 
-    # Guard 2 (404: no namespace-scoped meta record) and Guard 3 (409: metadata_reindex_job_id names an active job)
+    # Guard 1: 404 for a collection the caller cannot see.
+    if await _visible_meta_or_404(search_store, name, ns, configured_collection_paths(config)) is None:
+        return _finished_empty_metadata_reindex(job_store, name, ns, body.dry_run)
+
+    # Guard 2 (404: the meta record was dropped meanwhile) and Guard 3 (409: metadata_reindex_job_id names an active job)
     # run on the meta row read before the collection lock, then again under it; the job and its meta pointer are
     # created under the same lock (create_collection_job). A pointer naming a missing, terminal or legacy
     # QUEUED/PENDING job is stale and is overwritten by the new job's id (a dry-run leaves it).

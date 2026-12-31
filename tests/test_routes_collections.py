@@ -53,6 +53,11 @@ from archon_search.types import (
     SyncJob,
 )
 from tests._collection_lock_stub import with_locked_collection_meta
+from tests._job_store_faults import (
+    JOB_WRITE_FAILURES,
+    failing_job_writes,
+    persisted_statuses,
+)
 from tests._parked_lock import parked_waiters, reaping, until_parked
 
 
@@ -2656,18 +2661,18 @@ async def test_job_route_without_a_search_store_answers_503_service_not_ready(
     assert tmp_store.list() == []
 
 
-def test_reindex_metadata_without_a_search_store_still_404s_a_name_absent_from_the_config(
+def test_reindex_metadata_without_a_search_store_answers_503_before_any_404(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """The config check runs before the readiness check: a name absent from the config can never be
-    metadata-reindexed, so it answers 404 — not a 503 inviting a retry that would 404 once the server is ready."""
-    c, name, _, _ = _make_reindex_metadata_app(tmp_path, tmp_store, in_config=False)
+    """The visibility rule needs the store, so without one even a name the caller cannot see answers the readiness
+    503."""
+    c, name, _, _ = _make_reindex_metadata_app(tmp_path, tmp_store, in_config=False, has_meta=False)
     c.app.state.search_store = None
 
     response = c.post(f"/collections/{name}/reindex-metadata", json={})
 
-    assert response.status_code == 404, response.text
-    assert response.json() == {"detail": f"Collection {name!r} not found"}
+    assert response.status_code == 503, response.text
+    assert response.json() == {"detail": "service not ready"}
     assert tmp_store.list() == []
 
 
@@ -5855,8 +5860,6 @@ def test_get_migrations_pending_404_unknown_collection(
     cfg.db_path = str(tmp_path / "search")
     cfg.collections = [str(src)]
 
-    # "nonexistent-collection" is not derived from any configured path
-    # → config-path check fires first; get_collection_meta is never reached
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=None)
     mock_store.migrate_namespace = AsyncMock()
@@ -5871,39 +5874,6 @@ def test_get_migrations_pending_404_unknown_collection(
 
     response = c.get("/collections/nonexistent-collection/migrations/pending")
     assert response.status_code == 404
-    mock_store.get_collection_meta.assert_not_called()
-
-
-def test_get_migrations_pending_in_config_no_meta_returns_404(
-    tmp_path: Path, tmp_store: JobStore
-) -> None:
-    """GET /collections/{name}/migrations/pending returns 404 when collection is in config but has no meta (cross-namespace access)."""
-    import os
-
-    from archon_search.sync import path_to_collection_name as _ptn
-
-    src = tmp_path / "docs"
-    src.mkdir()
-    cfg = SearchConfig()
-    cfg.db_path = str(tmp_path / "search")
-    cfg.collections = [str(src)]
-    name = _ptn(str(src))  # Correct name — passes config gate
-
-    mock_store = MagicMock()
-    mock_store.get_collection_meta = AsyncMock(return_value=None)  # Fails meta gate
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-
-    app = create_app(cfg, tmp_store)
-    app.state.search_store = mock_store
-
-    key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
-    c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
-
-    response = c.get(f"/collections/{name}/migrations/pending")
-    assert response.status_code == 404
-    mock_store.get_collection_meta.assert_called_once()
 
 
 def test_get_migrations_pending_unauthenticated_returns_401(
@@ -6208,7 +6178,7 @@ def test_post_migrate_dry_run_true_returns_pending_list(
 def test_post_migrate_in_place_404_unknown_collection(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
-    """POST /collections/{name}/migrate returns 404 for a non-existent collection (config-miss gate)."""
+    """POST /collections/{name}/migrate returns 404 for a non-existent collection."""
     import os
 
     src = tmp_path / "docs"
@@ -6231,39 +6201,6 @@ def test_post_migrate_in_place_404_unknown_collection(
 
     response = c.post("/collections/nonexistent-collection/migrate", json={})
     assert response.status_code == 404
-    mock_store.get_collection_meta.assert_not_called()
-
-
-def test_post_migrate_in_place_404_meta_miss(
-    tmp_path: Path, tmp_store: JobStore
-) -> None:
-    """POST /collections/{name}/migrate returns 404 when in config but meta missing (cross-namespace gate)."""
-    import os
-
-    from archon_search.sync import path_to_collection_name as _ptn
-
-    src = tmp_path / "docs"
-    src.mkdir()
-    cfg = SearchConfig()
-    cfg.db_path = str(tmp_path / "search")
-    cfg.collections = [str(src)]
-    name = _ptn(str(src))
-
-    mock_store = MagicMock()
-    mock_store.get_collection_meta = AsyncMock(return_value=None)
-    mock_store.migrate_namespace = AsyncMock()
-    mock_store.connect = AsyncMock()
-    mock_store.disconnect = AsyncMock()
-
-    app = create_app(cfg, tmp_store)
-    app.state.search_store = mock_store
-
-    key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
-    c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
-
-    response = c.post(f"/collections/{name}/migrate", json={})
-    assert response.status_code == 404
-    mock_store.get_collection_meta.assert_called_once()
 
 
 def test_post_migrate_unauthenticated_returns_401(
@@ -7001,7 +6938,9 @@ def _make_reindex_metadata_app(
 
     mock_store = MagicMock()
     mock_store.get_collection_meta = AsyncMock(return_value=meta)
+    mock_store.get_all_collections_meta = AsyncMock(return_value=[] if meta is None else [meta])
     mock_store.update_collection_meta = AsyncMock()
+    mock_store.reindex_metadata = AsyncMock()
     mock_store.migrate_namespace = AsyncMock()
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
@@ -7032,30 +6971,58 @@ def test_reindex_metadata_returns_202_running(
     assert data["status"] == "RUNNING"
 
 
-def test_reindex_metadata_404_collection_not_in_config(
-    tmp_path: Path, tmp_store: JobStore
-) -> None:
-    """POST /collections/{name}/reindex-metadata → 404 when collection absent from config."""
-    c, name, _meta, _mock_store = _make_reindex_metadata_app(
-        tmp_path, tmp_store, in_config=False
-    )
+def test_reindexMetadata_noRecord_job(tmp_path: Path, tmp_store: JobStore) -> None:
+    """A visible collection without a record: its job is answered already DONE with zero counts; nothing else of the
+    store is used."""
+    c, name, _, mock_store = _make_reindex_metadata_app(tmp_path, tmp_store, has_meta=False)
 
     response = c.post(f"/collections/{name}/reindex-metadata", json={})
 
-    assert response.status_code == 404
+    assert response.status_code == 202, response.text
+    [job] = tmp_store.list()
+    assert (response.json()["job_id"], response.json()["status"], job.status) == (job.job_id, "DONE", JobStatus.DONE)
+    assert response.json()["result"] == {"processed": 0, "updated": 0, "skipped": 0, "ts_normalized": 0, "warnings": []}
+    mock_store.reindex_metadata.assert_not_called()
+    mock_store.update_collection_meta.assert_not_called()
+    mock_store.lock_for.assert_not_called()
 
 
-def test_reindex_metadata_404_meta_row_absent(
-    tmp_path: Path, tmp_store: JobStore
+@pytest.mark.parametrize("write_error", JOB_WRITE_FAILURES)
+def test_reindexMetadata_noRecord_job_creationFails_sanitized500(
+    tmp_path: Path, tmp_store: JobStore, write_error: Exception
 ) -> None:
-    """POST /collections/{name}/reindex-metadata → 404 when meta row is absent."""
-    c, name, _meta, _mock_store = _make_reindex_metadata_app(
-        tmp_path, tmp_store, has_meta=False
-    )
+    c, name, _, _ = _make_reindex_metadata_app(tmp_path, tmp_store, has_meta=False)
 
-    response = c.post(f"/collections/{name}/reindex-metadata", json={})
+    with failing_job_writes(exc=write_error):
+        response = c.post(f"/collections/{name}/reindex-metadata", json={})
 
-    assert response.status_code == 404
+    assert response.status_code == 500, response.text
+    assert response.json() == {"detail": "internal error"}
+    assert tmp_store.list() == []
+
+
+@pytest.mark.parametrize("write_error", JOB_WRITE_FAILURES)
+def test_reindexMetadata_noRecord_job_doneWriteFails_jobEndsFailed(
+    tmp_path: Path, tmp_store: JobStore, write_error: Exception
+) -> None:
+    """A job left RUNNING would block DELETE and an at-once model switch until a restart."""
+    c, name, _, _ = _make_reindex_metadata_app(tmp_path, tmp_store, has_meta=False)
+    update = tmp_store.update
+
+    def fail_the_done_write(job_id: str, **kwargs: Any) -> IngestJob:
+        if kwargs.get("status") is JobStatus.DONE:
+            with failing_job_writes(exc=write_error):
+                return update(job_id, **kwargs)
+        return update(job_id, **kwargs)
+
+    with patch.object(tmp_store, "update", fail_the_done_write):
+        response = c.post(f"/collections/{name}/reindex-metadata", json={})
+
+    assert response.status_code == 202, response.text
+    [job] = tmp_store.list()
+    assert response.json()["status"] == "FAILED"
+    assert job.status == JobStatus.FAILED
+    assert persisted_statuses(tmp_path / "jobs.json") == {job.job_id: "FAILED"}
 
 
 @pytest.mark.parametrize("active_status", [JobStatus.RUNNING, JobStatus.CANCELLING])

@@ -2896,6 +2896,8 @@ class SearchStore:
         reindex is the holder). The row loop awaits once per unique
         ``source_path`` (the offloaded ``stat``), so a ``CancelledError`` there
         discards the accumulated ``updates`` batch.
+
+        A collection without a chunk table has no row to refresh: all counts are zero.
         """
         from archon_search.constants import LEGACY_INGESTED_BY
 
@@ -2906,6 +2908,8 @@ class SearchStore:
         lock = self.lock_for(collection)
         await lock.acquire()
         try:
+            if collection not in await list_all_table_names(db):
+                return result
             table = await db.open_table(collection)
             rows = await table.query().to_list()
             updates: list[tuple[str, dict[str, str]]] = []

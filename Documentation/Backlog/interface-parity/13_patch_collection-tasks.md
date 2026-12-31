@@ -230,7 +230,7 @@ flowchart LR
 
 ### Phase 5 · Upkeep on every visible collection *(pending migrations, migrate and reindex-metadata no longer answer "not found" for a listed collection)*
 
-- [ ] **BE-9** — Switch the three upkeep routes in [routes_collections.py](../../../archon_search/server/routes_collections.py) to the list's visibility rule and answer "nothing to do" without a record (C3) #backend-role
+- [x] **BE-9** — Switch the three upkeep routes in [routes_collections.py](../../../archon_search/server/routes_collections.py) to the list's visibility rule and answer "nothing to do" without a record (C3) #backend-role
     - Interface Adapter (with Frameworks & Drivers) · 6.0h
     - needs K1 · completes C3, S13, S14, S17
     - Use `_visible_meta_or_404`. Without a record: pending is empty with `schema_version` 0, migrate applies nothing (a dry run returns that pending body), and reindex-metadata saves its own job with `create_metadata_reindex`, ends it `DONE` with zero counts through `_record_metadata_reindex_done` and answers it with `202`: no pointer, duplicate guard or store call.
