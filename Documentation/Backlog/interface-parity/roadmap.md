@@ -44,6 +44,8 @@ The contract every slice follows is [Brief 00](./00_service_layer_foundation_bri
 - **D12** (2026-12-31): A collection the caller can see never answers "not found" only because no folder in the config file has its name (for example one created by a single-file ingest). S13 applies this to patch, pending migrations, migrate and reindex-metadata; S18 and S19 add their MCP tools on top of that rule. A name the caller cannot see still answers "not found".
 - **D13** (2026-12-31): A change to an embedding model with another vector size is refused at once on REST, MCP and CLI, because reindex cannot rebuild a collection at a new size. A model change on a collection with no source folder is refused with that reason; its `default_ttl_seconds` can be set.
 
+- **D14** (2026-12-31): Deleting a collection whose folder is in the config file needs an admin key on REST, MCP and CLI, as adding one does. Any key still deletes its own other collections. MCP add answers with a job, unlike MCP ingest (D1).
+
 ## Slices
 
 Legend: **converge** = the feature already exists on all three interfaces and moves onto the service; **new** = a missing interface gets the feature. Unticked means not started or in progress; add `(in progress)` to the line while a slice is open.
@@ -75,8 +77,8 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 - [x] **S11 Delete document**: REST new; CLI new. REST `DELETE /collections/{name}/documents/{doc_id}`, MCP `delete_document` and `document delete` remove one document from one `DocumentsService`; an admin key deletes in any namespace (D11). [Brief](./11_delete_document-brief.md), [Plan](./11_delete_document-team-plan.md), [Tasks](./11_delete_document-tasks.md)
 - [x] **S12 Expiring documents**: MCP new; CLI new. REST, MCP `list_expiring_documents` and `document expiring` list every visible file that is overdue or expires within the window, soonest first, from one `DocumentsService`. [Brief](./12_expiring_chunks-brief.md), [Plan](./12_expiring_chunks-team-plan.md), [Tasks](./12_expiring_chunks-tasks.md)
 - [x] **S13 Patch collection**: MCP gains `default_ttl_seconds`; CLI new (`collection update`). REST and MCP refuse a model with another vector size (D13). Patch, pending migrations, migrate and reindex-metadata stop answering "not found" for a visible collection that is not in the config file (D12). [Brief](./13_patch_collection-brief.md), [Plan](./13_patch_collection-team-plan.md), [Tasks](./13_patch_collection-tasks.md)
-- [ ] **S14 Delete collection**: MCP new.
-- [ ] **S15 Add collection (admin)**: MCP new.
+- [ ] **S14 Delete collection**: MCP new. A folder in the config file needs an admin key to delete (D14). [Brief](./14_delete_add_collection-brief.md)
+- [ ] **S15 Add collection (admin)**: MCP new. [Brief](./14_delete_add_collection-brief.md)
 
 ### Phase D — Ingest and collection lifecycle
 

@@ -1,0 +1,265 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST collection add and delete (S14, S15)
+  version: 0.0.0
+tags: []
+paths:
+  /collections/:
+    post:
+      operationId: add_collection_collections__post
+      summary: Add Collection
+      parameters:
+        - name: X-Ingested-By
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedJobRenderContract.JobResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '403':
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/HTTPValidationError'
+                  - $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '503':
+          description: Service unavailable.
+          headers:
+            Retry-After:
+              required: false
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AddCollectionRequest'
+  /collections/{name}:
+    delete:
+      operationId: remove_collection_collections__name__delete
+      summary: Remove Collection
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: The request has succeeded.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DeleteResponse'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '403':
+          description: Access is forbidden.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '404':
+          description: The server cannot find the requested resource.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '409':
+          description: The request conflicts with the current state of the server.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '503':
+          description: Service unavailable.
+          headers:
+            Retry-After:
+              required: false
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+components:
+  schemas:
+    AddCollectionRequest:
+      type: object
+      required:
+        - path
+      properties:
+        path:
+          type: string
+        embedding_model:
+          type: string
+          nullable: true
+    DeleteResponse:
+      type: object
+      required:
+        - name
+        - deleted
+      properties:
+        name:
+          type: string
+        deleted:
+          type: boolean
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationError'
+    SharedJobRenderContract.JobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - created_at
+        - updated_at
+        - namespace
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        result:
+          anyOf:
+            - type: string
+            - type: object
+              additionalProperties: {}
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        namespace:
+          type: string
+        progress:
+          type: object
+          additionalProperties: {}
+          nullable: true
+        source:
+          type: string
+          default: user
+        source_path:
+          type: string
+          default: ''
+        collection:
+          type: string
+          default: ''
+        retry_count:
+          type: integer
+          default: 0
+        output_path:
+          type: string
+          nullable: true
+        archive_path:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          nullable: true
+        migrations_applied:
+          type: array
+          items:
+            type: string
+          nullable: true
+        backup_confirmed:
+          type: boolean
+          nullable: true
+        job_type:
+          type: string
+          default: ingest
+    ValidationError:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+        msg:
+          type: string
+        type:
+          type: string
+        input: {}
+        ctx:
+          type: object
