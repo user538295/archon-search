@@ -295,6 +295,11 @@ async def _validate_update_values(command: CollectionUpdateCommand) -> int | Non
     model = command.embedding_model
     if model is None:
         return None
+    return await supported_model_dimension(model)
+
+
+async def supported_model_dimension(model: str) -> int:
+    """The vector size of the embedder *model*; ``ServiceError(VALIDATION)`` for a model outside the registry."""
     try:
         return await validate_embedding_model(model)
     except ModelValidationError as exc:

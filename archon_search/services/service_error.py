@@ -74,6 +74,13 @@ COLLECTION_DROP_FAILED_DETAIL: Final[str] = (
     "could not remove the collection from the store; see the server log for details"
 )
 COLLECTION_DROP_FAILED_CODE: Final[str] = "collection_drop_failed"
+# An add refused because ``[ingest].max_concurrent_tasks`` ingest jobs run. The REST routes build their ``ingest_busy``
+# body with this code (``server/_ingest_admission.py``, which keeps its own detail naming ``Retry-After``); the detail
+# here is the one of ``INGEST_BUSY``, for interfaces without that header.
+INGEST_BUSY_CODE: Final[str] = "ingest_busy"
+TOO_MANY_INGEST_JOBS_DETAIL: Final[str] = "too many ingest jobs are running; retry later"
+# A refused ingest path (``PATH_UNSAFE``; the detail is ``_path_safety.unsafe_path_detail``).
+PATH_UNSAFE_CODE: Final[str] = "path_unsafe"
 # A change of a collection's model state while its reindex job may still write (code: ``CONFLICT_CODE``).
 REINDEX_IN_PROGRESS_DETAIL: Final[str] = "reindex in progress; wait for job to complete before changing embedding model"
 # ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
@@ -186,6 +193,9 @@ class ServiceErrorKind(StrEnum):
     COLLECTION_IN_USE = "collection_in_use"
     CONFIG_PERSIST_FAILED = "config_persist_failed"
     COLLECTION_DROP_FAILED = "collection_drop_failed"
+    INGEST_BUSY = "ingest_busy"
+    PATH_UNSAFE = "path_unsafe"
+    ADD_FAILED = "add_failed"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -238,6 +248,9 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.COLLECTION_IN_USE: STORE_BUSY_CODE,
     ServiceErrorKind.CONFIG_PERSIST_FAILED: CONFIG_PERSIST_FAILED_CODE,
     ServiceErrorKind.COLLECTION_DROP_FAILED: COLLECTION_DROP_FAILED_CODE,
+    ServiceErrorKind.INGEST_BUSY: INGEST_BUSY_CODE,
+    ServiceErrorKind.PATH_UNSAFE: PATH_UNSAFE_CODE,
+    ServiceErrorKind.ADD_FAILED: INTERNAL_ERROR_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -265,6 +278,8 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.ADMIN_REQUIRED: ADMIN_REQUIRED_DETAIL,
     ServiceErrorKind.CONFIG_PERSIST_FAILED: CONFIG_PERSIST_FAILED_DETAIL,
     ServiceErrorKind.COLLECTION_DROP_FAILED: COLLECTION_DROP_FAILED_DETAIL,
+    ServiceErrorKind.INGEST_BUSY: TOO_MANY_INGEST_JOBS_DETAIL,
+    ServiceErrorKind.ADD_FAILED: REST_INTERNAL_ERROR_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

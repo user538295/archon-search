@@ -185,7 +185,8 @@ def build_collection_registry_service_from_state(state: Any) -> CollectionRegist
     """Build a :class:`CollectionRegistryService` from an application state object, read afresh on every call.
 
     ``search_store``, ``config``, ``state_store`` and ``job_store`` are required; ``config_path`` defaults to ``None``
-    when absent from *state*, and the config lists are then kept in memory only.
+    when absent from *state*, and the config lists are then kept in memory only.  ``ingest_path_policy`` and
+    ``collection_runtime``, which only ``add`` uses, default to ``None``.
     """
     return CollectionRegistryService(
         state.search_store,
@@ -193,6 +194,8 @@ def build_collection_registry_service_from_state(state: Any) -> CollectionRegist
         state.state_store,
         state.job_store,
         config_path=getattr(state, "config_path", None),
+        path_policy=getattr(state, "ingest_path_policy", None),
+        runtime=getattr(state, "collection_runtime", None),
     )
 
 

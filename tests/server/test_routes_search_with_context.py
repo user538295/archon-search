@@ -185,6 +185,7 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.KEY_OPERATION_FAILED: "key creation failed; see the server log for details",
     ServiceErrorKind.COLLECTION_CONFLICT: "collection conflict text",
     ServiceErrorKind.COLLECTION_IN_USE: "collection in use text",
+    ServiceErrorKind.PATH_UNSAFE: "path is unsafe text",
 }
 
 _ERROR_TABLE = [
@@ -278,6 +279,9 @@ _ERROR_TABLE = [
         {"detail": "could not remove the collection from the store; see the server log for details"},
         None,
     ),
+    (ServiceErrorKind.INGEST_BUSY, 500, {"detail": "too many ingest jobs are running; retry later"}, None),
+    (ServiceErrorKind.PATH_UNSAFE, 500, {"detail": "path is unsafe text"}, None),
+    (ServiceErrorKind.ADD_FAILED, 500, {"detail": "internal error"}, None),
 ]
 
 

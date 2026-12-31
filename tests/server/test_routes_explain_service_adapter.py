@@ -95,6 +95,7 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.KEY_OPERATION_FAILED: "key creation failed; see the server log for details",
     ServiceErrorKind.COLLECTION_CONFLICT: "collection conflict text",
     ServiceErrorKind.COLLECTION_IN_USE: "collection in use text",
+    ServiceErrorKind.PATH_UNSAFE: "path is unsafe text",
 }
 
 # kind -> (status, JSON body; ``None`` for the plain-text 500).  Q28: ``hyde_failed``, ``internal``, ``routing_timed_out``,
@@ -178,6 +179,9 @@ _ERROR_TABLE = [
         500,
         {"detail": "could not remove the collection from the store; see the server log for details"},
     ),
+    (ServiceErrorKind.INGEST_BUSY, 500, {"detail": "too many ingest jobs are running; retry later"}),
+    (ServiceErrorKind.PATH_UNSAFE, 500, {"detail": "path is unsafe text"}),
+    (ServiceErrorKind.ADD_FAILED, 500, {"detail": "internal error"}),
 ]
 
 

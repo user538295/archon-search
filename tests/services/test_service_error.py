@@ -64,6 +64,7 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.KEY_OPERATION_FAILED,
         ServiceErrorKind.COLLECTION_CONFLICT,
         ServiceErrorKind.COLLECTION_IN_USE,
+        ServiceErrorKind.PATH_UNSAFE,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -110,8 +111,11 @@ def test_serviceErrorKinds_reindexInProgress() -> None:
         "collection_in_use",
         "config_persist_failed",
         "collection_drop_failed",
+        "ingest_busy",
+        "path_unsafe",
+        "add_failed",
     }
-    assert len(ServiceErrorKind) == 38
+    assert len(ServiceErrorKind) == 41
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -254,6 +258,8 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
             "collection_drop_failed",
             "could not remove the collection from the store; see the server log for details",
         ),
+        (ServiceErrorKind.INGEST_BUSY, "ingest_busy", "too many ingest jobs are running; retry later"),
+        (ServiceErrorKind.ADD_FAILED, INTERNAL_ERROR_CODE, "internal error"),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -281,6 +287,7 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.KEY_OPERATION_FAILED, INTERNAL_ERROR_CODE),
         (ServiceErrorKind.COLLECTION_CONFLICT, "conflict"),
         (ServiceErrorKind.COLLECTION_IN_USE, "store_busy"),
+        (ServiceErrorKind.PATH_UNSAFE, "path_unsafe"),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(
@@ -365,6 +372,9 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.COLLECTION_IN_USE,
         ServiceErrorKind.CONFIG_PERSIST_FAILED,
         ServiceErrorKind.COLLECTION_DROP_FAILED,
+        ServiceErrorKind.INGEST_BUSY,
+        ServiceErrorKind.PATH_UNSAFE,
+        ServiceErrorKind.ADD_FAILED,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:

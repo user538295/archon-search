@@ -1,13 +1,14 @@
-"""``CollectionRegistryService.delete``: the rules of removing a collection (roadmap S14), over a real store."""
+"""``CollectionRegistryService``: the rules of removing (roadmap S14) and adding (S15) a collection, over a real store."""
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import json
 import tomllib
-from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Coroutine
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -19,25 +20,31 @@ from archon_search import constants
 from archon_search._types import ChunkRecord
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
+from archon_search.ingest_path_policy import IngestPathPolicy
 from archon_search.jobs.store import JobStatus, JobStore
+from archon_search.model_specs import EMBEDDER_SPECS
 from archon_search.progress import (
     CollectionProgress,
     IndexingStateStore,
     IndexingStatus,
 )
+from archon_search.server._ingest_admission import IngestAdmission
 from archon_search.services import collection_registry_service
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collection_registry_service import (
+    CollectionAddCommand,
     CollectionDeleteCommand,
     CollectionDeleteOutcome,
     CollectionRegistryService,
 )
+from archon_search.services.collection_runtime import AddedFolderIngest, IngestSlot
 from archon_search.services.container import (
     build_collection_registry_service_from_state,
 )
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import SearchStore
 from archon_search.sync import record_folder_names
+from archon_search.types import IngestJob
 from tests._parked_lock import parked_waiters, reaping
 
 _DIM = 4
@@ -57,6 +64,7 @@ class _Server:
     state_store: IndexingStateStore
     job_store: JobStore
     config_path: Path
+    runtime: _Runtime = field(default_factory=lambda: _Runtime())
 
     @property
     def service(self) -> CollectionRegistryService:
@@ -67,6 +75,8 @@ class _Server:
                 state_store=self.state_store,
                 job_store=self.job_store,
                 config_path=self.config_path,
+                ingest_path_policy=IngestPathPolicy(),
+                collection_runtime=self.runtime,
             )
         )
 
@@ -451,3 +461,456 @@ async def test_delete_configuredNameTooLongToStore(server: _Server) -> None:
     assert server.config.collections == []
     assert _saved_folders(server) == []
     assert name not in server.store._collection_locks
+
+
+# ---------------------------------------------------------------------------
+# add
+# ---------------------------------------------------------------------------
+
+_INGEST_LIMIT = 4
+
+
+class _Runtime:
+    """The server's side of an add: real ingest slots, a tracked task and an ingest that only releases the lock."""
+
+    def __init__(self) -> None:
+        self.admission = IngestAdmission()
+        self.limit = _INGEST_LIMIT
+        self.ingests: list[AddedFolderIngest] = []
+        self.tasks: list[asyncio.Task[None]] = []
+
+    def reserve_ingest_slot(self) -> IngestSlot | None:
+        return self.admission.reserve(self.limit)
+
+    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, None]) -> None:
+        slot.attached = True
+        task = asyncio.create_task(work)
+        task.add_done_callback(lambda _: slot.release())
+        self.tasks.append(task)
+
+    async def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> None:
+        assert lock.locked()
+        self.ingests.append(ingest)
+        lock.release()
+
+    async def free_slots_taken(self) -> int:
+        """The slots still held once every started task has ended."""
+        await asyncio.gather(*self.tasks)
+        return self.admission._active
+
+
+async def _add(server: _Server, path: str, caller: AuthIdentity = _ADMIN, model: str | None = None) -> IngestJob:
+    return await server.service.add(CollectionAddCommand(path, "http", model), caller)
+
+
+async def _add_refusal(
+    server: _Server, path: str, caller: AuthIdentity = _ADMIN, model: str | None = None
+) -> ServiceError:
+    with pytest.raises(ServiceError) as raised:
+        await _add(server, path, caller, model)
+    return raised.value
+
+
+async def _added_state(server: _Server) -> tuple[Any, ...]:
+    """Everything a refused or failed add must leave as it was."""
+    return (
+        server.lists(),
+        _saved_folders(server) if server.config_path.exists() else None,
+        server.names_record(),
+        sorted((m.name, m.namespace) for m in await server.store.get_all_collections_meta()),
+    )
+
+
+async def test_add_refusalsChangeNothing(server: _Server) -> None:
+    """Every refusal carries its kind, code and text, and config, name record, rows, locks and slots are untouched."""
+    listed, pinned = server.folder("listed"), server.folder("pinned")
+    server.config.collections = [listed]
+    server.config.pinned_collections = [pinned]
+    await server.seed_row("taken", "other")
+    new = server.folder("new")
+    too_long = server.folder("a" * 70)
+    supported = ", ".join(sorted(EMBEDDER_SPECS))
+    conflict = ServiceErrorKind.COLLECTION_CONFLICT
+    cases: list[tuple[str, AuthIdentity, str | None, ServiceErrorKind, str, str]] = [
+        (new, _USER, None, ServiceErrorKind.ADMIN_REQUIRED, "forbidden", "this operation requires an admin API key"),
+        (
+            new,
+            _ADMIN,
+            "no/such-model",
+            ServiceErrorKind.VALIDATION,
+            "validation_error",
+            f"unsupported model 'no/such-model'; supported: {supported}",
+        ),
+        ("docs", _ADMIN, None, ServiceErrorKind.PATH_UNSAFE, "path_unsafe", "path is unsafe: not_absolute"),
+        (
+            f"{new}/../new",
+            _ADMIN,
+            None,
+            ServiceErrorKind.PATH_UNSAFE,
+            "path_unsafe",
+            "path is unsafe: contains_dotdot",
+        ),
+        (
+            server.folder(".ssh"),
+            _ADMIN,
+            None,
+            ServiceErrorKind.PATH_UNSAFE,
+            "path_unsafe",
+            "path is unsafe: denied_location",
+        ),
+        (listed, _ADMIN, None, conflict, "conflict", "collection already registered"),
+        (pinned, _ADMIN, None, conflict, "conflict", "collection already registered"),
+        (server.folder("taken"), _ADMIN, None, conflict, "conflict", "collection name already registered"),
+        (
+            too_long,
+            _ADMIN,
+            None,
+            conflict,
+            "conflict",
+            "the folder's collection name is not valid or is longer than 64 characters",
+        ),
+    ]
+    before, locks = await _added_state(server), set(server.store._collection_locks)
+
+    for path, caller, model, kind, code, detail in cases:
+        refused = await _add_refusal(server, path, caller, model)
+        assert (refused.kind, refused.code, refused.detail) == (kind, code, detail), path
+        assert await _added_state(server) == before, path
+        assert await server.runtime.free_slots_taken() == 0, path
+
+    server.runtime.limit = 0
+    refused = await _add_refusal(server, new)
+    assert (refused.kind, refused.code, refused.detail) == (
+        ServiceErrorKind.INGEST_BUSY,
+        "ingest_busy",
+        "too many ingest jobs are running; retry later",
+    )
+    assert await _added_state(server) == before
+    assert server.runtime.ingests == []
+    assert set(server.store._collection_locks) == locks
+
+
+@pytest.mark.parametrize(
+    ("failing", "kind", "code"),
+    [
+        ("first_read", ServiceErrorKind.ADD_FAILED, "internal_error"),
+        ("config_save", ServiceErrorKind.CONFIG_PERSIST_FAILED, "config_persist_failed"),
+        ("read_under_lock", ServiceErrorKind.ADD_FAILED, "internal_error"),
+        ("name_stored_meanwhile", ServiceErrorKind.COLLECTION_CONFLICT, "conflict"),
+        ("stub_write", ServiceErrorKind.ADD_FAILED, "internal_error"),
+        ("job_create", ServiceErrorKind.ADD_FAILED, "internal_error"),
+    ],
+)
+async def test_add_rollbackOnStubOrJobWriteFailure(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, failing: str, kind: ServiceErrorKind, code: str
+) -> None:
+    """A failed step leaves no list entry, name or stub row, frees the lock and the slot, and the add can be repeated."""
+    existing, folder = server.folder("existing"), server.folder("docs")
+    server.config.collections = [existing]
+    record_folder_names(server.config.db_path, {existing: "existing"})
+    real_read = server.store.get_all_collections_meta
+    reads = 0
+
+    async def read() -> list[CollectionMeta]:
+        nonlocal reads
+        reads += 1
+        if (failing, reads) in (("first_read", 1), ("read_under_lock", 2)):
+            raise OSError("/secret/store/path")
+        if (failing, reads) == ("name_stored_meanwhile", 2):
+            return [CollectionMeta(name="docs", namespace="other", active_embedding_model="m")]
+        return await real_read()
+
+    async def fail_after_writing(meta: CollectionMeta, **kwargs: Any) -> None:
+        monkeypatch.setattr(server.store, "update_collection_meta", real_write)
+        await real_write(meta, **kwargs)
+        raise OSError("/secret/store/path")
+
+    real_write = server.store.update_collection_meta
+    with monkeypatch.context() as patched:
+        patched.setattr(server.store, "get_all_collections_meta", read)
+        if failing == "config_save":
+            _fail_once(patched, collection_registry_service, "save_config")
+        elif failing == "stub_write":
+            patched.setattr(server.store, "update_collection_meta", fail_after_writing)
+        elif failing == "job_create":
+            _fail_once(patched, server.job_store, "create")
+
+        refused = await _add_refusal(server, folder)
+
+    assert (refused.kind, refused.code) == (kind, code)
+    assert "/secret" not in refused.detail
+    assert server.config.collections == [existing]
+    if server.config_path.exists():
+        assert _saved_folders(server) == [existing]
+    assert server.names_record() == {existing: "existing"}
+    assert not await server.has_row("docs")
+    assert "docs" not in server.store._collection_locks
+    assert await server.runtime.free_slots_taken() == 0
+    assert server.runtime.ingests == []
+
+    job = await _add(server, folder)
+    assert (job.collection, server.config.collections) == ("docs", [existing, folder])
+
+
+async def test_add_lockTimeout_rollsBack(server: _Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = server.folder("docs")
+    monkeypatch.setattr(constants, "INGEST_LOCK_TIMEOUT_S", 0.01)
+
+    async with server.store.locked_collection("docs"):
+        refused = await _add_refusal(server, folder)
+        assert server.store.lock_for("docs").locked()
+
+    assert (refused.kind, refused.code, refused.detail) == (
+        ServiceErrorKind.STORE_BUSY,
+        "store_busy",
+        "collection is busy with another write; retry later",
+    )
+    assert server.config.collections == []
+    assert _saved_folders(server) == []
+    assert server.names_record() == {}
+    assert not await server.has_row("docs")
+    assert await server.runtime.free_slots_taken() == 0
+    assert server.runtime.ingests == []
+
+
+async def test_add_sameFolderTwiceAtOnce_oneJob(server: _Server, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both adds pass the first listed-path check before either records the folder; the second check refuses one."""
+    folder = server.folder("docs")
+    real_read = server.store.get_all_collections_meta
+    both_reading = asyncio.Barrier(2)
+    reads = 0
+
+    async def read() -> list[CollectionMeta]:
+        nonlocal reads
+        reads += 1
+        if reads <= both_reading.parties:
+            await both_reading.wait()
+        return await real_read()
+
+    monkeypatch.setattr(server.store, "get_all_collections_meta", read)
+
+    async with asyncio.timeout(10):
+        outcomes = await asyncio.gather(
+            _add(server, f"{folder}/"), _add(server, folder, _OTHER_ADMIN), return_exceptions=True
+        )
+
+    [job] = [o for o in outcomes if isinstance(o, IngestJob)]
+    [refused] = [o for o in outcomes if isinstance(o, ServiceError)]
+    assert refused.detail == "collection already registered"
+    assert server.config.collections == [folder]
+    assert _saved_folders(server) == [folder]
+    assert server.names_record() == {folder: "docs"}
+    assert await server.runtime.free_slots_taken() == 0
+    [ingest] = server.runtime.ingests
+    assert (ingest.job_id, ingest.collection, ingest.resolved_path, ingest.namespace, ingest.ingested_by) == (
+        job.job_id,
+        "docs",
+        folder,
+        job.namespace,
+        "http",
+    )
+    assert ingest.submitted_path == (f"{folder}/" if job.namespace == "default" else folder)
+    row = await server.store.get_collection_meta("docs", namespace=job.namespace)
+    assert row is not None
+    assert row.active_embedding_model == server.config.embedding_model
+    assert not server.store.lock_for("docs").locked()
+
+
+@pytest.mark.parametrize("delete_step", ["waits_for_lock", "drops_table", "row_gone"])
+async def test_add_againstDeleteOfSameFolder_noHalfState(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, delete_step: str
+) -> None:
+    """An add beside a delete of the same folder is refused, or runs after the delete; no half state is left."""
+    folder = server.folder("docs")
+    server.config.collections = [folder]
+    record_folder_names(server.config.db_path, {folder: "docs"})
+    await server.seed_table("docs")
+    reached, proceed = asyncio.Event(), asyncio.Event()
+    lock = server.store.lock_for("docs")
+
+    if delete_step == "waits_for_lock":
+        await lock.acquire()
+    else:
+        attribute = "drop_collection" if delete_step == "drops_table" else "delete_collection_meta"
+        real = getattr(server.store, attribute)
+
+        async def pause(*args: Any, **kwargs: Any) -> None:
+            if delete_step == "row_gone":
+                await real(*args, **kwargs)
+            reached.set()
+            await proceed.wait()
+            if delete_step == "drops_table":
+                await real(*args, **kwargs)
+
+        monkeypatch.setattr(server.store, attribute, pause)
+
+    deletion = asyncio.create_task(server.delete("docs", _ADMIN))
+    tasks: set[asyncio.Task[Any]] = {deletion}
+    async with reaping(tasks), asyncio.timeout(10):
+        if delete_step == "waits_for_lock":
+            await _parked(lock, deletion)
+            assert (await _add_refusal(server, folder)).detail == "collection already registered"
+            lock.release()
+            assert await deletion == CollectionDeleteOutcome(name="docs")
+        else:
+            await reached.wait()
+            if delete_step == "drops_table":
+                assert (await _add_refusal(server, folder)).detail == "collection name already registered"
+                proceed.set()
+                assert await deletion == CollectionDeleteOutcome(name="docs")
+            else:
+                addition = asyncio.create_task(_add(server, folder))
+                tasks.add(addition)
+                await _parked(lock, addition)
+                proceed.set()
+                assert await deletion == CollectionDeleteOutcome(name="docs")
+                assert (await addition).collection == "docs"
+
+    re_added = delete_step == "row_gone"
+    assert server.config.collections == ([folder] if re_added else [])
+    assert _saved_folders(server) == server.config.collections
+    assert server.names_record() == ({folder: "docs"} if re_added else {})
+    assert await server.has_row("docs") is re_added
+    assert not await server.has_table("docs")
+    assert await server.runtime.free_slots_taken() == 0
+    assert len(server.runtime.ingests) == int(re_added)
+
+
+async def test_add_pinsTheGivenModel_andKeepsUnrecordedNames(server: _Server) -> None:
+    """A given model lands on the stub row; a lost name record renames no configured folder."""
+    first, second = server.folder("a/docs"), server.folder("b/docs")
+    server.config.collections = [first]
+    model = next(m for m in sorted(EMBEDDER_SPECS) if m != server.config.embedding_model)
+
+    job = await _add(server, second, model=model)
+
+    assert server.names_record() == {first: "docs", second: job.collection}
+    assert job.collection != "docs"
+    row = await server.store.get_collection_meta(job.collection, namespace="default")
+    assert row is not None
+    assert row.active_embedding_model == model
+    assert await server.runtime.free_slots_taken() == 0
+
+
+def _record_created_jobs(server: _Server, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    created: list[str] = []
+    real = server.job_store.create
+
+    def create(*args: Any, **kwargs: Any) -> IngestJob:
+        job = real(*args, **kwargs)
+        created.append(job.job_id)
+        return job
+
+    monkeypatch.setattr(server.job_store, "create", create)
+    return created
+
+
+async def _assert_add_taken_back(server: _Server) -> None:
+    assert server.config.collections == []
+    assert _saved_folders(server) == []
+    assert server.names_record() == {}
+    assert not await server.has_row("docs")
+    assert await server.runtime.free_slots_taken() == 0
+    assert server.runtime.ingests == []
+
+
+@pytest.mark.parametrize("cancelled_at", ["lock_wait", "read_under_lock", "stub_write"])
+async def test_add_cancelled_rollsBack(server: _Server, monkeypatch: pytest.MonkeyPatch, cancelled_at: str) -> None:
+    folder = server.folder("docs")
+    reached = asyncio.Event()
+    lock = server.store.lock_for("docs")
+    real_read, real_write = server.store.get_all_collections_meta, server.store.update_collection_meta
+    reads = 0
+
+    async def hang() -> None:
+        reached.set()
+        await asyncio.Event().wait()
+
+    async def read() -> list[CollectionMeta]:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            await hang()
+        return await real_read()
+
+    async def write(meta: CollectionMeta, **kwargs: Any) -> None:
+        await real_write(meta, **kwargs)
+        await hang()
+
+    if cancelled_at == "lock_wait":
+        await lock.acquire()
+    elif cancelled_at == "read_under_lock":
+        monkeypatch.setattr(server.store, "get_all_collections_meta", read)
+    else:
+        monkeypatch.setattr(server.store, "update_collection_meta", write)
+
+    addition = asyncio.create_task(_add(server, folder))
+    async with reaping({addition}), asyncio.timeout(10):
+        if cancelled_at == "lock_wait":
+            await _parked(lock, addition)
+        else:
+            await reached.wait()
+        addition.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await addition
+
+    await _assert_add_taken_back(server)
+    if cancelled_at == "lock_wait":
+        # The holder's lock is not the add's to release.
+        assert lock.locked()
+    else:
+        assert "docs" not in server.store._collection_locks
+
+
+@pytest.mark.parametrize("took_slot", [False, True])
+async def test_add_startTrackedFails_rollsBack(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, took_slot: bool
+) -> None:
+    folder = server.folder("docs")
+    works: list[Coroutine[Any, Any, None]] = []
+
+    def refuse(slot: IngestSlot, work: Coroutine[Any, Any, None]) -> None:
+        slot.attached = took_slot
+        works.append(work)
+        raise RuntimeError("/secret/store/path")
+
+    monkeypatch.setattr(server.runtime, "start_tracked", refuse)
+    created = _record_created_jobs(server, monkeypatch)
+
+    refused = await _add_refusal(server, folder)
+
+    assert (refused.kind, refused.detail) == (ServiceErrorKind.ADD_FAILED, "internal error")
+    [work] = works
+    assert inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
+    [job_id] = created
+    job = server.job_store.get(job_id)
+    assert job is not None
+    assert job.status is JobStatus.CANCELLED
+    await _assert_add_taken_back(server)
+    assert "docs" not in server.store._collection_locks
+
+
+async def test_add_rollbackSaveFails_loggedAsError(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The failure that started the rollback still reaches the caller."""
+    saves = 0
+    real_save = collection_registry_service.save_config
+
+    def save(*args: Any) -> None:
+        nonlocal saves
+        saves += 1
+        if saves > 1:
+            raise OSError("read-only")
+        real_save(*args)
+
+    monkeypatch.setattr(collection_registry_service, "save_config", save)
+    _fail_once(monkeypatch, server.job_store, "create")
+
+    refused = await _add_refusal(server, server.folder("docs"))
+
+    assert refused.kind is ServiceErrorKind.ADD_FAILED
+    assert ("ERROR", "Failed to rollback config after a failed add") in [
+        (r.levelname, r.getMessage()) for r in caplog.records
+    ]
+    assert server.config.collections == []

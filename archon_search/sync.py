@@ -6,7 +6,7 @@ import hashlib
 import json
 import logging
 import re
-from collections.abc import Awaitable, Callable, Collection, Iterable
+from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
 from contextlib import AsyncExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -202,8 +202,12 @@ def _lengthen_held_name(resolved_path: str, derived: str, held: set[str]) -> str
     )
 
 
-def _name_resolved(resolved_paths: list[str], db_dir: Path) -> dict[str, str]:
+def _name_resolved(
+    resolved_paths: list[str], db_dir: Path, held_names: Mapping[str, str] | None = None
+) -> dict[str, str]:
     """Return {collection_name: resolved_path} for distinct resolved paths, in their order. Writes nothing.
+
+    ``held_names`` ({resolved path: name}) count as recorded.
 
     A path takes its name in ``<db_dir>/folder_names.json``, else the first one ``<db_dir>/sync_manifest.json`` holds
     for it, else the derived one: folders whose names clash take more path components, then a hash of the path. All
@@ -212,6 +216,8 @@ def _name_resolved(resolved_paths: list[str], db_dir: Path) -> dict[str, str]:
     if not resolved_paths:
         return {}
     recorded = _read_name_map(db_dir / _FOLDER_NAMES_FILE)
+    if held_names:
+        recorded |= held_names
     manifest_names: dict[str, str] = {}
     manifest_path = sync_manifest_path(db_dir)
     for name, path in _read_name_map(manifest_path).items():
@@ -287,8 +293,10 @@ def added_collection_name(
     ``stored_names`` are the stored collections of all namespaces. Writes nothing.
     """
     [added_path] = _resolve_unique((folder_path,))
+    # The configured folders keep the names they have, recorded or not.
+    current = {path: name for name, path in configured_collection_paths(config).items()}
     paths = _resolve_unique((*config.pinned_collections, *config.collections, added_path))
-    named = _name_resolved(paths, _db_dir(config.db_path))
+    named = _name_resolved(paths, _db_dir(config.db_path), current)
     name = next(name for name, path in named.items() if path == added_path)
     if not is_valid_collection_name(name):
         return AddRefusal.NAME_INVALID

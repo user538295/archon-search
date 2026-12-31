@@ -1,4 +1,5 @@
-"""``CollectionRegistryService``: the one place the rules of removing a collection live, the admin rule included.
+"""``CollectionRegistryService``: the one place the rules of adding and removing a collection live, the admin rule
+included.
 
 Nothing here imports a transport: a failure is a :class:`ServiceError`, and "not visible" is a ``None`` result.
 """
@@ -13,25 +14,40 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
 from archon_search import constants as _constants
+from archon_search._path_safety import (
+    PathUnsafeError,
+    unsafe_path_detail,
+    validate_ingest_source,
+)
+from archon_search.collection_meta import CollectionMeta
 from archon_search.config import save_config
-from archon_search.services.collections_service import lookup_visible
+from archon_search.services.collection_runtime import AddedFolderIngest
+from archon_search.services.collections_service import (
+    lookup_visible,
+    supported_model_dimension,
+)
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import is_valid_collection_name
+from archon_search.store import STORE_SCHEMA_VERSION, is_valid_collection_name
 from archon_search.sync import (
+    AddRefusal,
+    added_collection_name,
     configured_collection_paths,
     forget_folder_name,
     manifest_remove_entry,
+    record_folder_names,
     sync_manifest_path,
 )
+from archon_search.types import IngestJob, JobStatus
 
 if TYPE_CHECKING:
-    from archon_search.collection_meta import CollectionMeta
+    from archon_search._path_safety import IngestPathPolicy
+    from archon_search._types import IngestedBy
     from archon_search.config import SearchConfig
     from archon_search.jobs.store import JobStore
     from archon_search.progress import IndexingStateStore
     from archon_search.services.authz import AuthIdentity
+    from archon_search.services.collection_runtime import CollectionRuntime, IngestSlot
     from archon_search.store import SearchStore
-    from archon_search.types import IngestJob
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +62,13 @@ COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE: Final[str] = "job {job_id} is in pro
 COLLECTION_WRITER_IN_PROGRESS_DETAIL: Final[str] = (
     "an MCP ingest or a collection sync is in progress on this collection; retry after it completes"
 )
+#: Refusals of an add: the folder is in a config list, or its collection name cannot be taken.
+COLLECTION_REGISTERED_DETAIL: Final[str] = "collection already registered"
+COLLECTION_NAME_REGISTERED_DETAIL: Final[str] = "collection name already registered"
+ADD_REFUSAL_DETAILS: Final[dict[AddRefusal, str]] = {
+    AddRefusal.NAME_TAKEN: COLLECTION_NAME_REGISTERED_DETAIL,
+    AddRefusal.NAME_INVALID: "the folder's collection name is not valid or is longer than 64 characters",
+}
 
 
 def collection_job_in_progress_detail(job: IngestJob, namespace: str) -> str:
@@ -56,6 +79,17 @@ def collection_job_in_progress_detail(job: IngestJob, namespace: str) -> str:
     if job.namespace == namespace:
         return COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE.format(job_id=job.job_id)
     return COLLECTION_JOB_IN_PROGRESS_DETAIL
+
+
+@dataclass(frozen=True, slots=True)
+class CollectionAddCommand:
+    """What an adapter asks of ``CollectionRegistryService.add``."""
+
+    #: As the caller typed it.
+    path: str
+    ingested_by: IngestedBy
+    #: ``None``: the server's default model.
+    embedding_model: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,7 +195,8 @@ def _forget_deleted_folder(config: SearchConfig, name: str, resolved: str) -> No
 
 
 class CollectionRegistryService:
-    """Removes a collection: its folder list entry, chunk table, metadata row and recorded progress."""
+    """Adds a folder as a collection, and removes a collection: its folder list entry, chunk table, metadata row and
+    recorded progress."""
 
     def __init__(
         self,
@@ -171,12 +206,194 @@ class CollectionRegistryService:
         job_store: JobStore,
         *,
         config_path: Path | None = None,
+        path_policy: IngestPathPolicy | None = None,
+        runtime: CollectionRuntime | None = None,
     ) -> None:
         self._search_store = search_store
         self._config = config
         self._state_store = state_store
         self._job_store = job_store
         self._config_path = config_path
+        self._path_policy = path_policy
+        self._runtime = runtime
+
+    async def add(self, command: CollectionAddCommand, caller: AuthIdentity) -> IngestJob:
+        """Add the folder to the collection list and start its first ingest; return the ingest job.
+
+        A refusal, a failure and a cancellation take back the folder's list entry, name, stub row and job.
+
+        Raises ``ServiceError``: ``ADMIN_REQUIRED``, ``INGEST_BUSY``, ``VALIDATION`` (unsupported model),
+        ``PATH_UNSAFE``, ``COLLECTION_CONFLICT`` (folder registered, name taken or not valid),
+        ``CONFIG_PERSIST_FAILED``, ``STORE_BUSY`` (the collection lock was not free in time) or ``ADD_FAILED``.
+        """
+        if not caller.admin:
+            raise ServiceError(ServiceErrorKind.ADMIN_REQUIRED)
+        runtime, path_policy = self._runtime, self._path_policy
+        if runtime is None or path_policy is None:
+            raise RuntimeError("adding a collection needs the server runtime and the ingest path policy")
+        # Before any validation: a refused add reads nothing and writes nothing.
+        slot = runtime.reserve_ingest_slot()
+        if slot is None:
+            raise ServiceError(ServiceErrorKind.INGEST_BUSY)
+        try:
+            return await self._add_in_slot(command, caller, runtime, path_policy, slot)
+        finally:
+            slot.release_unless_attached()
+
+    async def _add_in_slot(
+        self,
+        command: CollectionAddCommand,
+        caller: AuthIdentity,
+        runtime: CollectionRuntime,
+        path_policy: IngestPathPolicy,
+        slot: IngestSlot,
+    ) -> IngestJob:
+        """:meth:`add` after the slot is reserved; *slot* passes to the ingest task it starts."""
+        # The model the collection will pin, checked first: an unsupported default must not leave a stub row.
+        model = command.embedding_model if command.embedding_model is not None else self._config.embedding_model
+        await supported_model_dimension(model)
+        try:
+            resolved = str(
+                await asyncio.to_thread(validate_ingest_source, command.path, path_policy, admin=caller.admin)
+            )
+        except PathUnsafeError as exc:
+            raise ServiceError(ServiceErrorKind.PATH_UNSAFE, unsafe_path_detail(exc.reason)) from exc
+
+        name = await self._register_folder(resolved)
+
+        lock: asyncio.Lock | None = None
+        job: IngestJob | None = None
+        stub_attempted = False
+        try:
+            # Taken before the stub write and then held for the ingest task, so no other write of this name interleaves.
+            lock = await self._acquire_lock(name)
+            # An ingest may have stored the name since the first read; its row must not be overwritten by the stub.
+            if name in await self._stored_names():
+                raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_NAME_REGISTERED_DETAIL)
+            stub_attempted = True
+            await self._search_store.update_collection_meta(
+                CollectionMeta(
+                    name=name,
+                    namespace=caller.namespace,
+                    active_embedding_model=model,
+                    schema_version=STORE_SCHEMA_VERSION,
+                ),
+                _locked_by_caller=True,
+            )
+            job = self._job_store.create(namespace=caller.namespace, collection=name)
+            work = runtime.run_ingest(
+                AddedFolderIngest(
+                    job_id=job.job_id,
+                    collection=name,
+                    submitted_path=command.path,
+                    resolved_path=resolved,
+                    ingested_by=command.ingested_by,
+                    namespace=caller.namespace,
+                ),
+                lock,
+            )
+            try:
+                runtime.start_tracked(slot, work)
+            except BaseException:
+                work.close()
+                # It may have taken the slot before it failed.
+                slot.release()
+                raise
+        except BaseException as exc:
+            # A cancellation too: take back what the add wrote, while the lock is still held.
+            try:
+                self._unregister_added_folder(resolved)
+                if job is not None:
+                    self._cancel_added_job(job.job_id)
+                # The write may have failed after storing the row, which would refuse every later add of the name.
+                if stub_attempted:
+                    await self._delete_stub_row(name, caller.namespace)
+            finally:
+                if lock is not None:
+                    lock.release()
+                    # Only after the release: discard_lock keeps an entry a queued waiter still needs.
+                    self._search_store.discard_lock(name)
+            if isinstance(exc, ServiceError) or not isinstance(exc, Exception):
+                raise
+            logger.exception("Failed to start the first ingest of collection %s", name)
+            raise ServiceError(ServiceErrorKind.ADD_FAILED) from exc
+        return job
+
+    async def _register_folder(self, resolved: str) -> str:
+        """Put the folder on the collection list, save the config and record its collection name; return the name."""
+        config = self._config
+        if resolved in _resolved_paths(config.collections + config.pinned_collections):
+            raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_REGISTERED_DETAIL)
+        stored_names = await self._stored_names()
+
+        # No await from here to the name record: a concurrent add sees this one in the config and the record.
+        current = configured_collection_paths(config)
+        # Checked again: another add may have registered the path during the read above.
+        if resolved in current.values():
+            raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, COLLECTION_REGISTERED_DETAIL)
+        name = added_collection_name(config, resolved, stored_names)
+        if isinstance(name, AddRefusal):
+            raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, ADD_REFUSAL_DETAILS[name])
+        # Before the list changes, the current folders' names: a lost or never-written record renames none of them.
+        record_folder_names(config.db_path, {path: held for held, path in current.items()})
+        # A folder that left the config before it was stored may have left progress under this name.
+        _clear_recorded_progress(self._state_store, name)
+        config.collections.append(resolved)
+        try:
+            self._save_config()
+        except Exception as exc:
+            config.collections.remove(resolved)
+            logger.exception("Failed to persist collection change to the config file")
+            raise ServiceError(ServiceErrorKind.CONFIG_PERSIST_FAILED) from exc
+        record_folder_names(config.db_path, {resolved: name})
+        return name
+
+    async def _stored_names(self) -> set[str]:
+        """The stored collection names of all namespaces (a name is global); ``ADD_FAILED`` if they cannot be read."""
+        try:
+            return {meta.name for meta in await self._search_store.get_all_collections_meta()}
+        except Exception as exc:
+            logger.exception("Failed to read the stored collection names for an add")
+            raise ServiceError(ServiceErrorKind.ADD_FAILED) from exc
+
+    def _cancel_added_job(self, job_id: str) -> None:
+        """Best-effort: end the never-started job of a failed add as ``CANCELLED``, which no retry picks up."""
+        try:
+            self._job_store.transition(job_id, {JobStatus.PENDING}, JobStatus.CANCELLED)
+        except Exception:
+            logger.exception("Failed to cancel job %s of a failed add", job_id)
+
+    async def _delete_stub_row(self, name: str, namespace: str) -> None:
+        """Best-effort: delete the stub row of a failed add."""
+        try:
+            await self._search_store.delete_collection_meta(name, namespace)
+        except Exception:
+            logger.exception("Failed to rollback meta of collection %s", name)
+
+    def _unregister_added_folder(self, resolved: str) -> None:
+        """Take a failed add's folder off the list and forget its name; the config is saved best-effort.
+
+        A concurrent delete may have removed the entry already. The name stays while the config still holds the path.
+        """
+        config = self._config
+        if resolved in config.collections:
+            config.collections.remove(resolved)
+        if resolved not in _resolved_paths(config.collections + config.pinned_collections):
+            forget_folder_name(config.db_path, resolved)
+        self._save_config_after_rollback("a failed add")
+
+    async def _acquire_lock(self, name: str) -> asyncio.Lock:
+        """``lock_for(name)``, acquired; ``STORE_BUSY`` if it is not free in time.
+
+        Not ``locked_collection``: a configured folder's invalid name stays deletable.
+        """
+        lock = self._search_store.lock_for(name)
+        try:
+            await asyncio.wait_for(lock.acquire(), timeout=_constants.INGEST_LOCK_TIMEOUT_S)
+        except TimeoutError as exc:
+            logger.warning("Add or delete of collection %r refused: the collection lock was not free in time", name)
+            raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
+        return lock
 
     async def delete(self, command: CollectionDeleteCommand, caller: AuthIdentity) -> CollectionDeleteOutcome | None:
         """Delete the collection; ``None``: *caller* does not see it.
@@ -192,13 +409,7 @@ class CollectionRegistryService:
         name = command.collection
         if await self._authorize_delete(name, caller) is None:
             return None
-        # Not ``locked_collection``: a configured folder's invalid name stays deletable.
-        lock = self._search_store.lock_for(name)
-        try:
-            await asyncio.wait_for(lock.acquire(), timeout=_constants.INGEST_LOCK_TIMEOUT_S)
-        except TimeoutError as exc:
-            logger.warning("Delete of collection %r refused: the collection lock was not free in time", name)
-            raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
+        lock = await self._acquire_lock(name)
 
         folder = ""
         unlisted = False

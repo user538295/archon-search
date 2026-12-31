@@ -7436,6 +7436,30 @@ def test_collectionsErrorResponse_storeBusy() -> None:
     assert response.headers["Retry-After"] == str(math.ceil(INGEST_LOCK_TIMEOUT_S))
 
 
+@pytest.mark.parametrize(
+    ("error", "status", "body"),
+    [
+        (
+            ServiceError(ServiceErrorKind.INGEST_BUSY),
+            503,
+            {"detail": "too many ingest jobs are running; retry after Retry-After seconds", "code": "ingest_busy"},
+        ),
+        (
+            ServiceError(ServiceErrorKind.PATH_UNSAFE, "path is unsafe: not_absolute"),
+            400,
+            {"detail": "path is unsafe: not_absolute"},
+        ),
+        (ServiceError(ServiceErrorKind.ADD_FAILED), 500, {"detail": "internal error"}),
+    ],
+)
+def test_collectionsErrorTable_addKinds(error: ServiceError, status: int, body: dict) -> None:
+    """``POST /collections/`` keeps today's status and body for these failures."""
+    response = _error_response(error)
+
+    assert (response.status_code, json.loads(response.body)) == (status, body)
+    assert ("Retry-After" in response.headers) is (status == 503)
+
+
 def test_collectionsErrorTable_reindexInProgress_is409WithDetailOnly() -> None:
     response = _error_response(ServiceError(ServiceErrorKind.REINDEX_IN_PROGRESS))
 

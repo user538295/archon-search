@@ -171,7 +171,7 @@ flowchart LR
 
 ### Phase 2 · Add a folder by one set of rules on REST, MCP and CLI *(an admin or agent gets a job ticket, or is told why not)*
 
-- [ ] **BE-4** — Add `add` to the service, the runtime port protocol and the three add error kinds, without watching #backend-role
+- [x] **BE-4** — Add `add` to the service, the runtime port protocol and the three add error kinds, without watching #backend-role
     - Use Case · 8.0h
     - needs BE-1 · completes C1, C2, S3, S4, S5, S6, S7, S31, S33
     - Kinds: ingest busy, path unsafe, add failed, with their table rows.

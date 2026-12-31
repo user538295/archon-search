@@ -95,7 +95,12 @@ from archon_search.server.schemas import (
     render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
-from archon_search.services.collection_registry_service import CollectionDeleteCommand
+from archon_search.services.collection_registry_service import (
+    ADD_REFUSAL_DETAILS,
+    COLLECTION_NAME_REGISTERED_DETAIL,
+    COLLECTION_REGISTERED_DETAIL,
+    CollectionDeleteCommand,
+)
 from archon_search.services.collections_service import (
     CollectionUpdateCommand,
     lookup_visible,
@@ -147,14 +152,6 @@ from archon_search.types import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/collections")
-
-#: Wire-facing 409 bodies of ``POST /collections/``.
-COLLECTION_REGISTERED_DETAIL = "collection already registered"
-COLLECTION_NAME_REGISTERED_DETAIL = "collection name already registered"
-_ADD_REFUSAL_DETAILS = {
-    AddRefusal.NAME_TAKEN: COLLECTION_NAME_REGISTERED_DETAIL,
-    AddRefusal.NAME_INVALID: "the folder's collection name is not valid or is longer than 64 characters",
-}
 
 # Job ``error`` text for background-task failures: the caught exception's message
 # may embed internals (LanceDB paths), so it goes to the server log only.
@@ -291,8 +288,9 @@ def _error_response(error: ServiceError) -> JSONResponse:
     ``REINDEX_IN_PROGRESS``
     (``409``) is the collections service's conflict with a running reindex.  The collection registry service raises
     ``ADMIN_REQUIRED`` (``403``), ``COLLECTION_CONFLICT`` (``409``), ``COLLECTION_IN_USE`` (``503`` with
-    ``Retry-After``) and ``CONFIG_PERSIST_FAILED`` and ``COLLECTION_DROP_FAILED`` (``500`` with their code).  Every
-    other kind is an unreachable row that keeps the table exhaustive.
+    ``Retry-After``) and ``CONFIG_PERSIST_FAILED`` and ``COLLECTION_DROP_FAILED`` (``500`` with their code); its
+    ``add`` also ``INGEST_BUSY`` (``503`` ``ingest_busy``), ``PATH_UNSAFE`` (``400``) and ``ADD_FAILED`` (``500``).
+    Every other kind is an unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
     match kind:
@@ -310,6 +308,12 @@ def _error_response(error: ServiceError) -> JSONResponse:
             return store_busy_503(error.detail)
         case ServiceErrorKind.CONFIG_PERSIST_FAILED | ServiceErrorKind.COLLECTION_DROP_FAILED:
             return JSONResponse({"detail": error.detail, "code": error.code}, status_code=500)
+        case ServiceErrorKind.INGEST_BUSY:
+            return ingest_busy_503()
+        case ServiceErrorKind.PATH_UNSAFE:
+            return JSONResponse({"detail": error.detail}, status_code=400)
+        case ServiceErrorKind.ADD_FAILED:
+            return JSONResponse({"detail": error.detail}, status_code=500)
         case (
             ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED
@@ -479,7 +483,7 @@ async def _add_collection(body: AddCollectionRequest, request: Request, slot: In
     # Stored names of all namespaces: a collection name is global.
     collection_name = added_collection_name(config, resolved, {m.name for m in all_meta})
     if isinstance(collection_name, AddRefusal):
-        return JSONResponse({"detail": _ADD_REFUSAL_DETAILS[collection_name]}, status_code=409)
+        return JSONResponse({"detail": ADD_REFUSAL_DETAILS[collection_name]}, status_code=409)
     # A folder that left the config before it was stored may have left progress under this name.
     _clear_recorded_progress(request.app.state.state_store, collection_name)
     config.collections.append(resolved)

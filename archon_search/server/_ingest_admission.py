@@ -16,8 +16,8 @@ from typing import Any
 from fastapi.responses import JSONResponse
 
 import archon_search.constants as _constants
+from archon_search.services.service_error import INGEST_BUSY_CODE
 
-INGEST_BUSY_CODE = "ingest_busy"
 INGEST_BUSY_DETAIL = "too many ingest jobs are running; retry after Retry-After seconds"
 INGEST_BUSY_503_DESCRIPTION = "Ingest busy (code ingest_busy): [ingest].max_concurrent_tasks jobs are already running"
 
