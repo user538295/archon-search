@@ -58,6 +58,10 @@ The collection delete bodies (roadmap S14), ``remove_collection`` of ``routes_co
 lists and their save, the admin rule, the collection lock and the two writer checks (:data:`_REMOVE_BANNED_NAMES`):
 ``CollectionRegistryService`` owns them.
 
+The collection add bodies (roadmap S15), ``add_collection`` of ``routes_collections.py`` and of ``mcp.py``, are scanned
+for the delete names plus the ingest slot and task, the path and model checks, the row write, the name record and the job
+store (:data:`_ADD_BANNED_NAMES`).
+
 The expiring list body (S12), ``list_expiring_documents`` of ``routes_collections.py``, is scanned for the document names
 plus the two expiring store method names, ``datetime``, ``timedelta``, ``normalize_iso_utc`` and the default window
 (:data:`_EXPIRING_BANNED_NAMES`): the window and the clock are the service's.
@@ -176,6 +180,19 @@ _REMOVE_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
     "admin",
     "pinned_collections",
     "collections",
+}
+# Collection add scope: the two bodies also hold no ingest slot or task, path or model check, row, name or job write.
+_ADD_ROUTE_HANDLER = "add_collection"
+_ADD_MCP_TOOL = "add_collection"
+_ADD_BANNED_NAMES = _REMOVE_BANNED_NAMES | {
+    "reserve_ingest_slot",
+    "run_ingest",
+    "start_tracked",
+    "validate_ingest_source",
+    "supported_model_dimension",
+    "update_collection_meta",
+    "record_folder_names",
+    "job_store",
 }
 # Expiring scope: the expiring list body also holds no expiring store read and no clock or date arithmetic. The handler
 # is itself named like the new store method; a function's own definition name is not a use.
@@ -528,6 +545,11 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         (collections_route_source, _ROUTES_COLLECTIONS, _REMOVE_ROUTE_HANDLER),
     ):
         found |= service_name_violations(source, file, function, _REMOVE_BANNED_NAMES, "remove")
+    for source, file, function in (
+        (mcp_source, _MCP, _ADD_MCP_TOOL),
+        (collections_route_source, _ROUTES_COLLECTIONS, _ADD_ROUTE_HANDLER),
+    ):
+        found |= service_name_violations(source, file, function, _ADD_BANNED_NAMES, "add")
     found |= service_name_violations(
         mcp_source, _MCP, _EXPIRING_MCP_TOOL, _EXPIRING_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
     )
@@ -761,6 +783,22 @@ async def remove_collection(name, request):
 """
 
 
+_CLEAN_ADD_TOOL = """\
+@app.tool()
+async def add_collection(path):
+    service = build_collection_registry_service_from_state(app_state)
+    return await service.add(path, _get_request_identity())
+"""
+
+
+_CLEAN_ADD_ROUTE = """\
+@router.post("/")
+async def add_collection(body, request):
+    service = build_collection_registry_service_from_state(request.app.state)
+    return await service.add(body, caller_identity(request))
+"""
+
+
 _CLEAN_EXPIRING_ROUTE = """\
 @router.get("/{name}/expiring")
 async def list_expiring_documents(name, request):
@@ -820,6 +858,10 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_REMOVE_TOOL}"
         if relative == _ROUTES_COLLECTIONS and "def remove_collection(" not in source:
             source += f"\n\n{_CLEAN_REMOVE_ROUTE}"
+        if relative == _MCP and "def add_collection(" not in source:
+            source += f"\n\n{_CLEAN_ADD_TOOL}"
+        if relative == _ROUTES_COLLECTIONS and "def add_collection(" not in source:
+            source += f"\n\n{_CLEAN_ADD_ROUTE}"
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -1584,3 +1626,21 @@ def test_collectionDeleteAdapters_areThin(tmp_path: Path, file: str, clean: str,
     found = scan_adapters(_list_tree(tmp_path, file, source))
 
     assert ThinnessViolation(file, f"remove {name}", f"function {function}") in found
+
+
+@pytest.mark.parametrize("name", ["reserve_ingest_slot", "validate_ingest_source", "update_collection_meta", "job_store", "save_config", "admin"])
+@pytest.mark.parametrize(
+    ("file", "clean", "function"),
+    [
+        (_ROUTES_COLLECTIONS, _CLEAN_ADD_ROUTE, _ADD_ROUTE_HANDLER),
+        (_MCP, _CLEAN_ADD_TOOL, _ADD_MCP_TOOL),
+    ],
+    ids=["route", "tool"],
+)
+def test_collectionAddAdapters_areThin(tmp_path: Path, file: str, clean: str, function: str, name: str) -> None:
+    """Each banned name in a fake collection add body is reported."""
+    source = _inject(clean, function, f"x = reader.{name}")
+
+    found = scan_adapters(_list_tree(tmp_path, file, source))
+
+    assert ThinnessViolation(file, f"add {name}", f"function {function}") in found

@@ -395,7 +395,7 @@ REGISTRY = [
     },
     {
         "name": "S15 Add collection (admin)",
-        "service_method": None,
+        "service_method": "CollectionRegistryService.add",
         "claims": [
             {
                 "surface": "rest",
@@ -404,12 +404,8 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S15",
-                },
+                "identifier": "add_collection",
+                "waiver": None,
             },
             {
                 "surface": "cli",

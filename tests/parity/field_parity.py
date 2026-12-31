@@ -22,7 +22,8 @@ fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_requ
 ``tsp_contract/11_delete_document-c3-rest-delete-document.tsp``, ``-c4-mcp-delete-document.tsp`` and
 ``-c5-cli-document-delete.tsp``) and the expiring list (roadmap S12, ``tsp_contract/12_expiring_chunks-c3-rest-expiring.tsp``,
 ``-c4-mcp-list-expiring-documents-tool.tsp`` and ``-c5-cli-document-expiring.tsp``) use the same surface set type, as does the collection delete (roadmap S14,
-``tsp_contract/14_delete_add_collection-c5-mcp-add-delete-tools.tsp``).
+``tsp_contract/14_delete_add_collection-c5-mcp-add-delete-tools.tsp``). The collection add (roadmap S15, same contract)
+has its own surface set (:data:`COLLECTION_ADD_SURFACES`): REST takes a body model, the answer is the job every surface renders.
 
 Field names. A field is a leaf of its model, named by its dotted path: the nested ``filters`` of the command and of REST's
 request give ``filters.file_type``, a list of models adds ``[]`` (``results[].doc_id``, ``excluded_collections[].name``), MCP
@@ -80,6 +81,7 @@ from archon_search.server.mcp_schemas import (
     McpSearchResponse,
     McpSearchWithContextResponse,
 )
+from archon_search.server.routes_collections import AddCollectionRequest
 from archon_search.server.routes_search import SearchRequest, SearchResponse
 from archon_search.server.routes_search_with_context import (
     SearchWithContextRequest,
@@ -108,6 +110,7 @@ from archon_search.server.schemas import (
 )
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collection_registry_service import (
+    CollectionAddCommand,
     CollectionDeleteCommand,
     CollectionDeleteOutcome,
 )
@@ -968,6 +971,57 @@ COLLECTION_DELETE_SURFACES = DocumentsFieldParitySurfaces(
     mcp_response_fields=_mcp_collection_delete_fields,
     cli_command_path=("collection", "remove"),
 )
+
+
+@dataclass(frozen=True)
+class CollectionAddSurfaces:
+    """The live types and names of the collection add: REST takes a body model; the outcome is the ingest job."""
+
+    command: type
+    rest_request: type
+    rest_response: type
+    mcp_tool: str
+    cli_command_path: tuple[str, ...]
+
+
+COLLECTION_ADD_SURFACES = CollectionAddSurfaces(
+    command=CollectionAddCommand,
+    rest_request=AddCollectionRequest,
+    rest_response=JobResponse,
+    mcp_tool="add_collection",
+    cli_command_path=("collection", "add"),
+)
+
+
+def _mcp_collection_add_fields(tool_name: str) -> frozenset[str]:
+    """The leaf keys the real MCP tool answers, over a service that starts a job."""
+    service = MagicMock()
+    job = IngestJob(job_id="j", status=JobStatus.PENDING, created_at="", updated_at="", namespace="default")
+    service.add = AsyncMock(return_value=job)
+    answer = _mcp_answer("build_collection_registry_service_from_state", tool_name, service, {"path": "/p"})
+    return _answer_leaf_names(answer)
+
+
+def collect_collection_add_request_fields(surfaces: CollectionAddSurfaces) -> LiveFields:
+    """The live request fields: the command, REST's body model, the MCP tool's inputs and the Click parameters.
+
+    The command is flat and names types imported for type checking only, so its field names are read unresolved.
+    """
+    return {
+        Surface.COMMAND: frozenset(field.name for field in fields(surfaces.command)),
+        Surface.REST: leaf_names(surfaces.rest_request),
+        Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
+        Surface.CLI: _cli_nested_command_fields(surfaces.cli_command_path),
+    }
+
+
+def collect_collection_add_response_fields(surfaces: CollectionAddSurfaces) -> LiveFields:
+    """The live response fields: the job render's keys, REST's response model and what the MCP tool answers."""
+    return {
+        Surface.COMMAND: _rendered_job_keys(),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: _mcp_collection_add_fields(surfaces.mcp_tool),
+    }
 
 
 def collect_documents_request_fields(surfaces: DocumentsFieldParitySurfaces) -> LiveFields:

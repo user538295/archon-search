@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list, collection-update and collection-delete command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list, collection-update, collection-delete and collection-add command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -844,3 +844,28 @@ COLLECTION_DELETE_RESPONSE_FIELD_MAPPINGS = [
     {"result_field": "name", "rest_field": "name", "mcp_field": "name"},
     {"result_field": "deleted", "rest_field": "deleted", "mcp_field": "deleted"},
 ]
+
+
+# ---------------------------------------------------------------------------
+# Collection add (roadmap S15): one operation. The answer is the ingest job, the same leaves as ``jobs get``.
+# ---------------------------------------------------------------------------
+
+COLLECTION_ADD_CLI_OPTION_EXEMPTION_REASONS = {
+    "--json": "output format of the CLI (the REST body as JSON); a transport option the other slices exempt too",
+    "--api-url": "where the CLI sends the request; transport",
+    "--api-key": "how the CLI authenticates; transport",
+    "--wait": "a CLI loop over GET /jobs/{id} after the call; agents poll get_job",
+}
+COLLECTION_ADD_TRANSPORT_EXEMPTIONS = {"cli_options": list(COLLECTION_ADD_CLI_OPTION_EXEMPTION_REASONS)}
+
+COLLECTION_ADD_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "path", "rest_field": "path", "mcp_param": "path", "cli_option": "path"},
+    {"command_field": "embedding_model", "rest_field": "embedding_model", "mcp_param": "embedding_model", "cli_option": "--model"},
+    {
+        "command_field": "ingested_by",
+        "waived_surfaces": ["rest", "mcp", "cli"],
+        "waiver_reason": "set by the adapter, not the caller: REST reads the X-Ingested-By header, MCP records http",
+    },
+]
+
+COLLECTION_ADD_RESPONSE_FIELD_MAPPINGS = JOBS_GET_RESPONSE_FIELD_MAPPINGS

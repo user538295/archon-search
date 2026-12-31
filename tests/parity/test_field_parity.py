@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 
 from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
+    COLLECTION_ADD_SURFACES,
     COLLECTION_DELETE_SURFACES,
     COLLECTION_DETAIL_SURFACES,
     COLLECTION_UPDATE_SURFACES,
@@ -48,6 +49,8 @@ from tests.parity.field_parity import (
     _cli_nested_command_fields,
     _rest_parameters,
     check_fixed_response_leaves,
+    collect_collection_add_request_fields,
+    collect_collection_add_response_fields,
     collect_collection_detail_response_fields,
     collect_collection_update_request_fields,
     collect_collection_update_response_fields,
@@ -68,6 +71,9 @@ from tests.parity.field_parity import (
     _openapi_parameters as field_parity_openapi_parameters,
 )
 from tests.parity.field_registry import (
+    COLLECTION_ADD_REQUEST_FIELD_MAPPINGS,
+    COLLECTION_ADD_RESPONSE_FIELD_MAPPINGS,
+    COLLECTION_ADD_TRANSPORT_EXEMPTIONS,
     COLLECTION_DELETE_REQUEST_FIELD_MAPPINGS,
     COLLECTION_DELETE_RESPONSE_FIELD_MAPPINGS,
     COLLECTION_DELETE_TRANSPORT_EXEMPTIONS,
@@ -1709,6 +1715,21 @@ def test_documentExpiringFields_matchAcrossInterfaces() -> None:
     assert verify_response(
         DOCUMENTS_EXPIRING_RESPONSE_FIELD_MAPPINGS, _without(live_response, Surface.MCP, "items[].overdue")
     ) == [FieldParityFinding(_MISSING, Surface.MCP, "items[].overdue")]
+
+
+def test_collectionAddFields_matchAcrossInterfaces() -> None:
+    """C5: REST, MCP and the CLI carry the same request fields of a collection add; REST and MCP answer the same job."""
+    request = verify_request(
+        COLLECTION_ADD_REQUEST_FIELD_MAPPINGS,
+        collect_collection_add_request_fields(COLLECTION_ADD_SURFACES),
+        COLLECTION_ADD_TRANSPORT_EXEMPTIONS,
+    )
+    response = verify_response(
+        COLLECTION_ADD_RESPONSE_FIELD_MAPPINGS, collect_collection_add_response_fields(COLLECTION_ADD_SURFACES)
+    )
+
+    assert request == []
+    assert response == []
 
 
 def test_collectionDeleteFields_matchAcrossInterfaces() -> None:

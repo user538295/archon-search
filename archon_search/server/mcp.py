@@ -107,7 +107,10 @@ from archon_search.server.schemas import (
     render_route_outcome,
 )
 from archon_search.services.authz import AuthIdentity
-from archon_search.services.collection_registry_service import CollectionDeleteCommand
+from archon_search.services.collection_registry_service import (
+    CollectionAddCommand,
+    CollectionDeleteCommand,
+)
 from archon_search.services.collections_service import (
     CollectionUpdateCommand,
     Unchanged,
@@ -556,7 +559,7 @@ def create_app(
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 24 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 25 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -574,8 +577,8 @@ def create_app(
     ``app_state`` — the server's live state (the REST app's ``app.state`` when mounted). ``rotate_key``
     reads the default key to retire from its ``api_key`` and publishes the new one to it, exactly like
     ``POST /keys/rotate``; when omitted, ``rotate_key`` re-reads ``.search.env`` and publishes nothing.
-    ``delete_collection`` builds its service from it on every call; without the server's state it answers
-    ``internal_error``.
+    ``add_collection`` and ``delete_collection`` build their service from it on every call; without the server's
+    state they answer ``internal_error``.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The
     collection tools read the status overlay from it (``pending`` while a generation is in flight, ``failed`` for a failed
@@ -1230,6 +1233,31 @@ def create_app(
             return McpErrorResponse(error=error.detail, code=error.code)
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error("delete_document failed")
+
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False}
+    )
+    async def add_collection(path: str, embedding_model: str | None = None) -> dict[str, Any]:
+        """Add a folder on the server (``path``) as a collection and start indexing it; needs an admin key (``forbidden``).
+
+        Unlike ``ingest_directory``, which waits for the files, this answers the ingest job at once: follow it with
+        ``get_job`` until it ends. The folder is put on the server's folder list; ``embedding_model`` defaults to the
+        server's model. A refused add changes nothing; ``ingest_busy`` and ``store_busy`` mean retry later.
+        """
+        identity = _get_request_identity()
+        try:
+            service = build_collection_registry_service_from_state(app_state)
+            # ``http``, as the other MCP ingest tools record.
+            command = CollectionAddCommand(path=path, embedding_model=embedding_model, ingested_by="http")
+            job = await _run_to_completion(app_state, service.add(command, identity))
+            try:
+                return render_job_outcome(job).model_dump(mode="json")
+            except ValidationError:
+                return _schema_error("add_collection")
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
+        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+            return _internal_error("add_collection failed")
 
     @app.tool(
         annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
@@ -2200,7 +2228,7 @@ def create_mcp_http_app(
 
     ``app_state`` — the server's live state; ``create_app`` (REST) passes its ``app.state``, so the
     auth middleware and ``rotate_key`` here read, and ``rotate_key`` publishes, the same ``api_key``
-    as ``POST /keys/rotate``, and ``delete_collection`` works on the server's own collections.
+    as ``POST /keys/rotate``, and ``add_collection`` and ``delete_collection`` work on the server's own collections.
     When omitted, a private ``State`` seeded with ``load_or_generate_key()`` plays the key's role.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The

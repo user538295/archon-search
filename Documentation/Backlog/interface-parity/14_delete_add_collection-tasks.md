@@ -205,7 +205,7 @@ flowchart LR
         - #unit_test — `test_add_jsonAndWait` — one JSON value on stdout; `FAILED`, `CANCELLED` and interrupted waits (S2)
         - #integration_test — `test_cliAdd_againstApp` — `--model --wait --json`, non-admin refused, taken path (S2, S3, S4)
 
-- [ ] **BE-6** — Add the MCP `add_collection` tool and claim the roadmap S15 parity row #backend-role
+- [x] **BE-6** — Add the MCP `add_collection` tool and claim the roadmap S15 parity row #backend-role
     - Interface Adapter · 4.0h
     - needs BE-5, BE-3, FE-2 · completes C5, S1, S7, S25
     - FE-2 first: the field-parity row maps `embedding_model` to `--model`.
