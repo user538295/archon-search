@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import hashlib
 import inspect
 import json
 import logging
 import tomllib
-from collections.abc import AsyncIterator, Coroutine
+from collections.abc import AsyncIterator, Callable, Coroutine, Generator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -42,6 +43,7 @@ from archon_search.services.collection_runtime import (
     AddedFolderIngest,
     IngestOutcome,
     IngestSlot,
+    PendingIngest,
 )
 from archon_search.services.container import (
     build_collection_registry_service_from_state,
@@ -70,6 +72,7 @@ class _Server:
     job_store: JobStore
     config_path: Path
     runtime: _Runtime = field(default_factory=lambda: _Runtime())
+    sync: _Sync = field(default_factory=lambda: _Sync())
 
     @property
     def service(self) -> CollectionRegistryService:
@@ -82,6 +85,7 @@ class _Server:
                 config_path=self.config_path,
                 ingest_path_policy=IngestPathPolicy(),
                 collection_runtime=self.runtime,
+                collection_sync=self.sync,
             )
         )
 
@@ -291,6 +295,8 @@ async def test_delete_partialFailureThenRepeat(
     assert (refused.kind, refused.code) == (kind, code)
     assert "/secret" not in refused.detail
     assert server.config.collections == ([folder] if left_listed else [])
+    # Unwatched only once the delete left the folder removed.
+    assert server.runtime.calls == ([] if left_listed else [("unwatch", "docs")])
     if failing != "save_config":
         assert _saved_folders(server) == server.config.collections
     assert (folder in server.names_record()) is left_listed
@@ -483,26 +489,90 @@ class _Runtime:
         self.limit = _INGEST_LIMIT
         self.ingests: list[AddedFolderIngest] = []
         self.tasks: list[asyncio.Task[None]] = []
+        #: The watch, ingest and record steps in the order they happened; ``_Sync`` may share the list.
+        self.calls: list[tuple[Any, ...]] = []
+        #: What ``watch`` answers: whether watching is on.
+        self.watching = False
+        self.ingest_done = True
+        self.during_ingest: Any = None
+        #: When set, runs in place of the ingest's own release of the lock.
+        self.hold_ingest: Callable[[AddedFolderIngest, asyncio.Lock], Coroutine[Any, Any, None]] | None = None
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         return self.admission.reserve(self.limit)
 
-    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, object]) -> None:
+    def watch(self, collection: str, resolved_path: str) -> bool:
+        self.calls.append(("watch", collection))
+        return self.watching
+
+    async def start_watch(self, collection: str) -> bool:
+        self.calls.append(("start_watch", collection))
+        return True
+
+    def release_watch(self, collection: str, *, sync: bool) -> None:
+        self.calls.append(("release", collection, sync))
+
+    def unwatch(self, collection: str) -> None:
+        self.calls.append(("unwatch", collection))
+
+    def start_tracked(
+        self, slot: IngestSlot, work: Coroutine[Any, Any, object], *, ingest: PendingIngest
+    ) -> None:
         slot.attached = True
         task = asyncio.create_task(work)
         task.add_done_callback(lambda _: slot.release())
         self.tasks.append(task)
 
-    async def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> IngestOutcome:
+    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> PendingIngest:
+        return _Pending(functools.partial(self._ingest, ingest, lock))
+
+    async def _ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> IngestOutcome:
         assert lock.locked()
         self.ingests.append(ingest)
-        lock.release()
-        return IngestOutcome(done=True, ingested_files=[])
+        self.calls.append(("ingest", ingest.collection))
+        if self.hold_ingest is not None:
+            await self.hold_ingest(ingest, lock)
+        else:
+            lock.release()
+        if self.during_ingest is not None:
+            self.during_ingest()
+        # Runs at the first yield after the ingest returned: the record and the release must come before it.
+        asyncio.get_running_loop().call_soon(self.calls.append, ("loop turn",))
+        return IngestOutcome(done=self.ingest_done, ingested_files=["/ingested"])
 
     async def free_slots_taken(self) -> int:
         """The slots still held once every started task has ended."""
         await asyncio.gather(*self.tasks)
         return self.admission._active
+
+
+@dataclass
+class _Pending:
+    """An ingest that runs when awaited, as the server's does."""
+
+    ingest: Callable[[], Coroutine[Any, Any, IngestOutcome]]
+
+    def __await__(self) -> Generator[Any, Any, IngestOutcome]:
+        return self.ingest().__await__()
+
+    def release_unstarted(self) -> None:
+        raise AssertionError("the fake tracked task never ends before its ingest starts")
+
+
+class _Sync:
+    """The two calls an add makes on the collection sync."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+
+    async def snapshot_folder(self, path: Path) -> dict[str, float]:
+        self.calls.append(("snapshot", str(path)))
+        return {"/ingested": 1.0}
+
+    def record_added_folder(
+        self, name: str, *, done: bool, model: str, snapshot: dict[str, float], ingested_files: list[str]
+    ) -> None:
+        self.calls.append(("record", name, done, model, snapshot, ingested_files))
 
 
 async def _add(server: _Server, path: str, caller: AuthIdentity = _ADMIN, model: str | None = None) -> IngestJob:
@@ -875,12 +945,13 @@ async def test_add_startTrackedFails_rollsBack(
     folder = server.folder("docs")
     works: list[Coroutine[Any, Any, None]] = []
 
-    def refuse(slot: IngestSlot, work: Coroutine[Any, Any, None]) -> None:
+    def refuse(slot: IngestSlot, work: Coroutine[Any, Any, None], *, ingest: PendingIngest) -> None:
         slot.attached = took_slot
         works.append(work)
         raise RuntimeError("/secret/store/path")
 
     monkeypatch.setattr(server.runtime, "start_tracked", refuse)
+    server.runtime.watching = True
     created = _record_created_jobs(server, monkeypatch)
 
     refused = await _add_refusal(server, folder)
@@ -888,12 +959,126 @@ async def test_add_startTrackedFails_rollsBack(
     assert (refused.kind, refused.detail) == (ServiceErrorKind.ADD_FAILED, "internal error")
     [work] = works
     assert inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
+    assert server.runtime.calls == [("watch", "docs"), ("unwatch", "docs")]
     [job_id] = created
     job = server.job_store.get(job_id)
     assert job is not None
     assert job.status is JobStatus.CANCELLED
     await _assert_add_taken_back(server)
     assert "docs" not in server.store._collection_locks
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["all_pass", "watching_off", "start_raises", "start_refused", "snapshot_raises", "record_raises", "ingest_failed",
+     "delisted", "release_raises", "ingest_raises"],
+)
+async def test_add_backgroundOrder_failureInWatchOrRecordKeepsIngest(
+    server: _Server, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Watch entry before the answer, then start, snapshot, ingest, record, release, with no yield after the ingest; a
+    failing watch or record step never stops the ingest or keeps the lock or slot."""
+    folder = server.folder("docs")
+    runtime, sync = server.runtime, server.sync
+    sync.calls = runtime.calls
+    runtime.watching = case != "watching_off"
+    runtime.ingest_done = case != "ingest_failed"
+    if case == "start_raises":
+        _fail_once(monkeypatch, runtime, "start_watch")
+    elif case == "start_refused":
+
+        async def refused(collection: str) -> bool:
+            return False
+
+        monkeypatch.setattr(runtime, "start_watch", refused)
+    elif case == "snapshot_raises":
+        _fail_once(monkeypatch, sync, "snapshot_folder")
+    elif case == "record_raises":
+        _fail_once(monkeypatch, sync, "record_added_folder")
+    elif case == "delisted":
+        runtime.during_ingest = server.config.collections.clear
+    elif case == "release_raises":
+        real_release = runtime.release_watch
+
+        def release_then_fail(collection: str, *, sync: bool) -> None:
+            real_release(collection, sync=sync)
+            raise OSError("watcher gone")
+
+        monkeypatch.setattr(runtime, "release_watch", release_then_fail)
+    elif case == "ingest_raises":
+
+        def broken_ingest() -> None:
+            raise OSError("ingest task broke")
+
+        runtime.during_ingest = broken_ingest
+
+    await _add(server, folder)
+    # The answer comes with the entry recorded and nothing of the background work done.
+    assert runtime.calls == [("watch", "docs")]
+    [task] = runtime.tasks
+    await asyncio.wait([task])
+    await asyncio.sleep(0)
+    assert runtime.admission._active == 0
+    # Only the ingest's own error leaves the background work.
+    assert (task.exception() is not None) is (case == "ingest_raises")
+
+    model = server.config.embedding_model
+    start = [("start_watch", "docs")]
+    snapshot = [("snapshot", folder)]
+    taken = {} if case == "snapshot_raises" else {"/ingested": 1.0}
+    done = case not in ("ingest_failed", "ingest_raises")
+    record = [("record", "docs", done, model, taken, ["/ingested"])]
+    if case in ("watching_off", "start_raises", "start_refused"):
+        start, snapshot, record, release = [], [], [], []
+    else:
+        release = [("release", "docs", done)]
+        if case == "snapshot_raises":
+            snapshot = []
+        if case in ("record_raises", "delisted", "ingest_raises"):
+            record = []
+    # A raising ingest never returned, so it scheduled no turn.
+    turn = [] if case == "ingest_raises" else [("loop turn",)]
+    expected = [("watch", "docs"), *start, *snapshot, ("ingest", "docs"), *record, *release, *turn]
+    assert runtime.calls == expected
+    assert not server.store.lock_for("docs").locked()
+
+
+async def test_delete_duringAddIngest_refusedAndKeepsWatch(server: _Server) -> None:
+    """A delete that waits on the lock the add handed to its ingest, or comes while that ingest runs, is refused and
+    stops no watch (S31); after the job it deletes and unwatches."""
+    folder = server.folder("docs")
+    server.runtime.watching = True
+    claim, finish = asyncio.Event(), asyncio.Event()
+
+    async def hold(ingest: AddedFolderIngest, lock: asyncio.Lock) -> None:
+        await claim.wait()
+        server.job_store.transition(ingest.job_id, {JobStatus.PENDING}, JobStatus.RUNNING)
+        lock.release()
+        await finish.wait()
+        server.job_store.transition(ingest.job_id, {JobStatus.RUNNING}, JobStatus.DONE)
+
+    server.runtime.hold_ingest = hold
+    job = await _add(server, folder)
+    lock = server.store.lock_for("docs")
+    waiting = asyncio.create_task(server.delete("docs", _ADMIN))
+    async with reaping({waiting, *server.runtime.tasks}), asyncio.timeout(10):
+        await _parked(lock, waiting)
+        claim.set()
+        with pytest.raises(ServiceError) as raised:
+            await waiting
+        assert raised.value.kind is ServiceErrorKind.COLLECTION_IN_USE
+        refused = await server.refusal("docs", _ADMIN)
+        assert (refused.kind, refused.detail) == (
+            ServiceErrorKind.COLLECTION_IN_USE,
+            f"job {job.job_id} is in progress; retry after it completes",
+        )
+        assert ("unwatch", "docs") not in server.runtime.calls
+        assert server.config.collections == [folder]
+        finish.set()
+        await asyncio.gather(*server.runtime.tasks)
+
+    assert await server.delete("docs", _ADMIN) == CollectionDeleteOutcome(name="docs")
+    assert server.runtime.calls[-1] == ("unwatch", "docs")
 
 
 async def test_add_rollbackSaveFails_loggedAsError(

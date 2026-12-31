@@ -21,7 +21,7 @@ from archon_search._path_safety import (
 )
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import save_config
-from archon_search.services.collection_runtime import AddedFolderIngest
+from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
 from archon_search.services.collections_service import (
     lookup_visible,
     supported_model_dimension,
@@ -47,8 +47,13 @@ if TYPE_CHECKING:
     from archon_search.jobs.store import JobStore
     from archon_search.progress import IndexingStateStore
     from archon_search.services.authz import AuthIdentity
-    from archon_search.services.collection_runtime import CollectionRuntime, IngestSlot
+    from archon_search.services.collection_runtime import (
+        CollectionRuntime,
+        IngestSlot,
+        PendingIngest,
+    )
     from archon_search.store import SearchStore
+    from archon_search.sync import SearchCollectionSync
 
 logger = logging.getLogger(__name__)
 
@@ -197,7 +202,7 @@ def _forget_deleted_folder(config: SearchConfig, name: str, resolved: str) -> No
 
 class CollectionRegistryService:
     """Adds a folder as a collection, and removes a collection: its folder list entry, chunk table, metadata row and
-    recorded progress."""
+    recorded progress. An added folder is watched, a removed one no longer."""
 
     def __init__(
         self,
@@ -209,6 +214,7 @@ class CollectionRegistryService:
         config_path: Path | None = None,
         path_policy: IngestPathPolicy | None = None,
         runtime: CollectionRuntime | None = None,
+        collection_sync: SearchCollectionSync | None = None,
     ) -> None:
         self._search_store = search_store
         self._config = config
@@ -217,11 +223,15 @@ class CollectionRegistryService:
         self._config_path = config_path
         self._path_policy = path_policy
         self._runtime = runtime
+        self._collection_sync = collection_sync
 
     async def add(self, command: CollectionAddCommand, caller: AuthIdentity) -> IngestJob:
         """Add the folder to the collection list and start its first ingest; return the ingest job.
 
-        A refusal, a failure and a cancellation take back the folder's list entry, name, stub row and job.
+        With watching on, a directory is watched: its changes are held until that ingest ends and then synced
+        (:meth:`_index_added_folder`).
+
+        A refusal, a failure and a cancellation take back the folder's list entry, name, stub row, job and watch entry.
 
         Raises ``ServiceError``: ``ADMIN_REQUIRED``, ``INGEST_BUSY``, ``VALIDATION`` (unsupported model),
         ``PATH_UNSAFE``, ``COLLECTION_CONFLICT`` (folder registered, name taken or not valid),
@@ -229,15 +239,17 @@ class CollectionRegistryService:
         """
         if not caller.admin:
             raise ServiceError(ServiceErrorKind.ADMIN_REQUIRED)
-        runtime, path_policy = self._runtime, self._path_policy
-        if runtime is None or path_policy is None:
-            raise RuntimeError("adding a collection needs the server runtime and the ingest path policy")
+        runtime, path_policy, sync = self._runtime, self._path_policy, self._collection_sync
+        if runtime is None or path_policy is None or sync is None:
+            raise RuntimeError(
+                "adding a collection needs the server runtime, the ingest path policy and the collection sync"
+            )
         # Before any validation: a refused add reads nothing and writes nothing.
         slot = runtime.reserve_ingest_slot()
         if slot is None:
             raise ServiceError(ServiceErrorKind.INGEST_BUSY)
         try:
-            return await self._add_in_slot(command, caller, runtime, path_policy, slot)
+            return await self._add_in_slot(command, caller, runtime, path_policy, sync, slot)
         finally:
             slot.release_unless_attached()
 
@@ -247,6 +259,7 @@ class CollectionRegistryService:
         caller: AuthIdentity,
         runtime: CollectionRuntime,
         path_policy: IngestPathPolicy,
+        sync: SearchCollectionSync,
         slot: IngestSlot,
     ) -> IngestJob:
         """:meth:`add` after the slot is reserved; *slot* passes to the ingest task it starts."""
@@ -265,6 +278,7 @@ class CollectionRegistryService:
         lock: asyncio.Lock | None = None
         job: IngestJob | None = None
         stub_attempted = False
+        watched = False
         try:
             # Taken before the stub write and then held for the ingest task, so no other write of this name interleaves.
             lock = await self._acquire_lock(name)
@@ -287,7 +301,9 @@ class CollectionRegistryService:
                 _locked_by_caller=True,
             )
             job = self._job_store.create(namespace=caller.namespace, collection=name)
-            work = runtime.run_ingest(
+            # Under the lock, so no delete interleaves; the observer starts in the background work.
+            watched = runtime.watch(name, resolved)
+            ingest = runtime.run_ingest(
                 AddedFolderIngest(
                     job_id=job.job_id,
                     collection=name,
@@ -298,8 +314,9 @@ class CollectionRegistryService:
                 ),
                 lock,
             )
+            work = self._index_added_folder(runtime, sync, ingest, name, resolved, model, watched)
             try:
-                runtime.start_tracked(slot, work)
+                runtime.start_tracked(slot, work, ingest=ingest)
             except BaseException:
                 work.close()
                 # It may have taken the slot before it failed.
@@ -308,6 +325,8 @@ class CollectionRegistryService:
         except BaseException as exc:
             # A cancellation too: take back what the add wrote, while the lock is still held.
             try:
+                if watched:
+                    runtime.unwatch(name)
                 self._unregister_added_folder(resolved)
                 if job is not None:
                     self._cancel_added_job(job.job_id)
@@ -324,6 +343,58 @@ class CollectionRegistryService:
             logger.exception("Failed to start the first ingest of collection %s", name)
             raise ServiceError(ServiceErrorKind.ADD_FAILED) from exc
         return job
+
+    async def _index_added_folder(
+        self,
+        runtime: CollectionRuntime,
+        sync: SearchCollectionSync,
+        ingest: PendingIngest,
+        name: str,
+        resolved: str,
+        model: str,
+        watched: bool,
+    ) -> None:
+        """The background work of an add, which holds the collection lock until *ingest* releases it.
+
+        A *watched* folder's observer starts and its file times are taken before the ingest, so a change made meanwhile
+        is either read by the ingest or differs from the record written after it, which the watcher's sync on release
+        then finds. Nothing that fails around the ingest fails it.
+        """
+        snapshot: dict[str, float] = {}
+        if watched:
+            try:
+                watched = await runtime.start_watch(name)
+            except Exception:
+                logger.warning("Could not watch the folder of collection %s", name, exc_info=True)
+                watched = False
+        if watched:
+            try:
+                snapshot = await sync.snapshot_folder(Path(resolved))
+            except Exception:
+                logger.warning("Could not take the file times of collection %s", name, exc_info=True)
+
+        outcome: IngestOutcome | None = None
+        try:
+            outcome = await ingest
+            # No await from here to the release: no delete or re-add falls between the check, the record and the release.
+            if watched and configured_collection_paths(self._config).get(name) == resolved:
+                try:
+                    sync.record_added_folder(
+                        name,
+                        done=outcome.done,
+                        model=model,
+                        snapshot=snapshot,
+                        ingested_files=outcome.ingested_files,
+                    )
+                except Exception:
+                    logger.warning("Could not record the indexing state of collection %s", name, exc_info=True)
+        finally:
+            # Also when the ingest raised: a held entry would ignore every later change.
+            if watched:
+                try:
+                    runtime.release_watch(name, sync=outcome is not None and outcome.done)
+                except Exception:
+                    logger.warning("Could not release the watch of collection %s", name, exc_info=True)
 
     async def _register_folder(self, resolved: str) -> str:
         """Put the folder on the collection list, save the config and record its collection name; return the name."""
@@ -409,7 +480,7 @@ class CollectionRegistryService:
         """Delete the collection; ``None``: *caller* does not see it.
 
         A refusal changes nothing, and the rules are applied again under the collection lock.  A delete that fails part
-        way is finished by the same delete.  The files on disk stay.
+        way is finished by the same delete.  The files on disk stay, and their folder is no longer watched.
 
         Raises ``ServiceError``: ``COLLECTION_CONFLICT`` (a pinned-only folder), ``ADMIN_REQUIRED`` (a folder of the
         collection list, caller not an admin), ``STORE_BUSY`` (the collection lock was not free in time),
@@ -449,6 +520,8 @@ class CollectionRegistryService:
             # cancelled row delete.
             if unlisted:
                 _forget_deleted_folder(self._config, name, folder)
+                if self._runtime is not None:
+                    self._runtime.unwatch(name)
             lock.release()
             # Only after the release: discard_lock keeps an entry a queued waiter still needs.
             if discard_entry:

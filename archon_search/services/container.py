@@ -186,7 +186,8 @@ def build_collection_registry_service_from_state(state: Any) -> CollectionRegist
 
     ``search_store``, ``config``, ``state_store`` and ``job_store`` are required; ``config_path`` defaults to ``None``
     when absent from *state*, and the config lists are then kept in memory only.  ``ingest_path_policy`` and
-    ``collection_runtime``, which only ``add`` uses, default to ``None``.
+    ``collection_sync``, which only ``add`` uses, and ``collection_runtime``, which ``add`` needs and ``delete`` uses to
+    stop watching, default to ``None``.
     """
     return CollectionRegistryService(
         state.search_store,
@@ -196,6 +197,7 @@ def build_collection_registry_service_from_state(state: Any) -> CollectionRegist
         config_path=getattr(state, "config_path", None),
         path_policy=getattr(state, "ingest_path_policy", None),
         runtime=getattr(state, "collection_runtime", None),
+        collection_sync=getattr(state, "collection_sync", None),
     )
 
 

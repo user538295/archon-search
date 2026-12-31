@@ -294,7 +294,7 @@ flowchart LR
         - #unit_test — `test_sync_skipsCollectionWithActiveJob` — reported in `errors`
         - #integration_test — `test_sync_duringPendingAdd_doesNotIngest` — lock held, job `PENDING` (S29)
 
-- [ ] **BE-13** — Make add and delete drive the watcher and run the add's background order of C2 #backend-role
+- [x] **BE-13** — Make add and delete drive the watcher and run the add's background order of C2 #backend-role
     - Use Case (with Interface Adapters) · 8.0h
     - needs BE-10, BE-11, BE-12, BE-5, BE-2 · completes C2, S8, S9, S10, S11, S12, S22, S29, S31, S37
     - Service and port only: record the watch entry before the answer; start, snapshot, ingest, record, release in the background; unwatch in delete's `finally`. No `await` from the return of the ingest to the release; nothing watched or recorded with watching off.

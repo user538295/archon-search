@@ -12,8 +12,16 @@ from starlette.datastructures import State
 from archon_search.jobs.store import JobStore
 from archon_search.server._collection_runtime import ServerCollectionRuntime
 from archon_search.server.routes_jobs import _track_background_task
-from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
+from archon_search.services.collection_runtime import (
+    AddedFolderIngest,
+    IngestOutcome,
+    PendingIngest,
+)
 from archon_search.types import JobStatus
+
+
+async def _awaiting(pending: PendingIngest) -> IngestOutcome:
+    return await pending
 
 
 def _setup(tmp_path: Path, prepare_ingest: Any) -> tuple[ServerCollectionRuntime, State, AddedFolderIngest]:
@@ -47,7 +55,8 @@ async def test_cancelledBeforeFirstStep_releasesLockSlotAndCancelsJob(tmp_path: 
     slot = runtime.reserve_ingest_slot()
     assert slot is not None
 
-    runtime.start_tracked(slot, runtime.run_ingest(ingest, lock))
+    pending = runtime.run_ingest(ingest, lock)
+    runtime.start_tracked(slot, _awaiting(pending), ingest=pending)
     (task,) = state._background_tasks
     task.cancel()
     await asyncio.wait([task])
@@ -69,7 +78,8 @@ async def test_startedIngest_keepsTheLockItDoesNotRelease(tmp_path: Path) -> Non
     slot = runtime.reserve_ingest_slot()
     assert slot is not None
 
-    runtime.start_tracked(slot, runtime.run_ingest(ingest, lock))
+    pending = runtime.run_ingest(ingest, lock)
+    runtime.start_tracked(slot, _awaiting(pending), ingest=pending)
     (task,) = state._background_tasks
     outcome = await task
     await asyncio.sleep(0)
@@ -79,6 +89,40 @@ async def test_startedIngest_keepsTheLockItDoesNotRelease(tmp_path: Path) -> Non
 
     # The ingest task owns the release: the runtime must not release an acquisition someone else may hold by now.
     assert lock.locked()
+
+
+async def test_cancelledWhilePreparing_releasesLockSlotAndCancelsJob(tmp_path: Path) -> None:
+    """The work that wraps the ingest is cancelled before it reaches the ingest (an add starting its observer)."""
+    ran: list[str] = []
+    preparing = asyncio.Event()
+
+    async def _ingest(_on_file_complete: Any) -> None:
+        ran.append("ran")
+
+    runtime, state, ingest = _setup(tmp_path, lambda _ingest_request, _lock: _ingest)
+    lock = asyncio.Lock()
+    await lock.acquire()
+    slot = runtime.reserve_ingest_slot()
+    assert slot is not None
+    pending = runtime.run_ingest(ingest, lock)
+
+    async def _work() -> None:
+        preparing.set()
+        await asyncio.Event().wait()
+        await pending
+
+    runtime.start_tracked(slot, _work(), ingest=pending)
+    (task,) = state._background_tasks
+    await preparing.wait()
+    assert lock.locked()
+    task.cancel()
+    await asyncio.wait([task])
+    await asyncio.sleep(0)
+
+    assert ran == []
+    assert not lock.locked()
+    assert state.ingest_admission._active == 0
+    assert state.job_store.get(ingest.job_id).status == JobStatus.CANCELLED
 
 
 def test_buildFailure_raisesFromRunIngest(tmp_path: Path) -> None:

@@ -1,4 +1,4 @@
-"""The server's implementation of the port through which adding a collection reaches this process
+"""The server's implementation of the port through which adding and deleting a collection reach this process
 (:class:`~archon_search.services.collection_runtime.CollectionRuntime`).
 
 The ingest task and the task tracking live in the jobs route module, which this module may not import: the composition
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Generator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -20,6 +20,7 @@ from archon_search.services.collection_runtime import (
     AddedFolderIngest,
     IngestOutcome,
     IngestSlot,
+    PendingIngest,
 )
 from archon_search.types import JobStatus
 
@@ -32,29 +33,47 @@ class TrackTask(Protocol):
 
 
 #: Builds the ingest task coroutine, which calls its argument with each file it ingested from a folder. Called when the
-#: tracked work first runs, so no coroutine is left unawaited.
+#: ingest is awaited, so no coroutine is left unawaited.
 StartIngest = Callable[[Callable[[Path], None]], Coroutine[Any, Any, None]]
 
 
 @dataclass
-class _HeldIngest:
-    """The held lock and the job of one add's ingest, until the ingest task takes them over."""
+class _AddedIngest:
+    """The held lock and the job of one add's ingest, until the ingest task takes them over. No coroutine exists
+    before it is awaited, so an ingest that never runs leaves none behind."""
 
     job_id: str
     lock: asyncio.Lock
+    start: StartIngest
+    app_state: State
     started: bool = False
 
+    def __await__(self) -> Generator[Any, Any, IngestOutcome]:
+        return self._run().__await__()
 
-async def _run(held: _HeldIngest, start: StartIngest, app_state: State) -> IngestOutcome:
-    held.started = True
-    ingested: list[str] = []
-    await start(lambda file: ingested.append(str(file)))
-    job = app_state.job_store.get(held.job_id)
-    return IngestOutcome(done=job is not None and job.status == JobStatus.DONE, ingested_files=ingested)
+    async def _run(self) -> IngestOutcome:
+        self.started = True
+        ingested: list[str] = []
+        await self.start(lambda file: ingested.append(str(file)))
+        job = self.app_state.job_store.get(self.job_id)
+        return IngestOutcome(done=job is not None and job.status == JobStatus.DONE, ingested_files=ingested)
+
+    def release_unstarted(self) -> None:
+        """A task that ended before the ingest started (cancelled before its first step, or while it prepared) never
+        ran the ingest task, which releases the lock and ends the job: do both here. A started ingest task has done so
+        itself."""
+        if self.started:
+            return
+        self.lock.release()
+        try:
+            self.app_state.job_store.transition(self.job_id, {JobStatus.PENDING}, JobStatus.CANCELLED)
+        except Exception:
+            logger.exception("Failed to cancel job %s, whose ingest never started", self.job_id)
 
 
 class ServerCollectionRuntime:
-    """Ingest slots, the ingest task of ``POST /ingest`` and task tracking, bound to one application state."""
+    """Ingest slots, the ingest task of ``POST /ingest``, task tracking and the filesystem watcher, bound to one
+    application state. ``watcher_manager`` is read at call time: the lifespan creates it, or none."""
 
     def __init__(
         self,
@@ -66,33 +85,34 @@ class ServerCollectionRuntime:
         self._app_state = app_state
         self._prepare_ingest = prepare_ingest
         self._track = track
-        # Work returned by run_ingest and not tracked yet.
-        self._untracked: dict[Coroutine[Any, Any, object], _HeldIngest] = {}
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         return reserve_ingest_slot(self._app_state)
 
-    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> Coroutine[Any, Any, IngestOutcome]:
-        """The ingest request is built here, not when the work first runs, so a failure to build it reaches the add."""
-        start = self._prepare_ingest(ingest, lock)
-        held = _HeldIngest(ingest.job_id, lock)
-        work = _run(held, start, self._app_state)
-        self._untracked[work] = held
-        return work
+    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> PendingIngest:
+        """The ingest request is built here, not when the ingest first runs, so a failure to build it reaches the add."""
+        return _AddedIngest(ingest.job_id, lock, self._prepare_ingest(ingest, lock), self._app_state)
 
-    def start_tracked(self, slot: IngestSlot, work: Coroutine[Any, Any, object]) -> None:
-        held = self._untracked.pop(work, None)
+    def start_tracked(
+        self, slot: IngestSlot, work: Coroutine[Any, Any, object], *, ingest: PendingIngest
+    ) -> None:
         task = self._track(work, slot=slot)
-        if held is not None:
-            task.add_done_callback(lambda _task: self._release_unstarted(held))
+        task.add_done_callback(lambda _task: ingest.release_unstarted())
 
-    def _release_unstarted(self, held: _HeldIngest) -> None:
-        """A task cancelled before its first step never ran the ingest task, which releases the lock and ends the job:
-        do both here. A started ingest task has done so itself."""
-        if held.started:
-            return
-        held.lock.release()
-        try:
-            self._app_state.job_store.transition(held.job_id, {JobStatus.PENDING}, JobStatus.CANCELLED)
-        except Exception:
-            logger.exception("Failed to cancel job %s, whose ingest never started", held.job_id)
+    def watch(self, collection: str, resolved_path: str) -> bool:
+        manager = self._app_state.watcher_manager
+        return manager is not None and manager.record(collection, Path(resolved_path))
+
+    async def start_watch(self, collection: str) -> bool:
+        manager = self._app_state.watcher_manager
+        return manager is not None and await manager.start(collection)
+
+    def release_watch(self, collection: str, *, sync: bool) -> None:
+        manager = self._app_state.watcher_manager
+        if manager is not None:
+            manager.release(collection, sync=sync)
+
+    def unwatch(self, collection: str) -> None:
+        manager = self._app_state.watcher_manager
+        if manager is not None:
+            manager.remove(collection)
