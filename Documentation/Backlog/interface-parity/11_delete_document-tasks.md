@@ -151,7 +151,7 @@ flowchart LR
         - #integration_test — `test_restDeleteDocument_refusals` — both `404` texts, `401`, nothing removed; short, uppercase, non-hex and trailing-newline IDs answer `Document not found` with no store delete call (S6)
         - #integration_test — `test_restDeleteDocument_busyAndMetadataFailure` — held lock gives `503` `store_busy` with `Retry-After`; unreadable metadata gives `503`; nothing removed
 
-- [ ] **BE-6** — Prove delete under concurrent writers and partial failures; fix what these expose #backend-role
+- [x] **BE-6** — Prove delete under concurrent writers and partial failures; fix what these expose #backend-role
     - Interface Adapter · 3.0h
     - needs BE-5 · completes S20, S21, S22, S23, S25
     - Tests
