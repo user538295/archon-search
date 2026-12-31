@@ -91,7 +91,7 @@ def test_cli_source_holds_no_jobs_status_text() -> None:
 
 def test_main_registersDocumentGroup() -> None:
     assert main.commands["document"] is document
-    assert sorted(document.commands) == ["delete", "list"]
+    assert sorted(document.commands) == ["delete", "expiring", "list"]
     help_result = CliRunner().invoke(main, ["document", "--help"])
     assert help_result.exit_code == 0
     assert "delete" in help_result.output

@@ -135,7 +135,7 @@ flowchart LR
 
 ### Phase 3 · List expiring files from the terminal *(an operator asks; all three interfaces proven equal)*
 
-- [ ] **FE-1** — Add `archon-search document expiring <collection>` in [cli/document.py](../../../archon_search/cli/document.py) per C5 #frontend-role
+- [x] **FE-1** — Add `archon-search document expiring <collection>` in [cli/document.py](../../../archon_search/cli/document.py) per C5 #frontend-role
     - Presentation · 5.0h
     - needs BE-3 · completes C5, S1, S2, S4, S6, S8, S9, S14, S18, S23, S29, S30, S31, S32, S33, S34, S41
     - Modelled on `list_cmd`, as the plan's Frontend section states it; window bounds from [constants.py](../../../archon_search/constants.py). Add the command to the module docstring and its error path to the `_clean` docstring in [cli/_helpers.py](../../../archon_search/cli/_helpers.py).

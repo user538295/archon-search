@@ -12,6 +12,7 @@ from archon_search.cli._helpers import (
     _error_message,
     _excerpt,
     _given,
+    _is_int,
     _is_list_of_objects,
     _is_printable_score,
     _json_payload,
@@ -43,7 +44,7 @@ def _is_number_or_null(value: object) -> bool:
 
 
 def _is_rank_or_null(value: object) -> bool:
-    return value is None or (isinstance(value, int) and not isinstance(value, bool))
+    return value is None or _is_int(value)
 
 
 def _is_text_or_null(value: object) -> bool:

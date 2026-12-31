@@ -44,6 +44,7 @@ from archon_search.cli._helpers import (
     _echo_json,
     _error_message,
     _given,
+    _is_int,
     _is_list_of_objects,
     _json_body,
     _object_body_or_exit,
@@ -96,7 +97,7 @@ def _list_body_problem(data: dict) -> str | None:
     if not _is_list_of_objects(data.get("keys")):
         return "'keys' is missing or not a list of objects"
     hidden = data.get("hidden_revoked_count", 0)
-    if isinstance(hidden, bool) or not isinstance(hidden, int):
+    if not _is_int(hidden):
         return "'hidden_revoked_count' is not a number"
     return None
 

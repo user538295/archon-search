@@ -142,7 +142,8 @@ def _clean(value: str) -> str:
     failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
     the error text of ``collection list``, ``collection info``, ``collection set-description`` /
     ``clear-description`` / ``describe`` (their not-found lines clean the name too), of ``document list`` (its not-found and
-    name-refusal lines too), of ``document delete``, the transport error of
+    name-refusal lines too), of ``document delete``, of ``document expiring`` (its not-found and name-refusal lines
+    too), the transport error of
     ``_send_or_exit``, and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
     the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
     server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
@@ -475,12 +476,17 @@ def _list_of_objects_body_or_exit(resp: httpx.Response) -> list[dict]:
     return data
 
 
+def _is_int(value: object) -> bool:
+    """True for a JSON integer: ``true`` / ``false`` are ints to Python, not to the wire."""
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def _page_envelope_problem(data: dict) -> str | None:
     """Why *data* is not an ``items`` / ``total`` / ``next_cursor`` page (``None`` when it is one)."""
     if not _is_list_of_objects(data.get("items")):
         return "'items' is missing or not a list of objects"
     total = data.get("total")
-    if isinstance(total, bool) or not isinstance(total, int):
+    if not _is_int(total):
         return "'total' is missing or not a number"
     if "next_cursor" not in data or not isinstance(data["next_cursor"], str | None):
         return "'next_cursor' is missing or not text"
