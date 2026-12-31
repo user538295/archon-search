@@ -19,6 +19,7 @@ from archon_search.cli._helpers import (
     _collection_segment,
     _echo_json,
     _error_message,
+    _exit_unless_done,
     _given,
     _jobs_show_hint,
     _json_body,
@@ -128,6 +129,7 @@ def list_cmd(api_url: str, api_key: str | None, as_json: bool) -> None:
 
 @collection.command("add")
 @click.argument("path")
+@click.option("--model", default=None, help="Embedding model of the new collection (default: the server's).")
 @click.option("--wait", "wait_flag", is_flag=True, default=False, help="Poll until the ingest job completes")
 @click.option(
     "--api-url",
@@ -140,44 +142,56 @@ def list_cmd(api_url: str, api_key: str | None, as_json: bool) -> None:
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
-def add(path: str, wait_flag: bool, api_url: str, api_key: str | None) -> None:
-    """Add a path to collections and ingest it."""
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print the job as JSON (with --wait the finished job; progress goes to stderr).",
+)
+def add(path: str, model: str | None, wait_flag: bool, api_url: str, api_key: str | None, as_json: bool) -> None:
+    """Add a path to collections and ingest it (needs an admin API key)."""
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}", "X-Ingested-By": "cli"}
     base_url = api_url.rstrip("/")
-    post_url = f"{base_url}/collections/"
 
-    try:
-        resp = httpx.post(post_url, json={"path": path}, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
-
-    if resp.status_code == 409:
-        try:
-            detail = _json_payload(resp).get("detail", "collection already registered")
-        except (ValueError, AttributeError):
-            detail = "collection already registered"
-        click.echo(f"Error: {detail}", err=True)
-        raise SystemExit(1)
-
+    resp = _send_or_exit(
+        base_url,
+        lambda: httpx.post(
+            f"{base_url}/collections/",
+            json={"path": path, **_given(embedding_model=model)},
+            headers=headers,
+            timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S,
+        ),
+    )
     if resp.status_code != 202:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    job_data = resp.json()
-    job_id: str = job_data["job_id"]
-    collection_name: str = job_data["collection"]
-    click.echo(f"Add collection job submitted: {job_id}. Collection: '{collection_name}'")
-    click.echo(f"Track progress with: archon-search jobs show {job_id}")
+    ticket = _object_body_or_exit(resp)
+    job_id = ticket.get("job_id")
+    collection_name = ticket.get("collection")
+    if not isinstance(job_id, str) or not isinstance(collection_name, str):
+        _unexpected_shape_exit("a job_id and a collection")
+    if not as_json:
+        click.echo(f"Add collection job submitted: {_shown(job_id)}. Collection: '{_shown(collection_name)}'")
+        click.echo(f"Track progress with: archon-search jobs show {_shown(job_id)}")
 
+    # Empty when not waiting, and when polling stopped before the job ended.
+    job: dict = {}
     if wait_flag:
-        job = _poll_job(job_id, base_url, headers)
-        if job:
-            click.echo(f"Collection '{collection_name}' ingested successfully.")
+        progress = (lambda line: click.echo(line, err=True)) if as_json else None
+        try:
+            job = _poll_job_to_end(job_id, base_url, headers, echo=progress)
+        except SystemExit:  # polling failed: the caller still gets the ticket of the job that goes on
+            if as_json:
+                _echo_json(ticket)
+            raise
+    if as_json:
+        _echo_json(job or ticket)
+    _exit_unless_done(job)
+    if job and not as_json:
+        click.echo(f"Collection '{_shown(collection_name)}' ingested successfully.")
 
 
 @collection.command("remove")

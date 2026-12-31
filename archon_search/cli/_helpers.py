@@ -395,11 +395,16 @@ def _poll_job(
     On timeout (when timeout_seconds is set) prints a hint and returns {}.
     """
     job = _poll_job_to_end(job_id, base_url, headers, timeout_seconds)
+    _exit_unless_done(job)
+    return job
+
+
+def _exit_unless_done(job: dict) -> None:
+    """Exit 1 with ``Job <status>: <error>`` for a terminal *job* that is not DONE; ``{}`` (polling stopped) passes."""
     if job and job.get("status") != JobStatus.DONE:
         error = job.get("error") or "unknown error"
-        click.echo(f"Job {job.get('status')}: {error}", err=True)
+        click.echo(f"Job {_clean(str(job.get('status')))}: {_clean(str(error))}", err=True)
         raise SystemExit(1)
-    return job
 
 
 def _get_service() -> SearchServiceLifecycle:

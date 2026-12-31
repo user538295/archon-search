@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
 from datetime import UTC
 from pathlib import Path
@@ -662,26 +663,7 @@ def test_add_does_not_call_load_config() -> None:
     assert result.exit_code == 0, result.output
 
 
-def test_add_409_collection_already_registered() -> None:
-    """409 → specific error message, exit 1."""
-    runner = CliRunner()
-
-    post_resp = MagicMock()
-    post_resp.status_code = 409
-    post_resp.text = '{"detail": "collection already registered"}'
-    post_resp.json.return_value = {"detail": "collection already registered"}
-
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["add", "/some/path", "--api-key", "test-key"],
-        )
-
-    assert result.exit_code == 1
-    assert "already" in result.output.lower() or "409" in result.output
-
-
-def test_add_409_with_a_too_deeply_nested_body_prints_the_default_text_not_a_traceback() -> None:
+def test_add_409_with_a_too_deeply_nested_body_prints_the_body_not_a_traceback() -> None:
     resp = httpx.Response(409, text="[" * 100_000)
 
     with patch("archon_search.cli.collection.httpx.post", return_value=resp):
@@ -689,7 +671,7 @@ def test_add_409_with_a_too_deeply_nested_body_prints_the_default_text_not_a_tra
 
     assert result.exit_code == 1
     assert isinstance(result.exception, SystemExit)
-    assert "Error: collection already registered" in result.stderr
+    assert result.stderr.startswith("Error: [")
 
 
 def test_list_cmd_a_too_deeply_nested_body_is_an_unexpected_response_not_a_traceback() -> None:
@@ -748,45 +730,6 @@ def test_add_with_wait_exits_1_on_failed() -> None:
     assert "ingested successfully" not in result.output
 
 
-def test_add_503_prints_error_exits_1() -> None:
-    """503 from server → error printed, exit 1."""
-    runner = CliRunner()
-
-    post_resp = MagicMock()
-    post_resp.status_code = 503
-    post_resp.text = "store busy"
-
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["add", "/some/path", "--api-key", "test-key"],
-        )
-
-    assert result.exit_code == 1
-
-
-def test_add_400_bad_path_exits_1() -> None:
-    """400 from server (e.g. unsafe path) → 'server returned 400' in stderr, exit 1.
-
-    Covers the non-202 branch at collection.py:114 (status-response path), distinct from
-    test_add_generic_http_error_exits_1 which hits the transport-exception path at :102.
-    """
-    runner = CliRunner()
-
-    post_resp = MagicMock()
-    post_resp.status_code = 400
-    post_resp.text = "unsafe path"
-
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["add", "/some/path", "--api-key", "test-key"],
-        )
-
-    assert result.exit_code == 1
-    assert "server returned 400" in result.output
-
-
 def test_add_generic_http_error_exits_1() -> None:
     """Generic HTTPError (e.g. ReadTimeout) → 'Error contacting server' message, exit 1."""
     runner = CliRunner()
@@ -804,9 +747,150 @@ def test_add_generic_http_error_exits_1() -> None:
     assert "error contacting server" in result.output.lower()
 
 
-# ---------------------------------------------------------------------------
-# BE-3: create_pipeline lazy-import (C2, S3, S10)
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("args", "sent"),
+    [
+        (["docs/../my docs/"], {"path": "docs/../my docs/"}),
+        (["/data/docs", "--model", "BAAI/bge-small-en-v1.5"], {"path": "/data/docs", "embedding_model": "BAAI/bge-small-en-v1.5"}),
+    ],
+)
+def test_add_modelSentOnlyWhenGiven_pathAsTyped(args: list[str], sent: dict) -> None:
+    resp = httpx.Response(202, json=_add_job_response("job-m", "QUEUED"))
+
+    with patch("archon_search.cli.collection.httpx.post", return_value=resp) as post:
+        result = CliRunner().invoke(collection, ["add", *args, "--api-key", "test-key"])
+
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"] == sent
+
+
+@pytest.mark.parametrize(
+    ("status", "detail", "headers", "line"),
+    [
+        (400, "unsafe path: denied", {}, "Error: unsafe path: denied"),
+        (403, "admin key required", {}, "Error: admin key required"),
+        (409, "collection name already registered", {}, "Error: collection name already registered"),
+        (422, [{"loc": ["body", "path"], "msg": "Value error, path must be absolute"}], {}, "Error: path must be absolute"),
+        (500, "could not add\x1b the\ncollection", {}, "Error: could not add  the collection"),
+        (503, "store busy", {"Retry-After": "5"}, "Error: store busy (retry after 5s)"),
+    ],
+)
+def test_add_refusalPrintsServerReason(status: int, detail: object, headers: dict, line: str) -> None:
+    resp = httpx.Response(status, json={"detail": detail}, headers=headers)
+
+    with patch("archon_search.cli.collection.httpx.post", return_value=resp):
+        result = CliRunner().invoke(collection, ["add", "/some/path", "--api-key", "test-key"])
+
+    assert (result.exit_code, result.stdout, result.stderr) == (1, "", line + "\n")
+
+
+@pytest.mark.parametrize(
+    ("resp", "line"),
+    [
+        (httpx.Response(502, text="<html>\nBad\x1b gateway</html>"), "Error: <html> Bad  gateway</html>"),
+        (
+            httpx.Response(401),
+            "Error: the server rejected the API key. Check --api-key, ARCHON_SEARCH_API_KEY or the key file.",
+        ),
+        (httpx.Response(503, json={"detail": {"code": "ingest_busy", "message": "ingest is busy"}}), "Error: ingest is busy"),
+        (httpx.Response(503, json={"detail": "store busy"}, headers={"Retry-After": "soon"}), "Error: store busy"),
+    ],
+    ids=["proxy-page", "bare-401", "coded-detail", "non-numeric-retry-after"],
+)
+def test_add_refusalOfUnusualShape(resp: httpx.Response, line: str) -> None:
+    with patch("archon_search.cli.collection.httpx.post", return_value=resp):
+        result = CliRunner().invoke(collection, ["add", "/some/path", "--api-key", "test-key"])
+
+    assert (result.exit_code, result.stdout, result.stderr) == (1, "", line + "\n")
+
+
+@pytest.mark.parametrize(
+    ("poll", "reason"),
+    [
+        (httpx.Response(404, text="no such\njob"), "Error polling job: server returned 404: no such job"),
+        (httpx.ConnectError("refused"), "not running"),
+        (httpx.ReadTimeout("slow"), "Error polling job: slow"),
+    ],
+    ids=["non-200", "connect", "transport"],
+)
+def test_add_jsonWait_failedPollStillPrintsTicket(poll: object, reason: str) -> None:
+    ticket = _add_job_response("job-p", "QUEUED")
+
+    with (
+        server_reported_stopped(),
+        patch("archon_search.cli.collection.httpx.post", return_value=httpx.Response(202, json=ticket)),
+        patch("archon_search.cli._helpers.httpx.get", side_effect=[poll, httpx.ConnectError("the /ready probe")]),
+    ):
+        result = CliRunner().invoke(collection, ["add", "/some/path", "--json", "--wait", "--api-key", "test-key"])
+
+    assert result.exit_code == 1
+    assert json.loads(result.stdout) == ticket
+    assert reason in result.stderr
+
+
+def test_add_textWait_failedJobLineAndCleanedTicketLines() -> None:
+    ticket = _add_job_response("job\x1b1", "QUEUED", "my\ndocs")
+    failed = {**ticket, "status": "FAILED", "error": "boom\x1b\nagain"}
+
+    with (
+        patch("archon_search.cli.collection.httpx.post", return_value=httpx.Response(202, json=ticket)),
+        patch("archon_search.cli._helpers.httpx.get", return_value=httpx.Response(200, json=failed)),
+    ):
+        result = CliRunner().invoke(collection, ["add", "/some/path", "--wait", "--api-key", "test-key"])
+
+    assert result.exit_code == 1
+    assert result.stdout.splitlines() == [
+        "Add collection job submitted: job 1. Collection: 'my docs'",
+        "Track progress with: archon-search jobs show job 1",
+    ]
+    assert result.stderr == "Job FAILED: boom  again\n"
+
+
+@pytest.mark.parametrize("body", [{}, {"job_id": "j"}, []])
+def test_add_unexpectedTicket_exitsWithOneLine(body: object) -> None:
+    resp = httpx.Response(202, json=body)
+
+    with patch("archon_search.cli.collection.httpx.post", return_value=resp):
+        result = CliRunner().invoke(collection, ["add", "/some/path", "--api-key", "test-key"])
+
+    assert result.exit_code == 1
+    assert isinstance(result.exception, SystemExit)
+    assert result.stderr.startswith("Error: server returned unexpected response")
+
+
+@pytest.mark.parametrize(
+    ("final", "args", "exit_code"),
+    [
+        (None, ["--json"], 0),
+        ("DONE", ["--json", "--wait"], 0),
+        ("FAILED", ["--json", "--wait"], 1),
+        ("CANCELLED", ["--json", "--wait"], 1),
+        ("INTERRUPTED", ["--json", "--wait"], 0),
+    ],
+)
+def test_add_jsonAndWait(final: str | None, args: list[str], exit_code: int) -> None:
+    ticket = _add_job_response("job-j", "QUEUED")
+    finished = {**ticket, "status": final, "error": "boom\nagain"}
+    running = {**ticket, "status": "RUNNING", "progress": {"phase": "embed", "processed": 1, "total": 2}}
+    last = KeyboardInterrupt() if final == "INTERRUPTED" else httpx.Response(200, json=finished)
+
+    with (
+        patch("archon_search.cli.collection.httpx.post", return_value=httpx.Response(202, json=ticket)),
+        patch("archon_search.cli._helpers.httpx.get", side_effect=[httpx.Response(200, json=running), last]) as get,
+        patch("archon_search.cli._helpers.time.sleep"),
+    ):
+        result = CliRunner().invoke(collection, ["add", "/some/path", *args, "--api-key", "test-key"])
+
+    assert result.exit_code == exit_code, result.output
+    expected = finished if final in ("DONE", "FAILED", "CANCELLED") else ticket
+    assert json.loads(result.stdout) == expected
+    if final is None:
+        get.assert_not_called()
+        assert result.stderr == ""
+    else:
+        assert "embed: 1/2" in result.stderr
+    if exit_code:
+        assert f"Job {final}: boom again" in result.stderr
 
 
 def test_create_pipeline_not_a_module_attribute() -> None:

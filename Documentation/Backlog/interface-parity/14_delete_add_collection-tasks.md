@@ -194,7 +194,7 @@ flowchart LR
         - #integration_test — `test_restAdd_busyAnswers_keepRetryAfter_slotCountRight` — `POST /ingest` jobs counted (S5, S6)
         - #integration_test — `test_restAdd_failedIndexing_staysListed_syncIndexes` — S8
 
-- [ ] **FE-2** — CLI `collection add`: `--model`, `--json` (also with `--wait`), the server's reason, admin-key rule in the help #frontend-role
+- [x] **FE-2** — CLI `collection add`: `--model`, `--json` (also with `--wait`), the server's reason, admin-key rule in the help #frontend-role
     - Presentation · 4.0h
     - needs K1 · completes C6, S2, S24
     - In [collection.py](../../../archon_search/cli/collection.py): keep the `X-Ingested-By: cli` header, the lock-wait timeout, the two text lines and the `--wait` success line; `--json` with `--wait` uses `_poll_job_to_end` with progress on stderr, and prints the ticket when polling returns nothing.
