@@ -343,7 +343,8 @@ def test_mcp_delete_document_of_another_namespace_answers_like_a_missing_collect
         client, keys["b"], sessions["b"], "delete_document", {"doc_id": doc_id, "collection": "no-such-collection"}
     )
 
-    assert foreign == missing
+    assert foreign == {"error": f"Collection '{_COLLECTION}' not found", "code": "not_found"}
+    assert missing == {"error": "Collection 'no-such-collection' not found", "code": "not_found"}
     _assert_owner_untouched(client, keys)
 
 

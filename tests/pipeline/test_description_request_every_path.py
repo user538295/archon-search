@@ -226,7 +226,7 @@ class TestDocumentDelete:
 
         await pipeline.delete_document("a" * 64, _COLLECTION)
 
-        assert store.get_collection_meta.await_count == 1  # the existence check only
+        store.get_collection_meta.assert_not_awaited()
         store.touch_last_indexed.assert_not_awaited()
 
     @pytest.mark.asyncio

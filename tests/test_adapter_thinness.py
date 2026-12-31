@@ -46,7 +46,11 @@ The same check covers the document list bodies (S10), ``list_collection_document
 ``list_documents`` tool of ``mcp.py``, for the detail names plus the chunk-table reads, the store under either name, name validation,
 the chunk ACL rule and the default collection (:data:`_DOCUMENT_BANNED_NAMES`): ``DocumentsService`` owns them. The MCP
 tool is named like the banned store method, so the same own-name string is allowed. The factories
-``_shared_documents_service`` and ``_shared_collections_service`` may name ``store``, which they hand to their service.
+``_shared_documents_service`` and ``_shared_collections_service`` may name ``store``, which they hand to their service
+(the documents factory also ``pipeline``).
+
+The ``delete_document`` tool of ``mcp.py`` is scanned for those document names plus ``delete_document``, ``pipeline``,
+``collection_owners`` and ``is_valid_doc_id`` (:data:`_DELETE_BANNED_NAMES`); its own-name string is allowed too.
 
 Accepted blind spots of the import scan (a syntactic scan): ``importlib.import_module``, ``__import__``, ``getattr`` on a
 module, ``from pkg import *``, a module alias (``_v = validators``), a local name that shadows an import, and a forbidden module reached through an
@@ -136,13 +140,16 @@ _DOCUMENT_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
     "is_acl_allowed",
     "default_collection",
 }
+# Delete scope: the delete body also holds no delete call, pipeline, owner lookup or document-ID check.
+_DELETE_MCP_TOOL = "delete_document"
+_DELETE_BANNED_NAMES = _DOCUMENT_BANNED_NAMES | {"delete_document", "pipeline", "collection_owners", "is_valid_doc_id"}
 # The MCP tool is named like a banned store method and passes that name to its render, which names it in the schema error:
 # that one string is allowed.
 _OWN_NAME_CALLS = frozenset({"_render_detail", "_schema_error"})
 # What a helper a list, detail or documents body calls may name: the factory passes the state store on to the service.
 _SERVICE_HELPER_ALLOWED = {
     "_shared_collections_service": frozenset({"state_store", "store"}),
-    "_shared_documents_service": frozenset({"store"}),
+    "_shared_documents_service": frozenset({"store", "pipeline"}),
 }
 _WHOLE_MODULE_ADAPTERS = (_ROUTES_SEARCH, _ROUTES_SEARCH_WITH_CONTEXT, _ROUTES_EXPLAIN, _ROUTES_ROUTE, _ROUTES_JOBS, _SHIM)
 
@@ -450,6 +457,9 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         found |= service_name_violations(
             source, file, function, _DOCUMENT_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
         )
+    found |= service_name_violations(
+        mcp_source, _MCP, _DELETE_MCP_TOOL, _DELETE_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
+    )
     return found
 
 
@@ -626,6 +636,16 @@ async def list_documents(collection):
 """
 
 
+_CLEAN_DELETE_TOOL = """\
+@app.tool()
+async def delete_document(collection, doc_id):
+    outcome = await _shared_documents_service().delete(collection, doc_id, _get_request_identity())
+    if outcome is None:
+        return _schema_error("delete_document")
+    return DocumentDeleteResponse(deleted=outcome.deleted)
+"""
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
     bodies and the two document list bodies get their clean handlers unless the given source defines its own."""
@@ -650,6 +670,8 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_DETAIL_ROUTE}"
         if relative == _MCP and "def list_documents(" not in source:
             source += f"\n\n{_CLEAN_DOCUMENTS_TOOL}"
+        if relative == _MCP and "def delete_document(" not in source:
+            source += f"\n\n{_CLEAN_DELETE_TOOL}"
         if relative == _ROUTES_COLLECTIONS and "def list_collection_documents(" not in source:
             source += f"\n\n{_CLEAN_DOCUMENTS_ROUTE}"
         path.write_text(source, encoding="utf-8")
@@ -1319,3 +1341,18 @@ def test_documentAdapters_areThin(tmp_path: Path, file: str, clean: str, functio
     found = scan_adapters(_list_tree(tmp_path, file, preamble + _inject(clean, function, statement)))
 
     assert found == {ThinnessViolation(file, reported, f"function {function}")}
+
+
+_DELETE_NAMES = (*_DOCUMENT_NAMES, "delete_document", "pipeline", "collection_owners", "is_valid_doc_id")
+
+
+@pytest.mark.parametrize("name", _DELETE_NAMES)
+def test_documentDeleteTool_isThin(tmp_path: Path, name: str) -> None:
+    """Each banned name in a fake ``delete_document`` body is reported."""
+    expression = '"default"' if name == "default" else f"reader.{name}"
+    source = _inject(_CLEAN_DELETE_TOOL, _DELETE_MCP_TOOL, f"x = {expression}")
+
+    found = scan_adapters(_list_tree(tmp_path, _MCP, source))
+
+    # ``in``: a banned name that is also a fixture tool's name adds a ``helper`` violation beside the direct one.
+    assert ThinnessViolation(_MCP, f"documents {name}", f"function {_DELETE_MCP_TOOL}") in found

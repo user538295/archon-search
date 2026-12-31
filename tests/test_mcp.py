@@ -148,63 +148,6 @@ def test_get_collection_meta_excludes_description_embedding() -> None:
 
 
 # ---------------------------------------------------------------------------
-# B5 Task 4.2 — MCP delete_document: StoreBusyError mapping and namespace forwarding
-# ---------------------------------------------------------------------------
-
-
-def _make_pipeline_mock_with_delete(delete_side_effect=None, delete_return=0):
-    """Return a pipeline mock for delete_document tests."""
-    pipeline = MagicMock()
-    pipeline.delete_document = AsyncMock(
-        side_effect=delete_side_effect,
-        return_value=delete_return if delete_side_effect is None else None,
-    )
-    return pipeline
-
-
-def _get_delete_tool_fn(pipeline):
-    """Build a stub-backed app with the given pipeline and return delete_document tool fn."""
-    return stub_mcp_tool("delete_document", pipeline, "col1")
-
-
-def test_mcp_delete_document_maps_store_busy_to_store_busy_code() -> None:
-    """delete_document MCP handler returns code='store_busy' when store is busy."""
-    import asyncio
-
-    from archon_search.store import StoreBusyError
-
-    pipeline = _make_pipeline_mock_with_delete(delete_side_effect=StoreBusyError(timeout_s=0.1))
-    tool_fn = _get_delete_tool_fn(pipeline)
-
-    result = asyncio.run(tool_fn(doc_id="a" * 64, collection="col1"))
-
-    assert isinstance(result, dict)
-    assert result.get("code") == "store_busy"
-
-
-def test_mcp_delete_document_forwards_namespace() -> None:
-    """delete_document MCP handler uses the authenticated namespace.
-
-    BE-5: namespace now comes from _get_request_namespace() (authenticated namespace).
-    The explicit namespace parameter is validated against the authenticated one.
-    When they match, deletion proceeds with the authenticated namespace.
-    """
-    import asyncio
-    from unittest.mock import patch
-
-    pipeline = _make_pipeline_mock_with_delete(delete_return=1)
-    tool_fn = _get_delete_tool_fn(pipeline)
-
-    # Patch authenticated namespace to match the caller-supplied value
-    with patch("archon_search.server.mcp._get_request_namespace", return_value="tenant1"):
-        asyncio.run(tool_fn(doc_id="b" * 64, collection="col1", namespace="tenant1"))
-
-    pipeline.delete_document.assert_awaited_once()
-    _args, _kwargs = pipeline.delete_document.call_args
-    assert _kwargs.get("namespace") == "tenant1" or (len(_args) >= 3 and _args[2] == "tenant1")
-
-
-# ---------------------------------------------------------------------------
 # C6-1 — MCP tools must map EmbedderNotReadyError to code='embedder_not_ready'
 # instead of letting it fall into the generic except Exception -> 'internal_error'
 # ---------------------------------------------------------------------------
@@ -1907,61 +1850,6 @@ def test_update_collection_schema_drift_returns_schema_validation_error() -> Non
         side_effect=_fake_err,
     ):
         result = asyncio.run(tool_fn(collection_name="col1", embedding_model="new-model", ctx=ctx))
-
-    assert isinstance(result, dict)
-    assert result.get("code") == _ERR_SCHEMA
-
-
-# ---------------------------------------------------------------------------
-# Task 2.7 — Migrate delete_document tool
-# ---------------------------------------------------------------------------
-
-
-def _get_delete_document_tool_fn_v2(delete_return=1, delete_side_effect=None):
-    """Build a stub-backed MCP app and return the delete_document tool function."""
-    pipeline = MagicMock()
-    pipeline.delete_document = AsyncMock(
-        return_value=delete_return if delete_side_effect is None else None,
-        side_effect=delete_side_effect,
-    )
-    return stub_mcp_tool("delete_document", pipeline, "col1")
-
-
-def test_delete_document_returns_delete_schema_shape() -> None:
-    """delete_document returns a dict with a 'deleted' key."""
-    import asyncio
-
-    tool_fn = _get_delete_document_tool_fn_v2(delete_return=3)
-
-    result = asyncio.run(tool_fn(doc_id="doc1", collection="col1"))
-
-    assert isinstance(result, dict)
-    assert "deleted" in result
-    assert result["deleted"] == 3
-
-
-def test_delete_document_schema_drift_returns_schema_validation_error() -> None:
-    """delete_document returns schema_validation_error when DeleteDocumentSchema raises ValidationError."""
-    import asyncio
-    from unittest.mock import patch
-
-    from pydantic import ValidationError
-
-    from archon_search.server.mcp import _ERR_SCHEMA
-    from archon_search.server.mcp_schemas import DeleteDocumentSchema
-
-    try:
-        DeleteDocumentSchema.model_validate({"bad": 1})
-    except ValidationError as e:
-        _fake_err = e
-
-    tool_fn = _get_delete_document_tool_fn_v2(delete_return=1)
-
-    with patch(
-        "archon_search.server.mcp.DeleteDocumentSchema",
-        side_effect=_fake_err,
-    ):
-        result = asyncio.run(tool_fn(doc_id="doc1", collection="col1"))
 
     assert isinstance(result, dict)
     assert result.get("code") == _ERR_SCHEMA

@@ -175,11 +175,3 @@ class IngestResultSchema(BaseModel):
             warnings=r.warnings,
             code=r.code,
         )
-
-
-class DeleteDocumentSchema(BaseModel):
-    """Response shape for the ``delete_document`` MCP tool."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    deleted: int

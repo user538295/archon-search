@@ -80,7 +80,6 @@ from archon_search.progress import IndexingState, IndexingStatus
 from archon_search.server.authz import identity_of
 from archon_search.server.mcp_disconnect import CancelMcpToolOnDisconnectMiddleware
 from archon_search.server.mcp_schemas import (
-    DeleteDocumentSchema,
     ExcludedCollectionMcpSchema,
     IngestResultSchema,
     McpSearchResponse,
@@ -93,6 +92,7 @@ from archon_search.server.routes_export import is_ingesting_cancel_leftover
 from archon_search.server.schemas import (
     AclGateSchema,
     ContextChunkSchema,
+    DocumentDeleteResponse,
     blank_unrequested_metadata,
     render_collection_detail,
     render_collection_summary,
@@ -116,7 +116,10 @@ from archon_search.services.container import (
     build_route_service,
     build_search_service,
 )
-from archon_search.services.documents_service import DocumentsListCommand
+from archon_search.services.documents_service import (
+    DocumentsDeleteCommand,
+    DocumentsListCommand,
+)
 from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
@@ -138,6 +141,7 @@ from archon_search.services.search_command import (
     build_search_filters,
 )
 from archon_search.services.service_error import (
+    DOCUMENT_NOT_FOUND_DETAIL,
     EXPLAIN_FAILED_DETAIL,
     INTERNAL_ERROR_CODE,
     ROUTE_FAILED_DETAIL,
@@ -652,7 +656,7 @@ def create_app(
             )
         return collections_service
 
-    # Built on the first ``list_documents`` call, like the collections service; it works without a configuration too.
+    # Built on the first document tool call, like the collections service; it works without a configuration too.
     documents_service: DocumentsService | None = None
 
     def _shared_documents_service() -> DocumentsService:
@@ -1126,32 +1130,31 @@ def create_app(
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error("list_documents failed")
 
-    @app.tool()
-    async def delete_document(
-        doc_id: str,
-        collection: str | None = None,
-        namespace: str | None = None,
-    ) -> dict[str, Any]:
-        """Delete all chunks for a document from the store."""
-        _ns = _get_request_namespace()
-        if namespace is not None and namespace != _ns:
-            return McpErrorResponse(
-                error=f"namespace mismatch: caller authenticated as {_ns!r} but requested {namespace!r}",
-                code="forbidden",
-            )
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+    )
+    async def delete_document(collection: str, doc_id: str) -> dict[str, Any]:
+        """Remove one document from a collection's search index; ``deleted`` counts the removed chunks.
+
+        Only the index changes: the file stays on disk, and a later sync or reindex can add the document again.
+        ``doc_id`` comes from ``list_documents``. An unknown collection or document (an already deleted one included)
+        is a ``not_found`` error.
+        """
+        identity = _get_request_identity()
         try:
-            count = await pipeline.delete_document(
-                doc_id, collection or default_collection,
-                namespace=_ns,
+            outcome = await _shared_documents_service().delete(
+                DocumentsDeleteCommand(collection=collection, doc_id=doc_id), identity
             )
+            if outcome is None:
+                return McpErrorResponse(error=f"Collection {collection!r} not found", code="not_found")
+            if not outcome.deleted:
+                return McpErrorResponse(error=DOCUMENT_NOT_FOUND_DETAIL, code="not_found")
             try:
-                schema = DeleteDocumentSchema(deleted=count)
-                return schema.model_dump(mode="json")
+                return DocumentDeleteResponse(deleted=outcome.deleted).model_dump(mode="json")
             except ValidationError:
                 return _schema_error("delete_document")
-        except StoreBusyError as exc:
-            logger.warning("delete_document store busy: %s", exc)
-            return McpErrorResponse(error=str(exc), code="store_busy")
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error("delete_document failed")
 

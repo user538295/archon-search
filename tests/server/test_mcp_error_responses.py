@@ -128,9 +128,11 @@ async def test_list_documents_error_returns_structured_error() -> None:
 async def test_delete_document_error_returns_structured_error() -> None:
     """When pipeline.delete_document() raises, tool returns structured error dict."""
     pipeline = MagicMock()
+    pipeline.store.get_collection_meta = AsyncMock(return_value=MagicMock())
     pipeline.delete_document = AsyncMock(side_effect=RuntimeError("delete error"))
     app = _make_app(pipeline)
-    result = await app.tools["delete_document"](doc_id="doc1", collection=None)
+    result = await app.tools["delete_document"](doc_id="a" * 64, collection="col")
+    pipeline.delete_document.assert_awaited_once()
     assert isinstance(result, dict)
     assert result.get("code") == "internal_error"
 

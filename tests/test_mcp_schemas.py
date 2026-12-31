@@ -488,16 +488,3 @@ def test_ingest_result_schema_extra_forbid():
         IngestResultSchema.model_validate(
             {"doc_id": "d1", "chunks_created": 1, "status": "ok", "bad": True}
         )
-
-
-def test_delete_document_schema_fields():
-    from archon_search.server.mcp_schemas import DeleteDocumentSchema
-
-    assert set(DeleteDocumentSchema.model_fields.keys()) == {"deleted"}
-
-
-def test_delete_document_schema_extra_forbid():
-    from archon_search.server.mcp_schemas import DeleteDocumentSchema
-
-    with pytest.raises(ValidationError):
-        DeleteDocumentSchema.model_validate({"deleted": 1, "extra": "bad"})

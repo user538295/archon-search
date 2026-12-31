@@ -197,6 +197,8 @@ class _CatchAllCase(NamedTuple):
     detail: str
 
 
+_DOC_ID = "a" * 64
+
 _CATCH_ALL_CASES: list[_CatchAllCase] = [
     # search / search_with_context / explain answer their own fixed text, not INTERNAL_ERROR_DETAIL.
     _CatchAllCase("search-multi", "search", {"query": "q", "collections": ["a", "b"]}, "search_many", False,
@@ -213,7 +215,7 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
                   False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "store.list_documents", True,
                   INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, "delete_document",
+    _CatchAllCase("delete_document", "delete_document", {"doc_id": _DOC_ID, "collection": "col"}, "delete_document",
                   False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("update_collection", "update_collection",
                   {"collection_name": "col", "embedding_model": "m", "ctx": None}, "store.get_collection_meta", False,
@@ -232,8 +234,8 @@ async def test_catch_all_internal_error_does_not_echo_exception(
 ) -> None:
     pipeline = mock_pipeline()
     raiser = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
-    if case.tool == "list_documents":
-        _setup_detail(pipeline)  # the chunk read is reached only for a stored collection
+    if case.tool in ("list_documents", "delete_document"):
+        _setup_detail(pipeline)  # the chunk table is reached only for a stored collection
     owner = pipeline.store if case.raiser_attr.startswith("store.") else pipeline
     setattr(owner, case.raiser_attr.removeprefix("store."), raiser)
     extra: dict[str, Any] = {"config": _graph_config(), "graph_store": MagicMock()} if case.needs_graph else {}
@@ -418,6 +420,7 @@ def _setup_documents(pipeline: MagicMock) -> None:
 
 
 def _setup_delete(pipeline: MagicMock) -> None:
+    _setup_detail(pipeline)
     pipeline.delete_document = AsyncMock(return_value=1)
 
 
@@ -476,8 +479,8 @@ _SCHEMA_CASES: list[_SchemaCase] = [
     _SchemaCase("list_documents", "list_documents", {"collection": "col"}, _setup_documents,
                 lambda: patch.object(_mcp_module(), "render_documents_list_outcome",
                                      MagicMock(side_effect=_schema_validation_error()))),
-    _SchemaCase("delete_document", "delete_document", {"doc_id": "d", "collection": "col"}, _setup_delete,
-                lambda: patch.object(_mcp_module(), "DeleteDocumentSchema",
+    _SchemaCase("delete_document", "delete_document", {"doc_id": _DOC_ID, "collection": "col"}, _setup_delete,
+                lambda: patch.object(_mcp_module(), "DocumentDeleteResponse",
                                      MagicMock(side_effect=_schema_validation_error()))),
     _SchemaCase("update_collection", "update_collection",
                 {"collection_name": "col", "embedding_model": "m", "ctx": None}, _setup_update_collection,

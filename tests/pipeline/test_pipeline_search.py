@@ -86,7 +86,7 @@ async def test_pipeline_delete_document(connected_store, col_name, tmp_path):
     md_file = tmp_path / "del_doc.md"
     md_file.write_text("# Delete Test\n\nContent to be deleted.\n" * 5)
 
-    # Use ingest_directory so collection meta is written (required by delete_document namespace guard)
+    # Use ingest_directory so collection meta is written (delete_document subtracts its counts)
     results = await pipeline.ingest_directory(tmp_path, col_name, embedder=pipeline._global_embedder)
     assert len(results) == 1
     result = results[0]
@@ -1001,7 +1001,7 @@ async def test_search_with_context_still_works_after_type_change(connected_store
 
 
 # ===========================================================================
-# namespace guard for get_all_collections_meta, delete_document
+# namespace handling of get_all_collections_meta, delete_document
 # ===========================================================================
 
 
@@ -1037,8 +1037,8 @@ async def test_get_all_collections_meta_filters_by_namespace() -> None:
 
 
 @pytest.mark.asyncio
-async def test_delete_document_wrong_namespace_raises() -> None:
-    """delete_document raises ValueError when collection is not in the requested namespace."""
+async def test_delete_document_forwards_namespace_to_store() -> None:
+    """delete_document delegates to the store, which owns the ownership check, under the given namespace."""
     from unittest.mock import AsyncMock, MagicMock
 
     from archon_search.chunker import DocumentChunker
@@ -1046,39 +1046,6 @@ async def test_delete_document_wrong_namespace_raises() -> None:
     from archon_search.pipeline import SearchPipeline
 
     store = MagicMock()
-    store.get_collection_meta = AsyncMock(return_value=None)
-    store.delete_document = AsyncMock()
-
-    pipeline = SearchPipeline(
-        store=store,
-        embedder=make_embedder(),
-        reranker=make_reranker(),
-        chunker=DocumentChunker(chunk_size=128),
-        parser=DocumentParser(),
-        top_k_retrieve=10,
-        top_k_return=5,
-    )
-
-    doc_id = "a" * 64
-    with pytest.raises(ValueError, match="not found in namespace"):
-        await pipeline.delete_document(doc_id, "col-a", namespace="tenantB")
-
-    store.delete_document.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_delete_document_correct_namespace_succeeds() -> None:
-    """delete_document delegates to store when collection belongs to the correct namespace."""
-    from unittest.mock import AsyncMock, MagicMock
-
-    from archon_search.chunker import DocumentChunker
-    from archon_search.collection_meta import CollectionMeta
-    from archon_search.parser import DocumentParser
-    from archon_search.pipeline import SearchPipeline
-
-    meta = CollectionMeta(name="col-a", namespace="tenantA")
-    store = MagicMock()
-    store.get_collection_meta = AsyncMock(return_value=meta)
     store.delete_document = AsyncMock(return_value=3)
 
     pipeline = SearchPipeline(

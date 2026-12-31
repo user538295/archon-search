@@ -501,55 +501,23 @@ async def test_import_collection_uses_resolved_namespace(tmp_path, monkeypatch) 
 
 @pytest.mark.asyncio
 async def test_delete_document_uses_resolved_namespace() -> None:
-    """delete_document tool falls back to resolved namespace when namespace param is not given."""
+    """delete_document deletes under the authenticated namespace."""
     import archon_search.server.mcp as mcp_module
+    from archon_search.collection_meta import CollectionMeta
 
     pipeline = MagicMock()
+    pipeline.store.get_collection_meta = AsyncMock(return_value=CollectionMeta(name="col1", namespace="ns-del"))
     pipeline.delete_document = AsyncMock(return_value=1)
 
     with stubbed_fastmcp():
         app = mcp_module.create_app(pipeline, "default", writer=None)
         fn = app.tools["delete_document"]
 
-    with _patch_namespace("ns-del"):
-        # Call without explicit namespace parameter — should use resolved namespace
-        await fn(doc_id="d" * 64, collection="col1")
+    with _patch_identity("ns-del"):
+        result = await fn(doc_id="d" * 64, collection="col1")
 
-    pipeline.delete_document.assert_called_once()
-    call_kwargs = pipeline.delete_document.call_args
-    ns_passed = call_kwargs.kwargs.get("namespace")
-    assert ns_passed == "ns-del", (
-        f"pipeline.delete_document must fall back to resolved namespace 'ns-del', got {call_kwargs}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# test_delete_document_namespace_mismatch_returns_forbidden
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_delete_document_namespace_mismatch_returns_forbidden() -> None:
-    """delete_document returns forbidden when caller supplies a namespace that differs from authenticated."""
-    import archon_search.server.mcp as mcp_module
-
-    pipeline = MagicMock()
-    pipeline.delete_document = AsyncMock(return_value=1)
-
-    with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
-        fn = app.tools["delete_document"]
-
-    # Authenticated namespace is "ns-real"; caller passes "ns-attacker"
-    with _patch_namespace("ns-real"):
-        result = await fn(doc_id="d" * 64, collection="col1", namespace="ns-attacker")
-
-    assert isinstance(result, dict), "Result must be a dict (error response)"
-    assert result.get("code") == "forbidden", (
-        f"delete_document with mismatched namespace must return code='forbidden', got {result}"
-    )
-    # pipeline must NOT have been called — rejection is upfront
-    pipeline.delete_document.assert_not_called()
+    assert result == {"deleted": 1}
+    pipeline.delete_document.assert_awaited_once_with("d" * 64, "col1", "ns-del", visible_to=None)
 
 
 # ---------------------------------------------------------------------------

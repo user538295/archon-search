@@ -400,6 +400,12 @@ class DocumentInfoItem(BaseModel):
     scopes: list[str] = []
 
 
+class DocumentDeleteResponse(BaseModel):
+    """Response of a document delete; ``deleted`` counts the removed chunks."""
+
+    deleted: int
+
+
 class DocumentListResponse(BaseModel):
     """Response for GET /collections/{name}/documents (E0c BE-6).
 

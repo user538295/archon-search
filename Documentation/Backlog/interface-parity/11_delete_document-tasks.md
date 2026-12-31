@@ -123,7 +123,7 @@ flowchart LR
         - #integration_test — `test_documentsDelete_neverSyncedFolder` — 0 for the default namespace, with or without a leftover table; not visible to another namespace's normal key; a leftover table not in the config is not visible
         - #integration_test — `test_documentsDelete_adminRemovesOwnHiddenDocument` — a document hidden from the admin's namespace goes (S9)
 
-- [ ] **BE-4** — Move MCP `delete_document` in [mcp.py](../../../archon_search/server/mcp.py) to the service (C4) and drop the pipeline's metadata-row precheck in the same commit #backend-role
+- [x] **BE-4** — Move MCP `delete_document` in [mcp.py](../../../archon_search/server/mcp.py) to the service (C4) and drop the pipeline's metadata-row precheck in the same commit #backend-role
     - Interface Adapter · 6.0h
     - needs BE-3 · completes C4, S4, S15, S16, S17, S18, S19, S28, S29
     - Required `collection` and `doc_id`, full identity, no `default_collection`, the plan's annotations, a description that says the file stays and can return.
