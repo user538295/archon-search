@@ -19,6 +19,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from archon_search._types import CollectionInfo, IngestResult
+from archon_search.collection_meta import CollectionMeta
 from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.progress import (
     CollectionProgress,
@@ -28,6 +29,7 @@ from archon_search.progress import (
 from archon_search.store import SearchStore
 from archon_search.sync import (
     SearchCollectionSync,
+    collection_sync_busy_detail,
     collection_sync_failed_detail,
     manifest_remove_entry,
     record_folder_names,
@@ -184,6 +186,79 @@ async def test_a_collection_removed_from_the_config_before_the_sync_reaches_it_i
     assert any(
         _SECOND in record.getMessage() and "no longer configured" in record.getMessage() for record in caplog.records
     ), [record.getMessage() for record in caplog.records]
+
+
+@pytest.mark.parametrize("site", _SITES)
+async def test_sync_skipsCollectionWithActiveJob(tmp_path: Path, site: str) -> None:
+    """A job that may still write the collection (an add's ingest) is never joined by a sync; the others are synced."""
+    job_store = MagicMock()
+    job_store.find_active_collection_job.side_effect = lambda name, _namespace: (
+        MagicMock(job_id="j-1") if name == _FIRST else None
+    )
+    world = _site(tmp_path, site, job_store=job_store)
+
+    result = await world.syncer.sync(world.configured)
+
+    assert result.errors == [collection_sync_busy_detail(_FIRST)]
+    assert [call.args[1] for call in world.write_call.call_args_list] == [_SECOND]
+    assert _FIRST not in [*result.added, *result.updated]
+    assert not world.pipeline.store._active_writers
+
+
+@pytest.mark.parametrize("site", ("resume", "update"))
+async def test_a_collection_skipped_for_a_job_stays_managed_and_is_dropped_once_gone_from_the_config(
+    tmp_path: Path, site: str
+) -> None:
+    job_store = MagicMock()
+    job_store.find_active_collection_job.return_value = MagicMock(job_id="j-1")
+    world = _site(tmp_path, site, job_store=job_store)
+    managed = {name: str(source) for name, source in world.sources.items()}
+    _write_manifest(tmp_path, managed)
+
+    await world.syncer.sync(world.configured)
+
+    assert _read_manifest(tmp_path) == managed
+
+    job_store.find_active_collection_job.return_value = None
+    world.configured.remove(str(world.sources[_FIRST]))
+    result = await world.syncer.sync(world.configured)
+
+    assert result.removed == [_FIRST]
+
+
+async def test_a_collection_whose_lock_is_taken_after_the_registration_is_not_written(tmp_path: Path) -> None:
+    """A job retry that took the lock while the config was checked is still PENDING, so the job store does not name it."""
+    world = _site(tmp_path, "new")
+    lock = world.pipeline.store.lock_for(_FIRST)
+    real_is_configured = world.syncer.is_configured
+
+    async def is_configured_while_the_retry_takes_the_lock(name: str, path: str) -> bool:
+        if name == _FIRST:
+            await lock.acquire()
+        return await real_is_configured(name, path)
+
+    world.syncer.is_configured = is_configured_while_the_retry_takes_the_lock
+
+    result = await world.syncer.sync(world.configured)
+
+    assert result.added == [_SECOND]
+    assert result.errors == [collection_sync_busy_detail(_FIRST)]
+    assert [call.args[1] for call in world.write_call.call_args_list] == [_SECOND]
+
+
+@pytest.mark.parametrize("site", _SITES)
+async def test_the_job_check_names_the_recorded_namespace(tmp_path: Path, site: str) -> None:
+    job_store = MagicMock()
+    job_store.find_active_collection_job.return_value = None
+    world = _site(tmp_path, site, job_store=job_store)
+    world.pipeline.store.get_all_collections_meta.return_value = [
+        CollectionMeta(name=_FIRST, namespace="team", active_embedding_model="")
+    ]
+
+    await world.syncer.sync(world.configured)
+
+    job_store.find_active_collection_job.assert_any_call(_FIRST, "team")
+    job_store.find_active_collection_job.assert_any_call(_SECOND, DEFAULT_NAMESPACE)
 
 
 async def test_changes_seen_before_a_delete_and_readd_are_detected_again_before_the_write(tmp_path: Path) -> None:
@@ -367,7 +442,9 @@ async def test_a_deferred_drop_follows_the_manifest_as_it_is_at_the_last_write(t
     """A ``DELETE`` that succeeds once the job ended removes the entry: the sync must not restore it. A manifest that
     cannot be read says nothing about a ``DELETE``, so the entry the sync started with is kept."""
     job_store = MagicMock()
-    job_store.find_active_collection_job.return_value = MagicMock(job_id="j-1")
+    job_store.find_active_collection_job.side_effect = lambda name, _namespace: (
+        MagicMock(job_id="j-1") if name == _OLD else None
+    )
     syncer, pipeline = _drop_world(tmp_path, job_store=job_store)
     source = _source(tmp_path, _FIRST)
 

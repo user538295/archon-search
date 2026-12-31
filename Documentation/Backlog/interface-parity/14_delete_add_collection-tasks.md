@@ -286,7 +286,7 @@ flowchart LR
         - #unit_test — `test_record_onlyIngestedFiles_editedAndRemovedOutOfDate` — `DONE` and `FAILED` (S36)
         - #integration_test — `test_ingestTask_perFileCallback_reportsIngestedOnly` — failed and skipped files are not reported (S36)
 
-- [ ] **BE-12** — Make the startup sync and `POST /sync` skip a collection a job may still write #backend-role
+- [x] **BE-12** — Make the startup sync and `POST /sync` skip a collection a job may still write #backend-role
     - Use Case · 2.0h
     - needs K1 · completes S29
     - In `_write_collection` of [sync.py](../../../archon_search/sync.py), after the writer registration, use `find_active_collection_job`; the watcher path `sync_collection` stays as it is.

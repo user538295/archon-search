@@ -645,6 +645,7 @@ class TestS15_10_LegacyHistoryPathMigration:
         mock_pipeline.store.rebuild_fts_index = AsyncMock()
         mock_pipeline.store.optimize_fts = AsyncMock()
         mock_pipeline.store.get_dominant_language = AsyncMock(return_value="en")
+        mock_pipeline.store.lock_for.return_value = asyncio.Lock()
         mock_pipeline.store.supports_incremental_fts_delete = True
         mock_pipeline.delete_by_source_path = AsyncMock()
         mock_pipeline.ingest_directory = AsyncMock(return_value=[])
@@ -701,6 +702,7 @@ class TestS15_10b_BothTablesExistNoMigration:
         mock_pipeline.store.rebuild_fts_index = AsyncMock()
         mock_pipeline.store.optimize_fts = AsyncMock()
         mock_pipeline.store.get_dominant_language = AsyncMock(return_value="en")
+        mock_pipeline.store.lock_for.return_value = asyncio.Lock()
         mock_pipeline.store.supports_incremental_fts_delete = True
         mock_pipeline.delete_by_source_path = AsyncMock()
         mock_pipeline.ingest_directory = AsyncMock(return_value=[])

@@ -24,8 +24,13 @@ from archon_search.server._ingest_lock import COLLECTION_WRITER_IN_PROGRESS_DETA
 from archon_search.server.app import _run_startup_sync, create_app
 from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import SearchStore
-from archon_search.sync import path_to_collection_name
-from archon_search.types import JobStatus
+from archon_search.sync import (
+    SyncResult,
+    collection_sync_busy_detail,
+    path_to_collection_name,
+)
+from archon_search.types import JobStatus, SyncJob
+from tests._parked_lock import parked_waiters
 from tests.integration.conftest import make_real_pipeline
 
 pytestmark = pytest.mark.integration
@@ -66,21 +71,23 @@ class _World:
             headers={"Authorization": f"Bearer {key}"},
         )
 
-    async def start_sync(self, entry_point: str, client: httpx.AsyncClient) -> Awaitable[Any]:
+    async def start_sync(
+        self, entry_point: str, client: httpx.AsyncClient, *, startup_status: JobStatus = JobStatus.DONE
+    ) -> Awaitable[Any]:
         """Start a sync the way the server does; return an awaitable that settles when it ends, with its result."""
         if entry_point == "startup_sync":
             cols = list(self.app.state.config.pinned_collections) + list(self.app.state.config.collections)
             task = asyncio.create_task(_run_startup_sync(self.app.state.job_store, self.app.state, cols))
             self.app.state._background_tasks.add(task)
-            return self._startup_result(task)
+            return self._startup_result(task, startup_status)
         accepted = await client.post("/sync")
         assert accepted.status_code == 202, accepted.text
         return self._job_result(accepted.json()["job_id"])
 
-    async def _startup_result(self, task: asyncio.Task[None]) -> dict[str, Any]:
+    async def _startup_result(self, task: asyncio.Task[None], status: JobStatus) -> dict[str, Any] | None:
         await task
-        job = next(job for job in self.app.state.job_store.list() if job.kind == "sync")
-        assert job.status == JobStatus.DONE, job
+        job = next(job for job in self.app.state.job_store.list() if isinstance(job, SyncJob))
+        assert job.status == status, job
         return job.result
 
     async def _job_result(self, job_id: str) -> dict[str, Any]:
@@ -236,3 +243,39 @@ async def test_the_sync_does_not_drop_a_collection_gone_from_the_config_while_a_
 
         assert dropped["removed"] == [world.first]
         assert dropped["errors"] == []
+
+
+@pytest.mark.parametrize("entry_point", _ENTRY_POINTS)
+async def test_sync_duringPendingAdd_doesNotIngest(
+    world: _World, entry_point: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S29: an add holds the collection lock with its job still PENDING; a sync started then waits for the lock,
+    finds the job the add's task claimed before releasing it, and does not ingest beside it."""
+    world.release_writer.set()
+    job_store: JobStore = world.app.state.job_store
+    lock = world.store.lock_for(world.first)
+    # A startup sync with errors ends FAILED with no result on its job: read what sync() itself returned.
+    results: list[SyncResult] = []
+    real_sync = world.app.state.collection_sync.sync
+
+    async def recording_sync(*args: Any, **kwargs: Any) -> SyncResult:
+        results.append(await real_sync(*args, **kwargs))
+        return results[-1]
+
+    monkeypatch.setattr(world.app.state.collection_sync, "sync", recording_sync)
+    async with world.client() as client:
+        async with lock:
+            job = job_store.create(path=str(world.sources[world.first]), collection=world.first)
+            settled = await world.start_sync(entry_point, client, startup_status=JobStatus.FAILED)
+
+            async def sync_waits_for_the_lock() -> None:
+                while not parked_waiters(lock):
+                    await asyncio.sleep(0.01)
+
+            await _within_timeout(sync_waits_for_the_lock())
+            job_store.transition(job.job_id, {JobStatus.PENDING}, JobStatus.RUNNING)
+
+        await _within_timeout(settled)
+
+        assert [(r.added, r.errors) for r in results] == [([world.second], [collection_sync_busy_detail(world.first)])]
+        assert not await world.exists(world.first)

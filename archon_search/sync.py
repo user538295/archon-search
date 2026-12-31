@@ -54,10 +54,10 @@ def collection_sync_failed_detail(name: str) -> str:
 
 
 def collection_sync_busy_detail(name: str) -> str:
-    """Wire-facing error for a collection the sync did not write because its collection lock was not acquired in time.
+    """Wire-facing error for a collection the sync did not write because another write was using it.
 
-    It is ``SyncResult.errors`` (``POST /sync`` job ``result["errors"]``) only: another write held the lock, and the
-    collection stays as it was until the next sync.
+    Its collection lock was not acquired in time or was held, or a job may still write it. It is ``SyncResult.errors``
+    (``POST /sync`` job ``result["errors"]``) only: the sync leaves the collection as it was until the next one.
     """
     return f"sync of collection {name!r} skipped: the collection is busy with another write; the next sync retries it"
 
@@ -404,9 +404,9 @@ class SearchCollectionSync:
         configured_paths: Callable[[], Iterable[str]] | None = None,
     ) -> None:
         """
-        *job_store* is consulted before the sync drops a collection gone from the config
+        *job_store* is consulted before the sync writes a collection or drops one gone from the config
         (``JobStore.find_active_collection_job``, as ``DELETE /collections/{name}`` does); without it only registered
-        writers refuse the drop. *configured_paths* returns the paths the live config holds now: a collection whose
+        writers refuse a drop. *configured_paths* returns the paths the live config holds now: a collection whose
         name those paths no longer give its folder — ``DELETE /collections/{name}`` removed it after the sync's list
         was taken, and it may since have been added under another name — is not written. Without it the sync's own list
         is trusted.
@@ -444,9 +444,10 @@ class SearchCollectionSync:
         9. Update manifest atomically, keeping no name the live config no longer gives its folder.
 
         Each collection's write runs as a registered writer of that collection (``SearchStore.collection_writer``),
-        for that write only, and is skipped when the live config no longer maps its name to its path — see
-        :meth:`_write_collection`. ``DELETE /collections/{name}`` therefore refuses while the collection is being
-        written, and a collection it removed before the sync reached it is not re-created.
+        for that write only, and is skipped when the live config no longer maps its name to its path, or (reported in
+        ``errors``) while another write is using the collection — see :meth:`_write_collection`.
+        ``DELETE /collections/{name}`` therefore refuses while the collection is being written, and a collection it
+        removed before the sync reached it is not re-created.
 
         A write embeds with the model the collection's record names once the writer is registered (the global model
         without a record). One whose record cannot be read, or whose model cannot be loaded, writes nothing and is
@@ -508,6 +509,9 @@ class SearchCollectionSync:
         skipped = existing - managed_names - desired.keys()
         result.skipped.extend(sorted(skipped))
 
+        # Managed names not written because another write was using them; they stay in the manifest (step 9).
+        busy: set[str] = set()
+
         # Step 6: ingest new collections
         to_add = desired.keys() - existing
         successfully_added: set[str] = set()
@@ -526,6 +530,7 @@ class SearchCollectionSync:
                     name, p, progress_cb, CollectionProgress, IndexingStatus,
                     namespace=name_to_ns.get(name, DEFAULT_NAMESPACE),
                 ),
+                namespace=name_to_ns.get(name, DEFAULT_NAMESPACE),
             )
             if not still_configured:
                 continue
@@ -534,6 +539,8 @@ class SearchCollectionSync:
                 successfully_added.add(name)
             else:
                 result.errors.append(error)
+                if error == collection_sync_busy_detail(name):
+                    busy.add(name)
 
         # Step 6.5: resume incomplete existing collections
         to_resume: set[str] = set()
@@ -560,6 +567,7 @@ class SearchCollectionSync:
                     name, p, progress_cb, CollectionProgress, IndexingStatus,
                     namespace=name_to_ns.get(name, DEFAULT_NAMESPACE),
                 ),
+                namespace=name_to_ns.get(name, DEFAULT_NAMESPACE),
             )
             if not still_configured:
                 continue
@@ -568,6 +576,8 @@ class SearchCollectionSync:
                 successfully_added.add(name)
             else:
                 result.errors.append(error)
+                if error == collection_sync_busy_detail(name):
+                    busy.add(name)
 
         # Step 7: check existing DONE collections for file changes
         # (only when state_store is available; without it we can't track mtimes)
@@ -603,6 +613,7 @@ class SearchCollectionSync:
                             name, p, _ns, changes, progress_cb,
                             stored_chunks=name_to_chunk_count.get(name, 0),
                         ),
+                        namespace=_ns,
                     )
                     if not still_configured:
                         continue  # in to_update, so neither unchanged nor managed
@@ -611,13 +622,16 @@ class SearchCollectionSync:
                         successfully_updated.add(name)
                     else:
                         result.errors.append(error)
+                        if error == collection_sync_busy_detail(name):
+                            busy.add(name)
 
         # Step 8: unchanged
         unchanged = to_check - to_update
         result.unchanged.extend(sorted(unchanged))
 
         # Step 9: update manifest atomically. A DELETE made while this sync ran must stay: a name the live config no
-        # longer gives its folder is left out, and so is a deferred drop whose entry the DELETE already removed.
+        # longer gives its folder is left out, and so is a deferred drop or busy skip whose entry the DELETE already
+        # removed.
         # No await from here to the write, so no DELETE can fall between the check and the write.
         live = None if self._configured_paths is None else self.build_desired(list(self._configured_paths()))
         new_manifest = {
@@ -626,11 +640,12 @@ class SearchCollectionSync:
             if (name in successfully_added or name in unchanged or name in successfully_updated)
             and (live is None or live.get(name) == path_str)
         }
-        if deferred_drops:
+        retained = deferred_drops | busy
+        if retained:
             on_disk = _read_name_map_or_none(manifest_path)
             # An unreadable manifest says nothing about a DELETE: keep what the sync started with.
             kept = manifest if on_disk is None else on_disk
-            new_manifest.update((name, kept[name]) for name in deferred_drops & kept.keys())
+            new_manifest.update((name, kept[name]) for name in retained & kept.keys())
         self._write_manifest(manifest_path, new_manifest)
 
         return result
@@ -1316,8 +1331,13 @@ class SearchCollectionSync:
         name: str,
         path: str,
         write: Callable[[], Awaitable[str | None]],
+        namespace: str = DEFAULT_NAMESPACE,
     ) -> tuple[bool, str | None]:
-        """Run *write*, one collection's ingest or update, as a registered writer of *name*; skip a deleted collection.
+        """Run *write*, one collection's ingest or update, as a registered writer of *name*; skip a deleted or busy one.
+
+        A collection is not written when, at the check made just before the write, a job may still write it
+        (``JobStore.find_active_collection_job``, an add's first indexing for one) or its lock is held (a job about to
+        claim it). A job that starts after that check is not covered and can run beside the write.
 
         A sync creates no job and names no collection to ``JobStore.find_active_collection_job``, yet it writes every
         collection it started with, and the pipeline re-creates a missing table and meta row. It therefore registers
@@ -1331,11 +1351,14 @@ class SearchCollectionSync:
         Returns:
             ``(still_configured, error)``: ``(False, None)`` when *name* no longer names *path* in the config (nothing
             written, not an error); ``(True, <wire-facing error>)`` when its collection lock was not acquired within
-            ``INGEST_LOCK_TIMEOUT_S`` (nothing written; the next sync retries); otherwise ``(True, write()'s result)``.
+            ``INGEST_LOCK_TIMEOUT_S``, its lock is held at the check or a job may still write it (nothing written; the
+            next sync retries); otherwise ``(True, write()'s result)``.
         """
         async with AsyncExitStack() as stack:
+            registered = False
             try:
                 await stack.enter_async_context(self._pipeline.store.collection_writer(name))
+                registered = True
             except StoreBusyError:
                 logger.warning(
                     "sync: collection %r skipped — its collection lock was not acquired in time; the next sync retries it",
@@ -1351,6 +1374,24 @@ class SearchCollectionSync:
                     "sync: collection %r skipped — its folder is no longer configured under that name (deleted)", name
                 )
                 return False, None
+            # Both checks come after the registration, which waits for the lock an add holds while its job is PENDING
+            # (not counted), and have no await up to the write. The registration released the lock, so a held one is
+            # another writer's: a job retry holds it until it has claimed RUNNING.
+            if registered and self._pipeline.store.lock_for(name).locked():
+                logger.warning(
+                    "sync: collection %r skipped — its collection lock is held by another write; the next sync retries it",
+                    name,
+                )
+                return True, collection_sync_busy_detail(name)
+            active_job = (
+                self._job_store.find_active_collection_job(name, namespace) if self._job_store is not None else None
+            )
+            if active_job is not None:
+                logger.warning(
+                    "sync: collection %r skipped — %s %s is %s; the next sync retries it",
+                    name, type(active_job).__name__, active_job.job_id, active_job.status.value,
+                )
+                return True, collection_sync_busy_detail(name)
             return True, await write()
 
     async def _drop_if_idle(self, name: str, namespace: str) -> bool:

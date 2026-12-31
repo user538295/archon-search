@@ -128,7 +128,7 @@ COLLECTION_WRITING_JOB_STATUSES: dict[type[IngestJob], frozenset[JobStatus]] = {
 #: - ``DeleteJob``: legacy; nothing creates or runs one any more.
 #: - ``SyncJob``: names no collection (``collection`` is always ""), though a RUNNING sync writes (and may drop)
 #:   collections: it registers in ``SearchStore.collection_writer`` around each collection's write instead
-#:   (``SearchCollectionSync._write_collection``), and consults ``find_active_collection_job`` before it drops one.
+#:   (``SearchCollectionSync._write_collection``), and consults ``find_active_collection_job`` before it writes or drops one.
 #: - ``DescriptionJob``: a describe run reads the table and settles through the guarded ``write_description`` (which
 #:   re-reads the row under the collection lock); a collection dropped meanwhile makes it settle ``collectionMissing``
 #:   and write nothing, so it must not hold DELETE /collections/{name} up (S87).
