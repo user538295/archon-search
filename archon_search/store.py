@@ -112,9 +112,17 @@ class CollectionOwnershipError(Exception):
         self.namespace = namespace
 
 
+class DocumentHidden(Exception):
+    """``delete_document`` was given a ``visible_to`` namespace that may see none of the document's chunks.
+
+    Nothing was removed. Raised rather than returning 0, so the caller runs no follow-up for a document it must not
+    touch.
+    """
+
+
 @contextmanager
 def _translate_read_errors(collection: str) -> Iterator[None]:
-    """Turn any failure of a port read into :class:`StoreReadError` (cause chained); an ownership refusal passes through."""
+    """Turn any failure of a read into :class:`StoreReadError` (cause chained); an ownership refusal passes through."""
     try:
         yield
     except CollectionOwnershipError:
@@ -200,7 +208,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _CHUNK_ID_RE = re.compile(r"[a-f0-9]{64}-[0-9]{6}")  # matched with fullmatch: no trailing "\n"
-_DOC_ID_RE = re.compile(r"^[a-f0-9]{64}$")
+_DOC_ID_RE = re.compile(r"[a-f0-9]{64}")  # matched with fullmatch: no trailing "\n"
 _COLLECTION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$")
 _ARCHON_PREFIX = "_archon_"
 _META_TABLE = "_archon_collection_meta"
@@ -430,6 +438,11 @@ def elementwise_sum(vectors: list[list[float]]) -> list[float]:
 def is_valid_chunk_id(chunk_id: object) -> bool:
     """Return whether *chunk_id* is a ``str`` of the ``<64 hex doc_id>-<6-digit index>`` form ``ingest_chunks`` accepts."""
     return isinstance(chunk_id, str) and _CHUNK_ID_RE.fullmatch(chunk_id) is not None
+
+
+def is_valid_doc_id(doc_id: str) -> bool:
+    """Whether *doc_id* is 64 lowercase hex characters: what every store method validates before it reads by it."""
+    return _DOC_ID_RE.fullmatch(doc_id) is not None
 
 
 def doc_id_for_source_path(source_path: Path | str) -> str:
@@ -2281,14 +2294,14 @@ class SearchStore:
         self, db: lancedb.db.AsyncConnection, collection: str, doc_id: str
     ) -> list[list[float]]:
         # Caller must hold lock_for(collection)
-        if not _DOC_ID_RE.match(doc_id):
+        if not is_valid_doc_id(doc_id):
             raise ValueError(f"Invalid doc_id: {doc_id!r} — must be 64 hex chars")
         self._validate_collection(collection)
         try:
             table = await db.open_table(collection)
         except ValueError:
             return []
-        # doc_id validated above by _DOC_ID_RE; _where_eq is defense-in-depth
+        # doc_id validated above by is_valid_doc_id; _where_eq is defense-in-depth
         rows = await table.query().where(_where_eq("doc_id", doc_id)).select(["vector", "doc_id"]).to_list()
         # Guard against rows where the vector column is unexpectedly absent/null
         # (LanceDB schema enforces non-null, but defensive filter prevents bad list(None) calls)
@@ -2994,9 +3007,10 @@ class SearchStore:
         doc_id: str,
         namespace: str = DEFAULT_NAMESPACE,
         *,
+        visible_to: str | None = None,
         skip_fts_optimize: bool = False,
     ) -> int:
-        """Delete all chunks for *doc_id* from *collection*.
+        """Delete all chunks for *doc_id* from *collection*, hidden ones included.
 
         Parameters
         ----------
@@ -3007,17 +3021,33 @@ class SearchStore:
         namespace:
             The caller's namespace: it must own *collection* (:class:`CollectionOwnershipError` otherwise, before any
             row is touched), and it keys the centroid bookkeeping.
+        visible_to:
+            When given, a document that has chunks, none of which passes ``is_acl_allowed`` for this namespace, is
+            refused (:class:`DocumentHidden`). Checked under the collection lock; a table without an ``acl`` column
+            hides nothing. ``None`` (ingest replace, sync, maintenance) deletes whatever the chunk ACLs say.
         skip_fts_optimize:
             When ``True``, suppress the post-delete FTS maintenance call.
             Pass ``True`` from ingest paths that will call ``optimize_fts``
             (or ``rebuild_fts_index`` under Plan B) separately at batch end,
             to avoid redundant per-file FTS operations.  Default ``False``
             maintains FTS coherence on standalone deletes.
+
+        Returns:
+            The number of chunks removed: 0 for no table or no such document.
+
+        Raises:
+            DocumentHidden: *visible_to* may see none of the document's chunks; nothing is removed.
+            StoreReadError: the ownership or ACL read failed; nothing is removed.
+            CollectionOwnershipError: another namespace owns *collection*.
+            StoreBusyError: the collection lock was not acquired in time.
+            RuntimeError: if the store is not connected.
+            ValueError: if *collection*, *doc_id* or *namespace* is invalid.
         """
         self._validate_collection(collection)
         db = self._require_connected()
-        if not _DOC_ID_RE.match(doc_id):
+        if not is_valid_doc_id(doc_id):
             raise ValueError(f"Invalid doc_id: {doc_id!r} — must be 64 hex chars")
+        _validate_namespace(namespace)
         lock = self.lock_for(collection)
         try:
             await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
@@ -3025,17 +3055,23 @@ class SearchStore:
             raise StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S) from e
         count: int = 0
         try:
-            await self._require_collection_access(db, collection, namespace)
+            with _translate_read_errors(collection):
+                await self._require_collection_access(db, collection, namespace)
             try:
                 table = await db.open_table(collection)
             except ValueError:
                 return 0
+            if visible_to is not None:
+                with _translate_read_errors(collection):
+                    hidden = await self._is_document_hidden(table, doc_id, visible_to)
+                if hidden:
+                    raise DocumentHidden
             del_vectors = await self._do_fetch_doc_vectors_unlocked(db, collection, doc_id)
-            # doc_id validated upstream by _DOC_ID_RE; _where_eq is defense-in-depth
+            # doc_id validated above by is_valid_doc_id; _where_eq is defense-in-depth
             count = await table.count_rows(_where_eq("doc_id", doc_id))
             if count == 0:
                 return 0
-            # doc_id validated upstream by _DOC_ID_RE; _where_eq is defense-in-depth
+            # doc_id validated above by is_valid_doc_id; _where_eq is defense-in-depth
             await table.delete(_where_eq("doc_id", doc_id))
             await self._do_subtract_meta_on_delete(db, collection, del_vectors, namespace=namespace)
         finally:
@@ -3056,6 +3092,14 @@ class SearchStore:
                 dominant_lang = await self.get_dominant_language(collection)
                 await self.rebuild_fts_index(collection, language=dominant_lang)
         return count
+
+    async def _is_document_hidden(self, table: lancedb.AsyncTable, doc_id: str, namespace: str) -> bool:
+        """Whether *doc_id* has chunks and none of them passes the chunk ACL for *namespace* (``list_documents``' rule)."""
+        if "acl" not in (await table.schema()).names:
+            return False
+        rows = await table.query().where(_where_eq("doc_id", doc_id)).select(["acl"]).to_arrow()
+        acls = rows.column("acl").to_pylist()
+        return bool(acls) and not any(is_acl_allowed(acl, namespace) for acl in acls)
 
     async def delete_by_source_path(
         self,
@@ -3345,7 +3389,7 @@ class SearchStore:
         """
         self._validate_collection(collection)
         db = self._require_connected()
-        if not _DOC_ID_RE.match(doc_id):
+        if not is_valid_doc_id(doc_id):
             raise ValueError(f"Invalid doc_id: {doc_id!r}")
         target_ids = [
             f"{doc_id}-{i:06d}"
@@ -3361,7 +3405,7 @@ class SearchStore:
         except ValueError:
             return []
 
-        # chunk_ids are constructed from doc_id (validated by _DOC_ID_RE); _where_in is defense-in-depth
+        # chunk_ids are constructed from doc_id (validated by is_valid_doc_id); _where_in is defense-in-depth
         rows = (
             await table.query()
             .where(_where_in("chunk_id", target_ids))

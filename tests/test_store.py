@@ -131,6 +131,23 @@ def test_store_delete_document_invalid_doc_id_raises(tmp_path: Path) -> None:
         asyncio.run(store.disconnect())
 
 
+def test_isValidDocId_fullMatchOnly(tmp_path: Path) -> None:
+    """The whole string is 64 lowercase hex characters; the store's own checks refuse a trailing newline too."""
+    from archon_search.store import is_valid_doc_id
+
+    doc_id = "0123456789abcdef" * 4
+    assert is_valid_doc_id(doc_id)
+    for bad in ("", doc_id[:63], doc_id + "a", doc_id.upper(), "g" * 64, doc_id + "\n", "\n" + doc_id):
+        assert not is_valid_doc_id(bad), repr(bad)
+
+    store = SearchStore(tmp_path / "db")
+    store._db = object()  # the check refuses before anything is read
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        asyncio.run(store.delete_document("col", doc_id + "\n"))
+    with pytest.raises(ValueError, match="Invalid doc_id"):
+        asyncio.run(store.fetch_adjacent_chunks("col", doc_id + "\n", 0, 1))
+
+
 def test_store_ingest_chunks_rejects_empty_chunk_id(tmp_path: Path) -> None:
     """chunk_id = '' raises ValueError — malformed."""
     store = SearchStore(tmp_path / "db")

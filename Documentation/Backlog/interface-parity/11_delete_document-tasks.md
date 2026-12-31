@@ -86,7 +86,7 @@ flowchart LR
 
 ### Phase 1 · Delete a document over REST and MCP *(walking skeleton: own collection, the list's visibility, "not found" and "busy" answers)*
 
-- [ ] **BE-1** — Teach [store.py](../../../archon_search/store.py) the document-ID check and the hidden-document refusal (C2) #backend-role
+- [x] **BE-1** — Teach [store.py](../../../archon_search/store.py) the document-ID check and the hidden-document refusal (C2) #backend-role
     - Frameworks & Drivers · 4.0h
     - needs K1 · completes C2, S7, S8, S18, S30
     - Start with characterization tests of what stays: ownership refusal for a normal key, counts and graph upkeep, other removal paths.

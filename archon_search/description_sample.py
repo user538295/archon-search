@@ -10,7 +10,8 @@ from typing import Protocol
 
 
 class StoreReadError(Exception):
-    """Raised by ``list_chunk_ids`` and ``read_excerpts`` when the store fails to read *collection*'s chunks.
+    """Raised by a ``SearchStore`` read or document delete (``list_chunk_ids``, ``read_excerpts``, ``list_documents``,
+    ``delete_document``, ...) when the store fails to read *collection*, its ownership record included.
 
     Never an empty result: ``[]`` from those reads means the read worked and found nothing, which a description
     generation settles differently (``noUnrestrictedChunks``) from a failed read (``sampleReadFailed``). The LanceDB or
@@ -18,7 +19,7 @@ class StoreReadError(Exception):
     """
 
     def __init__(self, collection: str) -> None:
-        super().__init__(f"could not read the chunks of collection {collection!r} from the store")
+        super().__init__(f"could not read collection {collection!r} from the store")
         self.collection = collection
 
 
