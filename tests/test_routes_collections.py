@@ -23,14 +23,14 @@ from archon_search.config import SearchConfig
 from archon_search.constants import INGEST_LOCK_TIMEOUT_S
 from archon_search.jobs.model import JobStatus
 from archon_search.jobs.store import JobStore
-from archon_search.server._ingest_lock import (
+from archon_search.server._ingest_lock import STORE_BUSY_DETAIL
+from archon_search.server.app import create_app
+from archon_search.server.routes_collections import _error_response
+from archon_search.services.collection_registry_service import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
     COLLECTION_WRITER_IN_PROGRESS_DETAIL,
-    STORE_BUSY_DETAIL,
 )
-from archon_search.server.app import create_app
-from archon_search.server.routes_collections import _error_response
 from archon_search.services.service_error import (
     STORE_BUSY_CODE,
     ServiceError,

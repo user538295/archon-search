@@ -994,6 +994,11 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.KEY_CONFLICT
             | ServiceErrorKind.KEY_STORE_UNREADABLE
             | ServiceErrorKind.KEY_OPERATION_FAILED
+            | ServiceErrorKind.ADMIN_REQUIRED
+            | ServiceErrorKind.COLLECTION_CONFLICT
+            | ServiceErrorKind.COLLECTION_IN_USE
+            | ServiceErrorKind.CONFIG_PERSIST_FAILED
+            | ServiceErrorKind.COLLECTION_DROP_FAILED
         ):
             # The jobs routes never raise these (only another endpoint does); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)

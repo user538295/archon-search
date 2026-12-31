@@ -159,8 +159,13 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.KEY_OPERATION_FAILED
             | ServiceErrorKind.STORE_BUSY
             | ServiceErrorKind.REINDEX_IN_PROGRESS
+            | ServiceErrorKind.ADMIN_REQUIRED
+            | ServiceErrorKind.COLLECTION_CONFLICT
+            | ServiceErrorKind.COLLECTION_IN_USE
+            | ServiceErrorKind.CONFIG_PERSIST_FAILED
+            | ServiceErrorKind.COLLECTION_DROP_FAILED
         ):
-            # Only ``/explain``, ``/route``, the jobs, keys, documents and collections services raise these; the row exists so the table stays exhaustive (``assert_never``).
+            # Only ``/explain``, ``/route``, the jobs, keys, documents, collections and collection registry services raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

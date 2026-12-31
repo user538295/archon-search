@@ -22,7 +22,7 @@ from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_CODE,
     METADATA_STORE_UNAVAILABLE_DETAIL,
 )
-from archon_search.services.authz import FORBIDDEN_CODE
+from archon_search.services.authz import ADMIN_REQUIRED_DETAIL, FORBIDDEN_CODE
 
 # ``CodedErrorDetail`` codes POST /search, POST /search-with-context and POST /explain (and
 # their MCP tools) answer with.
@@ -59,11 +59,21 @@ COLLECTION_NOT_FOUND_DETAIL: Final[str] = "collection not found"
 DOCUMENT_NOT_FOUND_DETAIL: Final[str] = "Document not found"
 
 # A write refused because another write holds the collection lock. The REST lock-timeout 503s build their body with this
-# code (``server/_ingest_lock.py``, which keeps its own detail naming ``Retry-After``), and so does the refusal of
-# ``DELETE /collections/{name}`` while a job or another write is in progress on the collection. The detail here is the
+# code (``server/_ingest_lock.py``, which keeps its own detail naming ``Retry-After``), and so does the refusal of a
+# collection delete while a job or another write is in progress on the collection. The detail here is the
 # one of ``STORE_BUSY``, shared by interfaces that may have no such header.
 STORE_BUSY_CODE: Final[str] = "store_busy"
 COLLECTION_BUSY_DETAIL: Final[str] = "collection is busy with another write; retry later"
+# A collection delete whose config save, or whose table drop or row delete, failed: fixed texts, because the causes
+# embed filesystem and store paths.
+CONFIG_PERSIST_FAILED_DETAIL: Final[str] = (
+    "could not save the collection change to the config file; see the server log for details"
+)
+CONFIG_PERSIST_FAILED_CODE: Final[str] = "config_persist_failed"
+COLLECTION_DROP_FAILED_DETAIL: Final[str] = (
+    "could not remove the collection from the store; see the server log for details"
+)
+COLLECTION_DROP_FAILED_CODE: Final[str] = "collection_drop_failed"
 # A change of a collection's model state while its reindex job may still write (code: ``CONFLICT_CODE``).
 REINDEX_IN_PROGRESS_DETAIL: Final[str] = "reindex in progress; wait for job to complete before changing embedding model"
 # ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
@@ -171,6 +181,11 @@ class ServiceErrorKind(StrEnum):
     KEY_OPERATION_FAILED = "key_operation_failed"
     STORE_BUSY = "store_busy"
     REINDEX_IN_PROGRESS = "reindex_in_progress"
+    ADMIN_REQUIRED = "admin_required"
+    COLLECTION_CONFLICT = "collection_conflict"
+    COLLECTION_IN_USE = "collection_in_use"
+    CONFIG_PERSIST_FAILED = "config_persist_failed"
+    COLLECTION_DROP_FAILED = "collection_drop_failed"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -218,6 +233,11 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.KEY_OPERATION_FAILED: INTERNAL_ERROR_CODE,
     ServiceErrorKind.STORE_BUSY: STORE_BUSY_CODE,
     ServiceErrorKind.REINDEX_IN_PROGRESS: CONFLICT_CODE,
+    ServiceErrorKind.ADMIN_REQUIRED: FORBIDDEN_CODE,
+    ServiceErrorKind.COLLECTION_CONFLICT: CONFLICT_CODE,
+    ServiceErrorKind.COLLECTION_IN_USE: STORE_BUSY_CODE,
+    ServiceErrorKind.CONFIG_PERSIST_FAILED: CONFIG_PERSIST_FAILED_CODE,
+    ServiceErrorKind.COLLECTION_DROP_FAILED: COLLECTION_DROP_FAILED_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -242,6 +262,9 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.KEY_STORE_UNREADABLE: KEY_STORE_UNREADABLE_DETAIL,
     ServiceErrorKind.STORE_BUSY: COLLECTION_BUSY_DETAIL,
     ServiceErrorKind.REINDEX_IN_PROGRESS: REINDEX_IN_PROGRESS_DETAIL,
+    ServiceErrorKind.ADMIN_REQUIRED: ADMIN_REQUIRED_DETAIL,
+    ServiceErrorKind.CONFIG_PERSIST_FAILED: CONFIG_PERSIST_FAILED_DETAIL,
+    ServiceErrorKind.COLLECTION_DROP_FAILED: COLLECTION_DROP_FAILED_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

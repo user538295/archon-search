@@ -70,6 +70,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.KEY_NOT_FOUND: "Key not found: 'key-1'",
     ServiceErrorKind.KEY_CONFLICT: _DEFAULT_KEY_REFUSED,
     ServiceErrorKind.KEY_OPERATION_FAILED: "key revocation failed; see the server log for details",
+    ServiceErrorKind.COLLECTION_CONFLICT: "collection conflict text",
+    ServiceErrorKind.COLLECTION_IN_USE: "collection in use text",
 }
 
 # kind -> (status, JSON body).  The five key kinds are the rows the routes answer; ``VALIDATION`` is the ``422`` the
@@ -124,6 +126,19 @@ _ERROR_TABLE = [
     (ServiceErrorKind.JOB_SOURCE_NOT_FOUND, 500, {"detail": "source archive not found; cannot resume"}),
     (ServiceErrorKind.JOB_NOT_CANCELLABLE, 500, {"detail": "a sync cannot be cancelled"}),
     (ServiceErrorKind.JOB_STORE_WRITE_FAILED, 500, {"detail": "internal error"}),
+    (ServiceErrorKind.ADMIN_REQUIRED, 500, {"detail": "this operation requires an admin API key"}),
+    (ServiceErrorKind.COLLECTION_CONFLICT, 500, {"detail": "collection conflict text"}),
+    (ServiceErrorKind.COLLECTION_IN_USE, 500, {"detail": "collection in use text"}),
+    (
+        ServiceErrorKind.CONFIG_PERSIST_FAILED,
+        500,
+        {"detail": "could not save the collection change to the config file; see the server log for details"},
+    ),
+    (
+        ServiceErrorKind.COLLECTION_DROP_FAILED,
+        500,
+        {"detail": "could not remove the collection from the store; see the server log for details"},
+    ),
 ]
 
 

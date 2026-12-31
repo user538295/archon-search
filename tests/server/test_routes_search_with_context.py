@@ -183,6 +183,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.KEY_NOT_FOUND: "Key not found: 'abc'",
     ServiceErrorKind.KEY_CONFLICT: "rotation conflicts with the environment key",
     ServiceErrorKind.KEY_OPERATION_FAILED: "key creation failed; see the server log for details",
+    ServiceErrorKind.COLLECTION_CONFLICT: "collection conflict text",
+    ServiceErrorKind.COLLECTION_IN_USE: "collection in use text",
 }
 
 _ERROR_TABLE = [
@@ -261,6 +263,21 @@ _ERROR_TABLE = [
         None,
     ),
     (ServiceErrorKind.KEY_OPERATION_FAILED, 500, {"detail": "key creation failed; see the server log for details"}, None),
+    (ServiceErrorKind.ADMIN_REQUIRED, 500, {"detail": "this operation requires an admin API key"}, None),
+    (ServiceErrorKind.COLLECTION_CONFLICT, 500, {"detail": "collection conflict text"}, None),
+    (ServiceErrorKind.COLLECTION_IN_USE, 500, {"detail": "collection in use text"}, None),
+    (
+        ServiceErrorKind.CONFIG_PERSIST_FAILED,
+        500,
+        {"detail": "could not save the collection change to the config file; see the server log for details"},
+        None,
+    ),
+    (
+        ServiceErrorKind.COLLECTION_DROP_FAILED,
+        500,
+        {"detail": "could not remove the collection from the store; see the server log for details"},
+        None,
+    ),
 ]
 
 

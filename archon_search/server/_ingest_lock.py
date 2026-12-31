@@ -13,9 +13,8 @@ POST /collections/ rolls back its config entry and folder name record (it has wr
 the lock first) and answers with its own
 body ``{"detail": "store busy; retry in N seconds"}`` (N = the same ``Retry-After`` value).
 :func:`store_busy_503` also builds DELETE /collections/{name}'s 503 refusal while a job — or a write that creates no job,
-registered in ``SearchStore.collection_writer`` (:data:`COLLECTION_WRITER_IN_PROGRESS_DETAIL`) — may still be writing to
-the collection; :func:`collection_job_in_progress_detail` words the job refusal, and the one of an import's
-``force_overwrite`` drop (``routes_export._ensure_collection_absent``), which fails the import job instead of answering a response.
+registered in ``SearchStore.collection_writer`` — may still be writing to the collection; the texts of that refusal are in
+``services/collection_registry_service.py``.
 """
 from __future__ import annotations
 
@@ -27,36 +26,12 @@ from fastapi.responses import JSONResponse
 import archon_search.constants as _constants
 from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import CollectionOwnershipError
-from archon_search.types import IngestJob
 
 #: ``detail`` of the lock-timeout 503 of every :func:`acquire_collection_lock_or_503` caller. Names no operation
 #: because the write holding the lock is unknown and need not be a reindex.
 STORE_BUSY_DETAIL = "collection is busy with another write; retry after Retry-After seconds"
 #: OpenAPI description of the 503 :func:`acquire_collection_lock_or_503` answers when the lock wait times out.
 STORE_BUSY_503_DESCRIPTION = "Store busy (code store_busy): the collection lock was not acquired in time"
-#: Wire-facing detail when the job that may still write the collection belongs to another namespace than the
-#: caller's: its job id is not disclosed.
-COLLECTION_JOB_IN_PROGRESS_DETAIL = "a job is in progress on this collection; retry after it completes"
-#: Wire-facing detail when that job belongs to the caller's namespace (``str.format`` with ``job_id``).
-COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE = "job {job_id} is in progress; retry after it completes"
-#: Wire-facing detail when no job but a write that creates none — an MCP ``ingest_file`` / ``ingest_directory`` or a
-#: collection sync (startup, ``POST /sync``, filesystem watcher), registered in ``SearchStore.collection_writer`` — may
-#: still write the collection.
-COLLECTION_WRITER_IN_PROGRESS_DETAIL = (
-    "an MCP ingest or a collection sync is in progress on this collection; retry after it completes"
-)
-
-
-def collection_job_in_progress_detail(job: IngestJob, namespace: str) -> str:
-    """The detail refusing a write to the collection of *job*, which may still write it, for a caller in *namespace*.
-
-    The job id appears only when *job* belongs to *namespace*.
-    """
-    if job.namespace == namespace:
-        return COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE.format(job_id=job.job_id)
-    return COLLECTION_JOB_IN_PROGRESS_DETAIL
-
-
 def store_busy_503(detail: str) -> JSONResponse:
     """Build the 503 ``store_busy`` response refusing a write because the collection is busy.
 

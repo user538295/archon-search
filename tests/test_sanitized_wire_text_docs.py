@@ -18,8 +18,8 @@ from archon_search import defref_extractor, model_validation, pipeline
 from archon_search import parser as archon_parser
 from archon_search.jobs import maintenance_loop
 from archon_search.jobs import store as job_store
-from archon_search.server import _ingest_lock, routes_explain, routes_export
-from archon_search.services import service_error
+from archon_search.server import routes_explain, routes_export
+from archon_search.services import collection_registry_service, service_error
 from archon_search.sync import (
     collection_drop_deferred_detail,
     collection_sync_busy_detail,
@@ -207,21 +207,21 @@ _CASES = [
         id="ingest-not-started-before-restart",
     ),
     pytest.param(
-        lambda: _ingest_lock.COLLECTION_JOB_IN_PROGRESS_DETAIL,
+        lambda: collection_registry_service.COLLECTION_JOB_IN_PROGRESS_DETAIL,
         "a job is in progress on this collection; retry after it completes",
         (_API_REFERENCE, _COMPONENT_CATALOG, _ERROR_STRATEGY, _DEV_ERROR_HANDLING, _INCIDENT_RUNBOOK, _BREAKING_INDEX),
         True,
         id="delete-collection-job-in-progress",
     ),
     pytest.param(
-        lambda: _ingest_lock.COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE.format(job_id="<id>"),
+        lambda: collection_registry_service.COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE.format(job_id="<id>"),
         "job <id> is in progress; retry after it completes",
         (_API_REFERENCE, _COMPONENT_CATALOG, _ERROR_STRATEGY, _DEV_ERROR_HANDLING, _INCIDENT_RUNBOOK, _BREAKING_INDEX),
         True,
         id="delete-collection-own-job-in-progress",
     ),
     pytest.param(
-        lambda: _ingest_lock.COLLECTION_WRITER_IN_PROGRESS_DETAIL,
+        lambda: collection_registry_service.COLLECTION_WRITER_IN_PROGRESS_DETAIL,
         "an MCP ingest or a collection sync is in progress on this collection; retry after it completes",
         (_API_REFERENCE, _COMPONENT_CATALOG, _ERROR_STRATEGY, _DEV_ERROR_HANDLING, _INCIDENT_RUNBOOK, _BREAKING_INDEX),
         True,
@@ -229,14 +229,14 @@ _CASES = [
     ),
     pytest.param(
         lambda: routes_export.OVERWRITE_REFUSED_PREFIX
-        + _ingest_lock.COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE.format(job_id="<id>"),
+        + collection_registry_service.COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE.format(job_id="<id>"),
         "force_overwrite refused: job <id> is in progress; retry after it completes",
         (_API_REFERENCE, _SERVICES, _EXPORT_IMPORT_MANUAL, _DEV_ERROR_HANDLING, _INCIDENT_RUNBOOK, _BREAKING_INDEX),
         True,
         id="import-overwrite-own-namespace-job-in-progress",
     ),
     pytest.param(
-        lambda: routes_export.OVERWRITE_REFUSED_PREFIX + _ingest_lock.COLLECTION_JOB_IN_PROGRESS_DETAIL,
+        lambda: routes_export.OVERWRITE_REFUSED_PREFIX + collection_registry_service.COLLECTION_JOB_IN_PROGRESS_DETAIL,
         "force_overwrite refused: a job is in progress on this collection; retry after it completes",
         (_API_REFERENCE, _SERVICES, _EXPORT_IMPORT_MANUAL, _DEV_ERROR_HANDLING),
         True,

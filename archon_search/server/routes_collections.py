@@ -54,11 +54,9 @@ from archon_search.server._ingest_admission import (
     reserve_ingest_slot,
 )
 from archon_search.server._ingest_lock import (
-    COLLECTION_WRITER_IN_PROGRESS_DETAIL,
     STORE_BUSY_503_DESCRIPTION,
     STORE_BUSY_DETAIL,
     acquire_collection_lock_or_503,
-    collection_job_in_progress_detail,
     store_busy_503,
 )
 from archon_search.server._ingested_by import parse_ingested_by_header
@@ -98,6 +96,10 @@ from archon_search.server.schemas import (
     render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
+from archon_search.services.collection_registry_service import (
+    COLLECTION_WRITER_IN_PROGRESS_DETAIL,
+    collection_job_in_progress_detail,
+)
 from archon_search.services.collections_service import (
     CollectionUpdateCommand,
     lookup_visible,
@@ -112,6 +114,10 @@ from archon_search.services.documents_service import (
     DocumentsListCommand,
 )
 from archon_search.services.service_error import (
+    COLLECTION_DROP_FAILED_CODE,
+    COLLECTION_DROP_FAILED_DETAIL,
+    CONFIG_PERSIST_FAILED_CODE,
+    CONFIG_PERSIST_FAILED_DETAIL,
     DOCUMENT_NOT_FOUND_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
@@ -148,14 +154,6 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/collections")
 
-#: Wire-facing body when persisting a collection add/remove to the config file fails
-#: (read-only file, hand-corrupted TOML, ...); the exception text embeds filesystem paths, so it is logged only.
-CONFIG_PERSIST_FAILED_DETAIL = "could not save the collection change to the config file; see the server log for details"
-CONFIG_PERSIST_FAILED_CODE = "config_persist_failed"
-#: Wire-facing body when DELETE's table drop or meta-row delete fails after the config was persisted
-#: (a failed table drop also rolls the config change back); the exception text (store paths) is logged only.
-COLLECTION_DROP_FAILED_DETAIL = "could not remove the collection from the store; see the server log for details"
-COLLECTION_DROP_FAILED_CODE = "collection_drop_failed"
 #: Wire-facing 409 bodies of ``POST /collections/``.
 COLLECTION_REGISTERED_DETAIL = "collection already registered"
 COLLECTION_NAME_REGISTERED_DETAIL = "collection name already registered"
@@ -352,8 +350,10 @@ def _error_response(error: ServiceError) -> JSONResponse:
     sanitized detail.  The collections and documents services raise ``METADATA_STORE_ERROR`` (``503``), the documents
     service and the collections update also ``VALIDATION`` (``422``) and ``STORE_BUSY`` (``503`` with ``Retry-After``);
     ``REINDEX_IN_PROGRESS``
-    (``409``) is the collections service's conflict with a running reindex.  Every other kind is an unreachable row
-    that keeps the table exhaustive.
+    (``409``) is the collections service's conflict with a running reindex.  The collection registry service raises
+    ``ADMIN_REQUIRED`` (``403``), ``COLLECTION_CONFLICT`` (``409``), ``COLLECTION_IN_USE`` (``503`` with
+    ``Retry-After``) and ``CONFIG_PERSIST_FAILED`` and ``COLLECTION_DROP_FAILED`` (``500`` with their code).  Every
+    other kind is an unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
     match kind:
@@ -363,8 +363,14 @@ def _error_response(error: ServiceError) -> JSONResponse:
             return JSONResponse({"detail": error.detail}, status_code=422)
         case ServiceErrorKind.STORE_BUSY:
             return store_busy_503(error.detail)
-        case ServiceErrorKind.REINDEX_IN_PROGRESS:
+        case ServiceErrorKind.REINDEX_IN_PROGRESS | ServiceErrorKind.COLLECTION_CONFLICT:
             return JSONResponse({"detail": error.detail}, status_code=409)
+        case ServiceErrorKind.ADMIN_REQUIRED:
+            return JSONResponse({"detail": error.detail}, status_code=403)
+        case ServiceErrorKind.COLLECTION_IN_USE:
+            return store_busy_503(error.detail)
+        case ServiceErrorKind.CONFIG_PERSIST_FAILED | ServiceErrorKind.COLLECTION_DROP_FAILED:
+            return JSONResponse({"detail": error.detail, "code": error.code}, status_code=500)
         case (
             ServiceErrorKind.INVALID_GRAPH_MODE
             | ServiceErrorKind.GRAPH_DISABLED

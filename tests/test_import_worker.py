@@ -42,10 +42,6 @@ from archon_search.jobs.export_archive import (
 )
 from archon_search.jobs.store import JobStore
 from archon_search.server import _job_warmup
-from archon_search.server._ingest_lock import (
-    COLLECTION_JOB_IN_PROGRESS_DETAIL,
-    COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
-)
 from archon_search.server.routes_export import (
     IMPORT_FAILED_DETAIL,
     IMPORT_OVERWRITE_LOCK_BUSY_DETAIL,
@@ -53,6 +49,10 @@ from archon_search.server.routes_export import (
     _decode_chunk,
     _export_task,
     _import_task,
+)
+from archon_search.services.collection_registry_service import (
+    COLLECTION_JOB_IN_PROGRESS_DETAIL,
+    COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
 )
 from archon_search.store import _META_MAX_VAL_LEN, META_MAX_FIELDS, SearchStore
 from archon_search.types import (

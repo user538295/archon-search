@@ -113,7 +113,7 @@ flowchart LR
 
 ### Phase 1 · Delete a collection by one set of rules on REST, MCP and CLI *(walking skeleton: a user or agent deletes, or is told why not)*
 
-- [ ] **BE-1** — Create `CollectionRegistryService` with `delete` (the C1 rules, admin rule included), the five delete error kinds and the container builder #backend-role
+- [x] **BE-1** — Create `CollectionRegistryService` with `delete` (the C1 rules, admin rule included), the five delete error kinds and the container builder #backend-role
     - Use Case · 8.0h
     - needs K1 · completes C1, S13, S14, S15, S16, S17, S19, S26, S34
     - New file `collection_registry_service.py` in [services](../../../archon_search/services); builder `build_collection_registry_service_from_state` in [container.py](../../../archon_search/services/container.py).

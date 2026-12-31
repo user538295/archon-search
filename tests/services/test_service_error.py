@@ -62,6 +62,8 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.KEY_NOT_FOUND,
         ServiceErrorKind.KEY_CONFLICT,
         ServiceErrorKind.KEY_OPERATION_FAILED,
+        ServiceErrorKind.COLLECTION_CONFLICT,
+        ServiceErrorKind.COLLECTION_IN_USE,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -103,8 +105,13 @@ def test_serviceErrorKinds_reindexInProgress() -> None:
         "key_operation_failed",
         "store_busy",
         "reindex_in_progress",
+        "admin_required",
+        "collection_conflict",
+        "collection_in_use",
+        "config_persist_failed",
+        "collection_drop_failed",
     }
-    assert len(ServiceErrorKind) == 33
+    assert len(ServiceErrorKind) == 38
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -236,6 +243,17 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
             "conflict",
             "reindex in progress; wait for job to complete before changing embedding model",
         ),
+        (ServiceErrorKind.ADMIN_REQUIRED, "forbidden", "this operation requires an admin API key"),
+        (
+            ServiceErrorKind.CONFIG_PERSIST_FAILED,
+            "config_persist_failed",
+            "could not save the collection change to the config file; see the server log for details",
+        ),
+        (
+            ServiceErrorKind.COLLECTION_DROP_FAILED,
+            "collection_drop_failed",
+            "could not remove the collection from the store; see the server log for details",
+        ),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -261,6 +279,8 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.KEY_NOT_FOUND, "not_found"),
         (ServiceErrorKind.KEY_CONFLICT, "conflict"),
         (ServiceErrorKind.KEY_OPERATION_FAILED, INTERNAL_ERROR_CODE),
+        (ServiceErrorKind.COLLECTION_CONFLICT, "conflict"),
+        (ServiceErrorKind.COLLECTION_IN_USE, "store_busy"),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(
@@ -340,6 +360,11 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.JOB_NOT_CANCELLABLE,
         ServiceErrorKind.JOB_STORE_WRITE_FAILED,
         ServiceErrorKind.STORE_BUSY,
+        ServiceErrorKind.ADMIN_REQUIRED,
+        ServiceErrorKind.COLLECTION_CONFLICT,
+        ServiceErrorKind.COLLECTION_IN_USE,
+        ServiceErrorKind.CONFIG_PERSIST_FAILED,
+        ServiceErrorKind.COLLECTION_DROP_FAILED,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:
