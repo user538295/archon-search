@@ -614,7 +614,7 @@ async def list_collection_documents(name, request):
 """
 _CLEAN_DOCUMENTS_TOOL = """\
 def _shared_documents_service():
-    return build_documents_service(pipeline.store, config)
+    return build_documents_service(pipeline.store, config, pipeline=pipeline)
 
 
 @app.tool()

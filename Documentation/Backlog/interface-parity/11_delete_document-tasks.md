@@ -109,7 +109,7 @@ flowchart LR
         - #unit_test — `test_serviceErrorKinds_includeStoreBusy` — kind set and count in [test_service_error.py](../../../tests/services/test_service_error.py), one row in each adapter `_ERROR_TABLE`
         - #unit_test — `test_collectionsErrorResponse_storeBusy` — `503`, `store_busy`, the new detail, `Retry-After`
 
-- [ ] **BE-3** — Add `DocumentsService.delete` for a caller's own collection, with its pipeline, container and factory wiring #backend-role
+- [x] **BE-3** — Add `DocumentsService.delete` for a caller's own collection, with its pipeline, container and factory wiring #backend-role
     - Use Case (with Interface Adapters for the factory) · 6.0h
     - needs BE-1, BE-2 · completes C1, S5, S6, S7, S8, S9, S12, S31
     - [documents_service.py](../../../archon_search/services/documents_service.py): C1's rules 1–4. Rule 1 here is the caller's row or a configured folder (`lookup_visible`); the admin owner lookup is BE-8. `visible_to` is the caller's namespace for a non-admin, absent for an admin. `DocumentHidden` is 0, `CollectionOwnershipError` is "not visible", read failures are `METADATA_STORE_ERROR`, `StoreBusyError` is `STORE_BUSY`.

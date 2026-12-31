@@ -3941,11 +3941,13 @@ class SearchPipeline:
     # Document management
     # ------------------------------------------------------------------
 
-    async def delete_document(self, doc_id: str, collection: str, namespace: str = DEFAULT_NAMESPACE) -> int:
+    async def delete_document(
+        self, doc_id: str, collection: str, namespace: str = DEFAULT_NAMESPACE, *, visible_to: str | None = None
+    ) -> int:
         meta = await self.store.get_collection_meta(collection, namespace=namespace)
         if meta is None:
             raise ValueError(f"collection {collection!r} not found in namespace {namespace!r}")
-        deleted = await self.store.delete_document(collection, doc_id, namespace=namespace)
+        deleted = await self.store.delete_document(collection, doc_id, namespace=namespace, visible_to=visible_to)
         await self._cleanup_graph_for_doc(doc_id, collection, namespace)
         if deleted:
             await self.finalize_after_removal(collection, namespace)

@@ -175,17 +175,20 @@ def build_collections_service_from_state(state: Any) -> CollectionsService:
     )
 
 
-def build_documents_service(search_store: SearchStore, config: SearchConfig | None = None) -> DocumentsService:
+def build_documents_service(
+    search_store: SearchStore, config: SearchConfig | None = None, *, pipeline: SearchPipeline
+) -> DocumentsService:
     """Build a :class:`DocumentsService`; without a ``config`` there are no configured folders."""
-    return DocumentsService(search_store, config)
+    return DocumentsService(search_store, config, pipeline=pipeline)
 
 
 def build_documents_service_from_state(state: Any) -> DocumentsService:
     """Build a :class:`DocumentsService` from an application state object (``request.app.state``), read afresh on every call.
 
-    ``search_store`` is required; the config is optional and defaults to ``None`` when absent from *state*.
+    ``search_store`` and ``pipeline`` are required; the config is optional and defaults to ``None`` when absent from
+    *state*.
     """
-    return build_documents_service(state.search_store, getattr(state, "config", None))
+    return build_documents_service(state.search_store, getattr(state, "config", None), pipeline=state.pipeline)
 
 
 def build_keys_service(

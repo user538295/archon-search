@@ -1,4 +1,4 @@
-"""``DocumentsService``: rule order, marker, order and page cut, visibility and read failures (BE-2)."""
+"""``DocumentsService``: list rule order, marker, page cut, visibility and failures; delete rules and error mapping."""
 from __future__ import annotations
 
 import base64
@@ -13,17 +13,25 @@ from archon_search.config import SearchConfig
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.documents_service import (
     CURSOR_NOT_A_MARKER_DETAIL,
+    DocumentsDeleteCommand,
+    DocumentsDeleteOutcome,
     DocumentsListCommand,
     DocumentsListOutcome,
     DocumentsService,
 )
 from archon_search.services.list_limits import LIMIT_OUT_OF_RANGE_DETAIL
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import CollectionOwnershipError, StoreReadError
+from archon_search.store import (
+    CollectionOwnershipError,
+    DocumentHidden,
+    StoreBusyError,
+    StoreReadError,
+)
 
 pytestmark = pytest.mark.asyncio
 
 _CALLER = AuthIdentity(namespace="default", admin=False)
+_DOC_ID = "a" * 64
 
 
 def _doc(path: str, doc_id: str) -> DocumentInfo:
@@ -40,7 +48,7 @@ def _store(*documents: DocumentInfo, meta: CollectionMeta | None = None) -> Magi
 
 async def _list(store: MagicMock, config: SearchConfig | None = None, caller: AuthIdentity = _CALLER, **command):
     command.setdefault("collection", "col")
-    return await DocumentsService(store, config).list(DocumentsListCommand(**command), caller)
+    return await DocumentsService(store, config, pipeline=MagicMock()).list(DocumentsListCommand(**command), caller)
 
 
 async def _refusal(store: MagicMock, **command) -> ServiceError:
@@ -158,3 +166,49 @@ async def test_documentsService_readFailuresAreMetadataStoreError() -> None:
         error = await _refusal(store)
         assert error.kind is ServiceErrorKind.METADATA_STORE_ERROR
         assert error.detail == "service unavailable: metadata store could not be reached"
+
+
+async def _delete(store: MagicMock, pipeline: MagicMock, collection: str = "col", doc_id: str = _DOC_ID):
+    service = DocumentsService(store, pipeline=pipeline)
+    return await service.delete(DocumentsDeleteCommand(collection, doc_id), _CALLER)
+
+
+def _pipeline(**delete: object) -> MagicMock:
+    pipeline = MagicMock()
+    pipeline.delete_document = AsyncMock(**delete)
+    return pipeline
+
+
+async def test_documentsDelete_rulesRunInOrder(tmp_path: Path) -> None:
+    pipeline = _pipeline(return_value=2)
+    unknown = _store()
+    unknown.get_collection_meta = AsyncMock(return_value=None)
+
+    assert await _delete(unknown, pipeline, collection="unknown", doc_id="bad") is None
+    assert await _delete(_store(), pipeline, doc_id="bad") == DocumentsDeleteOutcome(deleted=0)
+    config = SearchConfig(db_path=str(tmp_path / "db"), collections=[str(tmp_path / "folder")])
+    never_synced = DocumentsService(unknown, config, pipeline=pipeline)
+    command = DocumentsDeleteCommand("folder", _DOC_ID)
+    assert await never_synced.delete(command, _CALLER) == DocumentsDeleteOutcome(deleted=0)
+    pipeline.delete_document.assert_not_awaited()
+
+    assert await _delete(_store(), pipeline) == DocumentsDeleteOutcome(deleted=2)
+    pipeline.delete_document.assert_awaited_once_with(_DOC_ID, "col", "default", visible_to="default")
+
+
+async def test_documentsDelete_errorMapping() -> None:
+    for raised, kind in (
+        (StoreBusyError(timeout_s=1.0), ServiceErrorKind.STORE_BUSY),
+        (StoreReadError("col"), ServiceErrorKind.METADATA_STORE_ERROR),
+    ):
+        with pytest.raises(ServiceError) as error:
+            await _delete(_store(), _pipeline(side_effect=raised))
+        assert error.value.kind is kind
+    no_meta = _store()
+    no_meta.get_collection_meta = AsyncMock(side_effect=OSError("/secret/path"))
+    with pytest.raises(ServiceError) as error:
+        await _delete(no_meta, _pipeline())
+    assert error.value.kind is ServiceErrorKind.METADATA_STORE_ERROR
+
+    assert await _delete(_store(), _pipeline(side_effect=CollectionOwnershipError("col", "default"))) is None
+    assert await _delete(_store(), _pipeline(side_effect=DocumentHidden())) == DocumentsDeleteOutcome(deleted=0)

@@ -659,7 +659,7 @@ def create_app(
         """The one documents service, built from this factory's arguments."""
         nonlocal documents_service
         if documents_service is None:
-            documents_service = build_documents_service(pipeline.store, config)
+            documents_service = build_documents_service(pipeline.store, config, pipeline=pipeline)
         return documents_service
 
     @app.tool()

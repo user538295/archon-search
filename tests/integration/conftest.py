@@ -490,11 +490,11 @@ def search(
     return resp.json()["results"]
 
 
-async def make_real_pipeline(tmp_path, monkeypatch):
+async def make_real_pipeline(tmp_path, monkeypatch, *, graph_store=None):
     """Create a real SearchStore + SearchPipeline for async pipeline tests.
 
     Callers must be ``async def`` and call ``await make_real_pipeline(...)``.
-    Returns ``(store, pipeline)``.
+    Returns ``(store, pipeline)``. ``graph_store`` is passed to ``SearchPipeline`` (default: no graph).
 
     Uses stub embedder (same stubs as the test suite's ``install_stubs()``).
     Calls ``await store.connect()`` before returning — missing this is the
@@ -534,6 +534,7 @@ async def make_real_pipeline(tmp_path, monkeypatch):
         parser=DocumentParser(),
         top_k_retrieve=10,
         top_k_return=5,
+        graph_store=graph_store,
     )
     return store, pipeline
 

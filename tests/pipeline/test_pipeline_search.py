@@ -1095,7 +1095,7 @@ async def test_delete_document_correct_namespace_succeeds() -> None:
     deleted = await pipeline.delete_document(doc_id, "col-a", namespace="tenantA")
 
     assert deleted == 3
-    store.delete_document.assert_awaited_once_with("col-a", doc_id, namespace="tenantA")
+    store.delete_document.assert_awaited_once_with("col-a", doc_id, namespace="tenantA", visible_to=None)
 
 
 # ===========================================================================
