@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete and expiring-list command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list and collection-update command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -729,6 +729,28 @@ COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS = [
             "schema_version",
         )
     ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Collection update (roadmap S13): one operation, request rows only; the response is the collection detail, so it is compared
+# with ``COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS``. The REST ``name`` path parameter, the MCP ``collection_name`` and the
+# CLI ``collection_name`` argument fill ``collection``. The CLI needs two options for the expiry: ``--default-ttl`` sets it,
+# ``--no-default-ttl`` sends the ``null`` that removes it. No field-level waiver.
+# ---------------------------------------------------------------------------
+
+# Exempt: ``--json`` only picks the output format; ``--api-url`` and ``--api-key`` say how the CLI reaches the server.
+COLLECTION_UPDATE_TRANSPORT_EXEMPTIONS = {"cli_options": ["--json", "--api-url", "--api-key"]}
+
+COLLECTION_UPDATE_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "name", "mcp_param": "collection_name", "cli_option": "collection_name"},
+    {"command_field": "embedding_model", "rest_field": "embedding_model", "mcp_param": "embedding_model", "cli_option": "--model"},
+    {
+        "command_field": "default_ttl_seconds",
+        "rest_field": "default_ttl_seconds",
+        "mcp_param": "default_ttl_seconds",
+        "cli_option": ["--default-ttl", "--no-default-ttl"],
+    },
 ]
 
 

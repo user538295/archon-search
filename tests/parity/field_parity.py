@@ -13,7 +13,10 @@ response models (the CLI's ``--json`` prints the REST body, so the CLI has no re
 rotate) with :func:`collect_keys_request_fields` and :func:`collect_keys_response_fields`; the mapping
 data is ``field_registry.py``. The collection list (``tsp_contract/08_list_collections-c2-collection-entry.tsp``) is response
 only: :class:`CollectionFieldSurfaces` with :func:`collect_collections_list_response_fields`; the collection detail
-(roadmap S9) too, with :func:`collect_collection_detail_response_fields`. The document list (roadmap S10) has request and response
+(roadmap S9) too, with :func:`collect_collection_detail_response_fields`. The collection update (roadmap S13,
+``tsp_contract/13_patch_collection-c2-rest-patch-collection.tsp``, ``-c4-mcp-update-collection-tool.tsp`` and
+``-c5-cli-collection-update.tsp``) has request and response fields: :class:`CollectionUpdateSurfaces` with
+:func:`collect_collection_update_request_fields` and :func:`collect_collection_update_response_fields`. The document list (roadmap S10) has request and response
 fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_request_fields` and
 :func:`collect_documents_response_fields`; the document delete (roadmap S11,
 ``tsp_contract/11_delete_document-c3-rest-delete-document.tsp``, ``-c4-mcp-delete-document.tsp`` and
@@ -97,6 +100,7 @@ from archon_search.server.schemas import (
     KeyRevokeResponse,
     KeyRotateRequest,
     KeyRotateResponse,
+    PatchCollectionBody,
     RouteRequest,
     RouteResponse,
 )
@@ -106,6 +110,7 @@ from archon_search.services.collections_service import (
     CollectionDetailRecord,
     CollectionRecord,
     CollectionsListOutcome,
+    CollectionUpdateCommand,
     build_collection_record,
 )
 from archon_search.services.documents_service import (
@@ -498,8 +503,8 @@ def _mcp_list_entry_fields(tool_name: str) -> frozenset[str]:
     return frozenset(entry)
 
 
-def _mcp_detail_fields(tool_name: str) -> frozenset[str]:
-    """The keys the real MCP detail tool answers, over a service that finds one collection."""
+def _mcp_detail_fields(tool_name: str, method: str, arguments: dict[str, Any]) -> frozenset[str]:
+    """The keys the real MCP tool answers, over a service whose *method* gives one collection's detail."""
     record = _stand_in_record()
     detail = CollectionDetailRecord(
         **{field.name: getattr(record, field.name) for field in fields(record)},
@@ -511,8 +516,8 @@ def _mcp_detail_fields(tool_name: str) -> frozenset[str]:
         schema_version=0,
     )
     service = MagicMock()
-    service.detail = AsyncMock(return_value=detail)
-    return frozenset(_mcp_answer("build_collections_service", tool_name, service, {"name": "c"}))
+    setattr(service, method, AsyncMock(return_value=detail))
+    return frozenset(_mcp_answer("build_collections_service", tool_name, service, arguments))
 
 
 def collect_collections_list_response_fields(surfaces: CollectionFieldSurfaces) -> LiveFields:
@@ -533,7 +538,52 @@ def collect_collection_detail_response_fields(surfaces: CollectionFieldSurfaces)
     return {
         Surface.COMMAND: frozenset(field.name for field in fields(surfaces.record)),
         Surface.REST: leaf_names(surfaces.rest_response),
-        Surface.MCP: _mcp_detail_fields(surfaces.mcp_tool),
+        Surface.MCP: _mcp_detail_fields(surfaces.mcp_tool, "detail", {"name": "c"}),
+    }
+
+
+@dataclass(frozen=True)
+class CollectionUpdateSurfaces:
+    """The live types and names of the collection update: REST takes the name in the path and the settings in the body."""
+
+    command: type
+    record: type
+    rest_path: str
+    rest_method: str
+    rest_request: type
+    rest_response: type
+    mcp_tool: str
+    cli_command_path: tuple[str, ...]
+
+
+COLLECTION_UPDATE_SURFACES = CollectionUpdateSurfaces(
+    command=CollectionUpdateCommand,
+    record=CollectionDetailRecord,
+    rest_path="/collections/{name}",
+    rest_method="patch",
+    rest_request=PatchCollectionBody,
+    rest_response=CollectionDetail,
+    mcp_tool="update_collection",
+    cli_command_path=("collection", "update"),
+)
+
+
+def collect_collection_update_request_fields(surfaces: CollectionUpdateSurfaces) -> LiveFields:
+    """The live request fields: the command, REST's path parameters and body model, the MCP tool's inputs and the Click parameters."""
+    return {
+        Surface.COMMAND: leaf_names(surfaces.command),
+        Surface.REST: _rest_parameters(surfaces.rest_path, surfaces.rest_method) | leaf_names(surfaces.rest_request),
+        Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
+        Surface.CLI: _cli_nested_command_fields(surfaces.cli_command_path),
+    }
+
+
+def collect_collection_update_response_fields(surfaces: CollectionUpdateSurfaces) -> LiveFields:
+    """The live response fields: the service record, REST's response model and what the MCP tool answers."""
+    return {
+        Surface.COMMAND: frozenset(field.name for field in fields(surfaces.record)),
+        Surface.REST: leaf_names(surfaces.rest_response),
+        Surface.MCP: _mcp_detail_fields(surfaces.mcp_tool, "update", {"collection_name": "c"}),
     }
 
 

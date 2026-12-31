@@ -709,6 +709,20 @@ def test_detailRow_namesBothServiceMethods() -> None:
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
 
 
+def test_patchRow_namesCollectionsService() -> None:
+    """The S13 row names the one update method, a real method of the service, and keeps its three claims unwaived."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S13 "))
+
+    assert row["service_method"] == "CollectionsService.update"
+    assert callable(getattr(CollectionsService, row["service_method"].partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "PATCH /collections/{name}"),
+        ("mcp", "update_collection"),
+        ("cli", "collection update"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
+
+
 def test_documentsRow_namesDocumentsService() -> None:
     """S2: the S10 row names the one list method, a real method of the service, and keeps its three claims unwaived."""
     row = next(row for row in REGISTRY if row["name"].startswith("S10 "))

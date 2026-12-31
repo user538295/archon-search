@@ -206,7 +206,7 @@ flowchart LR
         - #unit_test — `test_update_failures_oneCleanLine` — `401`, `404`, `409`, both `422` shapes, `503` with `Retry-After`, wrong body shape, connect failure (S7, S19)
         - #integration_test — `test_cliUpdate_againstTheApp` — set then remove the expiry, `--json` equals `GET`; other size, a model on a single-file-ingest collection and an unknown name print one line (S4, S7, S9, S14)
 
-- [ ] **BE-8** — Add request and response field parity and the row test for the update operation in [field_registry.py](../../../tests/parity/field_registry.py), [field_parity.py](../../../tests/parity/field_parity.py), [test_field_parity.py](../../../tests/parity/test_field_parity.py) and [test_parity.py](../../../tests/parity/test_parity.py) #backend-role
+- [x] **BE-8** — Add request and response field parity and the row test for the update operation in [field_registry.py](../../../tests/parity/field_registry.py), [field_parity.py](../../../tests/parity/field_parity.py), [test_field_parity.py](../../../tests/parity/test_field_parity.py) and [test_parity.py](../../../tests/parity/test_parity.py) #backend-role
     - Interface Adapter · 1.5h
     - needs BE-7, FE-1 · completes C2, C4, C5
     - The CLI side of `default_ttl_seconds` maps to both `--default-ttl` and `--no-default-ttl`; `--json`, `--api-url` and `--api-key` are transport exemptions.

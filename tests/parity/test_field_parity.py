@@ -21,6 +21,7 @@ from pydantic import BaseModel, Field
 from archon_search.server import mcp as mcp_module
 from tests.parity.field_parity import (
     COLLECTION_DETAIL_SURFACES,
+    COLLECTION_UPDATE_SURFACES,
     COLLECTIONS_LIST_SURFACES,
     DOCUMENTS_DELETE_SURFACES,
     DOCUMENTS_EXPIRING_SURFACES,
@@ -47,6 +48,8 @@ from tests.parity.field_parity import (
     _rest_parameters,
     check_fixed_response_leaves,
     collect_collection_detail_response_fields,
+    collect_collection_update_request_fields,
+    collect_collection_update_response_fields,
     collect_collections_list_response_fields,
     collect_documents_request_fields,
     collect_documents_response_fields,
@@ -65,6 +68,8 @@ from tests.parity.field_parity import (
 )
 from tests.parity.field_registry import (
     COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS,
+    COLLECTION_UPDATE_REQUEST_FIELD_MAPPINGS,
+    COLLECTION_UPDATE_TRANSPORT_EXEMPTIONS,
     COLLECTIONS_LIST_RESPONSE_FIELD_MAPPINGS,
     DOCUMENTS_DELETE_REQUEST_FIELD_MAPPINGS,
     DOCUMENTS_DELETE_RESPONSE_FIELD_MAPPINGS,
@@ -1652,6 +1657,23 @@ def test_detailFields_mcpColumn_readsTheRealToolAnswer(monkeypatch: pytest.Monke
 
     assert FieldParityFinding(_UNMAPPED, Surface.MCP, "embedding_model") in findings
     assert FieldParityFinding(_MISSING, Surface.MCP, "schema_version") in findings
+
+
+def test_collectionUpdateFields_matchAcrossInterfaces() -> None:
+    """C2, C4, C5: REST, MCP and the CLI carry the same request fields of the update; REST and MCP the detail's response fields."""
+    rows = COLLECTION_UPDATE_REQUEST_FIELD_MAPPINGS
+    request = collect_collection_update_request_fields(COLLECTION_UPDATE_SURFACES)
+    response = collect_collection_update_response_fields(COLLECTION_UPDATE_SURFACES)
+
+    assert verify_request(rows, request, COLLECTION_UPDATE_TRANSPORT_EXEMPTIONS) == []
+    assert response == {surface: _COLLECTION_DETAIL_FIELDS for surface in (Surface.COMMAND, Surface.REST, Surface.MCP)}
+    assert verify_response(COLLECTION_DETAIL_RESPONSE_FIELD_MAPPINGS, response) == []
+    assert not any({"waived_surfaces", "waiver_reason"} & row.keys() for row in rows)
+    # The CLI needs both expiry options: one alone cannot say "set" and "remove".
+    for option in ("--default-ttl", "--no-default-ttl"):
+        assert verify_request(rows, _without(request, Surface.CLI, option), COLLECTION_UPDATE_TRANSPORT_EXEMPTIONS) == [
+            FieldParityFinding(_MISSING, Surface.CLI, "default_ttl_seconds")
+        ]
 
 
 def test_documentsListFields_matchAcrossInterfaces() -> None:
