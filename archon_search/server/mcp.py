@@ -151,6 +151,7 @@ from archon_search.services.search_command import (
     build_search_filters,
 )
 from archon_search.services.service_error import (
+    COLLECTION_UNAVAILABLE_CODE,
     DOCUMENT_NOT_FOUND_DETAIL,
     EXPLAIN_FAILED_DETAIL,
     INTERNAL_ERROR_CODE,
@@ -273,9 +274,6 @@ _MAX_SCOPE_ITEM_LEN: int = 255
 
 
 _ERR_VALIDATION = "validation_error"
-# ``code`` of the refusal of a write to a collection name another namespace owns (the ``error`` is the store's fixed
-# COLLECTION_UNAVAILABLE_DETAIL, which names no owner).
-COLLECTION_UNAVAILABLE_CODE = "collection_unavailable"
 # Sanitized wire text for the other tools' caught exceptions whose message may embed
 # internals (store paths, model paths, pydantic ``input_value`` of server-built data).
 # The full exception goes to the server log only — CLAUDE.md hard invariant.

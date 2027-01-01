@@ -1,4 +1,4 @@
-"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService`, a :class:`CollectionsService`, a :class:`DocumentsService` or a :class:`CollectionRegistryService`.
+"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService`, a :class:`CollectionsService`, a :class:`DocumentsService`, a :class:`CollectionRegistryService` or an :class:`IngestService`.
 
 There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
 (:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain,
@@ -24,6 +24,7 @@ from archon_search.services.collection_registry_service import CollectionRegistr
 from archon_search.services.collections_service import CollectionsService
 from archon_search.services.documents_service import DocumentsService
 from archon_search.services.explain_service import ExplainService
+from archon_search.services.ingest_service import IngestService
 from archon_search.services.jobs_service import JobsService
 from archon_search.services.keys_service import KeysService
 from archon_search.services.route_service import RouteService
@@ -198,6 +199,20 @@ def build_collection_registry_service_from_state(state: Any) -> CollectionRegist
         path_policy=getattr(state, "ingest_path_policy", None),
         runtime=getattr(state, "collection_runtime", None),
         collection_sync=getattr(state, "collection_sync", None),
+    )
+
+
+def build_ingest_service_from_state(state: Any) -> IngestService:
+    """Build an :class:`IngestService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``search_store``, ``pipeline``, ``config``, ``embedder_cache`` and ``collection_runtime`` are required.
+    """
+    return IngestService(
+        state.search_store,
+        state.config,
+        state.pipeline,
+        state.embedder_cache,
+        state.collection_runtime,
     )
 
 

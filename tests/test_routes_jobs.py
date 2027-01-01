@@ -3515,3 +3515,11 @@ async def test_retry_dispatcher_failure_is_sanitized(tmp_path: Path) -> None:
     assert final is not None
     assert final.status == JobStatus.FAILED
     assert final.error == INGEST_FAILED_DETAIL
+
+
+def test_restRequest_booleanTtl_refused() -> None:
+    with pytest.raises(ValidationError) as raised:
+        IngestRequest.model_validate({"collection": "docs", "chunk_ttl_seconds": True})
+    assert [e["msg"] for e in raised.value.errors()] == [
+        "Value error, chunk_ttl_seconds must be an integer, not a boolean"
+    ]

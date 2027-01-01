@@ -55,8 +55,10 @@ _COUNT_CONCURRENCY: Final = 8
 _NO_SOURCE_FOLDER_DETAIL: Final = (
     "collection has no source folder, so a reindex has nothing to read; the embedding model cannot be changed"
 )
-_UNSTORABLE_NAME_DETAIL: Final = (
-    "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit"
+#: A name a caller sent that nothing can be stored under: PATCH's refusal, and an ingest's.
+UNSTORABLE_NAME_DETAIL: Final = (
+    "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit; "
+    "a new name has no '__' and no trailing '_'"
 )
 
 
@@ -396,7 +398,7 @@ class CollectionsService:
                 return await self._detail(name, paths.get(name, ""), None, self._description_lifecycle)
             # Before the lock: the store's table calls raise on such a name.
             if not is_valid_collection_name(name):
-                raise ServiceError(ServiceErrorKind.VALIDATION, _UNSTORABLE_NAME_DETAIL)
+                raise ServiceError(ServiceErrorKind.VALIDATION, UNSTORABLE_NAME_DETAIL)
         folder = None if seen is not None else paths[name]
         row = await self._write_update(command, caller.namespace, dimension, folder=folder)
         if row is None:

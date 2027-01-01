@@ -56,6 +56,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.COLLECTION_CONFLICT: "collection conflict text",
     ServiceErrorKind.COLLECTION_IN_USE: "collection in use text",
     ServiceErrorKind.PATH_UNSAFE: "path is unsafe text",
+    ServiceErrorKind.INVALID_PARAMETER: "invalid parameter text",
+    ServiceErrorKind.FILE_TOO_LARGE: "file too large text",
 }
 
 # kind -> (status, JSON body).  ``VALIDATION``, ``JOB_NOT_FOUND`` and the five resume and cancel kinds are the rows the
@@ -127,6 +129,9 @@ _ERROR_TABLE = [
     (ServiceErrorKind.INGEST_BUSY, 500, {"detail": "too many ingest jobs are running; retry later"}),
     (ServiceErrorKind.PATH_UNSAFE, 500, {"detail": "path is unsafe text"}),
     (ServiceErrorKind.ADD_FAILED, 500, {"detail": "internal error"}),
+    (ServiceErrorKind.INVALID_PARAMETER, 500, {"detail": "invalid parameter text"}),
+    (ServiceErrorKind.FILE_TOO_LARGE, 500, {"detail": "file too large text"}),
+    (ServiceErrorKind.COLLECTION_UNAVAILABLE, 500, {"detail": "collection name is not available to this namespace"}),
 ]
 
 

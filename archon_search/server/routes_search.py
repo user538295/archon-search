@@ -167,8 +167,11 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.INGEST_BUSY
             | ServiceErrorKind.PATH_UNSAFE
             | ServiceErrorKind.ADD_FAILED
+            | ServiceErrorKind.INVALID_PARAMETER
+            | ServiceErrorKind.FILE_TOO_LARGE
+            | ServiceErrorKind.COLLECTION_UNAVAILABLE
         ):
-            # Only ``/explain``, ``/route``, the jobs, keys, documents, collections and collection registry services raise these; the row exists so the table stays exhaustive (``assert_never``).
+            # Only ``/explain``, ``/route``, the jobs, keys, documents, collections, collection registry and ingest services raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

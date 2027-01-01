@@ -186,6 +186,8 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.COLLECTION_CONFLICT: "collection conflict text",
     ServiceErrorKind.COLLECTION_IN_USE: "collection in use text",
     ServiceErrorKind.PATH_UNSAFE: "path is unsafe text",
+    ServiceErrorKind.INVALID_PARAMETER: "invalid parameter text",
+    ServiceErrorKind.FILE_TOO_LARGE: "file too large text",
 }
 
 _ERROR_TABLE = [
@@ -282,6 +284,9 @@ _ERROR_TABLE = [
     (ServiceErrorKind.INGEST_BUSY, 500, {"detail": "too many ingest jobs are running; retry later"}, None),
     (ServiceErrorKind.PATH_UNSAFE, 500, {"detail": "path is unsafe text"}, None),
     (ServiceErrorKind.ADD_FAILED, 500, {"detail": "internal error"}, None),
+    (ServiceErrorKind.INVALID_PARAMETER, 500, {"detail": "invalid parameter text"}, None),
+    (ServiceErrorKind.FILE_TOO_LARGE, 500, {"detail": "file too large text"}, None),
+    (ServiceErrorKind.COLLECTION_UNAVAILABLE, 500, {"detail": "collection name is not available to this namespace"}, None),
 ]
 
 

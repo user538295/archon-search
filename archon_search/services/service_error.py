@@ -1,6 +1,6 @@
 """The one error type of the application services, and the wire text that goes with it.
 
-A :class:`ServiceError` is raised by the search, explain, route, jobs, keys, collections and documents services for every failure and carries
+A :class:`ServiceError` is raised by the search, explain, route, jobs, keys, collections, documents and ingest services for every failure and carries
 no exception: each kind has a stable wire code, a fixed sanitized detail (never ``str(exc)``; the full exception is
 logged where it is caught) and a telemetry mapping.  REST, MCP and the OpenAI shim each render it through their own error table.
 
@@ -13,6 +13,7 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Final, Literal, NamedTuple
 
+from archon_search._types import FILE_TOO_LARGE_CODE
 from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_CODE,
     EMBEDDER_NOT_READY_DETAIL,
@@ -23,6 +24,7 @@ from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_DETAIL,
 )
 from archon_search.services.authz import ADMIN_REQUIRED_DETAIL, FORBIDDEN_CODE
+from archon_search.store import COLLECTION_UNAVAILABLE_DETAIL
 
 # ``CodedErrorDetail`` codes POST /search, POST /search-with-context and POST /explain (and
 # their MCP tools) answer with.
@@ -84,6 +86,11 @@ COLLECTION_DROP_FAILED_CODE: Final[str] = "collection_drop_failed"
 # here is the one of ``INGEST_BUSY``, for interfaces without that header.
 INGEST_BUSY_CODE: Final[str] = "ingest_busy"
 TOO_MANY_INGEST_JOBS_DETAIL: Final[str] = "too many ingest jobs are running; retry later"
+# A write to a collection name the caller's namespace may not write (the detail is the store's
+# ``COLLECTION_UNAVAILABLE_DETAIL``, which names no owner).
+COLLECTION_UNAVAILABLE_CODE: Final[str] = "collection_unavailable"
+# An ingest's TTL or scopes out of bounds; the detail is built by the caller from the refused value.
+INVALID_PARAMETER_CODE: Final[str] = "invalid_parameter"
 # A refused ingest path (``PATH_UNSAFE``; the detail is ``_path_safety.unsafe_path_detail``).
 PATH_UNSAFE_CODE: Final[str] = "path_unsafe"
 # A change of a collection's model state while its reindex job may still write (code: ``CONFLICT_CODE``).
@@ -201,6 +208,9 @@ class ServiceErrorKind(StrEnum):
     INGEST_BUSY = "ingest_busy"
     PATH_UNSAFE = "path_unsafe"
     ADD_FAILED = "add_failed"
+    INVALID_PARAMETER = "invalid_parameter"
+    FILE_TOO_LARGE = "file_too_large"
+    COLLECTION_UNAVAILABLE = "collection_unavailable"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -256,6 +266,9 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.INGEST_BUSY: INGEST_BUSY_CODE,
     ServiceErrorKind.PATH_UNSAFE: PATH_UNSAFE_CODE,
     ServiceErrorKind.ADD_FAILED: INTERNAL_ERROR_CODE,
+    ServiceErrorKind.INVALID_PARAMETER: INVALID_PARAMETER_CODE,
+    ServiceErrorKind.FILE_TOO_LARGE: FILE_TOO_LARGE_CODE,
+    ServiceErrorKind.COLLECTION_UNAVAILABLE: COLLECTION_UNAVAILABLE_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).
@@ -285,6 +298,7 @@ _FIXED_DETAILS: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.COLLECTION_DROP_FAILED: COLLECTION_DROP_FAILED_DETAIL,
     ServiceErrorKind.INGEST_BUSY: TOO_MANY_INGEST_JOBS_DETAIL,
     ServiceErrorKind.ADD_FAILED: REST_INTERNAL_ERROR_DETAIL,
+    ServiceErrorKind.COLLECTION_UNAVAILABLE: COLLECTION_UNAVAILABLE_DETAIL,
 }
 
 # kind -> telemetry outcome. A kind absent here is not recorded.

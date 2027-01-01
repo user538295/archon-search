@@ -65,6 +65,8 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.COLLECTION_CONFLICT,
         ServiceErrorKind.COLLECTION_IN_USE,
         ServiceErrorKind.PATH_UNSAFE,
+        ServiceErrorKind.INVALID_PARAMETER,
+        ServiceErrorKind.FILE_TOO_LARGE,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -114,8 +116,11 @@ def test_serviceErrorKinds_reindexInProgress() -> None:
         "ingest_busy",
         "path_unsafe",
         "add_failed",
+        "invalid_parameter",
+        "file_too_large",
+        "collection_unavailable",
     }
-    assert len(ServiceErrorKind) == 41
+    assert len(ServiceErrorKind) == 44
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -260,6 +265,11 @@ def test_str_of_the_error_is_its_fixed_detail() -> None:
         ),
         (ServiceErrorKind.INGEST_BUSY, "ingest_busy", "too many ingest jobs are running; retry later"),
         (ServiceErrorKind.ADD_FAILED, INTERNAL_ERROR_CODE, "internal error"),
+        (
+            ServiceErrorKind.COLLECTION_UNAVAILABLE,
+            "collection_unavailable",
+            "collection name is not available to this namespace",
+        ),
     ],
 )
 def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
@@ -288,6 +298,8 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.COLLECTION_CONFLICT, "conflict"),
         (ServiceErrorKind.COLLECTION_IN_USE, "store_busy"),
         (ServiceErrorKind.PATH_UNSAFE, "path_unsafe"),
+        (ServiceErrorKind.INVALID_PARAMETER, "invalid_parameter"),
+        (ServiceErrorKind.FILE_TOO_LARGE, "file_too_large"),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(
@@ -375,6 +387,9 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.INGEST_BUSY,
         ServiceErrorKind.PATH_UNSAFE,
         ServiceErrorKind.ADD_FAILED,
+        ServiceErrorKind.INVALID_PARAMETER,
+        ServiceErrorKind.FILE_TOO_LARGE,
+        ServiceErrorKind.COLLECTION_UNAVAILABLE,
     ],
 )
 def test_validation_class_kinds_and_not_found_record_nothing(kind: ServiceErrorKind) -> None:

@@ -224,6 +224,9 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.INGEST_BUSY
             | ServiceErrorKind.PATH_UNSAFE
             | ServiceErrorKind.ADD_FAILED
+            | ServiceErrorKind.INVALID_PARAMETER
+            | ServiceErrorKind.FILE_TOO_LARGE
+            | ServiceErrorKind.COLLECTION_UNAVAILABLE
         ):
             # The key routes never raise these (only another endpoint does); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)

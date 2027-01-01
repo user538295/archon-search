@@ -126,7 +126,7 @@ flowchart LR
         - #unit_test — `test_reasons_neverRepeatThePath` — parse error, unknown size, busy collection
         - #integration_test — `test_restHeader_mcpKept_unknownRecordsHttp` — S39
 
-- [ ] **BE-2** — Create `IngestService.ingest` and `run` for prepared text, with its command, checks, refusals and container builder #backend-role
+- [x] **BE-2** — Create `IngestService.ingest` and `run` for prepared text, with its command, checks, refusals and container builder #backend-role
     - Use Case · 8.0h
     - needs BE-1 · completes C1, S4, S5, S12, S16, S17, S19, S23
     - New `ingest_service.py` and `ingest_command.py` in [services](../../../archon_search/services); `build_ingest_service_from_state` in [container.py](../../../archon_search/services/container.py). The checks stay out of [validators.py](../../../archon_search/services/validators.py), which [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py) bans from the ingest route.

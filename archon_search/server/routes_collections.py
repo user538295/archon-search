@@ -234,6 +234,9 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.KEY_CONFLICT
             | ServiceErrorKind.KEY_STORE_UNREADABLE
             | ServiceErrorKind.KEY_OPERATION_FAILED
+            | ServiceErrorKind.INVALID_PARAMETER
+            | ServiceErrorKind.FILE_TOO_LARGE
+            | ServiceErrorKind.COLLECTION_UNAVAILABLE
         ):
             return JSONResponse({"detail": error.detail}, status_code=500)
     assert_never(kind)

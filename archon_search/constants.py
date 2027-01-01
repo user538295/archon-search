@@ -15,6 +15,9 @@ VALID_ACL_SOURCES: Final[frozenset[str]] = frozenset({"frontmatter", "sidecar", 
 # Inclusive bounds of a TTL in seconds (a collection's default expiry and a chunk's) on every interface: 1 to int32 max.
 TTL_SECONDS_MIN: Final[int] = 1
 TTL_SECONDS_MAX: Final[int] = 2**31 - 1
+# Limits of an ingest's ``chunk_scopes``: tags per request, characters per tag.
+INGEST_SCOPES_MAX_ITEMS: Final[int] = 100
+INGEST_SCOPE_MAX_LEN: Final[int] = 255
 
 # Lowest per-request ``top_k`` a search accepts.
 TOP_K_MIN: Final[int] = 1

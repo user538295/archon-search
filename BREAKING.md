@@ -8,6 +8,21 @@
 
 ## Changelog
 
+### [next release] — `POST /ingest` refuses a boolean `chunk_ttl_seconds`, and the unstorable-collection-name text names the new-name rules (2027-01-01)
+
+**Surface**: REST `POST /ingest` (`chunk_ttl_seconds`); REST `PATCH /collections/{name}` and the MCP tool `update_collection` (the refusal of a name nothing can be stored under).
+
+**What changed:**
+
+- **A boolean `chunk_ttl_seconds` is refused** with `422` `Value error, chunk_ttl_seconds must be an integer, not a boolean`. `true` was read as `1` and stored chunks that expired after one second.
+- **The text reads** `collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit; a new name has no '__' and no trailing '_'`; the part after the last semicolon is new. The code and the status do not change.
+
+**Migration**: send `chunk_ttl_seconds` as a number or omit it. Match on the code, not on the text.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — Every ingest result names its file in `source_path`, per-file reasons no longer repeat the path, and `ingested_by` gains `mcp` (2027-01-01)
 
 **Surface**: the results of the MCP tools `ingest_file` and `ingest_directory`; the `X-Ingested-By` request header and the `ingested_by` field of search and explain results (REST `/openapi.json` enum).

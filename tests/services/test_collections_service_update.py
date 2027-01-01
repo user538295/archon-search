@@ -416,7 +416,10 @@ async def test_update_recordCreationRaces(tmp_path: Path) -> None:
     refused = await _refusal(service, _command(name, default_ttl_seconds=10))
     assert refused == (
         ServiceErrorKind.VALIDATION,
-        "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit",
+        (
+            "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter "
+            "or digit; a new name has no '__' and no trailing '_'"
+        ),
     )
     detail = await service.update(_command(name, embedding_model=_MODEL_A), DEFAULT)
     assert detail is not None and detail.name == name

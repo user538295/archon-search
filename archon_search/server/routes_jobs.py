@@ -11,7 +11,12 @@ from typing import Any, Final, assert_never
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, PrivateAttr, field_validator
+from pydantic import (
+    BaseModel,
+    PrivateAttr,
+    ValidatorFunctionWrapHandler,
+    field_validator,
+)
 from starlette.datastructures import State
 
 from archon_search._path_safety import (
@@ -26,7 +31,7 @@ from archon_search._types import (
     _file_exceeds_limit,
 )
 from archon_search.config import SearchConfig, resolve_active_model
-from archon_search.constants import DEFAULT_NAMESPACE, TTL_SECONDS_MAX, TTL_SECONDS_MIN
+from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
     EmbedderCache,
@@ -56,6 +61,11 @@ from archon_search.server.schemas import (
 )
 from archon_search.services.collection_runtime import IngestSlot
 from archon_search.services.container import build_jobs_service_from_state
+from archon_search.services.ingest_command import (
+    chunk_scopes_problem,
+    chunk_ttl_problem,
+    collection_problem,
+)
 from archon_search.services.job_status import (
     complete_refused_claim,
     finish_requested_cancel,
@@ -117,11 +127,6 @@ class IngestPathNotFoundError(FileNotFoundError):
         super().__init__(f"{INGEST_PATH_NOT_FOUND_PREFIX}: {submitted_path}")
 
 
-# Limits for chunk_scopes.
-_SCOPES_MAX_ITEMS: int = 100
-_SCOPE_MAX_LEN: int = 255
-
-
 class IngestDocument(BaseModel):
     """One document whose text is sent inline rather than read from the server host.
 
@@ -171,35 +176,28 @@ class IngestRequest(BaseModel):
     @field_validator("collection")
     @classmethod
     def collection_must_be_non_empty(cls, v: str) -> str:
-        if not v:
-            raise ValueError("collection must be non-empty")
+        _refuse_field(collection_problem(v))
         return v
 
-    @field_validator("chunk_ttl_seconds")
+    @field_validator("chunk_ttl_seconds", mode="wrap")
     @classmethod
-    def chunk_ttl_seconds_must_be_positive(cls, v: int | None) -> int | None:
-        if v is not None and not (TTL_SECONDS_MIN <= v <= TTL_SECONDS_MAX):
-            raise ValueError(
-                f"chunk_ttl_seconds must be in [{TTL_SECONDS_MIN}, {TTL_SECONDS_MAX}], got {v}"
-            )
-        return v
+    def chunk_ttl_seconds_must_be_positive(cls, v: object, handler: ValidatorFunctionWrapHandler) -> int | None:
+        # A boolean is checked as sent: the coercion would turn ``true`` into a one-second expiry.
+        ttl = v if isinstance(v, bool) else handler(v)
+        _refuse_field(chunk_ttl_problem(ttl))
+        return ttl
 
     @field_validator("chunk_scopes")
     @classmethod
     def chunk_scopes_must_be_valid(cls, v: list[str] | None) -> list[str] | None:
-        if v is None:
-            return v
-        if len(v) > _SCOPES_MAX_ITEMS:
-            raise ValueError(
-                f"chunk_scopes must have at most {_SCOPES_MAX_ITEMS} items, got {len(v)}"
-            )
-        for item in v:
-            if not (1 <= len(item) <= _SCOPE_MAX_LEN):
-                raise ValueError(
-                    f"each scope string must be 1–{_SCOPE_MAX_LEN} chars; got {len(item)!r}"
-                )
+        _refuse_field(chunk_scopes_problem(v))
         return v
 
+
+def _refuse_field(problem: str | None) -> None:
+    """Raise a shared check's refusal as the field error pydantic answers 422 with."""
+    if problem is not None:
+        raise ValueError(problem)
 
 
 async def _run_pipeline(
@@ -975,6 +973,9 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.INGEST_BUSY
             | ServiceErrorKind.PATH_UNSAFE
             | ServiceErrorKind.ADD_FAILED
+            | ServiceErrorKind.INVALID_PARAMETER
+            | ServiceErrorKind.FILE_TOO_LARGE
+            | ServiceErrorKind.COLLECTION_UNAVAILABLE
         ):
             # The jobs routes never raise these (only another endpoint does); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)
