@@ -1079,6 +1079,7 @@ class SearchCollectionSync:
                     ingested_by="watcher",
                     collection_root=p,
                     namespace=namespace,
+                    reread=True,
                 )
 
                 # Compute file_mtimes for all successfully ingested paths
@@ -1230,7 +1231,7 @@ class SearchCollectionSync:
 
                 # Changed files
                 for file in changed_files:
-                    ingest_result = await self._pipeline.ingest_file(file, name, rebuild_fts=False, embedder=embedder, ingested_by=ingested_by, collection_root=source_path, namespace=namespace, finalize=False)
+                    ingest_result = await self._pipeline.ingest_file(file, name, rebuild_fts=False, embedder=embedder, ingested_by=ingested_by, collection_root=source_path, namespace=namespace, finalize=False, reread=True)
                     resolved_str = str(file.resolve())
                     if ingest_result.warnings:
                         degraded_files += 1
@@ -1261,7 +1262,7 @@ class SearchCollectionSync:
 
                 # New files
                 for file in new_files:
-                    ingest_result = await self._pipeline.ingest_file(file, name, rebuild_fts=False, embedder=embedder, ingested_by=ingested_by, collection_root=source_path, namespace=namespace, finalize=False)
+                    ingest_result = await self._pipeline.ingest_file(file, name, rebuild_fts=False, embedder=embedder, ingested_by=ingested_by, collection_root=source_path, namespace=namespace, finalize=False, reread=True)
                     if ingest_result.warnings:
                         degraded_files += 1
                         degrade_reasons.update(ingest_result.warnings)

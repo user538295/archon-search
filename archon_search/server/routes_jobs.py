@@ -303,6 +303,7 @@ async def _reindex_task(
                 namespace=namespace,
                 ingested_by="reindex",
                 collection_root=collection_path,
+                reread=True,
             )
         except asyncio.CancelledError:
             cancelled = True

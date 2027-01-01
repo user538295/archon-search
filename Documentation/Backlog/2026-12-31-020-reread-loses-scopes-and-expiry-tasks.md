@@ -109,7 +109,7 @@ Rows of one document that disagree keep the earliest expiry date.
   - Checkpoint: `uv run pytest tests/test_reread_retention.py --no-cov`
 
 #### Task 1.3 — Sync, watcher and reindex re-read with the flag
-- [ ] **File**: [archon_search/sync.py](../../archon_search/sync.py), [archon_search/server/routes_jobs.py](../../archon_search/server/routes_jobs.py)
+- [x] **File**: [archon_search/sync.py](../../archon_search/sync.py), [archon_search/server/routes_jobs.py](../../archon_search/server/routes_jobs.py)
 - **Estimate** · 3.0h
 - **Depends on**: Task 1.2
 - **Description**:

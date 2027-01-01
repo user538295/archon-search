@@ -169,14 +169,10 @@ def test_update_sameOutcomeOnAllThree(tmp_path: Path, monkeypatch: pytest.Monkey
 def test_update_switchThenReindexPromotes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, via: str) -> None:
     first_ttl, second_ttl = 3600, 7200
     folder = Path(_folder(tmp_path, "docs"))
-    old = str(folder / "doc.txt")
     new, newest = folder / "new.txt", folder / "newest.txt"
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, key):
         headers = _auth(key)
         _add_collection(client, key, str(folder))
-        # The add's job leaves no file times in the sync state: the first sync reads every file once more, which would
-        # apply the default set below to the old file (see the reread-keeps-tags-and-expiry backlog brief).
-        _sync(client, headers)
         session = _mcp_initialize(client, key)
         with cli_against_app(client, key, monkeypatch) as cli:
 
@@ -218,7 +214,6 @@ def test_update_switchThenReindexPromotes(tmp_path: Path, monkeypatch: pytest.Mo
             pending = client.get("/collections/docs", headers=headers).json()
             assert (pending["active_embedding_model"], pending["pending_embedding_model"]) == (current, _SAME_SIZE)
 
-            before_reindex = datetime.now(UTC)
             reindex = client.post("/collections/docs/reindex", headers=headers)
             assert reindex.status_code == 202, reindex.text
             wait_for_job_done(client, reindex.json()["job_id"], what="reindex")
@@ -227,9 +222,8 @@ def test_update_switchThenReindexPromotes(tmp_path: Path, monkeypatch: pytest.Mo
 
     assert (promoted["active_embedding_model"], promoted["pending_embedding_model"]) == (_SAME_SIZE, None)
     assert (promoted["needs_reindex"], promoted["default_ttl_seconds"]) == (False, second_ttl)
-    assert set(reread) == {old, str(new), str(newest)}
-    for expires_at in reread.values():
-        assert_expires_after(expires_at, second_ttl, before_reindex)
+    # A re-read changes no expiry date, and the old file stays without one.
+    assert reread == later
 
 
 def test_update_refusalsOnAllThree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
