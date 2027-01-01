@@ -44,6 +44,7 @@ def _make_mock_store(ingest_side_effects=None) -> MagicMock:
 
     store.ensure_collection = AsyncMock(return_value=None)
     store.delete_document = AsyncMock(return_value=0)
+    store.forget_file = AsyncMock()
     store.optimize_fts = AsyncMock(return_value=None)
     store.rebuild_fts_index = AsyncMock(return_value=None)
     store.get_dominant_language = AsyncMock(return_value="")

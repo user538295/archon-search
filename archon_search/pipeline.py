@@ -73,6 +73,7 @@ from archon_search.enricher import (
     is_docling_source,
     source_subtype_for,
 )
+from archon_search.file_memory_store import FileMemory
 from archon_search.filters import SearchFilters
 from archon_search.graph_expander import (
     build_expanded_text,
@@ -286,6 +287,32 @@ _PRUNED_DIRECTORY_NAMES = frozenset({"node_modules", "__pycache__", "venv", "sit
 # a credential file name (a virtualenv called ``.env``).
 _DENIED_DIRECTORY_PROBE_NAME = "probe"
 _RECURSIVE_GLOB_SEGMENT = "**"
+
+
+def _file_time(path: Path) -> str:
+    """The modification time of *path* as chunks store it (``updated_at``); empty when it cannot be read."""
+    try:
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC).isoformat()
+    except OSError:
+        logger.debug("stat() failed for %s; updated_at will be empty", path)
+        return ""
+
+
+def _has_passed(expires_at: str | None) -> bool:
+    return expires_at is not None and datetime.fromisoformat(expires_at) < datetime.now(UTC)
+
+
+def _is_removed_for_good(memory: FileMemory, file_time: str) -> bool:
+    """Whether a remembered file without chunks must stay out: its date has passed and it has not been edited.
+
+    Times are compared as instants: the metadata refresh rewrites their format.
+    """
+    if not _has_passed(memory.expires_at) or not file_time:
+        return False
+    try:
+        return datetime.fromisoformat(memory.updated_at) == datetime.fromisoformat(file_time)
+    except ValueError:  # empty, or an imported archive's unchecked string: count the file as edited
+        return False
 
 
 def _matches_glob(parts: tuple[str, ...], segments: tuple[str, ...]) -> bool:
@@ -737,8 +764,13 @@ class SearchPipeline:
         _access_checked: bool = False,
         _directory_cache: dict[Path, frozenset[tuple[int, int]] | None] | None = None,
         finalize: bool = True,
+        reread: bool = False,
     ) -> IngestResult:
         """Ingest one file.
+
+        *reread* is ``True`` for a read the user did not ask for (folder sync, the watcher, the reindex job): the file
+        keeps the tags and expiry date it had, and a file that cleanup removed is not added back until it is edited
+        (the result is then ``ok`` with no chunks). ``False`` is a user's ingest: its arguments decide both.
 
         *finalize* is ``True`` for a caller that ingests this file on its own (REST, MCP, CLI): when a description
         lifecycle is injected, a successful ingest then settles the collection row and asks for a description through
@@ -792,6 +824,9 @@ class SearchPipeline:
                     error=err.message, code=FILE_TOO_LARGE_CODE,
                 )
 
+        if reread and await self._stays_removed(collection, doc_id, path):
+            return IngestResult(doc_id=doc_id, source_path=source_path, chunks_created=0, status="ok")
+
         # Parse
         try:
             with record_stage("parse"):
@@ -817,6 +852,7 @@ class SearchPipeline:
             collection_root=collection_root,
             chunk_ttl_seconds=chunk_ttl_seconds,
             chunk_scopes=chunk_scopes,
+            reread=reread,
         )
         if finalize and result.status == "ok" and self._description_lifecycle is not None:
             # With ``rebuild_fts`` the ingest already ran the recompute its chunk writes asked for.
@@ -835,6 +871,40 @@ class SearchPipeline:
         """
         return self._document_locks.hold((collection.casefold(), doc_id))
 
+    async def _stays_removed(self, collection: str, doc_id: str, path: Path) -> bool:
+        """Whether cleanup removed the file and it has not been edited since (a re-read then does not parse it)."""
+        memory = await self.store.recall_file(collection, doc_id)
+        if memory is None or not _is_removed_for_good(memory, _file_time(path)):
+            return False
+        return await self.store.document_retention(collection, doc_id) is None
+
+    async def _apply_retention(
+        self, collection: str, doc_id: str, records: list[ChunkRecord], file_time: str
+    ) -> tuple[FileMemory | None, bool]:
+        """Give a re-read's *records* the tags and expiry date the file had.
+
+        Called under the document lock, before the delete. *records* carry a new file's values (no tags, the default
+        expiry). The values of the stored chunks win over the remembered ones.
+
+        Returns:
+            The values the file had (None for a new file), and False when nothing may be written: cleanup removed the
+            file and it has not been edited since.
+        """
+        kept = await self.store.document_retention(collection, doc_id)
+        expires_at = kept.expires_at if kept is not None else None
+        if kept is None:
+            kept = await self.store.recall_file(collection, doc_id)
+            if kept is None:
+                return None, True
+            if _is_removed_for_good(kept, file_time):
+                return kept, False
+            # An edited file whose date has passed comes back with its old tags and a new default expiry.
+            expires_at = records[0].expires_at if _has_passed(kept.expires_at) else kept.expires_at
+        for record in records:
+            record.scopes = kept.scopes
+            record.expires_at = expires_at
+        return kept, True
+
     async def _ingest_text(
         self,
         markdown: str,
@@ -852,6 +922,7 @@ class SearchPipeline:
         chunk_ttl_seconds: int | None = None,
         chunk_scopes: list[str] | None = None,
         disk_backed: bool = True,
+        reread: bool = False,
     ) -> IngestResult:
         """Enrich, chunk, embed, persist and graph-index already-materialised text.
 
@@ -902,12 +973,7 @@ class SearchPipeline:
 
         # Derive metadata fields at the call site (Task 3.3).
         file_type = path.suffix.lower().lstrip(".")
-        try:
-            mtime = path.stat().st_mtime
-            updated_at = datetime.fromtimestamp(mtime, tz=UTC).isoformat()
-        except OSError:
-            logger.debug("stat() failed for %s; updated_at will be empty", path)
-            updated_at = ""
+        updated_at = _file_time(path)
 
         # C3a / C3b / C3c: enrichment routing — choose the correct enricher based on
         # source type. Code files go through CodeEnricher (C3c). Docling-parsed sources
@@ -986,6 +1052,8 @@ class SearchPipeline:
                 language=lang,
             )
         if not records:
+            if not reread:
+                await self.store.forget_file(collection, doc_id)
             return IngestResult(doc_id=doc_id, source_path=source_path, chunks_created=0, status="ok", warnings=acl_warnings)
 
         # E2a BE-3: compute expires_at (TTL precedence: request > collection default > null)
@@ -1089,27 +1157,53 @@ class SearchPipeline:
             try:
                 await self.store.ensure_collection(collection, embedder.embedding_dim, namespace=namespace)
                 async with self._locked_document(collection, doc_id):
-                    await self.store.delete_document(collection, doc_id, namespace=namespace, skip_fts_optimize=True)
-                    for i in range(0, len(records), _INGEST_CHUNK_BATCH_SIZE):
-                        batch = records[i : i + _INGEST_CHUNK_BATCH_SIZE]
-                        if i == 0:
-                            # First batch already embedded above; vectors are set on records
-                            vectors = first_vectors
-                        else:
-                            vectors = await embedder.embed([r.text for r in batch])
-                            for record, vector in zip(batch, vectors):
-                                record.vector = vector
-                        if _vector_collector is not None:
-                            _vector_collector.extend(vectors)
-                        ingest_result = await self.store.ingest_chunks(
-                            collection,
-                            batch,
-                            embedding_model=embedder.model_name,
-                            namespace=namespace,
-                            _is_continuation=(i > 0),
+                    # What a failed write leaves behind for the next re-read: a user's ingest, what it asked for.
+                    kept: FileMemory | None = None
+                    if not reread:
+                        kept = FileMemory(records[0].scopes, records[0].expires_at, updated_at)
+                    else:
+                        kept, may_write = await self._apply_retention(collection, doc_id, records, updated_at)
+                        if not may_write:
+                            return IngestResult(
+                                doc_id=doc_id, source_path=source_path, chunks_created=0, status="ok",
+                                warnings=acl_warnings,
+                            )
+                    written = False
+                    try:
+                        await self.store.delete_document(
+                            collection, doc_id, namespace=namespace, skip_fts_optimize=True
                         )
-                        chunks_created += ingest_result.chunks_ingested
-                        needs_recompute = needs_recompute or ingest_result.needs_recompute
+                        for i in range(0, len(records), _INGEST_CHUNK_BATCH_SIZE):
+                            batch = records[i : i + _INGEST_CHUNK_BATCH_SIZE]
+                            if i == 0:
+                                # First batch already embedded above; vectors are set on records
+                                vectors = first_vectors
+                            else:
+                                vectors = await embedder.embed([r.text for r in batch])
+                                for record, vector in zip(batch, vectors):
+                                    record.vector = vector
+                            if _vector_collector is not None:
+                                _vector_collector.extend(vectors)
+                            ingest_result = await self.store.ingest_chunks(
+                                collection,
+                                batch,
+                                embedding_model=embedder.model_name,
+                                namespace=namespace,
+                                _is_continuation=(i > 0),
+                            )
+                            chunks_created += ingest_result.chunks_ingested
+                            needs_recompute = needs_recompute or ingest_result.needs_recompute
+                        written = True
+                    finally:
+                        # Also on a cancellation: the old chunks may be gone, and with them the only copy.
+                        if not written and kept is not None:
+                            try:
+                                await self.store.remember_file(collection, doc_id, kept)
+                            except Exception:  # the write's own failure is the one to report
+                                logger.warning(
+                                    "Could not remember the tags and expiry date of %s in %r", path, collection,
+                                    exc_info=True,
+                                )
             except StoreBusyError:
                 return IngestResult(
                     doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
@@ -1307,7 +1401,9 @@ class SearchPipeline:
         rebuild_fts: bool = True,
         chunk_ttl_seconds: int | None = None,
         chunk_scopes: list[str] | None = None,
+        reread: bool = False,
     ) -> list[IngestResult]:
+        """Ingest every file of *path* that matches *glob_pattern*; *reread* as for :meth:`ingest_file`."""
         # Ownership first (once for the whole directory): a foreign namespace, or a configured folder's name
         # with nothing stored, is refused before the tree is walked,
         # any file is parsed or embedded, or the owner's collection lock is touched.
@@ -1345,6 +1441,7 @@ class SearchPipeline:
                 _access_checked=True,
                 _directory_cache=directory_cache,
                 finalize=False,
+                reread=reread,
             )
             results.append(result)
             if on_file_complete is not None and result.status == "ok":

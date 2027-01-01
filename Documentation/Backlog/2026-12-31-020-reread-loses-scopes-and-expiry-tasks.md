@@ -93,7 +93,7 @@ Rows of one document that disagree keep the earliest expiry date.
   - Checkpoint: `uv run pytest tests/test_file_memory_store.py --no-cov`
 
 #### Task 1.2 — Pipeline: a re-read keeps tags and date and skips a removed file
-- [ ] **File**: [archon_search/pipeline.py](../../archon_search/pipeline.py)
+- [x] **File**: [archon_search/pipeline.py](../../archon_search/pipeline.py)
 - **Estimate** · 6.0h
 - **Depends on**: Task 1.1
 - **Description**:
