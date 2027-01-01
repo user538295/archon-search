@@ -339,7 +339,7 @@ def test_H3_7_ingest_job_failure_sets_failed_status(tmp_path: Path) -> None:
 
     client, _app = _make_ingest_client(tmp_path, pipeline_fn=failing_pipeline)
 
-    response = client.post("/ingest", json={"collection": "docs"})
+    response = client.post("/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
     assert response.status_code == 202
     job_id = response.json()["job_id"]
 
@@ -385,7 +385,7 @@ async def test_H3_8_ingest_cancel_while_running_transitions_to_cancelling(
         headers={"Authorization": f"Bearer {key}"},
     ) as client, app.router.lifespan_context(app):
         post_resp = await client.post(
-            "/ingest", json={"collection": "docs"}
+            "/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]}
         )
         assert post_resp.status_code == 202
         job_id = post_resp.json()["job_id"]
@@ -424,8 +424,8 @@ def test_H3_9_cancel_done_job_returns_200_unchanged(tmp_path: Path) -> None:
 def test_H3_10_two_concurrent_ingest_creates_distinct_job_ids(tmp_path: Path) -> None:
     client, _ = _make_ingest_client(tmp_path)
 
-    resp1 = client.post("/ingest", json={"collection": "col-a"})
-    resp2 = client.post("/ingest", json={"collection": "col-b"})
+    resp1 = client.post("/ingest", json={"collection": "col-a", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
+    resp2 = client.post("/ingest", json={"collection": "col-b", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
 
     assert resp1.status_code == 202
     assert resp2.status_code == 202
@@ -452,7 +452,7 @@ def test_H3_11_x_ingested_by_header_replaces_body_value(tmp_path: Path) -> None:
     # precedence over the body.
     response = client.post(
         "/ingest",
-        json={"collection": "docs", "ingested_by": "cli"},
+        json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}], "ingested_by": "cli"},
         headers={"X-Ingested-By": "watcher"},
     )
     assert response.status_code == 202
@@ -837,7 +837,7 @@ def test_two_namespace_job_isolation(tmp_path: Path) -> None:
     client_a, client_b = _make_two_namespace_clients(tmp_path)
 
     # key B creates a job
-    resp = client_b.post("/ingest", json={"collection": "col_b"})
+    resp = client_b.post("/ingest", json={"collection": "col_b", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
     assert resp.status_code == 202
     job_id = resp.json()["job_id"]
 

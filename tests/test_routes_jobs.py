@@ -98,7 +98,7 @@ def client(tmp_path: Path, tmp_store: JobStore, auth_headers: dict[str, str]) ->
 
 
 def test_ingest_returns_202_with_job_id(client: TestClient) -> None:
-    response = client.post("/ingest", json={"collection": "docs"})
+    response = client.post("/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
     assert response.status_code == 202
     data = response.json()
     assert "job_id" in data
@@ -114,7 +114,7 @@ def test_ingest_x_ingested_by_header_accepted(client: TestClient) -> None:
     """POST /ingest with X-Ingested-By header must succeed with 202."""
     response = client.post(
         "/ingest",
-        json={"collection": "docs"},
+        json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]},
         headers={"X-Ingested-By": "external-tool"},
     )
     assert response.status_code == 202
@@ -431,7 +431,7 @@ def test_ingest_passes_namespace_to_job(tmp_path: Path) -> None:
     app = create_app(config, store)
     client = TestClient(app, headers={"Authorization": f"Bearer {tenant_key}"})
 
-    response = client.post("/ingest", json={"collection": "docs"})
+    response = client.post("/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
     assert response.status_code == 202
     data = response.json()
     assert data["namespace"] == "tenantA"
@@ -467,7 +467,7 @@ def test_ingest_request_ignores_body_namespace(tmp_path: Path, auth_headers: dic
 
     response = client.post(
         "/ingest",
-        json={"collection": "docs", "namespace": "attacker-namespace"},
+        json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}], "namespace": "attacker-namespace"},
     )
     # Must not return 422 — unknown fields are silently ignored by Pydantic
     assert response.status_code == 202
@@ -499,9 +499,9 @@ def test_ingest_uses_validator_returned_path(
     app = create_app(config, store)
     c = TestClient(app, headers=auth_headers)
 
-    # Patch the validator in the route module namespace to return a sentinel path.
+    # Patch the validator in the ingest service's namespace to return a sentinel path.
     monkeypatch.setattr(
-        "archon_search.server.routes_jobs.validate_ingest_source",
+        "archon_search.services.ingest_service.validate_ingest_source",
         lambda raw, policy, *, admin: Path("/sentinel/value"),
     )
 
@@ -549,31 +549,6 @@ def test_ingest_keeps_submitted_path_beside_resolved_one(
     assert ingest.command.path == "~/corpus"
 
 
-def test_with_resolved_path_returns_resolved_copy_keeping_submitted_path() -> None:
-    """The resolved request carries both strings; the caller's request is left untouched."""
-    submitted = IngestRequest(collection="c", path="~/corpus", ingested_by="cli", chunk_scopes=["a"])
-
-    resolved = submitted.with_resolved_path("/srv/home/corpus")
-
-    assert resolved is not submitted
-    assert resolved.path == "/srv/home/corpus"
-    assert resolved.submitted_path == "~/corpus"
-    assert (resolved.collection, resolved.ingested_by, resolved.chunk_scopes) == ("c", "cli", ["a"])
-    assert submitted.path == "~/corpus"
-    assert submitted.submitted_path == "~/corpus"
-
-
-def test_submitted_path_equals_path_when_never_resolved() -> None:
-    """A request built directly (e.g. by a test or the documents mode) echoes its own ``path``."""
-    assert IngestRequest(collection="c", path="/data/corpus").submitted_path == "/data/corpus"
-
-
-def test_submitted_path_of_a_pathless_request_raises_instead_of_echoing_none() -> None:
-    """Only a ``path`` request has a submitted path: never let ``None`` become the text "None"."""
-    with pytest.raises(ValueError, match="no path"):
-        _ = IngestRequest(collection="c").submitted_path
-
-
 def test_ingest_rejects_nul_byte_path(client: TestClient) -> None:
     """POST /ingest with a NUL byte in path returns 400 with 'nul_byte' in detail."""
     response = client.post("/ingest", json={"collection": "c", "path": "/tmp/x\x00.md"})
@@ -595,13 +570,6 @@ def test_ingest_rejects_relative_path(client: TestClient) -> None:
     response = client.post("/ingest", json={"collection": "c", "path": "relative/path.md"})
     assert response.status_code == 400
     assert "not_absolute" in response.json()["detail"]
-
-
-def test_ingest_accepts_null_path(client: TestClient) -> None:
-    """POST /ingest with path: null is accepted — documents-only ingest keeps working."""
-    response = client.post("/ingest", json={"collection": "c", "path": None})
-    assert response.status_code == 202
-    assert "job_id" in response.json()
 
 
 # ---------------------------------------------------------------------------
@@ -629,8 +597,8 @@ def test_job_create_oserror_returns_500_envelope(
     store.create.side_effect = error
     client = _make_client_with_store(tmp_path, store, auth_headers)
 
-    with caplog.at_level(logging.ERROR, logger="archon_search.server.routes_jobs"):
-        response = client.post("/ingest", json={"collection": "docs"})
+    with caplog.at_level(logging.ERROR, logger="archon_search.services.ingest_service"):
+        response = client.post("/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
 
     assert response.status_code == 500
     assert response.json() == {"detail": REST_INTERNAL_ERROR_DETAIL}
@@ -1338,7 +1306,7 @@ def test_ingest_lock_timeout_503_creates_no_job(
     client.app.state.search_store.lock_for.return_value = busy_lock
     monkeypatch.setattr(constants, "INGEST_LOCK_TIMEOUT_S", 0.05)
 
-    response = client.post("/ingest", json={"collection": "docs"})
+    response = client.post("/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
 
     assert response.status_code == 503
     assert response.json() == {"detail": "collection is busy with another write; retry after Retry-After seconds", "code": "store_busy"}
@@ -1356,9 +1324,9 @@ def test_ingest_job_create_failure_logs_returns_500_and_releases_lock(
 
     with (
         patch.object(tmp_store, "create", side_effect=create_error),
-        caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"),
+        caplog.at_level("ERROR", logger="archon_search.services.ingest_service"),
     ):
-        response = client.post("/ingest", json={"collection": "docs"})
+        response = client.post("/ingest", json={"collection": "docs", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
 
     assert response.status_code == 500
     assert response.json() == {"detail": "internal error"}

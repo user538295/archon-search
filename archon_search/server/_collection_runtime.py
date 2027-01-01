@@ -120,9 +120,6 @@ class ServerCollectionRuntime:
             service = build_ingest_service_from_state(state)
 
             async def run(ingest: JobIngest) -> Sequence[ItemResult]:
-                command = ingest.ingest.command
-                if command.path is None and command.documents is None:
-                    return []  # POST /ingest still accepts a request with neither: there is nothing to write.
                 return await service.run(ingest.ingest, ingest.namespace, on_file_complete=on_file_complete)
 
             return IngestExecutor(locks_per_write=True, execute=run)

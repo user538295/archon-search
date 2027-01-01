@@ -744,6 +744,15 @@ def jobs_422_response() -> dict[str, Any]:
     )
 
 
+def ingest_422_response() -> dict[str, Any]:
+    """OpenAPI ``responses`` entry for the 422 of POST /ingest."""
+    return _validation_or_detail_422(
+        "Request validation failure (`HTTPValidationError`, e.g. a `chunk_ttl_seconds` out of bounds); or a request "
+        "the route rejects itself (both or neither of `path` and `documents`, an empty `documents` list, a collection "
+        "name that cannot be stored), with a string `detail` (`ErrorDetail`)."
+    )
+
+
 def add_collection_422_response() -> dict[str, Any]:
     """OpenAPI ``responses`` entry for the 422 of POST /collections/."""
     return _validation_or_detail_422(

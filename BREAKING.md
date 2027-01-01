@@ -8,6 +8,21 @@
 
 ## Changelog
 
+### [next release] — `POST /ingest` refuses requests it used to accept: no `path` or `documents`, both, an empty list, and collection names that cannot be stored (2027-01-01)
+
+**Surface**: REST `POST /ingest` and its OpenAPI operation.
+
+**What changed:**
+
+- **New `422` refusals** with a string `detail`, where the answer was `202` and a job: a body with neither `path` nor `documents` (`give path or documents`; such a job did nothing), with both (`give either path or documents, not both`; `documents` were dropped), with an empty `documents` list (`documents must not be empty`), and a collection name that cannot be stored or, for a name not stored yet, has `__` or a trailing `_` (`collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit; a new name has no '__' and no trailing '_'`). A stored collection with such a name still loads. A refused request creates no job.
+- **OpenAPI**: the `422` is `HTTPValidationError` or `ErrorDetail`, the `413` is `CodedErrorDetail` or `ErrorDetail` (the body-size limit), the `503` declares `Retry-After`, and the request header `X-Ingested-By` is listed.
+
+**Migration**: send exactly one of `path` and a non-empty `documents`, and use a collection name that fits the rule. Handle `detail` of a `422` as a string or a list. Regenerate clients built from the OpenAPI document.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `archon-search ingest --wait` exits `3` when not everything was added (2027-01-01)
 
 **Surface**: CLI `archon-search ingest --wait` exit code, stdout and stderr.

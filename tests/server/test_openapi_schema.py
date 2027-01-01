@@ -539,7 +539,7 @@ def test_delete_active_job_returns_202(
     # Create a job and immediately try to delete it while still PENDING
     post_resp = client.post(
         "/ingest",
-        json={"collection": "testcol"},
+        json={"collection": "testcol", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]},
         headers={"Authorization": f"Bearer {valid_key}"},
     )
     assert post_resp.status_code == 202

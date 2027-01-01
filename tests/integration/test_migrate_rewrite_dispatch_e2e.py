@@ -479,7 +479,7 @@ def test_concurrent_ingest_503_during_rewrite_e2e(
     Covers S10.
 
     The fake ``apply_rewrite_migration`` acquires the same per-collection lock
-    that ``POST /ingest`` tries to acquire via ``acquire_collection_lock_or_503``.
+    that ``POST /ingest`` tries to acquire in ``IngestService.submit``.
     A ``threading.Event`` pair coordinates between the main test thread and the
     asyncio background task running in the TestClient's event loop thread:
 

@@ -174,7 +174,9 @@ async def test_ingest_task_failure_does_not_echo_embedder_error(
     assert_logged_with_traceback(caplog, ONNX_MSG)
 
 
-async def _run_ingest_task(task: str, job_store: JobStore, job_id: str, body: IngestRequest, pipeline: Any) -> None:
+async def _run_ingest_task(
+    task: str, job_store: JobStore, job_id: str, body: IngestRequest, pipeline: Any, *, resolved_path: str | None = None
+) -> None:
     """Drive the ingest task, with or without a handed lock, through the real ``IngestService.run``."""
     deps: dict[str, Any] = {
         "search_store": _search_store(), "embedder_cache": _embedder_cache(), "pipeline": pipeline, "config": SearchConfig(),
@@ -233,15 +235,14 @@ async def test_ingest_path_not_found_echoes_submitted_path_not_resolved_one(
 ) -> None:
     """C2-I-103: the not-found text echoes the caller's raw ``path``, never the server's expansion of it."""
     submitted, server_dir = submitted_path(tmp_path, monkeypatch)
-    body = IngestRequest(collection=_COLLECTION, path=submitted).with_resolved_path(
-        str(validate_ingest_path(submitted))
-    )
+    body = IngestRequest(collection=_COLLECTION, path=submitted)
+    resolved = str(validate_ingest_path(submitted))
     # Presence anchor: the server really did rewrite the path to its own directory.
-    assert body.path is not None and body.path.startswith(str(server_dir.resolve()))
+    assert resolved.startswith(str(server_dir.resolve()))
     job_store = _job_store(tmp_path)
-    job = job_store.create(collection=_COLLECTION, path=body.path)
+    job = job_store.create(collection=_COLLECTION, path=resolved)
 
-    await _run_ingest_task(task, job_store, job.job_id, body, MagicMock())
+    await _run_ingest_task(task, job_store, job.job_id, body, MagicMock(), resolved_path=resolved)
 
     failed = job_store.get(job.job_id)
     assert failed is not None and failed.status == JobStatus.FAILED

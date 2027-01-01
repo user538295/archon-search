@@ -205,16 +205,17 @@ def build_collection_registry_service_from_state(state: Any) -> CollectionRegist
 def build_ingest_service_from_state(state: Any) -> IngestService:
     """Build an :class:`IngestService` from an application state object (``request.app.state``), read afresh on every call.
 
-    ``search_store``, ``pipeline``, ``config``, ``embedder_cache``, ``collection_runtime`` and
-    ``ingest_path_policy`` are required.
+    ``config``, ``collection_runtime`` and ``ingest_path_policy`` are required. ``submit`` also needs ``job_store``,
+    ``ingest`` and ``run`` also ``search_store``, ``pipeline`` and ``embedder_cache``; each is ``None`` when absent.
     """
     return IngestService(
-        state.search_store,
+        getattr(state, "search_store", None),
         state.config,
-        state.pipeline,
-        state.embedder_cache,
+        getattr(state, "pipeline", None),
+        getattr(state, "embedder_cache", None),
         state.collection_runtime,
         state.ingest_path_policy,
+        getattr(state, "job_store", None),
     )
 
 

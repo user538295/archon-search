@@ -78,7 +78,7 @@ def test_post_ingest_returns_503_when_lock_held(
 
     monkeypatch.setattr("archon_search.services.collection_lock.asyncio.wait_for", _raise_timeout)
 
-    response = client.post("/ingest", json={"collection": "test-col"})
+    response = client.post("/ingest", json={"collection": "test-col", "path": "/tmp/doc.md"})
 
     assert response.status_code == 503
     assert response.headers.get("Retry-After") == "30"
@@ -98,7 +98,7 @@ def test_lock_timeout_detail_names_no_reindex(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr("archon_search.services.collection_lock.asyncio.wait_for", _raise_timeout)
 
-    body = client.post("/ingest", json={"collection": "test-col"}).json()
+    body = client.post("/ingest", json={"collection": "test-col", "path": "/tmp/doc.md"}).json()
 
     assert body == {"detail": "collection is busy with another write; retry after Retry-After seconds", "code": "store_busy"}
 
@@ -107,7 +107,7 @@ def test_post_ingest_succeeds_when_lock_free(tmp_path: Path) -> None:
     """Happy path: POST /ingest returns 202 when the lock is free."""
     _app, client, _mock_store, _jobs = _make_app_and_client(tmp_path)
 
-    response = client.post("/ingest", json={"collection": "free-col"})
+    response = client.post("/ingest", json={"collection": "free-col", "path": "/tmp/doc.md"})
     assert response.status_code == 202
     data = response.json()
     assert "job_id" in data
@@ -118,7 +118,7 @@ def test_post_ingest_releases_lock_after_background_task(tmp_path: Path) -> None
     _app, client, mock_store, _jobs = _make_app_and_client(tmp_path)
 
     # First ingest — lock acquired then released by wrapper.
-    r1 = client.post("/ingest", json={"collection": "shared-col"})
+    r1 = client.post("/ingest", json={"collection": "shared-col", "path": "/tmp/doc.md"})
     assert r1.status_code == 202
 
     # Lock must be free now.
@@ -126,7 +126,7 @@ def test_post_ingest_releases_lock_after_background_task(tmp_path: Path) -> None
     assert not lock.locked(), "Lock must be released after background task completes"
 
     # Second ingest into the same collection must not time out.
-    r2 = client.post("/ingest", json={"collection": "shared-col"})
+    r2 = client.post("/ingest", json={"collection": "shared-col", "path": "/tmp/doc.md"})
     assert r2.status_code == 202
 
 
@@ -152,7 +152,7 @@ def test_post_ingest_releases_lock_on_task_cancellation(tmp_path: Path) -> None:
 
     app.state.ingest_pipeline = blocking_pipeline
 
-    r1 = client.post("/ingest", json={"collection": "cancel-col"})
+    r1 = client.post("/ingest", json={"collection": "cancel-col", "path": "/tmp/doc.md"})
     assert r1.status_code == 202
     job_id = r1.json()["job_id"]
 
@@ -262,12 +262,12 @@ def test_post_ingest_503_on_A_does_not_block_B(
     asyncio.run(lock_a.acquire())  # lock_a is now held; TestClient's wait_for will time out
 
     # POST /ingest for collection A → 503 (lock held).
-    r_a = client.post("/ingest", json={"collection": "col-a"})
+    r_a = client.post("/ingest", json={"collection": "col-a", "path": "/tmp/doc.md"})
     assert r_a.status_code == 503, f"Expected 503 for locked col-a, got {r_a.status_code}"
     assert r_a.json().get("code") == "store_busy"
 
     # POST /ingest for collection B → 202 (different lock, uncontended).
-    r_b = client.post("/ingest", json={"collection": "col-b"})
+    r_b = client.post("/ingest", json={"collection": "col-b", "path": "/tmp/doc.md"})
     assert r_b.status_code == 202, f"Expected 202 for free col-b, got {r_b.status_code}"
     assert "job_id" in r_b.json()
 

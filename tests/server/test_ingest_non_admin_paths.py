@@ -260,9 +260,9 @@ def test_rest_ingest_validates_the_path_off_the_event_loop(tmp_path: Path, docum
     """Resolving the path and probing it hits the filesystem: it must not run on the event loop thread."""
     import asyncio
 
-    from archon_search.server import routes_jobs
+    from archon_search.services import ingest_service
 
-    real = routes_jobs.validate_ingest_source
+    real = ingest_service.validate_ingest_source
     on_loop: list[bool] = []
 
     def recording(*args: object, **kwargs: object):
@@ -277,7 +277,7 @@ def test_rest_ingest_validates_the_path_off_the_event_loop(tmp_path: Path, docum
     client = TestClient(
         _app(tmp_path, _config(tmp_path)), headers={"Authorization": f"Bearer {'0' * 64}"}
     )
-    with patch.object(routes_jobs, "validate_ingest_source", recording):
+    with patch.object(ingest_service, "validate_ingest_source", recording):
         client.post("/ingest", json={"collection": "docs", "path": str(document)})
 
     assert on_loop == [False]

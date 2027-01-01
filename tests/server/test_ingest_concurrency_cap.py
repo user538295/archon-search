@@ -103,7 +103,7 @@ class _LockStore:
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def hold(self, name: str) -> None:
-        """Hold *name*'s lock forever, so ``acquire_collection_lock_or_503`` on it times out."""
+        """Hold *name*'s lock forever, so the bounded lock wait on it times out."""
         await self.lock_for(name).acquire()
 
     def lock_for(self, name: str) -> asyncio.Lock:

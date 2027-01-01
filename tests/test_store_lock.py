@@ -369,7 +369,7 @@ def test_rest_ingest_returns_503_on_store_busy(tmp_path: Path) -> None:
         raise StoreBusyError(timeout_s=30.0)
 
     client.app.state.ingest_pipeline = busy_pipeline_fn
-    response = client.post("/ingest", json={"collection": "c"})
+    response = client.post("/ingest", json={"collection": "c", "documents": [{"text": "x", "source_path": "/virtual/a.md"}]})
     # The 503 may come from the lifecycle wrapper marking the job FAILED, or
     # — once the helper wires it — from a direct 503 envelope. For the v1
     # contract the visible header behavior matters when the pipeline is

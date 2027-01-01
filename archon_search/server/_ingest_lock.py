@@ -1,15 +1,14 @@
 """Pre-acquire per-collection ingest lock for REST handlers.
 
-REST wrapper of ``services/collection_lock.py`` for POST /ingest,
-POST /collections/{name}/reindex, POST /collections/{name}/reindex-metadata and
+REST wrapper of ``services/collection_lock.py`` for POST /collections/{name}/reindex, POST /collections/{name}/reindex-metadata and
 POST /graph/{collection}/rebuild-communities (the last three through ``_collection_job.create_collection_job``,
 which creates their job and its meta pointer under the lock).
 On timeout it builds a 503 with a ``Retry-After`` header and the body
 ``{"detail": "collection is busy with another write; retry after Retry-After seconds", "code": "store_busy"}``
 (:data:`STORE_BUSY_DETAIL`: the lock holder may be any write — an ingest, a DELETE, a job's creation, a reindex —
 so the detail names none of them), which every caller returns unchanged.
-POST /collections/ takes the lock in ``CollectionRegistryService`` and answers the same body through
-:func:`store_busy_503`.
+POST /ingest and POST /collections/ take the lock in ``IngestService`` and ``CollectionRegistryService`` and answer the
+same body through :func:`store_busy_503`.
 :func:`store_busy_503` also builds DELETE /collections/{name}'s 503 refusal while a job — or a write that creates no job,
 registered in ``SearchStore.collection_writer`` — may still be writing to the collection; the texts of that refusal are in
 ``services/collection_registry_service.py``.
@@ -46,20 +45,18 @@ def store_busy_503(detail: str) -> JSONResponse:
 async def acquire_collection_lock_or_503(
     store,
     collection_name: str,
-    namespace: str | None = None,
 ):
     """:func:`~archon_search.services.collection_lock.acquire_collection_lock` with REST's answer to a busy lock.
 
     Returns:
         The acquired asyncio.Lock on success.
         A 503 JSONResponse on acquisition timeout.
-        None when store is unavailable, or *namespace* may not write the collection (handler proceeds best-effort; its
-        job is then refused by the pipeline's own ownership check with the fixed ``COLLECTION_UNAVAILABLE_DETAIL``).
+        None when store is unavailable (handler proceeds best-effort).
     """
     if store is None:
         return None
 
     try:
-        return await acquire_collection_lock(store, collection_name, namespace)
+        return await acquire_collection_lock(store, collection_name)
     except ServiceError:
         return store_busy_503(STORE_BUSY_DETAIL)

@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -16,6 +16,8 @@ from archon_search._types import IngestResult
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.embedder_cache import EmbedderNotReadyError
+from archon_search.jobs.model import JobStatus
+from archon_search.jobs.store import JobStore
 from archon_search.server._ingest_admission import IngestAdmission
 from archon_search.services import ingest_service
 from archon_search.services.authz import AuthIdentity
@@ -25,6 +27,7 @@ from archon_search.services.ingest_command import (
     ItemResult,
     ResolvedIngest,
 )
+from archon_search.services.ingest_job import INGEST_FAILED_DETAIL
 from archon_search.services.ingest_service import IngestService, _is_blank_file
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import STORE_SCHEMA_VERSION
@@ -455,3 +458,47 @@ async def test_pathIngest_pipelineReadsTheValidatedPath(
 
         assert write.await_args.args[0] == validated
 
+
+
+@pytest.mark.parametrize("failing", ["run_ingest", "start_tracked"])
+async def test_submit_taskNotStarted_releasesLockAndSlot_failsJob(tmp_path: Path, failing: str) -> None:
+    runtime = _Runtime()
+    started: list[Any] = []
+
+    async def pending() -> None:
+        pass
+
+    def run_ingest(*_args: Any) -> Any:
+        return started.append(pending()) or started[-1]
+
+    def refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("no task")
+
+    runtime.run_ingest, runtime.start_tracked = run_ingest, refuse  # type: ignore[attr-defined]
+    if failing == "run_ingest":
+        runtime.run_ingest = refuse  # type: ignore[attr-defined]
+    lock = asyncio.Lock()
+    store = MagicMock()
+    store.assert_collection_access = AsyncMock()
+    store.lock_for.return_value = lock
+    job_store = JobStore(path=tmp_path / "jobs.json")
+    service = IngestService(store, SearchConfig(), None, None, runtime, IngestPathPolicy(), job_store)
+
+    with pytest.raises(RuntimeError, match="no task"):
+        await service.submit(_command(documents=[_doc(tmp_path)]), _CALLER)
+
+    [job] = job_store.list()
+    assert (job.status, job.error) == (JobStatus.FAILED, INGEST_FAILED_DETAIL)
+    assert not lock.locked() and runtime.active == 0
+    for coroutine in started:
+        coroutine.close()
+
+
+async def test_write_withoutStoreOrPipeline_raisesBeforeTakingASlot(tmp_path: Path) -> None:
+    runtime = _Runtime()
+    service = IngestService(None, SearchConfig(), None, None, runtime, IngestPathPolicy())
+    command = _command(documents=[_doc(tmp_path)])
+    for write in (service.ingest(command, _CALLER), service.run(ResolvedIngest(command), "default")):
+        with pytest.raises(RuntimeError, match="needs the search store"):
+            await write
+    assert runtime.active == 0

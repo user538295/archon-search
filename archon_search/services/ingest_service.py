@@ -34,6 +34,9 @@ from archon_search.collection_meta import CollectionMeta
 from archon_search.config import resolve_active_model
 from archon_search.constants import INGEST_ALL_FILES_GLOB, _validate_segment_safe
 from archon_search.embedder_cache import EmbedderNotReadyError
+from archon_search.jobs.model import JobStatus
+from archon_search.services.collection_lock import acquire_collection_lock
+from archon_search.services.collection_runtime import JobIngest
 from archon_search.services.collections_service import UNSTORABLE_NAME_DETAIL
 from archon_search.services.ingest_command import (
     FileCallback,
@@ -46,6 +49,8 @@ from archon_search.services.ingest_command import (
     chunk_ttl_problem,
     collection_problem,
 )
+from archon_search.services.ingest_job import INGEST_FAILED_DETAIL, INGEST_LOG_CONTEXT
+from archon_search.services.job_status import persist_job_status
 from archon_search.services.service_error import (
     INGEST_PATH_NOT_FOUND_PREFIX,
     ServiceError,
@@ -57,15 +62,21 @@ from archon_search.store import (
     StoreBusyError,
     is_valid_collection_name,
 )
+from archon_search.types import IngestOptions
 
 if TYPE_CHECKING:
     from archon_search._path_safety import IngestPathPolicy
     from archon_search._types import IngestResult
     from archon_search.config import SearchConfig
     from archon_search.embedder_cache import EmbedderCache
+    from archon_search.jobs.model import IngestJob
+    from archon_search.jobs.store import JobStore
     from archon_search.pipeline import SearchPipeline
     from archon_search.services.authz import AuthIdentity
-    from archon_search.services.collection_runtime import CollectionRuntime
+    from archon_search.services.collection_runtime import (
+        CollectionRuntime,
+        PendingIngest,
+    )
     from archon_search.store import SearchStore
 
 logger = logging.getLogger(__name__)
@@ -79,23 +90,85 @@ _NOT_A_DIRECTORY_DETAIL = "path is not a directory"
 
 
 class IngestService:
-    """The one place of the ingest rules."""
+    """The one place of the ingest rules.
+
+    :meth:`submit` needs neither a pipeline nor an embedder cache, and works without a store: there is then no stored
+    name to exempt from the new-name rule and no lock to take.
+    """
 
     def __init__(
         self,
-        search_store: SearchStore,
+        search_store: SearchStore | None,
         config: SearchConfig,
-        pipeline: SearchPipeline,
-        embedder_cache: EmbedderCache,
+        pipeline: SearchPipeline | None,
+        embedder_cache: EmbedderCache | None,
         runtime: CollectionRuntime,
         path_policy: IngestPathPolicy,
+        job_store: JobStore | None = None,
     ) -> None:
+        self._job_store = job_store
         self._store = search_store
         self._config = config
         self._pipeline = pipeline
         self._embedder_cache = embedder_cache
         self._runtime = runtime
         self._path_policy = path_policy
+
+    async def submit(self, command: IngestCommand, caller: AuthIdentity) -> IngestJob:
+        """Check, take an ingest slot and the collection lock, create the job and start its tracked task; return at once.
+
+        A path that is missing passes with ``path_kind`` ``"any"``: the job fails on it.
+        """
+        resolved = await self._check(command, caller)
+        slot = self._runtime.reserve_ingest_slot()
+        if slot is None:
+            raise ServiceError(ServiceErrorKind.INGEST_BUSY)
+        try:
+            lock = job = work = None
+            if self._store is not None:
+                lock = await acquire_collection_lock(self._store, command.collection, caller.namespace)
+            try:
+                # Again: a delete may have removed the collection an old-style name was stored under.
+                await self._require_usable_name(command.collection)
+                job = self._create_job(resolved, caller.namespace)
+                pending = self._runtime.run_ingest(
+                    JobIngest(job.job_id, caller.namespace, resolved, cancel_if_unstarted=False), lock
+                )
+                work = _await_ingest(pending)
+                self._runtime.start_tracked(slot, work, ingest=pending)
+            except BaseException:
+                # No task took the ingest over: nothing else would free the lock or end the job.
+                if work is not None:
+                    work.close()
+                if lock is not None:
+                    lock.release()
+                if job is not None:
+                    assert self._job_store is not None
+                    persist_job_status(
+                        self._job_store,
+                        job.job_id,
+                        JobStatus.FAILED,
+                        context=INGEST_LOG_CONTEXT,
+                        error=INGEST_FAILED_DETAIL,
+                    )
+                raise
+            return job
+        finally:
+            slot.release_unless_attached()
+
+    def _create_job(self, ingest: ResolvedIngest, namespace: str) -> IngestJob:
+        assert self._job_store is not None, "submit requires a job store"
+        command = ingest.command
+        try:
+            return self._job_store.create(
+                namespace=namespace,
+                collection=command.collection,
+                path=ingest.resolved_path or "",
+                ingest_options=_ingest_options(command),
+            )
+        except Exception as exc:
+            logger.exception("Failed to create the ingest job for collection %s", command.collection)
+            raise ServiceError(ServiceErrorKind.JOB_STORE_WRITE_FAILED) from exc
 
     async def ingest(
         self,
@@ -111,6 +184,7 @@ class IngestService:
         progress for this call, never the ingest.  *on_writing* is called once the slot and the registration are held,
         so a caller can time the write without the wait for them.
         """
+        self._require_write_dependencies()
         resolved = await self._check(command, caller)
         slot = self._runtime.reserve_ingest_slot()
         if slot is None:
@@ -138,8 +212,14 @@ class IngestService:
         A path that is gone is refused first; with ``path_kind`` ``"any"`` a collection without a row then gets an
         empty one.  *on_file_complete* is called with each folder file the pipeline finished ``"ok"``.
         """
+        self._require_write_dependencies()
         with _store_refusals():
             return await self._write(ingest, namespace, progress, on_file_complete)
+
+    def _require_write_dependencies(self) -> None:
+        """A write, unlike :meth:`submit`, cannot do without them."""
+        if self._store is None or self._pipeline is None or self._embedder_cache is None:
+            raise RuntimeError("an ingest needs the search store, the pipeline and the embedder cache")
 
     async def _write(
         self,
@@ -296,6 +376,8 @@ class IngestService:
 
     async def _is_taken(self, name: str) -> bool:
         """Whether a collection is stored under *name* in any letter case, as the store takes names."""
+        if self._store is None:
+            return False
         if await self._store.collection_owners(name) or name in await self._store.table_names():
             return True
         return await self._store.other_spelling(name) is not None
@@ -323,6 +405,23 @@ def _store_refusals() -> Iterator[None]:
         raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
     except EmbedderNotReadyError as exc:
         raise ServiceError(ServiceErrorKind.EMBEDDER_NOT_READY) from exc
+
+
+def _ingest_options(command: IngestCommand) -> IngestOptions | None:
+    """The options a ``MaintenanceLoop`` retry of the job re-applies; ``None`` for an ingest of documents, which has no
+    path to retry."""
+    if command.path is None:
+        return None
+    return IngestOptions(
+        submitted_path=command.path,
+        ingested_by=command.ingested_by,
+        chunk_ttl_seconds=command.chunk_ttl_seconds,
+        chunk_scopes=None if command.chunk_scopes is None else tuple(command.chunk_scopes),
+    )
+
+
+async def _await_ingest(pending: PendingIngest) -> None:
+    await pending
 
 
 def _shape_problem(command: IngestCommand) -> str | None:

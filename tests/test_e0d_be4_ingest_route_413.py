@@ -85,7 +85,7 @@ def test_single_file_413_body_carries_file_too_large_code(tmp_path: Path) -> Non
 
 def test_single_file_413_body_matches_the_openapi_declared_schema(tmp_path: Path) -> None:
     """``GET /openapi.json`` is the authoritative contract: the ``413`` it declares must be
-    the ``{"detail": {"code", "message"}}`` body the route really sends, not ``ErrorDetail``."""
+    the ``{"detail": {"code", "message"}}`` body the route really sends (beside the body-size limit's ``ErrorDetail``)."""
     oversized = tmp_path / "big.pdf"
     oversized.write_bytes(b"x")  # real file so is_file() passes
     client, _ = _make_client(tmp_path, max_file_mb=1)
@@ -95,7 +95,8 @@ def test_single_file_413_body_matches_the_openapi_declared_schema(tmp_path: Path
     declared = client.get("/openapi.json").json()["paths"]["/ingest"]["post"]["responses"]["413"]
 
     assert response.status_code == 413
-    assert declared["content"]["application/json"]["schema"]["$ref"].endswith(f"/{CodedErrorDetail.__name__}")
+    declared_refs = [option["$ref"] for option in declared["content"]["application/json"]["schema"]["anyOf"]]
+    assert [ref.rsplit("/", 1)[-1] for ref in declared_refs] == [CodedErrorDetail.__name__, ErrorDetail.__name__]
     assert CodedErrorDetail.model_validate(response.json()).detail.code == FILE_TOO_LARGE_CODE
 
 

@@ -245,7 +245,7 @@ flowchart LR
         - #unit_test — `test_runIngestJob_errorTextPerRefusal` — S28
         - #integration_test — `test_restAddAndRetry_runThroughThePort_unchanged` — S46
 
-- [ ] **BE-10** — Add `IngestService.submit` and cut REST `POST /ingest` over to it #backend-role
+- [x] **BE-10** — Add `IngestService.submit` and cut REST `POST /ingest` over to it #backend-role
     - Interface Adapter (with Use Case) · 8.0h
     - needs BE-5, BE-9 · completes C1, C3, S12, S13, S17, S19, S20, S21, S23, S29, S43
     - Write characterization tests of the ticket, status codes and texts first.

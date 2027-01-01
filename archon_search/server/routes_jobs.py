@@ -3,32 +3,19 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import math
-import os
 from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, Final, assert_never
 
-from fastapi import APIRouter, HTTPException, Query, Request, Response
+from fastapi import APIRouter, Header, Query, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import (
     BaseModel,
-    PrivateAttr,
     ValidatorFunctionWrapHandler,
     field_validator,
 )
 from starlette.datastructures import State
 
-from archon_search._path_safety import (
-    PathUnsafeError,
-    unsafe_path_detail,
-    validate_ingest_path,
-    validate_ingest_source,
-)
-from archon_search._types import (
-    IngestError,
-    _file_exceeds_limit,
-)
 from archon_search.config import SearchConfig, resolve_active_model
 from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
@@ -40,11 +27,11 @@ from archon_search.jobs.store import JobStore
 from archon_search.server._ingest_admission import (
     INGEST_BUSY_503_DESCRIPTION,
     ingest_busy_503,
-    reserve_ingest_slot,
 )
 from archon_search.server._ingest_lock import (
     STORE_BUSY_503_DESCRIPTION,
-    acquire_collection_lock_or_503,
+    STORE_BUSY_DETAIL,
+    store_busy_503,
 )
 from archon_search.server._ingested_by import parse_ingested_by_header
 from archon_search.server.authz import caller_identity
@@ -53,17 +40,19 @@ from archon_search.server.schemas import (
     ErrorDetail,
     JobListResponse,
     JobResponse,
+    ingest_422_response,
     jobs_422_response,
     render_job_outcome,
     render_jobs_list_outcome,
 )
 from archon_search.services.collection_runtime import (
-    CollectionRuntime,
     IngestSlot,
     JobIngest,
-    PendingIngest,
 )
-from archon_search.services.container import build_jobs_service_from_state
+from archon_search.services.container import (
+    build_ingest_service_from_state,
+    build_jobs_service_from_state,
+)
 from archon_search.services.ingest_command import (
     IngestCommand,
     ResolvedIngest,
@@ -96,10 +85,7 @@ from archon_search.services.service_error import (
     ServiceErrorKind,
 )
 from archon_search.store import SearchStore
-from archon_search.types import (
-    IngestOptions,
-    ReindexJob,
-)
+from archon_search.types import ReindexJob
 
 logger = logging.getLogger(__name__)
 
@@ -133,32 +119,6 @@ class IngestRequest(BaseModel):
     # E2a BE-4: optional per-request TTL and scope tags forwarded to the pipeline.
     chunk_ttl_seconds: int | None = None
     chunk_scopes: list[str] | None = None
-    # ``path`` as the caller sent it, set by with_resolved_path() for wire-facing error text.
-    _submitted_path: str | None = PrivateAttr(default=None)
-
-    @property
-    def submitted_path(self) -> str:
-        """The caller's raw ``path``; equals ``path`` on a request never passed through with_resolved_path().
-
-        Raises ValueError on a request without a ``path`` (the documents mode), so
-        error text can never echo a missing path as ``"None"``.
-        """
-        if self._submitted_path is not None:
-            return self._submitted_path
-        if self.path is None:
-            raise ValueError("IngestRequest has no path")
-        return self.path
-
-    def with_resolved_path(self, resolved: str) -> IngestRequest:
-        """A copy whose ``path`` is *resolved* — validate_ingest_path()'s result — keeping this ``path`` as submitted.
-
-        Takes the already-validated path rather than validating again, so a handler
-        validates exactly once and the copy runs on the path it registered.
-        """
-        copy = self.model_copy(update={"path": resolved})
-        copy._submitted_path = self.submitted_path
-        return copy
-
     @field_validator("collection")
     @classmethod
     def collection_must_be_non_empty(cls, v: str) -> str:
@@ -420,148 +380,73 @@ _INGEST_ERRORS: dict[int | str, dict[str, Any]] = {
     400: {"model": ErrorDetail, "description": "Ingest path failed safety validation"},
     401: {"model": ErrorDetail},
     413: {
-        "model": CodedErrorDetail,
-        "description": "A single-file path or an inline document exceeds the configured max_file_mb limit",
+        "model": CodedErrorDetail | ErrorDetail,
+        "description": (
+            "A single-file path or an inline document exceeds the configured max_file_mb limit (`CodedErrorDetail`); or "
+            "the request body exceeds max_request_body_mb (`ErrorDetail`, code request_body_too_large)"
+        ),
     },
+    422: ingest_422_response(),
     500: {"model": ErrorDetail, "description": f'Creating the ingest job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'},
-    503: {"model": ErrorDetail, "description": f"{STORE_BUSY_503_DESCRIPTION}; or {INGEST_BUSY_503_DESCRIPTION}"},
+    503: {
+        "model": ErrorDetail,
+        "description": f"{STORE_BUSY_503_DESCRIPTION}; or {INGEST_BUSY_503_DESCRIPTION}",
+        "headers": {"Retry-After": {"schema": {"type": "integer"}}},
+    },
 }
 
 
 @router.post("/ingest", status_code=202, response_model=JobResponse, responses=_INGEST_ERRORS)
-async def ingest(body: IngestRequest, request: Request) -> JobResponse | JSONResponse:
-    store: JobStore = request.app.state.job_store
+async def ingest(
+    body: IngestRequest,
+    request: Request,
+    x_ingested_by: str | None = Header(default=None, alias="X-Ingested-By"),
+) -> JobResponse | JSONResponse:
     # Populate ingested_by from HTTP header (normalized at boundary).
-    body.ingested_by = parse_ingested_by_header(request.headers.get("X-Ingested-By"))
-    if body.path is not None:
-        try:
-            resolved_path = await asyncio.to_thread(
-                validate_ingest_source,
-                body.path,
-                request.app.state.ingest_path_policy,
-                admin=caller_identity(request).admin,
-            )
-            body = body.with_resolved_path(str(resolved_path))
-        except PathUnsafeError as e:
-            raise HTTPException(status_code=400, detail=unsafe_path_detail(e.reason))
-    # S293: `documents[].source_path` is client input that reaches the same pipeline,
-    # so it gets the same path-safety rule as `body.path`.
-    if body.documents is not None:
-        for index, document in enumerate(body.documents):
-            try:
-                document.source_path = str(validate_ingest_path(document.source_path))
-            except PathUnsafeError as e:
-                raise HTTPException(
-                    status_code=400,
-                    detail=f"documents[{index}].source_path is unsafe: {e.reason}",
-                )
-    ns = request.state.namespace
-
-    # Synchronous 413 pre-check for a single-file path, before job creation. A directory
-    # path is not checked here; inline `documents` get their own per-document check below.
-    if body.path is not None:
-        p = Path(body.path)
-        if p.is_file():
-            max_file_mb: int = request.app.state.config.ingest.max_file_mb
-            try:
-                exceeds = _file_exceeds_limit(p, max_file_mb)
-            except OSError:
-                exceeds = False  # File disappeared between is_file() and _file_exceeds_limit(); let the job handle it.
-            if exceeds:
-                try:
-                    file_size_mb = math.ceil(os.path.getsize(p) / (1024 * 1024))
-                except OSError:
-                    file_size_mb = max_file_mb + 1  # File size unknown but known to exceed limit.
-                err = IngestError(file_size_mb=file_size_mb, limit_mb=max_file_mb)
-                raise HTTPException(
-                    status_code=413, detail={"code": err.code, "message": err.message}
-                )
-
-    # S293: the same operator cap for the inline mode — `max_file_mb` is per document
-    # here, since one inline document is what one file is in the path mode. Without it
-    # a single authenticated request pins arbitrary memory in the chunker and embedder.
-    if body.documents is not None:
-        documents_config: SearchConfig | None = getattr(request.app.state, "config", None)
-        max_inline_mb: int = documents_config.ingest.max_file_mb if documents_config else 0
-        if max_inline_mb > 0:
-            limit_bytes = max_inline_mb * 1024 * 1024
-            for document in body.documents:
-                size_bytes = len(document.text.encode("utf-8"))
-                if size_bytes > limit_bytes:
-                    err = IngestError(
-                        file_size_mb=math.ceil(size_bytes / (1024 * 1024)),
-                        limit_mb=max_inline_mb,
-                    )
-                    raise HTTPException(
-                        status_code=413, detail={"code": err.code, "message": err.message}
-                    )
-
-    # Reserve one of the `[ingest].max_concurrent_tasks` slots before any side effect: a request over the cap is
-    # refused ingest_busy without taking a lock or creating a job. The slot passes to the task, or is released here.
-    slot = reserve_ingest_slot(request.app.state)
-    if slot is None:
-        return ingest_busy_503()
+    body.ingested_by = parse_ingested_by_header(x_ingested_by)
     try:
-        # Pre-acquire the per-collection lock to return 503 synchronously on contention —
-        # before creating the job, so a 503 leaves no PENDING job that nothing ever runs.
-        search_store = getattr(request.app.state, "search_store", None)
-        lock_result = await acquire_collection_lock_or_503(search_store, body.collection, ns)
-        if isinstance(lock_result, JSONResponse):
-            return lock_result
-
-        try:
-            job = store.create(
-                namespace=ns, collection=body.collection, path=body.path or "", ingest_options=_ingest_options(body)
-            )
-        except Exception:
-            logger.exception("Failed to create the ingest job for collection %s", body.collection)
-            if lock_result is not None and lock_result.locked():
-                lock_result.release()
-            return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
-
-        runtime: CollectionRuntime = request.app.state.collection_runtime
-        pending = runtime.run_ingest(
-            JobIngest(job.job_id, ns, _resolved_ingest(body), cancel_if_unstarted=False), lock_result
+        job = await build_ingest_service_from_state(request.app.state).submit(
+            _ingest_command(body), caller_identity(request)
         )
-        runtime.start_tracked(slot, _await_ingest(pending), ingest=pending)
-        return JobResponse(**job_to_dict(job))
-    finally:
-        slot.release_unless_attached()
+    except ServiceError as exc:
+        return _ingest_error_response(exc)
+    return JobResponse(**job_to_dict(job))
 
 
-def _ingest_options(body: IngestRequest) -> IngestOptions | None:
-    """The options a ``MaintenanceLoop`` retry of *body*'s job re-applies; ``None`` for an inline (``documents``)
-    ingest, which has no path to retry."""
-    if body.path is None:
-        return None
-    return IngestOptions(
-        submitted_path=body.submitted_path,
-        ingested_by=body.ingested_by,
-        chunk_ttl_seconds=body.chunk_ttl_seconds,
-        chunk_scopes=tuple(body.chunk_scopes) if body.chunk_scopes is not None else None,
-    )
+def _ingest_error_response(error: ServiceError) -> JSONResponse:
+    """POST /ingest's error table; the kinds it answers as the jobs routes do go to :func:`_error_response`.
+
+    ``VALIDATION`` and ``JOB_STORE_WRITE_FAILED`` (``500``) are among those. ``FILE_TOO_LARGE`` keeps the nested
+    ``code`` and ``message``, and the busy answers carry ``Retry-After``.
+    """
+    match error.kind:
+        case ServiceErrorKind.INVALID_PARAMETER:
+            return JSONResponse({"detail": error.detail}, status_code=422)
+        case ServiceErrorKind.PATH_UNSAFE:
+            return JSONResponse({"detail": error.detail}, status_code=400)
+        case ServiceErrorKind.FILE_TOO_LARGE:
+            return JSONResponse({"detail": {"code": error.code, "message": error.detail}}, status_code=413)
+        case ServiceErrorKind.INGEST_BUSY:
+            return ingest_busy_503()
+        case ServiceErrorKind.STORE_BUSY:
+            return store_busy_503(STORE_BUSY_DETAIL)
+        case _:
+            return _error_response(error)
 
 
-def _resolved_ingest(body: IngestRequest) -> ResolvedIngest:
-    """*body*, its paths already checked and resolved, as the ingest its job runs. With a ``path``, ``documents`` are
-    ignored."""
+def _ingest_command(body: IngestRequest) -> IngestCommand:
     documents = None
-    if body.path is None and body.documents is not None:
+    if body.documents is not None:
         documents = [CommandDocument(text=d.text, source_path=d.source_path) for d in body.documents]
-    command = IngestCommand(
+    return IngestCommand(
         collection=body.collection,
         ingested_by=body.ingested_by,
         path_kind="any",
-        path=None if body.path is None else body.submitted_path,
+        path=body.path,
         documents=documents,
         chunk_ttl_seconds=body.chunk_ttl_seconds,
         chunk_scopes=body.chunk_scopes,
     )
-    return ResolvedIngest(command, body.path)
-
-
-async def _await_ingest(pending: PendingIngest) -> None:
-    await pending
 
 
 def _track_background_task[T](
@@ -627,17 +512,19 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
             ingested_by=options.ingested_by,
             chunk_ttl_seconds=options.chunk_ttl_seconds,
             chunk_scopes=list(options.chunk_scopes) if options.chunk_scopes is not None else None,
-        ).with_resolved_path(job.source_path)
-        ingest = JobIngest(job.job_id, job.namespace, _resolved_ingest(body), cancel_if_unstarted=False)
+        )
+        resolved = ResolvedIngest(_ingest_command(body), job.source_path)
+        ingest = JobIngest(job.job_id, job.namespace, resolved, cancel_if_unstarted=False)
         _track_background_task(app_state, _run_maintenance_retry(app_state, ingest))
 
     return dispatch_retry
 
 
 def _error_response(error: ServiceError) -> JSONResponse:
-    """The one error table of the jobs routes (list, get, resume, cancel): a :class:`ServiceError` kind to its REST body and status.
+    """The error table of the jobs routes (list, get, resume, cancel), to which :func:`_ingest_error_response` falls back
+    for the kinds ``POST /ingest`` answers alike: a :class:`ServiceError` kind to its REST body and status.
 
-    The service raises ``VALIDATION`` (a rejected filter or cursor, ``422``), ``JOB_NOT_FOUND`` (``404``) and, for resume
+    The jobs service raises ``VALIDATION`` (a rejected filter or cursor, ``422``), ``JOB_NOT_FOUND`` (``404``) and, for resume
     and cancel, ``JOB_NOT_RESUMABLE``, ``JOB_NOT_FAILED`` and ``JOB_NOT_CANCELLABLE`` (``409``),
     ``JOB_SOURCE_NOT_FOUND`` (``422``) and ``JOB_STORE_WRITE_FAILED`` (``500``); every other kind is an unreachable row
     that keeps the table exhaustive.
@@ -696,7 +583,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.COLLECTION_UNAVAILABLE
             | ServiceErrorKind.PATH_NOT_FOUND
         ):
-            # The jobs routes never raise these (only another endpoint does); the row keeps the table exhaustive.
+            # The jobs routes never raise these, and POST /ingest answers its own of them in _ingest_error_response; the
+            # row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)
     assert_never(kind)
 
