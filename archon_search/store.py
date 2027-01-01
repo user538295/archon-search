@@ -131,17 +131,35 @@ class StoreBusyError(Exception):
         self.timeout_s = timeout_s
 
 
+#: Wire-facing text of every request refused because a collection is quarantined (``ModelSwitchStore.is_quarantined``).
+QUARANTINED_DETAIL = (
+    "store busy: a collection is unavailable because its embedding model change could not be undone; "
+    "restart the server, or delete the collection and add it again"
+)
+
+
 class StoreRebuildingError(StoreBusyError):
     """A chunk write refused at once, without waiting for the lock: ``ModelSwitchStore.refuses_writes`` said so.
 
     A :class:`StoreBusyError` so every caller answers it as ``store_busy``; ``timeout_s`` is 0, nothing was waited for.
+    Its subclass :class:`StoreQuarantinedError` is a refusal that no reindex ends.
+    """
+
+    def __init__(
+        self,
+        message: str = "store busy: a collection is being rebuilt for another embedding model; retry when its reindex ends",
+    ) -> None:
+        super().__init__(timeout_s=0.0, message=message)
+
+
+class StoreQuarantinedError(StoreRebuildingError):
+    """A read or write refused at once because a collection is quarantined: its model switch could not be undone.
+
+    A :class:`StoreRebuildingError`, so whatever passes a rebuilding collection by passes this one by too.
     """
 
     def __init__(self) -> None:
-        super().__init__(
-            timeout_s=0.0,
-            message="store busy: a collection is being rebuilt for another embedding model; retry when its reindex ends",
-        )
+        super().__init__(QUARANTINED_DETAIL)
 
 
 #: Wire-facing text of every refused cross-namespace access (REST job error, MCP ``error``): fixed, so it names no
@@ -178,7 +196,7 @@ def _translate_read_errors(collection: str) -> Iterator[None]:
     """Turn any failure of a read into :class:`StoreReadError` (cause chained); an ownership refusal passes through."""
     try:
         yield
-    except CollectionOwnershipError:
+    except (CollectionOwnershipError, StoreQuarantinedError):
         raise
     except Exception as exc:
         raise StoreReadError(collection) from exc
@@ -802,8 +820,10 @@ class SearchStore:
         """Whether a :meth:`collection_writer` block for *collection* is running (a plain read, any namespace)."""
         return collection in self._active_writers
 
-    def _refuse_rebuilding(self, collection: str) -> None:
-        """Raise :class:`StoreRebuildingError` if *collection* takes no chunk write now."""
+    def _refuse_writes(self, collection: str) -> None:
+        """Raise :class:`StoreRebuildingError` if *collection* takes no chunk write now, and its subclass
+        :class:`StoreQuarantinedError` if it is quarantined."""
+        self.model_switch.refuse_quarantined(collection)
         if self.model_switch.refuses_writes(collection):
             raise StoreRebuildingError
 
@@ -818,14 +838,14 @@ class SearchStore:
     ) -> AsyncIterator[None]:
         """Hold ``lock_for(collection)`` for a chunk write; every chunk writer takes the lock through this.
 
-        It asks :meth:`_refuse_rebuilding` before it waits, so the write fails at once, and again once it holds the
+        It asks :meth:`_refuse_writes` before it waits, so the write fails at once, and again once it holds the
         lock: the mark is set under the lock, so a writer already queued for it would otherwise write after the mark.
 
         *wait_forever* waits without ``INGEST_LOCK_TIMEOUT_S`` (a long job is itself the holder others wait for),
         *locked_by_caller* takes no lock, and ``writes=False`` (a preview) is never refused.
         """
         if writes:
-            self._refuse_rebuilding(collection)
+            self._refuse_writes(collection)
         if locked_by_caller:
             guard: AbstractAsyncContextManager[Any] = nullcontext()
         elif wait_forever:
@@ -834,7 +854,7 @@ class SearchStore:
             guard = self.locked_collection(collection)
         async with guard:
             if writes:
-                self._refuse_rebuilding(collection)
+                self._refuse_writes(collection)
             yield
 
     @asynccontextmanager
@@ -1283,8 +1303,10 @@ class SearchStore:
             await self._require_collection_access(db, name, namespace)
             names: list[str] = await list_all_table_names(db)
             if name not in names:
+                self.model_switch.lift_quarantine(name)
                 raise KeyError(name)
             await db.drop_table(name)
+            self.model_switch.lift_quarantine(name)
             await self._file_memory.forget_collection(name)
         finally:
             if lock is not None:
@@ -1974,9 +1996,12 @@ class SearchStore:
             StoreBusyError: if the per-collection lock cannot be acquired within
                 ``INGEST_LOCK_TIMEOUT_S``; the specs have then been applied.
             StoreRebuildingError: while any collection refuses writes (the specs touch every table); none is applied.
+                :class:`StoreQuarantinedError` when one of them is quarantined.
         """
         if not specs:
             return True
+        if self.model_switch.has_quarantined():
+            raise StoreQuarantinedError
         if self.model_switch.refuses_any_writes():
             raise StoreRebuildingError
 
@@ -2315,6 +2340,8 @@ class SearchStore:
         """
         _validate_namespace(meta.namespace)
         self._validate_collection(meta.name)
+        # An edit would clear the job pointer the restore needs. Asked before the wait and again under the lock.
+        self.model_switch.refuse_quarantined(meta.name)
         if _locked_by_caller and not self.lock_for(meta.name).locked():
             raise CollectionLockNotHeldError(
                 f"update_collection_meta(_locked_by_caller=True): lock_for({meta.name!r}) is not held"
@@ -2326,6 +2353,7 @@ class SearchStore:
             except TimeoutError as e:
                 raise StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S) from e
         try:
+            self.model_switch.refuse_quarantined(meta.name)
             db = self._require_connected()
             table = await self._open_or_create_meta_table(db)
             # Upsert = delete existing row by name, then insert.
@@ -2408,9 +2436,13 @@ class SearchStore:
 
         On lock timeout, logs a warning and returns silently (no StoreBusyError): the stamp is cosmetic, and stalling
         behind reindex_metadata is worse than skipping one.
+
+        Raises:
+            StoreQuarantinedError: while *collection* is quarantined.
         """
         self._validate_collection(collection)
         _validate_namespace(namespace)
+        self.model_switch.refuse_quarantined(collection)
         db = self._require_connected()
         lock = self.lock_for(collection)
         try:
@@ -2420,6 +2452,7 @@ class SearchStore:
             return
         existing: CollectionMeta | None = None
         try:
+            self.model_switch.refuse_quarantined(collection)
             existing = await self._do_read_meta_unlocked(db, collection, namespace=namespace)
             if existing is None:
                 return
@@ -2461,6 +2494,7 @@ class SearchStore:
         Raises:
             RuntimeError: if the store is not connected.
             ValueError: if *collection* or *namespace* is invalid, or *fields* sets a vector without *vector_model*.
+            StoreQuarantinedError: while *collection* is quarantined; nothing is written.
             TypeError: if *guard* is neither ``UNCONDITIONAL`` nor an ``ExpectedState`` (a bad guard must not fail open).
             Exception: a LanceDB or I/O error from the read or the write propagates (the lock is released); the
                 caller records it as a failed description.
@@ -2472,6 +2506,7 @@ class SearchStore:
         sets_vector = fields.description_embedding.action is FieldOp.SET
         if sets_vector and vector_model is None:
             raise ValueError("write_description: a description vector needs the model it was computed with")
+        self.model_switch.refuse_quarantined(collection)
         db = self._require_connected()
         lock = self.lock_for(collection)
         try:
@@ -2481,6 +2516,7 @@ class SearchStore:
             return DescriptionWriteOutcome.LOCK_TIMEOUT
         row: CollectionMeta | None = None
         try:
+            self.model_switch.refuse_quarantined(collection)
             row = await self._do_read_meta_unlocked(db, collection, namespace=namespace)
             if row is None:
                 return DescriptionWriteOutcome.COLLECTION_MISSING
@@ -3105,6 +3141,9 @@ class SearchStore:
 
     async def _prune_table(self, name: str, retention: timedelta) -> None:
         table = await self._require_connected().open_table(name)
+        # A restore point of a collection that is neither rebuilding nor quarantined is a leftover that only pins files.
+        if not self.model_switch.refuses_writes(name):
+            await self.model_switch.drop_leftover_tags(table)
         await table.optimize(cleanup_older_than=retention)
 
     # ------------------------------------------------------------------
@@ -3122,6 +3161,7 @@ class SearchStore:
         from before the ``acl`` column existed has only open rows, so there is nothing to keep apart.
         """
         await self._require_collection_access(db, collection, namespace)
+        self.model_switch.refuse_quarantined(collection)
         if collection not in await list_all_table_names(db):
             return None
         table = await db.open_table(collection)
@@ -3237,6 +3277,7 @@ class SearchStore:
         self._validate_collection(collection)
         db = self._require_connected()
         result = ReindexResult()
+        self.model_switch.refuse_quarantined(collection)  # a preview reads the chunks too
 
         async with self._chunk_write_lock(collection, wait_forever=True, writes=not dry_run):
             if collection not in await list_all_table_names(db):
@@ -4029,6 +4070,7 @@ class SearchStore:
         self._validate_collection(collection)
         db = self._require_connected()
         await self._require_collection_access(db, collection, namespace)
+        self.model_switch.refuse_quarantined(collection)
         try:
             table = await db.open_table(collection)
         except ValueError:

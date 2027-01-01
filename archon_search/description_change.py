@@ -19,7 +19,11 @@ from archon_search.description_writer import (
     ManualSetChange,
     WriteResult,
 )
-from archon_search.store import is_valid_collection_name
+from archon_search.store import (
+    QUARANTINED_DETAIL,
+    StoreQuarantinedError,
+    is_valid_collection_name,
+)
 
 
 class DescriptionChangeStatus(StrEnum):
@@ -28,7 +32,7 @@ class DescriptionChangeStatus(StrEnum):
     CHANGED = "changed"
     #: The caller's namespace has no such collection, or it was dropped during the write.
     NOT_FOUND = "notFound"
-    #: The collection lock was not free in time.
+    #: The collection lock was not free in time, or the collection is quarantined (then ``detail`` says so).
     STORE_BUSY = "storeBusy"
 
 
@@ -39,6 +43,8 @@ class DescriptionChangeResult:
     status: DescriptionChangeStatus
     #: The stored row after the write; present exactly when ``status`` is ``CHANGED``.
     meta: CollectionMeta | None = None
+    #: The refusal's own wire text; ``None``: the interface's usual text for a busy store.
+    detail: str | None = None
 
 
 class _MetaReader(Protocol):
@@ -69,7 +75,10 @@ async def apply_description_change(
     if not is_valid_collection_name(name) or await store.get_collection_meta(name, namespace=namespace) is None:
         return DescriptionChangeResult(DescriptionChangeStatus.NOT_FOUND)
 
-    written = await writer.apply(name, namespace, change)
+    try:
+        written = await writer.apply(name, namespace, change)
+    except StoreQuarantinedError:
+        return DescriptionChangeResult(DescriptionChangeStatus.STORE_BUSY, detail=QUARANTINED_DETAIL)
     match written.outcome:
         case DescriptionWriteOutcome.WRITTEN:
             pass

@@ -13,6 +13,7 @@ import pytest
 
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 
 _AUTH = {"Authorization": f"Bearer {'0' * 64}"}
@@ -101,6 +102,7 @@ class _LockStore:
 
     def __init__(self) -> None:
         self._locks: dict[str, asyncio.Lock] = {}
+        self.model_switch = ModelSwitchStore(self)  # no collection is rebuilding or quarantined
 
     async def hold(self, name: str) -> None:
         """Hold *name*'s lock forever, so the bounded lock wait on it times out."""

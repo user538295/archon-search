@@ -71,6 +71,7 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             ServiceErrorKind.METADATA_STORE_ERROR
             | ServiceErrorKind.EMBEDDER_NOT_READY
             | ServiceErrorKind.ROUTING_UNAVAILABLE
+            | ServiceErrorKind.STORE_BUSY
         ):
             retry_after = error.retry_after_seconds
             return JSONResponse(
@@ -100,7 +101,6 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.KEY_CONFLICT
             | ServiceErrorKind.KEY_STORE_UNREADABLE
             | ServiceErrorKind.KEY_OPERATION_FAILED
-            | ServiceErrorKind.STORE_BUSY
             | ServiceErrorKind.REINDEX_IN_PROGRESS
             | ServiceErrorKind.ADMIN_REQUIRED
             | ServiceErrorKind.COLLECTION_CONFLICT
@@ -115,7 +115,7 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.COLLECTION_UNAVAILABLE
             | ServiceErrorKind.PATH_NOT_FOUND
         ):
-            # Explain never raises these (its steps fall back to ``explain_failed``; only ``/route`` raises ``ROUTING_TIMED_OUT`` and ``ROUTE_FAILED``, only the jobs service the ``JOB_*`` kinds, only the keys service the ``KEY_*`` kinds, only the documents service ``STORE_BUSY``, only the collections service ``REINDEX_IN_PROGRESS``, only the collection registry service the admin and collection delete kinds); the row keeps the table exhaustive.
+            # Explain never raises these (its steps fall back to ``explain_failed``; only ``/route`` raises ``ROUTING_TIMED_OUT`` and ``ROUTE_FAILED``, only the jobs service the ``JOB_*`` kinds, only the keys service the ``KEY_*`` kinds, only the collections service ``REINDEX_IN_PROGRESS``, only the collection registry service the admin and collection delete kinds); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)
         case _:
             assert_never(kind)

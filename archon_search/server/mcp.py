@@ -158,13 +158,16 @@ from archon_search.services.service_error import (
     INTERNAL_ERROR_CODE,
     ROUTE_FAILED_DETAIL,
     SEARCH_FAILED_DETAIL,
+    STORE_BUSY_CODE,
     ServiceError,
     collection_not_found_detail,
 )
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,
+    QUARANTINED_DETAIL,
     CollectionOwnershipError,
     StoreBusyError,
+    StoreQuarantinedError,
 )
 from archon_search.telemetry.writer import TelemetryWriter
 
@@ -1391,6 +1394,11 @@ def create_app(
                 error=f"Collection {collection!r} not found", code="not_found"
             )
 
+        try:
+            pipeline.store.model_switch.refuse_quarantined(collection)
+        except StoreQuarantinedError:
+            return McpErrorResponse(error=QUARANTINED_DETAIL, code=STORE_BUSY_CODE)
+
         from datetime import datetime
         from uuid import uuid4
 
@@ -1537,7 +1545,8 @@ def create_app(
             outcome = await apply_description_change(pipeline.store, description_writer, collection_name, ns, change)
             if outcome.status is DescriptionChangeStatus.STORE_BUSY:
                 # The store logged the lock timeout; the wire text is the one the other collection tools answer.
-                return McpErrorResponse(error=str(StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S)), code="store_busy")
+                busy = outcome.detail or str(StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S))
+                return McpErrorResponse(error=busy, code="store_busy")
             if outcome.meta is None:
                 return McpErrorResponse(error=f"Collection {collection_name!r} not found", code="not_found")
             # The stored state, with no ``pending`` overlay: a manual or cleared description never reads pending.

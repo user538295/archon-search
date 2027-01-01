@@ -131,6 +131,8 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
                 status_code=503,
                 headers=None if retry_after is None else {"Retry-After": str(retry_after)},
             )
+        case ServiceErrorKind.STORE_BUSY:
+            return JSONResponse({"detail": error.detail, "code": error.code}, status_code=503)
         case ServiceErrorKind.TIMEOUT:
             return JSONResponse({"detail": _SEARCH_TIMED_OUT_DETAIL}, status_code=504)
         case ServiceErrorKind.HYDE_FAILED:
@@ -157,7 +159,6 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.KEY_CONFLICT
             | ServiceErrorKind.KEY_STORE_UNREADABLE
             | ServiceErrorKind.KEY_OPERATION_FAILED
-            | ServiceErrorKind.STORE_BUSY
             | ServiceErrorKind.REINDEX_IN_PROGRESS
             | ServiceErrorKind.ADMIN_REQUIRED
             | ServiceErrorKind.COLLECTION_CONFLICT

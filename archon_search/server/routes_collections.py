@@ -93,6 +93,7 @@ from archon_search.services.reindex_service import (
     ReindexCommand,
 )
 from archon_search.services.service_error import (
+    COLLECTION_BUSY_DETAIL,
     COLLECTION_DROP_FAILED_CODE,
     DOCUMENT_NOT_FOUND_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
@@ -101,8 +102,10 @@ from archon_search.services.service_error import (
     collection_not_found_detail,
 )
 from archon_search.store import (
+    QUARANTINED_DETAIL,
     SearchStore,
     StoreBusyError,
+    StoreQuarantinedError,
     is_valid_collection_name,
 )
 from archon_search.sync import configured_collection_paths
@@ -237,8 +240,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
 
 def _write_error_response(error: ServiceError) -> JSONResponse:
     """:func:`_error_response` for a write under the collection lock: the lock-timeout body of every REST write names
-    ``Retry-After``, while the service's text is for any interface."""
-    if error.kind is ServiceErrorKind.STORE_BUSY:
+    ``Retry-After``, while the service's text is for any interface. A quarantine keeps its own text."""
+    if error.kind is ServiceErrorKind.STORE_BUSY and error.detail == COLLECTION_BUSY_DETAIL:
         return store_busy_503(STORE_BUSY_DETAIL)
     return _error_response(error)
 
@@ -592,7 +595,7 @@ async def _apply_description_change(
     ns: str = request.state.namespace
     changed = await apply_description_change(search_store, request.app.state.description_writer, name, ns, change)
     if changed.status is DescriptionChangeStatus.STORE_BUSY:
-        return store_busy_503(STORE_BUSY_DETAIL)
+        return store_busy_503(changed.detail or STORE_BUSY_DETAIL)
     if changed.meta is None:
         raise _collection_not_found(name)
     service = build_collections_service_from_state(request.app.state)
@@ -723,6 +726,10 @@ async def describe_collection(name: str, request: Request) -> JobResponse | JSON
     meta = await search_store.get_collection_meta(name, namespace=ns)
     if meta is None:
         raise _collection_not_found(name)
+    try:
+        search_store.model_switch.refuse_quarantined(name)  # the run could neither read chunks nor store a status
+    except StoreQuarantinedError:
+        return store_busy_503(QUARANTINED_DETAIL)
     lifecycle: DescriptionLifecycle | None = getattr(request.app.state, "description_lifecycle", None)
     if lifecycle is None:
         return JSONResponse({"detail": DESCRIBE_NOT_CONFIGURED_DETAIL}, status_code=409)
@@ -921,6 +928,8 @@ async def _apply_in_place_or_refusal(
     """
     try:
         applied = await search_store.apply_in_place_migrations(name, ns, specs)
+    except StoreQuarantinedError:
+        return store_busy_503(QUARANTINED_DETAIL)
     except StoreBusyError:
         return store_busy_503(STORE_BUSY_DETAIL)
     except Exception:
@@ -1023,6 +1032,12 @@ async def migrate_collection(
             refusal = await _apply_in_place_or_refusal(search_store, name, ns, in_place_specs)
             if refusal is not None:
                 return refusal
+
+        # Refused before the job exists: the store would refuse the rewrite, and no retry ends that.
+        try:
+            search_store.model_switch.refuse_quarantined(name)
+        except StoreQuarantinedError:
+            return store_busy_503(QUARANTINED_DETAIL)
 
         # Create the MigrationJob directly as RUNNING in one write. The route dispatches
         # the task itself (not via the scheduler), so the job must never be QUEUED —

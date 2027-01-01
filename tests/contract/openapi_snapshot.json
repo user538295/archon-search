@@ -5897,6 +5897,16 @@
               }
             },
             "description": "Validation Error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorDetail"
+                }
+              }
+            },
+            "description": "Store busy (code store_busy): the collection is quarantined"
           }
         },
         "security": [

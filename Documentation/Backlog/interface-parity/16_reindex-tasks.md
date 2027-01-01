@@ -370,7 +370,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_markedCollection_everyChunkWriterRefused_metadataPreviewAndReadsWork`
 
-- [ ] **BE-13** — Let a model change start only without another writer, and keep every writer off it until it ends #backend-role
+- [x] **BE-13** — Let a model change start only without another writer, and keep every writer off it until it ends #backend-role
     - Use Case (with Interface Adapter) · 12.0h
     - needs BE-10, BE-12 · completes C1, C3, S22, S23, S24, S30, S43, S48
     - Under the lock: `has_active_writer`, `find_active_collection_job`, any `PENDING` `IngestJob` of the collection, and an in-place migration in flight (it creates no job and takes no lock). The `PENDING` job is a maintenance retry that waits for the lock, which `find_active_collection_job` ignores; let run, it could write old-model vectors after the switch.
@@ -405,7 +405,7 @@ flowchart LR
 
 ### Phase 7 · A crash, restart or failed restore leaves data, model and job agreeing
 
-- [ ] **BE-15** — Quarantine a collection whose switch cannot be put back #backend-role
+- [x] **BE-15** — Quarantine a collection whose switch cannot be put back #backend-role
     - Frameworks & Drivers (with Use Case and Interface Adapter) · 10.0h
     - needs BE-12, BE-14 · completes C3, S37
     - Reads of chunks or vectors (search, explain, export, document lists) and every write, metadata edits included (`update_collection_meta`, `write_description`, `touch_last_indexed`), answer `store_busy`; routed search leaves it out; delete lifts it. Collection listing, detail and counts keep working: every sync lists collections first, so refusing there would stop all syncs.

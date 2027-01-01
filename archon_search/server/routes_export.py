@@ -68,7 +68,10 @@ from archon_search.jobs.model import job_to_dict
 from archon_search.jobs.store import JobStore
 from archon_search.paths import get_data_dir
 from archon_search.pipeline import SearchPipeline
-from archon_search.server._ingest_lock import acquire_collection_lock_or_503
+from archon_search.server._ingest_lock import (
+    acquire_collection_lock_or_503,
+    store_busy_503,
+)
 from archon_search.server.schemas import ErrorDetail, JobResponse
 from archon_search.services.collection_registry_service import (
     collection_job_in_progress_detail,
@@ -78,10 +81,12 @@ from archon_search.services.service_error import COLLECTION_BUSY_DETAIL
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,
     META_MAX_FIELDS,
+    QUARANTINED_DETAIL,
     STORE_SCHEMA_VERSION,
     CollectionOwnershipError,
     SearchStore,
     StoreBusyError,
+    StoreQuarantinedError,
     normalize_ingested_by,
     validate_chunk_record,
 )
@@ -286,6 +291,12 @@ async def _export_task(
 
         store.update(job_id, status=JobStatus.DONE, result={"archive_path": str(archive_path)})
 
+    except StoreQuarantinedError:
+        logger.warning("_export_task: job %s refused: collection %r is quarantined", job_id, job.collection)
+        try:
+            store.update(job_id, status=JobStatus.FAILED, error=QUARANTINED_DETAIL)
+        except (KeyError, OSError):
+            logger.error("_export_task: could not persist FAILED status for job %s", job_id)
     except Exception:
         logger.exception("_export_task: job %s failed", job_id)
         try:
@@ -1058,7 +1069,11 @@ class ExportRequest(BaseModel):
     "/{name}/export",
     status_code=202,
     response_model=JobResponse,
-    responses={**_ERROR_401_404, 409: {"model": ErrorDetail, "description": "Collection name is not available to this namespace"}},
+    responses={
+        **_ERROR_401_404,
+        409: {"model": ErrorDetail, "description": "Collection name is not available to this namespace"},
+        503: {"model": ErrorDetail, "description": "Store busy (code store_busy): the collection is quarantined"},
+    },
 )
 async def export_collection(
     name: str,
@@ -1089,6 +1104,10 @@ async def export_collection(
                 {"error": "collection_unavailable", "detail": COLLECTION_UNAVAILABLE_DETAIL}, status_code=409
             )
         return JSONResponse({"error": "not_found", "detail": f"Collection {name!r} not found"}, status_code=404)
+    try:
+        search_store.model_switch.refuse_quarantined(name)
+    except StoreQuarantinedError:
+        return store_busy_503(QUARANTINED_DETAIL)
 
     # Compute paths for the job
     timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")

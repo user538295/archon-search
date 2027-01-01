@@ -40,6 +40,7 @@ from archon_search.jobs.store import PROCESS_RESTART_ERROR
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,
     FTSIndexNotFoundError,
+    StoreRebuildingError,
     doc_id_for_source_path,
     parse_metadata,
 )
@@ -557,6 +558,9 @@ class MaintenanceLoop:
                         collection, sp, namespace=namespace, skip_fts_optimize=True
                     )
                     orphan_count += 1
+            except StoreRebuildingError:  # the collection takes no write now: a later pass removes the rest
+                logger.debug("MaintenanceLoop: orphan cleanup of %s/%s left for a later pass", namespace, collection)
+                break
             except Exception as exc:  # noqa: BLE001 — one orphan's failure is logged and must not stop the orphan sweep
                 logger.warning(
                     "MaintenanceLoop: orphan check or delete_by_source_path failed for %s in %s/%s: %s",
@@ -1217,6 +1221,9 @@ class MaintenanceLoop:
            FAILED until the job store evicts it.
         3. The key's latest FAILED job is retried or its chain ends (``_retry_or_end_chain``).
         4. Deduplicate: only ONE transition/re-enqueue per unique retry_key per pass.
+
+        A collection that refuses writes (rebuilding for another model, or quarantined) is passed by: no job is
+        created, no attempt is used and no chain ends; a later pass retries.
         """
         if not self._config.failed_ingest_retry:
             return
@@ -1250,6 +1257,12 @@ class MaintenanceLoop:
                     "MaintenanceLoop: FAILED job %s for %s in excluded collection %s/%s; not retried",
                     job.job_id, job.source_path, job.namespace, job.collection,
                 )
+                seen_keys.add(retry_key)
+                continue
+            # No ``await`` between this and the retry's create(): a model change is admitted either before it, and
+            # marked, or after it, and then finds the PENDING job.
+            if self._search_store.model_switch.refuses_writes(job.collection):
+                logger.debug("MaintenanceLoop: %s/%s refuses writes; not retried now", job.namespace, job.collection)
                 seen_keys.add(retry_key)
                 continue
             history = histories[retry_key]
@@ -1467,6 +1480,8 @@ class MaintenanceLoop:
             for label, policy, failed_detail in collection_policies:
                 try:
                     await policy(col, ns)
+                except StoreRebuildingError as exc:  # rebuilding or quarantined: nothing failed
+                    logger.debug("MaintenanceLoop: %s passed %s by: %s", label, key, exc)
                 except Exception:
                     logger.exception("MaintenanceLoop: %s failed for %s", label, key)
                     col_health["last_error"] = failed_detail

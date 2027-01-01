@@ -6,6 +6,9 @@ drops the tag. The tag names the job and the promoting row write clears the row'
 after any failed or interrupted switch (:meth:`ModelSwitchStore.settle`): while the row still points to the tag's job,
 the tagged version is restored; otherwise the switch landed and the table stays as it is.
 
+A switch that can neither be restored nor dropped quarantines its collection: its reads and writes are refused, so the
+tag and the row's job pointer stay as they are for the next start's ``settle``.
+
 Between the two commits the vectors and the row disagree on the model, so every reader that pairs them runs its read
 through :meth:`ModelSwitchStore.read_consistent`.
 """
@@ -71,6 +74,8 @@ class ModelSwitchStore:
         self._switch_ended: dict[str, asyncio.Event] = {}
         # Casefolded names marked by ``mark_rebuilding``. In memory only: a restart has no rebuild running.
         self._rebuilding: set[str] = set()
+        # Casefolded names whose switch could not be undone. In memory only: the next start settles them again.
+        self._quarantined: set[str] = set()
         self._in_place_migrations = 0
 
     def mark_rebuilding(self, collection: str) -> None:
@@ -97,11 +102,30 @@ class ModelSwitchStore:
 
         A caller that creates a job before it writes asks it under the collection lock, before the job exists.
         """
-        return collection.casefold() in self._rebuilding
+        return collection.casefold() in self._rebuilding or self.is_quarantined(collection)
 
     def refuses_any_writes(self) -> bool:
         """Whether some collection refuses writes: an in-place migration touches every table."""
-        return bool(self._rebuilding)
+        return bool(self._rebuilding or self._quarantined)
+
+    def is_quarantined(self, collection: str) -> bool:
+        """Whether *collection* takes neither a read of its chunks or vectors nor any write, metadata edits included."""
+        return collection.casefold() in self._quarantined
+
+    def has_quarantined(self) -> bool:
+        return bool(self._quarantined)
+
+    def refuse_quarantined(self, collection: str) -> None:
+        """Raise ``StoreQuarantinedError`` if *collection* is quarantined."""
+        if self.is_quarantined(collection):
+            # Lazy: store.py imports this module.
+            from archon_search.store import StoreQuarantinedError
+
+            raise StoreQuarantinedError
+
+    def lift_quarantine(self, collection: str) -> None:
+        """For a collection whose chunk table is gone: there is nothing left to restore."""
+        self._quarantined.discard(collection.casefold())
 
     @contextmanager
     def in_place_migration(self) -> Iterator[None]:
@@ -157,19 +181,25 @@ class ModelSwitchStore:
         Waits out a running one first, and calls *read* again when one ran meanwhile, dropping that run's result or
         exception. So *read* must be safe to repeat and must span everything that has to be of one model: the row read,
         the query embedding and the last chunk read.
+
+        Raises ``StoreQuarantinedError``, without calling *read* again, once *collection* is quarantined: a failed
+        restore ends the running switch too, with the vectors and the row still disagreeing.
         """
         key = collection.casefold()
         while True:
             while (ended := self._switch_ended.get(key)) is not None:
                 await ended.wait()
+            self.refuse_quarantined(collection)
             before = self._sequences.get(key, 0)
             try:
                 result = await read()
             except Exception:
+                self.refuse_quarantined(collection)
                 if self._sequences.get(key, 0) == before:
                     raise
                 logger.info("A read of %r that crossed a model switch failed; reading again", collection, exc_info=True)
             else:
+                self.refuse_quarantined(collection)
                 if self._sequences.get(key, 0) == before:
                     return result
 
@@ -238,7 +268,7 @@ class ModelSwitchStore:
         Raises:
             Exception: only when a failed switch could not be put back either, or its restore point could not be dropped
                 while the row still points to the job. The tag and the row's job pointer are then kept, so a later
-                ``settle`` can restore the old vectors.
+                ``settle`` can restore the old vectors, and the collection is quarantined.
         """
         self._store._validate_collection(collection)
         db = self._store._require_connected()
@@ -332,7 +362,8 @@ class ModelSwitchStore:
 
         Raises:
             Exception: when the old vectors could not be restored, or the restore point of a switch the row still points
-                to could not be dropped: it would restore again over later writes.
+                to could not be dropped: it would restore again over later writes. The collection is then quarantined;
+                a settle that succeeds lifts it.
         """
         self._store._validate_collection(collection)
         db = self._store._require_connected()
@@ -340,25 +371,36 @@ class ModelSwitchStore:
             return await self._settle_locked(db, collection)
 
     async def _settle_locked(self, db: lancedb.AsyncConnection, collection: str) -> bool:
-        if collection not in await list_all_table_names(db):
-            return False
-        kept_landed = False
-        table = await db.open_table(collection)
-        for tag, ref in (await table.tags.list()).items():
-            if not tag.startswith(SWITCH_TAG_PREFIX):
-                continue
-            row = await self._row_of_job(db, collection, tag.removeprefix(SWITCH_TAG_PREFIX))
-            written = await table.version() > ref["version"]
-            if row is None:
-                kept_landed = kept_landed or written
-                await self._drop_tag(table, tag)
-                continue
-            if written:
-                with self._running(collection):
-                    await table.restore(tag)
-                logger.warning("Restored the vectors of collection %r from before its unfinished switch", collection)
-            # Not ``_drop_tag``: with the row still pointing to the job, a tag that stays would restore again.
-            await table.tags.delete(tag)
+        try:
+            if collection not in await list_all_table_names(db):
+                return False
+            kept_landed = False
+            table = await db.open_table(collection)
+            for tag, ref in (await table.tags.list()).items():
+                if not tag.startswith(SWITCH_TAG_PREFIX):
+                    continue
+                row = await self._row_of_job(db, collection, tag.removeprefix(SWITCH_TAG_PREFIX))
+                written = await table.version() > ref["version"]
+                if row is None:
+                    kept_landed = kept_landed or written
+                    await self._drop_tag(table, tag)
+                    continue
+                if written:
+                    with self._running(collection):
+                        await table.restore(tag)
+                    logger.warning("Restored the vectors of collection %r from before its unfinished switch", collection)
+                # Not ``_drop_tag``: with the row still pointing to the job, a tag that stays would restore again.
+                await table.tags.delete(tag)
+        except Exception:
+            # No await since a restore ended, so no reader that waited for it runs before the mark.
+            self._quarantined.add(collection.casefold())
+            logger.exception(
+                "Collection %r is quarantined: its unfinished model switch could not be undone. Its reads and writes "
+                "answer store_busy until a restart restores it or the collection is deleted",
+                collection,
+            )
+            raise
+        self.lift_quarantine(collection)
         await self._drop_tags(table, READ_TAG_PREFIX)
         return kept_landed
 
@@ -372,6 +414,11 @@ class ModelSwitchStore:
         rows = await table.query().where(_where_eq("name", collection)).to_list()
         row = next((r for r in rows if r.get("reindex_job_id") == job_id), None)
         return None if row is None else self._store._row_to_meta(row)
+
+    async def drop_leftover_tags(self, table: lancedb.AsyncTable) -> None:
+        """Drop the restore points of *table*; only for a collection that takes writes, under its index and collection
+        locks, so no switch is running."""
+        await self._drop_tags(table, SWITCH_TAG_PREFIX)
 
     async def _drop_tags(self, table: lancedb.AsyncTable, prefix: str) -> None:
         for tag in await table.tags.list():

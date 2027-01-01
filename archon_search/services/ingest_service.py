@@ -35,6 +35,7 @@ from archon_search.config import resolve_active_model
 from archon_search.constants import INGEST_ALL_FILES_GLOB, _validate_segment_safe
 from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.jobs.model import JobStatus
+from archon_search.services.collection_job import refuse_unwritable_collection
 from archon_search.services.collection_lock import acquire_collection_lock
 from archon_search.services.collection_runtime import JobIngest
 from archon_search.services.collections_service import UNSTORABLE_NAME_DETAIL
@@ -55,11 +56,13 @@ from archon_search.services.service_error import (
     INGEST_PATH_NOT_FOUND_PREFIX,
     ServiceError,
     ServiceErrorKind,
+    quarantined_error,
 )
 from archon_search.store import (
     STORE_SCHEMA_VERSION,
     CollectionOwnershipError,
     StoreBusyError,
+    StoreQuarantinedError,
     is_valid_collection_name,
 )
 from archon_search.types import IngestOptions
@@ -130,6 +133,9 @@ class IngestService:
             try:
                 # Again: a delete may have removed the collection an old-style name was stored under.
                 await self._require_usable_name(command.collection)
+                if self._store is not None:
+                    # The job's task writes later, so the refusal comes here, before the job exists.
+                    refuse_unwritable_collection(self._store, command.collection)
                 job = self._create_job(resolved, caller.namespace)
                 pending = self._runtime.run_ingest(
                     JobIngest(job.job_id, caller.namespace, resolved, cancel_if_unstarted=False), lock
@@ -401,6 +407,8 @@ def _store_refusals() -> Iterator[None]:
         yield
     except CollectionOwnershipError as exc:
         raise ServiceError(ServiceErrorKind.COLLECTION_UNAVAILABLE) from exc
+    except StoreQuarantinedError as exc:
+        raise quarantined_error() from exc
     except StoreBusyError as exc:
         raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
     except EmbedderNotReadyError as exc:

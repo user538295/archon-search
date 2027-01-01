@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 if TYPE_CHECKING:
+    from archon_search.collection_meta import CollectionMeta
     from archon_search.config import GraphConfig
     from archon_search.graph_store import GraphStore
     from archon_search.jobs.store import JobStore
@@ -65,9 +66,11 @@ from archon_search.services.collection_job import (
 )
 from archon_search.services.job_status import persist_job_status
 from archon_search.services.service_error import (
+    COLLECTION_BUSY_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
     ServiceErrorKind,
+    quarantined_error,
 )
 from archon_search.types import JobStatus
 
@@ -198,7 +201,7 @@ def _rebuild_refusal_response(error: ServiceError) -> JSONResponse:
     """The REST answer to a refused rebuild job: ``create_collection_job`` raises a busy lock (503), a duplicate
     (409) or a job that could not be saved (500)."""
     if error.kind is ServiceErrorKind.STORE_BUSY:
-        return store_busy_503(STORE_BUSY_DETAIL)
+        return store_busy_503(STORE_BUSY_DETAIL if error.detail == COLLECTION_BUSY_DETAIL else error.detail)
     status = 409 if error.kind is ServiceErrorKind.COLLECTION_CONFLICT else 500
     return JSONResponse({"detail": error.detail}, status_code=status)
 
@@ -286,6 +289,18 @@ async def rebuild_communities(
     # Guard 3 rejects a duplicate rebuild while this one is active) are created under the same lock
     # (create_collection_job). A pointer naming a missing, terminal or legacy QUEUED/PENDING job is stale and is
     # overwritten — the lazy clear that unwedges a collection after a server crash mid-rebuild (S16).
+    def refuse(meta: CollectionMeta) -> None:
+        # The builder reads the chunks. ``is True``: only a real store quarantines.
+        if search_store.model_switch.is_quarantined(collection) is True:
+            raise quarantined_error()
+        refuse_active_job_or_fail_legacy(
+            job_store,
+            meta.community_rebuild_job_id,
+            active_statuses=_REBUILD_ACTIVE_STATUSES,
+            conflict_detail="community rebuild already in progress for this collection",
+            log_context="rebuild_communities",
+        )
+
     try:
         running_job = await create_collection_job(
             search_store,
@@ -293,13 +308,7 @@ async def rebuild_communities(
             ns,
             job_store=job_store,
             log_context="rebuild_communities",
-            refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
-                job_store,
-                meta.community_rebuild_job_id,
-                active_statuses=_REBUILD_ACTIVE_STATUSES,
-                conflict_detail="community rebuild already in progress for this collection",
-                log_context="rebuild_communities",
-            ),
+            refuse_duplicate=refuse,
             # Created RUNNING in one write: the route runs the task itself, so the response
             # never reports QUEUED (mirrors migrate_collection, S1).
             create_job=lambda _meta: job_store.create_community_rebuild(collection=collection, namespace=ns),

@@ -26,6 +26,7 @@ from archon_search.services.service_error import (
     REST_INTERNAL_ERROR_DETAIL,
     ServiceError,
     ServiceErrorKind,
+    quarantined_error,
 )
 from archon_search.store import CollectionLockNotHeldError
 from archon_search.types import IngestJob, JobStatus
@@ -75,6 +76,18 @@ def refuse_active_job_or_fail_legacy(
         persist_job_status(job_store, existing_job.job_id, JobStatus.FAILED, context=log_context, error=JOB_SUPERSEDED_DETAIL)
 
 
+def refuse_unwritable_collection(search_store: SearchStore, collection: str) -> None:
+    """Refuse (``STORE_BUSY``) a collection that takes no chunk write now: it is being rebuilt for another model, or
+    is quarantined (with that text).
+
+    The admission check of every caller that creates a job before it writes. Ask it under the collection lock, with no
+    ``await`` between the answer and the job.
+    """
+    switch = search_store.model_switch
+    if switch.refuses_writes(collection):
+        raise quarantined_error() if switch.is_quarantined(collection) else ServiceError(ServiceErrorKind.STORE_BUSY)
+
+
 async def _guarded_meta(
     search_store: SearchStore,
     collection: str,
@@ -99,6 +112,7 @@ async def create_collection_job[J: IngestJob](
     create_job: Callable[[CollectionMeta], J],
     pointer_field: MetaJobPointer | None,
     on_pointer_write_failure: Callable[[J, Exception], None] | None = None,
+    admit: Callable[[CollectionMeta], None] | None = None,
 ) -> J | None:
     """Create *collection*'s job under ``lock_for(collection)`` and return it, or ``None`` when *namespace* has no
     meta row of that name.
@@ -108,7 +122,9 @@ async def create_collection_job[J: IngestJob](
        whole run).
     2. Under the lock, the row is read and checked again: a DELETE may have dropped the collection meanwhile
        (``None``; the lock entry is then discarded after the release, as DELETE's own discard kept it while this call
-       waited on it), or a concurrent request may have recorded its job.
+       waited on it), or a concurrent request may have recorded its job. *admit* is then called once with that row and
+       may refuse it (:class:`ServiceError`): the checks that only hold under the lock. Nothing awaits between it and
+       *create_job*, so what it checked still holds when the job exists.
     3. *create_job*: any failure is logged and refused as ``JOB_STORE_WRITE_FAILED`` — no job exists.
     4. Unless *pointer_field* is ``None``, the new job's id is written into that meta field
        (``update_collection_meta(..., _locked_by_caller=True)``: the held lock is not reentrant). With
@@ -129,6 +145,8 @@ async def create_collection_job[J: IngestJob](
         if meta is None:
             collection_gone = True
             return None
+        if admit is not None:
+            admit(meta)
         try:
             job = create_job(meta)
         except Exception as exc:

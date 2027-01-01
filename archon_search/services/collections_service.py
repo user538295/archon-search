@@ -24,11 +24,16 @@ from archon_search.model_validation import (
     ModelValidationError,
     validate_embedding_model,
 )
-from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.services.service_error import (
+    ServiceError,
+    ServiceErrorKind,
+    quarantined_error,
+)
 from archon_search.store import (
     STORE_SCHEMA_VERSION,
     CollectionOwnershipError,
     StoreBusyError,
+    StoreQuarantinedError,
     is_valid_collection_name,
 )
 from archon_search.sync import configured_collection_paths
@@ -444,6 +449,9 @@ class CollectionsService:
                     meta = replace(meta, **changes)
                     await self._search_store.update_collection_meta(meta, _locked_by_caller=True)
                 return meta
+        except StoreQuarantinedError as exc:
+            logger.warning("Updating collection %r: %s", name, exc)
+            raise quarantined_error() from exc
         except StoreBusyError as exc:
             logger.warning("Updating collection %r: %s", name, exc)
             raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc

@@ -24,7 +24,7 @@ from archon_search.pipeline import (
     METADATA_STORE_UNAVAILABLE_DETAIL,
 )
 from archon_search.services.authz import ADMIN_REQUIRED_DETAIL, FORBIDDEN_CODE
-from archon_search.store import COLLECTION_UNAVAILABLE_DETAIL
+from archon_search.store import COLLECTION_UNAVAILABLE_DETAIL, QUARANTINED_DETAIL
 
 # ``CodedErrorDetail`` codes POST /search, POST /search-with-context and POST /explain (and
 # their MCP tools) answer with.
@@ -355,3 +355,11 @@ class ServiceError(Exception):
     def telemetry(self) -> TelemetryOutcome | None:
         """The ``TelemetryEntry.from_error`` arguments for a recorded kind, ``None`` for one that is not recorded."""
         return _TELEMETRY.get(self.kind)
+
+
+def quarantined_error() -> ServiceError:
+    """The ``STORE_BUSY`` of a quarantined collection: same code, its own text, as no retry ends it."""
+    error = ServiceError(ServiceErrorKind.STORE_BUSY)
+    error.detail = QUARANTINED_DETAIL
+    error.args = (QUARANTINED_DETAIL,)
+    return error

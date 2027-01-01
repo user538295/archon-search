@@ -102,6 +102,8 @@ def _error_response(error: ServiceError, *, model: str, is_fanout: bool) -> JSON
             if is_fanout:
                 return _openai_error(404, "Collection not found.", "invalid_request_error")
             return _model_not_found(model)
+        case ServiceErrorKind.STORE_BUSY:
+            return _openai_error(503, error.detail, "server_error", code=error.code)
         case ServiceErrorKind.TIMEOUT:
             return _openai_error(504, "Request timeout.", "server_error")
         case ServiceErrorKind.EMBEDDER_NOT_READY:
@@ -205,6 +207,7 @@ async def chat_completions(request: Request, body: ChatCompletionRequest) -> Res
         return _unauthorized()
     pipeline = request.app.state.pipeline
     config = request.app.state.config
+    service = build_search_service_from_state(request.app.state)
 
     # --- Extract last user message as query ---
     query: str | None = None
@@ -244,7 +247,7 @@ async def chat_completions(request: Request, body: ChatCompletionRequest) -> Res
             logger.exception("chat_completions: collection list lookup failed")
             return _service_unavailable()
 
-        col_names = [m.name for m in all_meta]
+        col_names = service.serving([m.name for m in all_meta])
 
         if not col_names:
             return _openai_error(404, "No collections available.", "invalid_request_error")
@@ -268,7 +271,6 @@ async def chat_completions(request: Request, body: ChatCompletionRequest) -> Res
         command = SearchCommand(query=query, collection=collection, top_k=shim_top_k)
 
     # The service logs and records every failure (S29, S30, S34); the shim only renders it in its own envelopes.
-    service = build_search_service_from_state(request.app.state)
     try:
         outcome = await service.search(command, identity)
     except ServiceError as error:

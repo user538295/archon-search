@@ -59,6 +59,7 @@ from archon_search.services.service_steps import (
     enqueue,
     lookup_collection,
     map_failures,
+    refusing_quarantined,
     report_failure,
     resolve_hyde,
     run_with_stage_timings,
@@ -265,24 +266,26 @@ class ExplainService:
             failure_kind=ServiceErrorKind.EXPLAIN_FAILED,
         )
         # The pipeline reads the rows itself, so the switch-free read starts there.
-        result = await self._pipeline.store.model_switch.read_consistent_each(
-            collections,
-            lambda: _guard_stage(
-                self._pipeline.explain(
-                    command.query,
-                    collections=list(collections),
-                    top_k=command.top_k,
-                    rerank=command.rerank,
-                    namespace=namespace,
-                    query_vector=hyde.vector,
-                    embedder=None,
-                    rag_fusion=command.rag_fusion,
-                    rag_fusion_generator=self._rag_fusion_generator,
-                    rag_fusion_config=self._config.rag_fusion,
-                    scope_filter=command.scope_filter,
-                )
-            ),
-        )
+        guarded = await self._fanout_guarded(collections, namespace)
+        async with refusing_quarantined(self._pipeline, guarded, namespace):
+            result = await self._pipeline.store.model_switch.read_consistent_each(
+                guarded,
+                lambda: _guard_stage(
+                    self._pipeline.explain(
+                        command.query,
+                        collections=list(collections),
+                        top_k=command.top_k,
+                        rerank=command.rerank,
+                        namespace=namespace,
+                        query_vector=hyde.vector,
+                        embedder=None,
+                        rag_fusion=command.rag_fusion,
+                        rag_fusion_generator=self._rag_fusion_generator,
+                        rag_fusion_config=self._config.rag_fusion,
+                        scope_filter=command.scope_filter,
+                    )
+                ),
+            )
         return _build_outcome(
             result,
             rerank=command.rerank,
@@ -291,6 +294,18 @@ class ExplainService:
             hyde_applied=hyde.applied,
             routing=None,
         )
+
+    async def _fanout_guarded(self, collections: tuple[str, ...], namespace: str) -> tuple[str, ...]:
+        """The *collections* a fan-out reads under the switch guard: all but a quarantined name *namespace* does not
+        see, which the pipeline excludes like any unknown one, so another namespace's quarantine changes nothing."""
+        switches = self._pipeline.store.model_switch
+        if not any(switches.is_quarantined(name) for name in collections):
+            return collections
+        try:
+            visible = {meta.name for meta in await self._pipeline.get_all_collections_meta(namespace=namespace)}
+        except Exception as exc:
+            raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        return tuple(name for name in collections if name in visible or not switches.is_quarantined(name))
 
     async def _run_routed(
         self, command: ExplainCommand, namespace: str, failure_logs: _RoutedFailureLogs
@@ -302,6 +317,8 @@ class ExplainService:
             all_meta = await self._pipeline.get_all_collections_meta(namespace=namespace)
         except Exception as exc:
             raise ServiceError(ServiceErrorKind.METADATA_STORE_ERROR) from exc
+        switches = self._pipeline.store.model_switch
+        all_meta = [meta for meta in all_meta if not switches.is_quarantined(meta.name)]
         if not all_meta:
             raise ServiceError(ServiceErrorKind.NO_COLLECTIONS_AVAILABLE)
         routing_vector, ranked = await self._rank(command.query, all_meta)
@@ -373,7 +390,8 @@ class ExplainService:
                 routing_vector=routing_vector,
             )
 
-        return await switches.read_consistent(collection, read)
+        async with refusing_quarantined(self._pipeline, (collection,), namespace):
+            return await switches.read_consistent(collection, read)
 
     async def _explain_collection(
         self,

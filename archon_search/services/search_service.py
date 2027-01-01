@@ -54,6 +54,7 @@ from archon_search.services.service_steps import (
     enqueue,
     lookup_collection,
     map_failures,
+    refusing_quarantined,
     report_failure,
     resolve_hyde,
     run_with_stage_timings,
@@ -241,6 +242,11 @@ class SearchService:
             return await self._search_multi(normalized, collections, caller.namespace, request_start)
         raise AssertionError("normalize_search_command guarantees one selection")
 
+    def serving(self, collections: Sequence[str]) -> list[str]:
+        """*collections* without the quarantined ones, for a caller that searches whatever it listed."""
+        switches = self._pipeline.store.model_switch
+        return [name for name in collections if not switches.is_quarantined(name)]
+
     async def search_with_context(
         self, command: SearchWithContextCommand, caller: AuthIdentity
     ) -> SearchWithContextOutcome:
@@ -352,7 +358,10 @@ class SearchService:
                 meta = await lookup_collection(self._pipeline, collection, namespace)
             return await map_failures(search(meta), fallback=ServiceErrorKind.INTERNAL)
 
-        return await self._run_with_stage_timings(endpoint, collection, switches.read_consistent(collection, read))
+        async with refusing_quarantined(self._pipeline, (collection,), namespace):
+            return await self._run_with_stage_timings(
+                endpoint, collection, switches.read_consistent(collection, read)
+            )
 
     async def _run_with_stage_timings[T](self, endpoint: EndpointKind, collection: str, run: Awaitable[T]) -> T:
         """Await *run* (the search stages), logging their timings (flag permitting) on success and on every ``Exception``."""
@@ -544,29 +553,30 @@ class SearchService:
         # ``search_many`` reads the rows itself, so the switch-free read starts there: HyDE's global-model vector does
         # not depend on them and is not asked for again on a rerun.
         budget = _SearchBudget()
-        result = await pipeline.store.model_switch.read_consistent_each(
-            collections,
-            # Same overall budget as the single path: ``search_many``'s own fan-out timeout bounds the per-collection
-            # legs only.
-            lambda: run_within_budget(
-                pipeline.search_many(
-                    command.query,
-                    list(collections),
-                    namespace=namespace,
-                    query_vector=hyde_outcome.vector,
-                    rag_fusion=command.rag_fusion,
-                    rag_fusion_generator=self._rag_fusion_generator,
-                    rag_fusion_config=self._config.rag_fusion,
-                    filters=command.filters,
-                    graph_mode=command.graph_mode,
-                    scope_filter=command.scope_filter,
-                    rerank=warmup.rerank,
-                    fts_only=warmup.fts_only,
-                    **_top_k_kwargs(command.top_k),
+        async with refusing_quarantined(pipeline, collections, namespace):
+            result = await pipeline.store.model_switch.read_consistent_each(
+                collections,
+                # Same overall budget as the single path: ``search_many``'s own fan-out timeout bounds the per-collection
+                # legs only.
+                lambda: run_within_budget(
+                    pipeline.search_many(
+                        command.query,
+                        list(collections),
+                        namespace=namespace,
+                        query_vector=hyde_outcome.vector,
+                        rag_fusion=command.rag_fusion,
+                        rag_fusion_generator=self._rag_fusion_generator,
+                        rag_fusion_config=self._config.rag_fusion,
+                        filters=command.filters,
+                        graph_mode=command.graph_mode,
+                        scope_filter=command.scope_filter,
+                        rerank=warmup.rerank,
+                        fts_only=warmup.fts_only,
+                        **_top_k_kwargs(command.top_k),
+                    ),
+                    timeout=budget.start(),
                 ),
-                timeout=budget.start(),
-            ),
-        )
+            )
         return _build_outcome(
             result,
             acl_context=command.acl_context,

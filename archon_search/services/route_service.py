@@ -190,7 +190,13 @@ class RouteService:
     async def _run(self, command: RouteCommand, namespace: str) -> RouteOutcome:
         shortlist_size = command.slots if command.slots is not None else self._config.routing_shortlist_size
         # Already namespace-filtered, which is the collection-level ACL boundary: routing never sees another tenant's.
-        namespace_meta = await self._pipeline.get_all_collections_meta(namespace)
+        switches = self._pipeline.store.model_switch
+        # A quarantined collection cannot be searched, so no route names it.
+        namespace_meta = [
+            meta
+            for meta in await self._pipeline.get_all_collections_meta(namespace)
+            if not switches.is_quarantined(meta.name)
+        ]
         namespace_names = {meta.name for meta in namespace_meta}
         # Seeded with the namespace's meta rows so collections created by single-file ingest (meta row only, never a
         # config path) are visible; the router ranks only what it is seeded with.

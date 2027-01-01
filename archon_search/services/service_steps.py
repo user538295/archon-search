@@ -12,7 +12,7 @@ from __future__ import annotations
 import logging
 import time
 from collections.abc import Mapping
-from contextlib import ExitStack
+from contextlib import ExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final
@@ -31,12 +31,16 @@ from archon_search.pipeline import (
 )
 from archon_search.services.request_hyde import RequestHyDE
 from archon_search.services.search_budget import SearchBudgetExceeded
-from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import is_valid_collection_name
+from archon_search.services.service_error import (
+    ServiceError,
+    ServiceErrorKind,
+    quarantined_error,
+)
+from archon_search.store import StoreQuarantinedError, is_valid_collection_name
 from archon_search.telemetry.entry import EndpointKind, TelemetryEntry
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 
     from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
@@ -95,6 +99,23 @@ async def lookup_collection(pipeline: SearchPipeline, collection: str, namespace
     if meta is None:
         raise ServiceError(ServiceErrorKind.NOT_FOUND)
     return meta
+
+
+@asynccontextmanager
+async def refusing_quarantined(
+    pipeline: SearchPipeline, collections: Sequence[str], namespace: str
+) -> AsyncIterator[None]:
+    """Answer the block's refused read of a quarantined collection as ``store_busy``.
+
+    A quarantined name that *namespace* does not see is ``not_found``, as without the quarantine.
+    """
+    try:
+        yield
+    except StoreQuarantinedError as exc:
+        for name in collections:
+            if pipeline.store.model_switch.is_quarantined(name):
+                await lookup_collection(pipeline, name, namespace)
+        raise quarantined_error() from exc
 
 
 async def map_failures[T](run: Awaitable[T], *, fallback: ServiceErrorKind) -> T:

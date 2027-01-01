@@ -60,6 +60,8 @@ from archon_search.server.schemas import StartupSyncResult
 if TYPE_CHECKING:
     from starlette.datastructures import State
 
+    from archon_search.model_switch_store import ModelSwitchStore
+
 logger = logging.getLogger(__name__)
 
 #: ``warn_once`` key of the unreachable-provider WARNING: the startup validator (BE-36) reuses it, so the finding is
@@ -84,6 +86,8 @@ class DescriptionReachability:
 
 
 class BackfillStore(Protocol):
+    model_switch: ModelSwitchStore
+
     async def get_all_collections_meta(self) -> list[CollectionMeta]: ...
 
 
@@ -280,6 +284,8 @@ async def _backfill(state: State, store: BackfillStore, lifecycle: BackfillLifec
         return
     generated = failed = 0
     for meta in backfill_candidates(metas):
+        if store.model_switch.is_quarantined(meta.name):
+            continue  # a run would only record a failure it cannot store
         ticket = await lifecycle.request_generation(meta.name, meta.namespace, GenerationKind.BACKFILL)
         if ticket.outcome is RequestOutcome.CLOSED:
             return

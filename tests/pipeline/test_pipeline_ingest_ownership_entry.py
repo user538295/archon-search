@@ -14,6 +14,7 @@ import pytest
 from archon_search.config import SearchConfig
 from archon_search.embedder import Embedder
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 from archon_search.store import CollectionOwnershipError
 
@@ -178,6 +179,7 @@ class _RouteStore:
 
     def __init__(self) -> None:
         self.locks_taken: list[str] = []
+        self.model_switch = ModelSwitchStore(self)  # type: ignore[arg-type]
 
     def lock_for(self, name: str):  # type: ignore[no-untyped-def]
         self.locks_taken.append(name)

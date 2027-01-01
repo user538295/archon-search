@@ -5405,6 +5405,7 @@ def _make_reindex_app(tmp_path: Path, tmp_store: JobStore, meta_kwargs: dict | N
     mock_store.connect = AsyncMock()
     mock_store.disconnect = AsyncMock()
     mock_store.lock_for = MagicMock(return_value=asyncio.Lock())
+    mock_store.has_active_writer = MagicMock(return_value=False)
 
     app = create_app(cfg, tmp_store)
     app.state.search_store = mock_store

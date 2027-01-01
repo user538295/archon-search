@@ -25,11 +25,16 @@ from archon_search.constants import (
 )
 from archon_search.services.collections_service import lookup_visible
 from archon_search.services.list_limits import LIST_DEFAULT_LIMIT, check_list_limit
-from archon_search.services.service_error import ServiceError, ServiceErrorKind
+from archon_search.services.service_error import (
+    ServiceError,
+    ServiceErrorKind,
+    quarantined_error,
+)
 from archon_search.store import (
     CollectionOwnershipError,
     DocumentHidden,
     StoreBusyError,
+    StoreQuarantinedError,
     StoreReadError,
     is_valid_collection_name,
     is_valid_doc_id,
@@ -233,6 +238,8 @@ class DocumentsService:
             return []
         try:
             return await read()
+        except StoreQuarantinedError as exc:
+            raise quarantined_error() from exc
         except CollectionOwnershipError:  # re-created by another namespace since the metadata read
             return None
         except StoreReadError as exc:
@@ -356,6 +363,8 @@ class DocumentsService:
             return DocumentsDeleteOutcome(deleted=0)
         except CollectionOwnershipError:  # re-created by another namespace since the metadata read
             return None
+        except StoreQuarantinedError as exc:
+            raise quarantined_error() from exc
         except StoreBusyError as exc:
             raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
         except StoreReadError as exc:

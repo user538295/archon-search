@@ -331,30 +331,50 @@ def _reset_warn_once() -> Generator[None]:
 
 @pytest.fixture(autouse=True)
 def _real_model_switch_on_mock_pipelines(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Give a mocked pipeline or store handed to ``SearchService`` or ``ExplainService`` a real ``ModelSwitchStore``.
+    """Give a mocked pipeline or store handed to a service that asks its ``model_switch`` a real ``ModelSwitchStore``.
 
-    Both read through ``pipeline.store.model_switch.read_consistent``, which on a bare mock would never run the read:
-    the request fails, or a test waiting inside its mocked pipeline call hangs. A real store is left alone.
+    Reads go through ``store.model_switch.read_consistent``, which on a bare mock would never run the read: the request
+    fails, or a test waiting inside its mocked pipeline call hangs. Writes ask ``refuses_writes``, which a bare mock
+    answers with a truthy mock: every write is refused. A real store is left alone.
     """
+    import inspect
     from unittest.mock import MagicMock, NonCallableMock
 
+    from archon_search.jobs.maintenance_loop import MaintenanceLoop
     from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.services.explain_service import ExplainService
+    from archon_search.services.ingest_service import IngestService
+    from archon_search.services.reindex_service import ReindexService
+    from archon_search.services.route_service import RouteService
     from archon_search.services.search_service import SearchService
 
-    def _with_switches(real_init: Callable[..., None]) -> Callable[..., None]:
+    def _give_switches(store: object) -> None:
+        if isinstance(store, NonCallableMock) and not isinstance(getattr(store, "model_switch", None), ModelSwitchStore):
+            store.model_switch = ModelSwitchStore(store)
+
+    def _with_pipeline_switches(real_init: Callable[..., None]) -> Callable[..., None]:
         def init(self: object, pipeline: object, *args: object, **kwargs: object) -> None:
             store = getattr(pipeline, "store", None)
             if store is None and isinstance(pipeline, NonCallableMock):  # a ``spec``ed mock has no instance attributes
                 store = pipeline.store = MagicMock()
-            if isinstance(store, NonCallableMock) and not isinstance(getattr(store, "model_switch", None), ModelSwitchStore):
-                store.model_switch = ModelSwitchStore(store)
+            _give_switches(store)
             real_init(self, pipeline, *args, **kwargs)
 
         return init
 
-    for service in (SearchService, ExplainService):
-        monkeypatch.setattr(service, "__init__", _with_switches(service.__init__))
+    def _with_store_switches(real_init: Callable[..., None]) -> Callable[..., None]:
+        signature = inspect.signature(real_init)
+
+        def init(self: object, *args: object, **kwargs: object) -> None:
+            _give_switches(signature.bind(self, *args, **kwargs).arguments["search_store"])
+            real_init(self, *args, **kwargs)
+
+        return init
+
+    for service in (SearchService, ExplainService, RouteService):
+        monkeypatch.setattr(service, "__init__", _with_pipeline_switches(service.__init__))
+    for writer in (IngestService, ReindexService, MaintenanceLoop):
+        monkeypatch.setattr(writer, "__init__", _with_store_switches(writer.__init__))
 
 
 @pytest.fixture

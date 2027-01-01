@@ -144,7 +144,11 @@ _ERROR_TABLE = [
     (ServiceErrorKind.INTERNAL, 500, {"detail": "search failed"}),
     (ServiceErrorKind.ROUTING_TIMED_OUT, 500, {"detail": "routing timed out"}),
     (ServiceErrorKind.ROUTE_FAILED, 500, {"detail": "route failed"}),
-    (ServiceErrorKind.STORE_BUSY, 500, {"detail": "collection is busy with another write; retry later"}),
+    (
+        ServiceErrorKind.STORE_BUSY,
+        503,
+        {"detail": "collection is busy with another write; retry later", "code": "store_busy"},
+    ),
     (
         ServiceErrorKind.REINDEX_IN_PROGRESS,
         500,

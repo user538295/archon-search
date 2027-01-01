@@ -65,6 +65,7 @@ from archon_search.services.jobs_command import (
     JobsResumeCommand,
 )
 from archon_search.services.service_error import (
+    COLLECTION_BUSY_DETAIL,
     COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
     DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
     METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL,
@@ -186,7 +187,8 @@ def _ingest_error_response(error: ServiceError) -> JSONResponse:
         case ServiceErrorKind.INGEST_BUSY:
             return ingest_busy_503()
         case ServiceErrorKind.STORE_BUSY:
-            return store_busy_503(STORE_BUSY_DETAIL)
+            # A quarantine has its own text: no retry ends it.
+            return store_busy_503(STORE_BUSY_DETAIL if error.detail == COLLECTION_BUSY_DETAIL else error.detail)
         case _:
             return _error_response(error)
 

@@ -34,6 +34,7 @@ from archon_search.description_lifecycle import (
 from archon_search.llm_client import once_per_process
 from archon_search.llm_client.llama_cpp_client import LlamaCppClient
 from archon_search.llm_client.server_address import UNKNOWN_HOST
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server import description_backfill
 from archon_search.server.description_backfill import (
     DESCRIPTION_UNREACHABLE_WARN_KEY,
@@ -568,6 +569,7 @@ class _Store:
         self._metas = metas
         self._failure = failure
         self.listed = 0
+        self.model_switch = ModelSwitchStore(None)  # type: ignore[arg-type]  # only its quarantine set is asked
 
     async def get_all_collections_meta(self) -> list[CollectionMeta]:
         self.listed += 1
@@ -625,6 +627,16 @@ async def test_loop_requests_candidates_one_at_a_time_in_order_with_the_backfill
         ("a", "team-a", GenerationKind.BACKFILL),
     ]
     assert lifecycle.max_in_flight == 1
+
+
+async def test_loop_skips_a_quarantined_collection() -> None:
+    store = _Store([_meta("broken"), _meta("fine")])
+    store.model_switch._quarantined.add("broken")
+    lifecycle = _Lifecycle()
+
+    await run_description_backfill(_state(), store, lifecycle)
+
+    assert [request[0] for request in lifecycle.requests] == ["fine"]
 
 
 async def test_loop_waits_for_the_startup_sync_in_any_end_state() -> None:

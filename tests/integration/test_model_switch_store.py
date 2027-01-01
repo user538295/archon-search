@@ -375,6 +375,9 @@ async def test_switchTag_survivesVersionPruning(store: SearchStore, monkeypatch:
     monkeypatch.setattr(store.model_switch, "_commit_vectors", killed)
     with pytest.raises(KeyboardInterrupt):
         await store.model_switch.switch_model(_COL, *_vectors("a-0", "b-0"), _promotion())
+    # Pruning keeps the restore point of a rebuilding collection only (or a quarantined one).
+    async with store.lock_for(_COL):
+        store.model_switch.mark_rebuilding(_COL)
 
     versions = len(await (await _table(store)).list_versions())
     await store.prune_versions(timedelta(0))

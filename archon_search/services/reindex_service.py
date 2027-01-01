@@ -5,7 +5,8 @@ Nothing here imports a transport: a refusal is a :class:`ServiceError`, and "not
 task is run by the server through :meth:`CollectionRuntime.start_task`.
 
 A reindex job reads the collection's source folder again, file by file. A job of a pending model change reads no file:
-it rebuilds every vector from the saved chunk text and switches them all at once, or not at all.
+it rebuilds every vector from the saved chunk text and switches them all at once, or not at all. Such a change starts
+only beside no other writer of the collection, and marks it rebuilding in the store until the job ends.
 """
 from __future__ import annotations
 
@@ -31,6 +32,7 @@ from archon_search.services.collection_job import (
     MetaJobPointer,
     create_collection_job,
     refuse_active_job_or_fail_legacy,
+    refuse_unwritable_collection,
 )
 from archon_search.services.collections_service import lookup_visible
 from archon_search.services.job_status import (
@@ -38,10 +40,14 @@ from archon_search.services.job_status import (
     log_refused_claim,
     persist_job_status,
 )
-from archon_search.services.service_error import ServiceError, ServiceErrorKind
-from archon_search.store import ReindexResult
+from archon_search.services.service_error import (
+    ServiceError,
+    ServiceErrorKind,
+    quarantined_error,
+)
+from archon_search.store import ReindexResult, StoreQuarantinedError
 from archon_search.sync import configured_collection_paths
-from archon_search.types import JobStatus
+from archon_search.types import JobStatus, is_base_ingest
 
 if TYPE_CHECKING:
     import numpy as np
@@ -181,11 +187,15 @@ class ReindexService:
         The job reads the collection's source folder again and counts the files in ``result``; with a model change
         pending it rebuilds from the saved text instead, switches all or nothing, and counts the documents.
 
+        A model change marks the collection rebuilding before this returns, so no chunk write of it starts until the
+        job ends.
+
         Any key may reindex the collections it sees. Raises ``ServiceError``, checked in this order: ``VALIDATION`` (a
         folder never indexed; no source folder and no pending model), ``COLLECTION_CONFLICT`` (a reindex job may still
-        write), ``STORE_BUSY`` (a writing file-details refresh is running, or the collection lock was not free in time)
-        or ``JOB_STORE_WRITE_FAILED`` (the job or its pointer could not be saved, or its task could not be started;
-        no job stays running).
+        write), ``STORE_BUSY`` (a writing file-details refresh is running; the collection lock was not free in time;
+        the collection is rebuilding or quarantined; for a model change, another writer holds it, see
+        :meth:`_refuse_beside_writer`) or ``JOB_STORE_WRITE_FAILED`` (the job or its pointer could not be saved, or its
+        task could not be started; no job stays running and the collection is not left marked).
         """
         name, namespace = command.collection, caller.namespace
         folder = configured_collection_paths(self._config).get(name)
@@ -194,29 +204,45 @@ class ReindexService:
             return None
         if meta is None:
             raise ServiceError(ServiceErrorKind.VALIDATION, REINDEX_NEVER_INDEXED_DETAIL)
-        job = await create_collection_job(
-            self._search_store,
-            name,
-            namespace,
-            job_store=self._job_store,
-            log_context=_REINDEX_LOG_CONTEXT,
-            refuse_duplicate=partial(self._refuse_reindex, folder),
-            create_job=lambda meta: self._job_store.create_reindex(
-                name, namespace=namespace, target_embedding_model=meta.pending_embedding_model
-            ),
-            pointer_field="reindex_job_id",
-            on_pointer_write_failure=self._fail_unrecorded_reindex,
-        )
-        if job is not None:
-            await self._start_job(
-                job,
-                partial(self._run_reindex, job, folder),
+        marked = False
+
+        def admit(meta: CollectionMeta) -> None:
+            nonlocal marked
+            refuse_unwritable_collection(self._search_store, name)
+            if meta.pending_embedding_model is not None:
+                self._refuse_beside_writer(name, namespace)
+                self._search_store.model_switch.mark_rebuilding(name)
+                marked = True
+
+        try:
+            job = await create_collection_job(
+                self._search_store,
+                name,
+                namespace,
+                job_store=self._job_store,
                 log_context=_REINDEX_LOG_CONTEXT,
-                clear_pointer=partial(self._clear_pointer, job, "reindex_job_id", _REINDEX_LOG_CONTEXT),
-                fail_start=partial(self._end_unrun_reindex, job, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL),
-                # A task cancelled before its first step: the server is shutting down.
-                fail_unstarted=partial(self._end_unrun_reindex, job, JobStatus.CANCELLED),
+                refuse_duplicate=partial(self._refuse_reindex, folder),
+                create_job=lambda meta: self._job_store.create_reindex(
+                    name, namespace=namespace, target_embedding_model=meta.pending_embedding_model
+                ),
+                pointer_field="reindex_job_id",
+                on_pointer_write_failure=self._fail_unrecorded_reindex,
+                admit=admit,
             )
+            if job is not None:
+                await self._start_job(
+                    job,
+                    partial(self._run_reindex, job, folder),
+                    log_context=_REINDEX_LOG_CONTEXT,
+                    clear_pointer=partial(self._clear_pointer, job, "reindex_job_id", _REINDEX_LOG_CONTEXT),
+                    fail_start=partial(self._end_unrun_reindex, job, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL),
+                    # A task cancelled before its first step: the server is shutting down.
+                    fail_unstarted=partial(self._end_unrun_reindex, job, JobStatus.CANCELLED),
+                )
+        except BaseException:
+            if marked:  # no task will run the rebuild that would end the mark
+                self._search_store.model_switch.clear_rebuilding(name)
+            raise
         return job
 
     def _refuse_reindex(self, folder: str | None, meta: CollectionMeta) -> None:
@@ -233,6 +259,28 @@ class ReindexService:
             if job is not None and may_write_collection(job):
                 raise ServiceError(ServiceErrorKind.STORE_BUSY)
 
+    def _refuse_quarantined(self, name: str) -> None:
+        try:
+            self._search_store.model_switch.refuse_quarantined(name)
+        except StoreQuarantinedError as exc:
+            raise quarantined_error() from exc
+
+    def _refuse_beside_writer(self, name: str, namespace: str) -> None:
+        """Refuse (``STORE_BUSY``) a model change while anything else may still write the chunks of *name*: a chunk
+        written after the rebuild read the saved texts would keep, or get, the old model's vector."""
+        store = self._search_store
+        if (
+            store.has_active_writer(name)  # a sync or an MCP ingest: no job
+            or self._job_store.find_active_collection_job(name, namespace) is not None
+            # A maintenance retry waiting for the collection lock, which the check above leaves out.
+            or any(
+                job.status is JobStatus.PENDING and job.collection == name and is_base_ingest(job)
+                for job in self._job_store.list()
+            )
+            or store.model_switch.is_migrating_in_place()  # no job, no lock
+        ):
+            raise ServiceError(ServiceErrorKind.STORE_BUSY)
+
     def _fail_unrecorded_reindex(self, job: ReindexJob, error: Exception) -> None:
         """After the ``reindex_job_id`` write of *job* failed with *error*: log it and end the job, which never runs."""
         logger.error(
@@ -241,8 +289,15 @@ class ReindexService:
         )
         self._end_unrun_reindex(job, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL)
 
+    def _end_rebuild(self, job: ReindexJob) -> None:
+        """Let chunk writes in again, if *job* is a model change. Called before its terminal status is written, so a
+        client that sees the job ended can write."""
+        if job.target_embedding_model is not None:
+            self._search_store.model_switch.clear_rebuilding(job.collection)
+
     def _end_unrun_reindex(self, job: ReindexJob, status: JobStatus, **fields: object) -> None:
         """Write the terminal *status* of a reindex job that no task runs, with zero counts (best-effort)."""
+        self._end_rebuild(job)
         persist_job_status(
             self._job_store, job.job_id, status, context=_REINDEX_LOG_CONTEXT, result=_Tally.of(job).result(), **fields
         )
@@ -284,11 +339,13 @@ class ReindexService:
         # A claim refused because the job is RUNNING: another task owns it, and its pointer names a live job.
         current = None if claimed else self._job_store.get(job.job_id)
         owned_elsewhere = current is not None and current.status == JobStatus.RUNNING
+        if not (tally.switched or owned_elsewhere or tally.switch_open):
+            await self._clear_pointer(job, "reindex_job_id", _REINDEX_LOG_CONTEXT)
+        if not owned_elsewhere:
+            self._end_rebuild(job)  # also before ``release_watch``, whose sync writes
         if tally.switched:
             self._record_switched(job, tally.documents)
         else:
-            if not owned_elsewhere and not tally.switch_open:
-                await self._clear_pointer(job, "reindex_job_id", _REINDEX_LOG_CONTEXT)
             self._record_reindex_end(job.job_id, claimed, error, tally)
         if job.target_embedding_model is not None and not (owned_elsewhere or tally.shutting_down or tally.switch_open):
             self._runtime.release_watch(job.collection, sync=True)
@@ -458,8 +515,9 @@ class ReindexService:
         progress"; it is still refused while a writing refresh runs.
 
         Any key may refresh the collections it sees. Raises ``ServiceError``: ``COLLECTION_CONFLICT`` (a writing
-        refresh is running), ``STORE_BUSY`` (the collection lock was not free in time) or ``JOB_STORE_WRITE_FAILED``
-        (the job could not be saved, or its task could not be started; no job stays running).
+        refresh is running), ``STORE_BUSY`` (the collection lock was not free in time; a writing refresh of a collection
+        that is rebuilding or quarantined, a preview of a quarantined one) or ``JOB_STORE_WRITE_FAILED`` (the job could not be saved, or its task could
+        not be started; no job stays running).
         """
         name, namespace = command.collection, caller.namespace
         configured = name in configured_collection_paths(self._config)
@@ -486,6 +544,12 @@ class ReindexService:
             ),
             # A preview writes nothing, and a meta-row write is a delete-then-add a lock-free read could fall into.
             pointer_field=None if command.dry_run else "metadata_reindex_job_id",
+            # A preview writes nothing, but it reads the chunks.
+            admit=lambda _meta: (
+                self._refuse_quarantined(name)
+                if command.dry_run
+                else refuse_unwritable_collection(self._search_store, name)
+            ),
         )
         if job is not None:
             # A refresh cut off by a shutdown stays RUNNING for the next start to fail; one that never ran is failed now.
