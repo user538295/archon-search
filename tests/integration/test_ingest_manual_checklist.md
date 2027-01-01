@@ -99,3 +99,75 @@ grep -nE 'ERROR|Traceback|WARNING' $T/old-2.log
 ### Clean up
 
 Stop the server, then `git worktree remove --force $T/old` and move `$T` to the trash.
+
+## Server in a container without a mount of the caller's files (S44)
+
+Run on 2027-01-01, macOS arm64, Docker Desktop (8 GB VM), real models. Image `archon-search-s16`, built from `main` at `9ce34e71`; host CLI and MCP client from `main` at `3a57bca8` (between the two commits the only change under `archon_search/` is `cli/ingest.py`, so the server code is the same). Result: **all checks passed**, no product defect found.
+
+### Setup (S44)
+
+`$T` is a fresh temporary directory. The container gets a copy of the model cache (without the graph model) and nothing else of the host: no mount of the caller's files, and `~/.archon-search` is neither mounted nor written. `ARCHON_EXTRAS=` skips the first-start install of the optional extras.
+
+```bash
+T=$(mktemp -d /tmp/s16-t5.XXXXXX); mkdir $T/models $T/caller
+for e in ~/.archon-search/models/*; do [ "$(basename $e)" = graph ] || cp -R "$e" $T/models/; done
+PORT=$(python3 -c 'import socket;s=socket.socket();s.bind(("127.0.0.1",0));print(s.getsockname()[1])'); KEY=$(openssl rand -hex 32); URL=http://127.0.0.1:$PORT   # PORT was 57215
+docker run -d --name archon-s16-t5 -p 127.0.0.1:$PORT:8765 -e ARCHON_SEARCH_API_KEY=$KEY -e ARCHON_EXTRAS= -e HF_HUB_OFFLINE=1 -v $T/models:/data/models archon-search-s16
+curl -s $URL/ready
+docker inspect archon-s16-t5 --format '{{range .Mounts}}{{.Type}} {{.Destination}}; {{end}}'
+cat > $T/caller/documents.json <<JSON
+[{"text": "Otters hold hands while asleep.", "source_path": "$T/caller/otters.md"}, {"text": "Basalt cools in hexagonal columns.", "source_path": "$T/caller/basalt.md"}]
+JSON
+printf '# Host only\n\nMaple syrup sales doubled in spring.\n' > $T/caller/host-only.md
+docker exec archon-s16-t5 ls $T/caller
+```
+
+| Check | Observed | Result |
+| --- | --- | --- |
+| The server is ready | `{"ready":true,"checks":{"storage":"ok","models":"ok","sync":"ok"}}` | pass |
+| The caller's files are out of its reach | mounts are `bind /data/models` and the image's anonymous `volume /data` only; `ls` answers `cannot access '$T/caller': No such file or directory`, exit 2 | pass |
+
+### CLI `--documents`
+
+```bash
+uv run archon-search ingest --documents $T/caller/documents.json --collection by-cli --wait --api-url $URL --api-key $KEY
+for q in "otters asleep" "basalt columns"; do curl -s -X POST $URL/search -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d "{\"collection\":\"by-cli\",\"query\":\"$q\"}" | jq -c '[.results[]|{source_path,ingested_by,text}]'; done
+```
+
+| Check | Observed | Result |
+| --- | --- | --- |
+| The documents load | `Ingest job submitted: 1c6df840-…. Collection: 'by-cli'`, then `Ingest complete for 'by-cli'.`, exit 0 | pass |
+| They are searchable | each query ranks its own document first (`otters.md` for "otters asleep", `basalt.md` for "basalt columns"), both with `ingested_by: "cli"` and the sent text | pass |
+
+### MCP `ingest_documents`
+
+A FastMCP `Client(f"{URL}/mcp", auth=KEY)` over HTTP, run with `uv run python`, calls in one session:
+
+- `ingest_documents` with `{"collection": "by-mcp", "documents": [{"text": "Glaciers carve U-shaped valleys.", "source_path": "$T/caller/glacier.md"}, {"text": "High tide arrives at noon.", "source_path": "$T/caller/tide.md"}]}`
+- `search` with `{"collection": "by-mcp", "query": "glaciers valleys"}`, then with `"high tide noon"`
+
+| Check | Observed | Result |
+| --- | --- | --- |
+| The documents load | two results in list order, each `status: "ok"`, `chunks_created: 1`, `code: null`, `error: null`, `warnings: []`, with its `source_path` | pass |
+| They are searchable | `glacier.md` ranks first for "glaciers valleys", `tide.md` for "high tide noon", both with `ingested_by: "mcp"` and the sent text | pass |
+
+### CLI `--path` of a host file
+
+```bash
+uv run archon-search ingest --path $T/caller/host-only.md --collection by-path --wait --api-url $URL --api-key $KEY
+curl -s $URL/collections/by-path/documents -H "Authorization: Bearer $KEY"
+uv run archon-search jobs list --api-url $URL --api-key $KEY
+docker logs archon-s16-t5 2>&1 | grep -nE 'ERROR|Traceback|WARNING'
+```
+
+| Check | Observed | Result |
+| --- | --- | --- |
+| The load fails | a ticket, then `Job FAILED: path does not exist or is not a file/directory: /private$T/caller/host-only.md`, exit 1 | pass |
+| Nothing is stored | `{"items":[],"next_cursor":null,"total":0}`; the empty `by-path` collection is the expected result for a missing path over REST (S21); `jobs list` shows the `by-path` job `FAILED` and the `by-cli` job `DONE` (MCP creates no job) | pass |
+| Server log | one line, the `WARNING` of the failed `by-path` job with the same reason; no `ERROR` or traceback | pass |
+
+### Clean up (S44)
+
+```bash
+docker rm -f -v archon-s16-t5 && trash $T
+```

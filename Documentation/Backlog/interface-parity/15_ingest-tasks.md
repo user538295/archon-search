@@ -345,7 +345,7 @@ flowchart LR
         - #unit_test — `test_registry_s16Row_namesIngestService_noWaiver`
         - #unit_test — `test_ingestAdapters_holdNoIngestRule`
 
-- [ ] **T-5** — e2e: CLI choices and refusals on all three, and a server that cannot read the files #tester-role
+- [x] **T-5** — e2e: CLI choices and refusals on all three, and a server that cannot read the files #tester-role
     - — · 8.0h
     - needs BE-5, FE-3, FE-4, T-1, T-2 · completes S2, S6, S10, S11, S20, S23, S44
     - In `test_ingest_interfaces_e2e.py` and `test_ingest_refusals_e2e.py`.

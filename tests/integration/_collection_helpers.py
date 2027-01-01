@@ -153,3 +153,10 @@ def stored_rows(client: Any, table_name: str) -> list[dict[str, Any]]:
         return await table.query().to_list()
 
     return client.portal.call(rows)
+
+
+def write_documents_file(tmp_path: Path, documents: Sequence[dict[str, str]]) -> str:
+    """The JSON file ``ingest --documents`` reads, holding *documents*."""
+    path = tmp_path / "documents.json"
+    path.write_text(json.dumps(documents), encoding="utf-8")
+    return str(path)
