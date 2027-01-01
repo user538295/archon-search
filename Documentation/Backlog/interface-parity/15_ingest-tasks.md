@@ -161,7 +161,7 @@ flowchart LR
         - #integration_test — `test_mcpDocuments_disconnectMidCall_completesAndFreesSlot`
         - #integration_test — `test_mcpDocuments_ttlScopesOnRecords_badSourcePathAndColdEmbedder` — records carry expiry and tags; unsafe `source_path` refuses the list (S17); `embedder_not_ready` frees the slot (S32)
 
-- [ ] **T-1** — e2e: an agent adds prepared text #tester-role
+- [x] **T-1** — e2e: an agent adds prepared text #tester-role
     - — · 2.0h
     - needs BE-3 · completes S1
     - New file `test_ingest_interfaces_e2e.py` in [tests/integration](../../../tests/integration).
