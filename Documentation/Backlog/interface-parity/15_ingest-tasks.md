@@ -140,7 +140,7 @@ flowchart LR
         - #unit_test — `test_textIngest_slotAndWriterReleasedOnEveryExit` — success, refusal, embedder not ready, failure (S32)
         - #integration_test — `test_textIngest_replacesSameSourcePath_laterWins` — S4, S5
 
-- [ ] **BE-14** — Let only one write of a document run at a time, so overlapping loads cannot duplicate it #backend-role
+- [x] **BE-14** — Let only one write of a document run at a time, so overlapping loads cannot duplicate it #backend-role
     - Use Case · 4.0h
     - needs BE-1 · completes S4, S48
     - In [pipeline.py](../../../archon_search/pipeline.py) `_ingest_text`: one lock per collection (case-folded, as `lock_for` of [store.py](../../../archon_search/store.py)) and `doc_id`, held from `delete_document` through the last `ingest_chunks` batch and released before the graph work. The order is always document lock, then collection lock: no caller of `_ingest_text` can hold the collection lock, because the store writes inside take it. An entry nobody holds or waits for is dropped.

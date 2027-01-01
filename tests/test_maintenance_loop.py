@@ -12,6 +12,7 @@ import asyncio
 import functools
 import json
 import logging
+from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -97,6 +98,7 @@ def _locking_search_store() -> AsyncMock:
     """A search store double whose ``lock_for`` hands out a real lock, as graph GC takes the collection lock."""
     store = AsyncMock()
     store.lock_for = MagicMock(return_value=asyncio.Lock())
+    store.index_maintenance = MagicMock(return_value=nullcontext())
     return store
 
 
@@ -646,6 +648,7 @@ async def test_fts_optimize_happy_path(tmp_path: Path) -> None:
     ss.optimize_fts = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
 
     loop = _make_loop(tmp_path, fts_optimize=True, search_store=ss)
 
@@ -660,7 +663,7 @@ async def test_fts_optimize_happy_path(tmp_path: Path) -> None:
 
     await loop._run_fts_optimize("docs", "default")
 
-    ss.optimize_fts.assert_called_once_with("docs")
+    ss.optimize_fts.assert_called_once_with("docs", _index_locked=True)
     assert health["fts_optimized_at"] is not None
     assert not lock.locked()  # lock must be released
 
@@ -674,6 +677,7 @@ async def test_fts_optimize_index_not_found_warns_and_continues(
     ss.optimize_fts = AsyncMock(side_effect=FTSIndexNotFoundError("no index"))
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
 
     loop = _make_loop(tmp_path, fts_optimize=True, search_store=ss)
     health: dict[str, Any] = {"fts_optimized_at": None, "orphans_removed_last_run": 0, "last_retry_at": None, "last_error": None, "meta_chunk_count": 0}
@@ -696,6 +700,7 @@ async def test_fts_optimize_locked_collection_skips(
     ss.optimize_fts = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
 
     loop = _make_loop(tmp_path, fts_optimize=True, search_store=ss)
     health: dict[str, Any] = {"fts_optimized_at": None, "orphans_removed_last_run": 0, "last_retry_at": None, "last_error": None, "meta_chunk_count": 0}
@@ -726,6 +731,7 @@ async def test_fts_optimize_disabled_by_config(tmp_path: Path) -> None:
     ss = AsyncMock()
     ss.optimize_fts = AsyncMock()
     ss.lock_for = MagicMock(return_value=asyncio.Lock())
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
 
     loop = _make_loop(tmp_path, fts_optimize=False, search_store=ss)
     health: dict[str, Any] = {"fts_optimized_at": None, "orphans_removed_last_run": 0, "last_retry_at": None, "last_error": None, "meta_chunk_count": 0}
@@ -745,6 +751,7 @@ async def test_fts_optimize_unexpected_exception_propagates_and_releases_lock(
     ss = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock(side_effect=RuntimeError("LanceDB corrupt"))
 
     loop = _make_loop(tmp_path, fts_optimize=True, search_store=ss)
@@ -767,6 +774,7 @@ async def test_fts_optimize_no_current_health_does_not_crash(tmp_path: Path) -> 
     ss = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, fts_optimize=True, search_store=ss)
@@ -774,7 +782,7 @@ async def test_fts_optimize_no_current_health_does_not_crash(tmp_path: Path) -> 
 
     await loop._run_fts_optimize("docs", "default")  # must not raise
 
-    ss.optimize_fts.assert_called_once_with("docs")
+    ss.optimize_fts.assert_called_once_with("docs", _index_locked=True)
     # No fts_optimized_at to check — just verify no crash and lock released.
     assert not lock.locked()
 

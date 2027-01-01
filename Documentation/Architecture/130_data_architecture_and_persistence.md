@@ -250,7 +250,7 @@ FTS is built per chunk table on the `text` column via `store.py::rebuild_fts_ind
 **Known limitations (C6)**:
 - BM25 scores after N incremental `optimize()` calls may differ numerically from a fresh rebuild. Equivalence is defined as result-set membership, not score equality.
 - If `optimize_fts` fails mid-ingest, the fallback is a full `rebuild_fts_index()` — see `pipeline.py`.
-- Concurrent `optimize()` on the same table raises a LanceDB commit conflict; the production code serializes calls per collection via the per-collection lock pattern.
+- Lance commits optimistically: overlapping `optimize()` / `create_index()` calls on one table raise a commit conflict. `SearchStore` serializes them per collection with an index lock (`index_maintenance`: `optimize_fts`, `rebuild_fts_index`, version pruning). Chunk writes do not take it; an `optimize_fts` overtaken by a delete or update rebuilds the index instead. A caller that also needs the collection lock (maintenance passes) takes the index lock first, so writers never wait behind another caller's index work.
 
 ### Filter execution and over-fetch
 

@@ -8,6 +8,7 @@ import logging
 import math
 import os
 from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -79,6 +80,7 @@ from archon_search.graph_expander import (
 )
 from archon_search.graph_types import ChunkInput, GraphNode
 from archon_search.ingest_path_policy import ingest_path_policy
+from archon_search.keyed_locks import KeyedLocks
 from archon_search.observability import record_stage
 from archon_search.parser import (
     PARSE_FAILED_REASON_TEMPLATE,
@@ -544,6 +546,8 @@ class SearchPipeline:
         description_lifecycle: DescriptionLifecycle | None = None,
     ) -> None:
         self.store = store
+        # The documents being written now, keyed by (casefolded collection, doc_id): see ``_locked_document``.
+        self._document_locks: KeyedLocks[tuple[str, str]] = KeyedLocks()
         self._global_embedder = embedder
         self._reranker = reranker
         self._chunker = chunker
@@ -821,6 +825,16 @@ class SearchPipeline:
             )
         return result
 
+    def _locked_document(self, collection: str, doc_id: str) -> AbstractAsyncContextManager[None]:
+        """Let only one write of a document run at a time.
+
+        A write deletes the document's chunks and then adds the new ones, each under its own store call, so two
+        overlapping writes of one document would both add. One lock for every letter case of the collection name, as
+        ``SearchStore.lock_for``. The order is always document lock, then collection lock (the store calls made inside
+        take that one). The wait is unbounded: the holder embeds its whole document.
+        """
+        return self._document_locks.hold((collection.casefold(), doc_id))
+
     async def _ingest_text(
         self,
         markdown: str,
@@ -1070,38 +1084,32 @@ class SearchPipeline:
 
         # Persist
         with record_stage("persist"):
-            try:
-                await self.store.ensure_collection(collection, embedder.embedding_dim, namespace=namespace)
-                await self.store.delete_document(collection, doc_id, namespace=namespace, skip_fts_optimize=True)
-            except StoreBusyError:
-                return IngestResult(
-                    doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
-                    error=WRITE_BUSY_DETAIL, warnings=acl_warnings,
-                )
-
             chunks_created = 0
             needs_recompute = False
             try:
-                for i in range(0, len(records), _INGEST_CHUNK_BATCH_SIZE):
-                    batch = records[i : i + _INGEST_CHUNK_BATCH_SIZE]
-                    if i == 0:
-                        # First batch already embedded above; vectors are set on records
-                        vectors = first_vectors
-                    else:
-                        vectors = await embedder.embed([r.text for r in batch])
-                        for record, vector in zip(batch, vectors):
-                            record.vector = vector
-                    if _vector_collector is not None:
-                        _vector_collector.extend(vectors)
-                    ingest_result = await self.store.ingest_chunks(
-                        collection,
-                        batch,
-                        embedding_model=embedder.model_name,
-                        namespace=namespace,
-                        _is_continuation=(i > 0),
-                    )
-                    chunks_created += ingest_result.chunks_ingested
-                    needs_recompute = needs_recompute or ingest_result.needs_recompute
+                await self.store.ensure_collection(collection, embedder.embedding_dim, namespace=namespace)
+                async with self._locked_document(collection, doc_id):
+                    await self.store.delete_document(collection, doc_id, namespace=namespace, skip_fts_optimize=True)
+                    for i in range(0, len(records), _INGEST_CHUNK_BATCH_SIZE):
+                        batch = records[i : i + _INGEST_CHUNK_BATCH_SIZE]
+                        if i == 0:
+                            # First batch already embedded above; vectors are set on records
+                            vectors = first_vectors
+                        else:
+                            vectors = await embedder.embed([r.text for r in batch])
+                            for record, vector in zip(batch, vectors):
+                                record.vector = vector
+                        if _vector_collector is not None:
+                            _vector_collector.extend(vectors)
+                        ingest_result = await self.store.ingest_chunks(
+                            collection,
+                            batch,
+                            embedding_model=embedder.model_name,
+                            namespace=namespace,
+                            _is_continuation=(i > 0),
+                        )
+                        chunks_created += ingest_result.chunks_ingested
+                        needs_recompute = needs_recompute or ingest_result.needs_recompute
             except StoreBusyError:
                 return IngestResult(
                     doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",

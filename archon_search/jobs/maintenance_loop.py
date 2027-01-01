@@ -395,10 +395,28 @@ class MaintenanceLoop:
             except Exception:
                 logger.exception("MaintenanceLoop: %s failed for %s", _VERSION_CLEANUP, type(store).__name__)
 
+    async def _optimize_fts_holding_writes(self, collection: str) -> None:
+        """``optimize_fts`` with no write of the collection running, so none overtakes the compaction.
+
+        Unlike ``delete_document``, which optimizes outside the collection lock, a maintenance pass is infrequent
+        and may block writers for its own run, never for another's: the index lock is taken first, so a running
+        ingest refresh is waited for before the writers are stopped.
+
+        Raises:
+            TimeoutError: the collection lock was not free within ``INGEST_LOCK_TIMEOUT_S``.
+        """
+        async with self._search_store.index_maintenance(collection):
+            lock = self._search_store.lock_for(collection)
+            await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
+            try:
+                await self._search_store.optimize_fts(collection, _index_locked=True)
+            finally:
+                lock.release()
+
     async def _run_fts_optimize(self, collection: str, namespace: str) -> None:
         """FTS optimize for a single collection (BE-5).
 
-        Acquires the per-collection lock (timeout = INGEST_LOCK_TIMEOUT_S).
+        Runs :meth:`_optimize_fts_holding_writes`.
         On ``FTSIndexNotFoundError``: WARNING + skip (no fts_optimized_at update).
         On lock timeout (``asyncio.TimeoutError``): DEBUG + skip.
         On success: updates ``fts_optimized_at`` in the current collection health dict.
@@ -409,15 +427,8 @@ class MaintenanceLoop:
         if not self._config.fts_optimize:
             return
 
-        # Hold the lock through the entire optimize_fts call to prevent concurrent
-        # ingest from writing new chunks between the optimize and the return.
-        # Note: store.optimize_fts() documents that callers are responsible for
-        # concurrency — this is an explicit choice in the maintenance context.
-        # Unlike delete_document (which releases before optimize to reduce contention),
-        # maintenance optimize runs infrequently and brief blocking is acceptable.
-        lock = self._search_store.lock_for(collection)
         try:
-            await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
+            await self._optimize_fts_holding_writes(collection)
         except TimeoutError:
             logger.debug(
                 "MaintenanceLoop: FTS optimize skipped for %s/%s — collection locked",
@@ -425,9 +436,6 @@ class MaintenanceLoop:
                 collection,
             )
             return
-
-        try:
-            await self._search_store.optimize_fts(collection)
         except FTSIndexNotFoundError:
             logger.warning(
                 "MaintenanceLoop: FTS optimize skipped for %s/%s — no FTS index found; "
@@ -436,8 +444,6 @@ class MaintenanceLoop:
                 collection,
             )
             return
-        finally:
-            lock.release()
 
         # Update fts_optimized_at in the current pass health dict.
         if hasattr(self, "_current_health"):
@@ -536,9 +542,8 @@ class MaintenanceLoop:
 
         # Phase 3: post-deletion FTS optimize (only when at least one orphan was removed).
         if orphan_count > 0:
-            lock = self._search_store.lock_for(collection)
             try:
-                await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
+                await self._optimize_fts_holding_writes(collection)
             except TimeoutError:
                 logger.warning(
                     "MaintenanceLoop: could not acquire lock for post-orphan FTS optimize "
@@ -546,18 +551,13 @@ class MaintenanceLoop:
                     namespace,
                     collection,
                 )
-            else:
-                try:
-                    await self._search_store.optimize_fts(collection)
-                except FTSIndexNotFoundError:
-                    logger.warning(
-                        "MaintenanceLoop: FTS optimize skipped after orphan cleanup for %s/%s "
-                        "— no FTS index found; rebuild_fts_index() must be called first",
-                        namespace,
-                        collection,
-                    )
-                finally:
-                    lock.release()
+            except FTSIndexNotFoundError:
+                logger.warning(
+                    "MaintenanceLoop: FTS optimize skipped after orphan cleanup for %s/%s "
+                    "— no FTS index found; rebuild_fts_index() must be called first",
+                    namespace,
+                    collection,
+                )
 
             # The sweep shrank the collection: settle its row and let the description rule judge the new count.
             await self._notify_documents_removed(collection, namespace, counts_stale=False)

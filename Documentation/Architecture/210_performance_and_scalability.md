@@ -184,8 +184,8 @@ The C6 ingest latency regression guard lives in `tests/eval/thresholds.toml` und
 
 **Trade-offs and limitations (C6)**:
 - BM25 scores after N incremental `optimize()` calls may differ numerically from a freshly rebuilt index. Operators requiring strict score reproducibility should run `archon-search collection reindex` periodically.
-- Concurrent `optimize()` on the same table raises a LanceDB commit conflict; callers must serialize per collection. The production code paths do not issue parallel optimize calls on the same collection.
-- If `optimize_fts` fails, the ingest path falls back to `rebuild_fts_index` and logs a warning. If both fail, the ingest data is persisted but FTS may be inconsistent — repair via `archon-search collection reindex`.
+- Concurrent index maintenance on one table raises a LanceDB commit conflict, so the store runs one `optimize()` / index build per collection at a time (the index lock): overlapping ingests queue for their batch-end FTS refresh, while their chunk writes do not wait for it.
+- An `optimize_fts` that a concurrent delete or update overtakes rebuilds the index within the same call. If `optimize_fts` fails otherwise, the ingest path falls back to `rebuild_fts_index` and logs a warning. If both fail, the ingest data is persisted but FTS may be inconsistent — repair via `archon-search collection reindex`.
 
 ### Centroid maintenance cost (B5)
 

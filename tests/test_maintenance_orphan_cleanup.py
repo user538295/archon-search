@@ -12,6 +12,7 @@ import asyncio
 import hashlib
 import json
 import logging
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -114,6 +115,7 @@ async def test_orphan_cleanup_removes_deleted_file(
     ss.delete_by_source_path = AsyncMock(return_value=1)
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -141,6 +143,7 @@ async def test_orphan_cleanup_no_orphans(
     ss.delete_by_source_path = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -163,6 +166,7 @@ async def test_orphan_cleanup_skips_url_source_path(
     ss.delete_by_source_path = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -201,6 +205,7 @@ async def test_orphan_cleanup_elapsed_warning(
     ss.delete_by_source_path = AsyncMock(return_value=1)
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -249,6 +254,7 @@ async def test_orphan_cleanup_multi_chunk_multi_docid_single_source_path(
     ss.delete_by_source_path = AsyncMock(return_value=3)
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -284,6 +290,7 @@ async def test_orphan_cleanup_no_chunks_in_collection(tmp_path: Path) -> None:
     ss.delete_by_source_path = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -311,6 +318,7 @@ async def test_orphan_cleanup_post_deletion_fts_optimize_called(
     ss.delete_by_source_path = AsyncMock(return_value=1)
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     # fts_optimize=False: documents that post-orphan FTS optimize is unconditional
@@ -320,7 +328,7 @@ async def test_orphan_cleanup_post_deletion_fts_optimize_called(
     await loop._run_orphan_cleanup("docs", "default")
 
     # optimize_fts must be called once after all deletions regardless of fts_optimize flag.
-    ss.optimize_fts.assert_called_once_with("docs")
+    ss.optimize_fts.assert_called_once_with("docs", _index_locked=True)
     # Lock must be released after optimize.
     assert not lock.locked()
 
@@ -340,6 +348,7 @@ async def test_orphan_cleanup_post_deletion_fts_optimize_not_called_if_no_orphan
     ss.delete_by_source_path = AsyncMock()
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     # fts_optimize=False: documents that post-orphan FTS optimize is unconditional;
@@ -366,6 +375,7 @@ async def test_orphan_cleanup_post_deletion_fts_lock_timeout_warns(
     ss.delete_by_source_path = AsyncMock(return_value=1)
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     # fts_optimize=False: documents that post-orphan FTS optimize is unconditional.
@@ -415,6 +425,7 @@ async def test_orphan_cleanup_delete_exception_continues_loop(
     )
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
 
     loop = _make_loop(tmp_path, search_store=ss)
@@ -450,6 +461,7 @@ async def test_orphan_cleanup_post_deletion_fts_index_not_found_warns(
     ss.delete_by_source_path = AsyncMock(return_value=1)
     lock = asyncio.Lock()
     ss.lock_for = MagicMock(return_value=lock)
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock(side_effect=FTSIndexNotFoundError("no index"))
 
     loop = _make_loop(tmp_path, search_store=ss, fts_optimize=False)
@@ -568,6 +580,7 @@ def _make_orphan_store(chunks: list[dict]) -> AsyncMock:
     ss.list_chunks_raw = MagicMock(return_value=_async_iter(chunks))
     ss.delete_by_source_path = AsyncMock()
     ss.lock_for = MagicMock(return_value=asyncio.Lock())
+    ss.index_maintenance = MagicMock(return_value=nullcontext())
     ss.optimize_fts = AsyncMock()
     return ss
 
@@ -767,7 +780,7 @@ async def test_orphan_cleanup_logs_failed_doc_id_derivation_and_sweeps_later_pat
     ss.delete_by_source_path.assert_called_once_with(
         "docs", str(deleted_file), namespace="default", skip_fts_optimize=True
     )
-    ss.optimize_fts.assert_awaited_once_with("docs")
+    ss.optimize_fts.assert_awaited_once_with("docs", _index_locked=True)
     assert loop._current_health["orphans_removed_last_run"] == 1
     assert any(
         r.levelno == logging.WARNING and str(undecidable) in r.getMessage() for r in caplog.records
@@ -803,7 +816,7 @@ async def test_orphan_cleanup_logs_failed_existence_check_and_sweeps_later_paths
     ss.delete_by_source_path.assert_called_once_with(
         "docs", str(deleted_file), namespace="default", skip_fts_optimize=True
     )
-    ss.optimize_fts.assert_awaited_once_with("docs")
+    ss.optimize_fts.assert_awaited_once_with("docs", _index_locked=True)
     assert loop._current_health["orphans_removed_last_run"] == 1
     assert any(
         r.levelno == logging.WARNING and str(unreadable) in r.getMessage() for r in caplog.records

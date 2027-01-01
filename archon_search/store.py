@@ -17,7 +17,12 @@ from collections.abc import (
     Iterable,
     Iterator,
 )
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import (
+    AbstractAsyncContextManager,
+    asynccontextmanager,
+    contextmanager,
+    nullcontext,
+)
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from itertools import chain
@@ -58,6 +63,7 @@ from archon_search.description_write import (
     WriteGuard,
 )
 from archon_search.graph_store import graph_tables_of_collection
+from archon_search.keyed_locks import KeyedLocks
 from archon_search.lance_session import list_all_table_names, new_lance_session
 from archon_search.observability import _stage_recorder, record_stage
 from archon_search.store_filters import _sql_quote_str, build_where
@@ -65,6 +71,9 @@ from archon_search.types import MigrationKind, MigrationSpec
 
 # Fixed-width UTC timestamp regex: YYYY-MM-DDTHH:MM:SS.ffffffZ
 _FIXED_WIDTH_TS_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$")
+
+# What the message of Lance's lost optimistic-commit race says (``RuntimeError``; LanceDB has no type for it).
+_LANCE_COMMIT_CONFLICT = "Retryable commit conflict"
 
 
 @dataclass
@@ -704,6 +713,8 @@ class SearchStore:
         # lock — LanceDB handles read concurrency. Independent from
         # ``SearchCollectionSync._collection_locks``, which is keyed by the exact name.
         self._collection_locks: dict[str, asyncio.Lock] = {}
+        # One full-text index maintenance of a collection at a time: see ``index_maintenance``.
+        self._index_locks: KeyedLocks[str] = KeyedLocks()
         # Held while the shared metadata table is created: the per-collection locks do not cover it.
         self._meta_create_lock = asyncio.Lock()
         # Collections an MCP ingest or a sync (startup, POST /sync, watcher) is writing, with the number of writers each
@@ -2898,6 +2909,16 @@ class SearchStore:
     # FTS index
     # ------------------------------------------------------------------
 
+    def index_maintenance(self, collection: str) -> AbstractAsyncContextManager[None]:
+        """Hold *collection*'s index lock: one index build, compaction or version pruning of its table at a time.
+
+        Lance commits optimistically, so of two that overlap one raises a retryable commit conflict. Chunk writes are
+        not held back: they retry on their own, an index build never loses to them, and a compaction that does is
+        answered in ``optimize_fts``. A caller that also holds ``lock_for(collection)`` takes this one first: taken the
+        other way round, writers would wait on whatever maintenance is in front of it.
+        """
+        return self._index_locks.hold(collection.casefold())
+
     async def rebuild_fts_index(self, collection: str, *, language: str = "") -> None:
         """Rebuild the FTS index for *collection*.
 
@@ -2913,6 +2934,11 @@ class SearchStore:
             empty codes fall back to the LanceDB default (``"English"``).
         """
         self._validate_collection(collection)
+        async with self.index_maintenance(collection):
+            await self._build_fts_index(collection, language)
+
+    async def _build_fts_index(self, collection: str, language: str) -> None:
+        """The body of ``rebuild_fts_index``; the caller holds the collection's index lock."""
         db = self._require_connected()
         from lancedb.index import FTS
 
@@ -2925,15 +2951,19 @@ class SearchStore:
         table = await db.open_table(collection)
         await table.create_index("text", config=FTS(language=tokenizer_name), replace=True)
 
-    async def optimize_fts(self, collection: str) -> None:
+    async def optimize_fts(self, collection: str, *, _index_locked: bool = False) -> None:
         """Incrementally update the FTS index for *collection* via ``table.optimize()``.
 
         Incorporates rows added or deleted since the last index creation or
         optimize call without rebuilding the full index.  The tokenizer language
         is embedded in the index at creation time and is not reconfigured here.
 
-        **Lock scope**: this method does NOT acquire the per-collection lock.
-        Callers are responsible for concurrency.  In ``delete_document`` the
+        A chunk write that commits while the table is being compacted makes Lance
+        refuse the compaction; the index is then built anew, which no write can refuse.
+
+        **Lock scope**: this method does NOT acquire the per-collection lock, only
+        the index lock (``index_maintenance``), unless *_index_locked* says the
+        caller holds it.  In ``delete_document`` the
         call is placed AFTER ``lock.release()`` to avoid holding the lock during
         a potentially long optimize operation (matching the existing
         ``rebuild_fts_index`` convention).
@@ -2941,25 +2971,34 @@ class SearchStore:
         self._validate_collection(collection)
         db = self._require_connected()
         logger.debug("optimize_fts: collection=%s", collection)
-        table = await db.open_table(collection)
-        indices = await table.list_indices()
-        fts_indices = [idx for idx in indices if getattr(idx, "index_type", "") == "FTS"]
-        if not fts_indices:
-            raise FTSIndexNotFoundError(
-                f"optimize_fts: collection {collection!r} has no FTS index; "
-                "call rebuild_fts_index() first to create the initial index"
-            )
-        await table.optimize(cleanup_older_than=timedelta(hours=self._config.maintenance.version_retention_hours))
+        async with nullcontext() if _index_locked else self.index_maintenance(collection):
+            table = await db.open_table(collection)
+            indices = await table.list_indices()
+            fts_indices = [idx for idx in indices if getattr(idx, "index_type", "") == "FTS"]
+            if not fts_indices:
+                raise FTSIndexNotFoundError(
+                    f"optimize_fts: collection {collection!r} has no FTS index; "
+                    "call rebuild_fts_index() first to create the initial index"
+                )
+            try:
+                await table.optimize(
+                    cleanup_older_than=timedelta(hours=self._config.maintenance.version_retention_hours)
+                )
+            except RuntimeError as exc:
+                if _LANCE_COMMIT_CONFLICT not in str(exc):
+                    raise
+                logger.info("A write overtook the compaction of collection %r; rebuilding its FTS index", collection)
+                await self._build_fts_index(collection, await self.get_dominant_language(collection))
 
     async def prune_versions(self, retention: timedelta) -> None:
         """Compact and delete the table versions older than *retention* — the collection-meta table and every collection.
 
         ``table.optimize(cleanup_older_than=retention)`` merges small fragments and deletes the manifest,
         transaction and data files of every version older than the window; the newest version is never
-        removed, so a reader on it is unaffected. Each collection table is optimized under its lock, like
-        ``optimize_fts`` in a maintenance pass, and a collection whose lock is not free within
-        ``INGEST_LOCK_TIMEOUT_S`` is skipped until the next pass. A table that fails is logged and the
-        others still run.
+        removed, so a reader on it is unaffected. Each collection table is optimized under its index lock and then
+        its collection lock, like ``optimize_fts`` in a maintenance pass: the wait for a running index maintenance
+        holds no writer back, and a collection whose lock is then not free within ``INGEST_LOCK_TIMEOUT_S`` is
+        skipped until the next pass. A table that fails is logged and the others still run.
 
         Raises:
             RuntimeError: if the store is not connected.
@@ -2969,16 +3008,17 @@ class SearchStore:
             if name == _META_TABLE:
                 await self._prune_table_logged(name, retention)
             elif _COLLECTION_RE.fullmatch(name):
-                lock = self.lock_for(name)
-                try:
-                    await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
-                except TimeoutError:
-                    logger.debug("prune_versions: %s skipped — collection locked", name)
-                    continue
-                try:
-                    await self._prune_table_logged(name, retention)
-                finally:
-                    lock.release()
+                async with self.index_maintenance(name):
+                    lock = self.lock_for(name)
+                    try:
+                        await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
+                    except TimeoutError:
+                        logger.debug("prune_versions: %s skipped — collection locked", name)
+                        continue
+                    try:
+                        await self._prune_table_logged(name, retention)
+                    finally:
+                        lock.release()
 
     async def _prune_table_logged(self, name: str, retention: timedelta) -> None:
         try:
