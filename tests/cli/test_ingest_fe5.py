@@ -8,7 +8,7 @@ from unittest.mock import MagicMock, patch
 import httpx
 import pytest
 from _cli_server_stub import server_reported_stopped
-from click.testing import CliRunner
+from click.testing import CliRunner, Result
 
 from archon_search.cli.ingest import ingest
 
@@ -305,41 +305,6 @@ def test_ingest_generic_http_error_exits_1(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_ingest_wait_exits_1_on_failed
-# ---------------------------------------------------------------------------
-
-
-def test_ingest_wait_exits_1_on_failed(tmp_path: Path) -> None:
-    """--wait with a FAILED job → exit 1, 'Ingest complete' NOT in output."""
-    runner = CliRunner()
-    test_file = tmp_path / "docs.md"
-    test_file.write_text("some content")
-    post_resp = _mock_response(202, {"job_id": "job-ingest-fail", "status": "RUNNING"})
-
-    get_job_sequence = [
-        _job_response("FAILED"),
-    ]
-
-    with (
-        patch("archon_search.cli.ingest.httpx.post", return_value=post_resp),
-        patch("archon_search.cli._helpers.httpx.get", side_effect=get_job_sequence),
-        patch("archon_search.cli._helpers.time.sleep"),
-    ):
-        result = runner.invoke(
-            ingest,
-            [
-                "--path", str(test_file),
-                "--collection", "mycol",
-                "--wait",
-                "--api-key", "test-key",
-            ],
-        )
-
-    assert result.exit_code == 1
-    assert "Ingest complete" not in result.output
-
-
-# ---------------------------------------------------------------------------
 # test_ingest_missing_path_exits_1
 # ---------------------------------------------------------------------------
 
@@ -353,35 +318,62 @@ def test_ingest_missing_path_exits_1() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_ingest_wait_keyboard_interrupt_no_false_complete
+# --wait outcomes: partial (exit 3), full, failed, Ctrl-C
 # ---------------------------------------------------------------------------
 
 
-def test_ingest_wait_keyboard_interrupt_no_false_complete(tmp_path: Path) -> None:
-    """Ctrl-C during --wait polling → 'Polling stopped' in output, 'Ingest complete' NOT in output, exit 0."""
-    runner = CliRunner()
+def _invoke_wait(tmp_path: Path, poll: object) -> Result:
+    """``ingest --wait`` of one file into ``mycol``; *poll* is the ``side_effect`` of the job polling."""
     test_file = tmp_path / "docs.md"
     test_file.write_text("some content")
-    post_resp = _mock_response(202, {"job_id": "job-ingest-kbi", "status": "RUNNING"})
-
-    def _raise_kbi(*args, **kwargs):
-        raise KeyboardInterrupt
-
     with (
-        patch("archon_search.cli.ingest.httpx.post", return_value=post_resp),
-        patch("archon_search.cli._helpers.httpx.get", side_effect=_raise_kbi),
-        patch("archon_search.cli._helpers.time.sleep"),
+        patch("archon_search.cli.ingest.httpx.post", return_value=_mock_response(202, {"job_id": "job-1"})),
+        patch("archon_search.cli._helpers.httpx.get", side_effect=poll),
     ):
-        result = runner.invoke(
-            ingest,
-            [
-                "--path", str(test_file),
-                "--collection", "mycol",
-                "--wait",
-                "--api-key", "test-key",
-            ],
+        return CliRunner().invoke(
+            ingest, ["--path", str(test_file), "--collection", "mycol", "--wait", "--api-key", "test-key"]
         )
 
-    assert result.exit_code == 0
-    assert "Polling stopped" in result.output
-    assert "Ingest complete" not in result.output
+
+def test_wait_partial_printsEveryItem_exit3(tmp_path: Path) -> None:
+    """Every item not added is one stderr line without control characters; an older server's entry shows id and code."""
+    file_results = [
+        {"doc_id": "d1", "source_path": "/docs/big.md", "status": "error", "code": "file_too_large", "error": "too big"},
+        {"doc_id": "d2", "source_path": "/docs/a\nb.md", "status": "error", "code": None, "error": "bad\x1b[2Jfile"},
+        {"doc_id": "d3", "status": "error", "code": "parse_error"},
+    ]
+    done = _mock_response(200, {"job_id": "job-1", "status": "DONE", "result": {"file_results": file_results}})
+
+    result = _invoke_wait(tmp_path, [done])
+
+    assert result.exit_code == 3, result.output
+    assert result.stderr.splitlines() == [
+        "Not everything was added to 'mycol': 3 not added.",
+        "/docs/big.md: too big",
+        "/docs/a b.md: bad [2Jfile",
+        "d3: parse_error",
+    ]
+    assert "Ingest complete" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    ("poll", "exit_code", "completed", "stderr"),
+    [
+        ([_mock_response(200, {"status": "DONE", "result": {"documents": 1}})], 0, True, ""),
+        ([_mock_response(200, {"status": "DONE", "result": None})], 0, True, ""),
+        ([_mock_response(200, {"status": "FAILED", "error": "disk full"})], 1, False, "Job FAILED: disk full\n"),
+        ([_mock_response(200, {"status": "CANCELLED"})], 1, False, "Job CANCELLED: unknown error\n"),
+        (KeyboardInterrupt, 0, False, ""),
+    ],
+    ids=["full", "no-result", "failed", "cancelled", "ctrl-c"],
+)
+def test_wait_full_failed_ctrlC(
+    tmp_path: Path, poll: object, exit_code: int, completed: bool, stderr: str
+) -> None:
+    """Full exits 0 with the completion line, failed and cancelled exit 1, Ctrl-C exits 0 without the line."""
+    result = _invoke_wait(tmp_path, poll)
+
+    assert result.exit_code == exit_code, result.output
+    assert ("Ingest complete for 'mycol'." in result.stdout) is completed
+    assert ("Polling stopped" in result.stdout) is (poll is KeyboardInterrupt)
+    assert result.stderr == stderr

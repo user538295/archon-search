@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import NoReturn
 
 import click
 import httpx
@@ -18,6 +19,10 @@ from archon_search.cli._helpers import (
     _unexpected_shape_exit,
 )
 from archon_search.sync import path_to_collection_name
+
+# Process exit code of ``--wait`` when the job is DONE but not everything was added. 2 is taken: click's usage error,
+# and an unsuccessful job under ``export --wait`` and ``import --wait``.
+_EXIT_NOT_EVERYTHING_ADDED = 3
 
 
 @click.command()
@@ -67,4 +72,20 @@ def ingest(ingest_path: Path | None, collection: str | None, wait_flag: bool, ap
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)
         if job:
+            not_added = (job.get("result") or {}).get("file_results")
+            if not_added:
+                _exit_not_everything_added(collection_name, not_added)
             click.echo(f"Ingest complete for '{_clean(collection_name)}'.")
+
+
+def _exit_not_everything_added(collection_name: str, not_added: list[dict]) -> NoReturn:
+    """Print each item of *not_added* with its reason on stderr and exit ``_EXIT_NOT_EVERYTHING_ADDED``.
+
+    An entry of an older server has no ``source_path`` and ``error``: its ``doc_id`` and ``code`` are printed.
+    """
+    click.echo(f"Not everything was added to '{_clean(collection_name)}': {len(not_added)} not added.", err=True)
+    for entry in not_added:
+        item = entry.get("source_path") or entry.get("doc_id")
+        reason = entry.get("error") or entry.get("code")
+        click.echo(f"{_clean(str(item))}: {_clean(str(reason))}", err=True)
+    raise SystemExit(_EXIT_NOT_EVERYTHING_ADDED)

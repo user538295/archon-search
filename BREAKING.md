@@ -8,6 +8,20 @@
 
 ## Changelog
 
+### [next release] — `archon-search ingest --wait` exits `3` when not everything was added (2027-01-01)
+
+**Surface**: CLI `archon-search ingest --wait` exit code, stdout and stderr.
+
+**What changed:**
+
+- **A partial load is no longer a success.** A job that ends `DONE` with `result.file_results` exits `3` (it was `0`). Instead of `Ingest complete for '<collection>'.`, stderr gets a header with the collection and the count, then one `<source_path>: <error>` line per item not added (`<doc_id>: <code>` from an older server). A job that added everything still exits `0`, a failed or cancelled one `1`.
+
+**Migration**: treat exit `3` of `ingest --wait` as "done, but some items were not added" and read them from stderr.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — MCP gains `ingest_documents` (2027-01-01)
 
 **Surface**: MCP (new tool `ingest_documents` on `/mcp`).

@@ -298,7 +298,7 @@ flowchart LR
         - #unit_test — `test_ingest_refusalPrintsServerText` — `400`, `413`, `422`, `503` with `Retry-After`, exit 1
         - #unit_test — `test_ingest_unexpectedTicketShape_exit1`
 
-- [ ] **FE-2** — Report a partial load on `--wait`: print each item not added and exit 3 #frontend-role
+- [x] **FE-2** — Report a partial load on `--wait`: print each item not added and exit 3 #frontend-role
     - Presentation · 3.0h
     - needs FE-1, BE-12 · completes C5, S26, S27
     - In [ingest.py](../../../archon_search/cli/ingest.py) after `_poll_job`; a new exit-3 constant; lines to stderr with control characters removed; `doc_id` and `code` for entries of an older server.

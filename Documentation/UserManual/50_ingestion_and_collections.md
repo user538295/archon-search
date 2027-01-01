@@ -136,7 +136,7 @@ archon-search ingest --path /Users/me/docs --collection docs --wait
 | --- | --- | --- |
 | `--path PATH` | **required** | File or directory to ingest (resolved to an absolute path; a symlink is resolved by the CLI before it is sent, so `ingest` follows it, unlike a raw `POST /ingest` whose `path` is a symlink to a file, which is refused). Omitting it exits `1`. |
 | `--collection NAME` | `path_to_collection_name(path)` | Override the derived collection name. |
-| `--wait` | off | Poll `GET /jobs/{id}` until terminal and print progress. Exits `1` on a non-DONE terminal state. |
+| `--wait` | off | Poll `GET /jobs/{id}` until terminal and print progress. Exits `1` on a non-DONE terminal state, and `3` when the job is done but not everything was added: each such item and its reason is printed on stderr. |
 | `--api-url URL` | `http://localhost:8765` | Base URL of the server. |
 | `--api-key KEY` | env `ARCHON_SEARCH_API_KEY` or key file | Bearer token for server auth. |
 
