@@ -301,7 +301,7 @@ flowchart LR
         - #unit_test — `test_reindexCli_countsPerStatusAndUnit_andWithoutResult` — S45
         - #integration_test — `test_reindexCli_realApp_doneCounts_partialFailureExit1_refusalText`
 
-- [ ] **T-5** — e2e: reindex from the CLI #tester-role
+- [x] **T-5** — e2e: reindex from the CLI #tester-role
     - — · 5.0h
     - needs FE-4 · completes S2, S13, S14, S16, S17, S20, S44
     - Tests
