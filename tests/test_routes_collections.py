@@ -29,7 +29,6 @@ from archon_search.services.collection_registry_service import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
     COLLECTION_WRITER_IN_PROGRESS_DETAIL,
-    CollectionRegistryService,
 )
 from archon_search.services.service_error import (
     STORE_BUSY_CODE,
@@ -3364,7 +3363,10 @@ def test_add_collection_error_status_preserved_when_rollback_save_fails(
             raise OSError("disk full")
 
     acquire_patch = (
-        patch.object(CollectionRegistryService, "_acquire_lock", side_effect=_LOCK_BUSY)
+        patch(
+            "archon_search.services.collection_registry_service.acquire_collection_lock",
+            side_effect=_LOCK_BUSY,
+        )
         if lock_busy
         else nullcontext()
     )
@@ -3573,9 +3575,8 @@ def test_add_collection_rollback_tolerates_entry_already_removed_by_concurrent_d
         )
         failure_patch = nullcontext()
     elif failure_point == "ingest-lock-busy":
-        failure_patch = patch.object(
-            CollectionRegistryService,
-            "_acquire_lock",
+        failure_patch = patch(
+            "archon_search.services.collection_registry_service.acquire_collection_lock",
             side_effect=_raise_after_concurrent_delete(app, resolved, _LOCK_BUSY),
         )
     else:
@@ -4293,7 +4294,10 @@ def test_create_collection_returns_503_on_ingest_lock_timeout(
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
-    with patch.object(CollectionRegistryService, "_acquire_lock", side_effect=_LOCK_BUSY):
+    with patch(
+        "archon_search.services.collection_registry_service.acquire_collection_lock",
+        side_effect=_LOCK_BUSY,
+    ):
         response = c.post("/collections/", json={"path": str(src)})
 
     assert response.status_code == 503

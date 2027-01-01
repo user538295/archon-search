@@ -8,12 +8,11 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from archon_search import constants as _constants
 from archon_search._path_safety import (
     PathUnsafeError,
     unsafe_path_detail,
@@ -21,6 +20,7 @@ from archon_search._path_safety import (
 )
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import save_config
+from archon_search.services.collection_lock import acquire_collection_lock
 from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
 from archon_search.services.collections_service import (
     lookup_visible,
@@ -205,6 +205,16 @@ def _forget_deleted_folder(config: SearchConfig, name: str, resolved: str) -> No
 # ---------------------------------------------------------------------------
 
 
+@contextlib.contextmanager
+def _log_lock_refusal(name: str) -> Iterator[None]:
+    """Log the refusal of an add or delete whose collection lock was not free in time."""
+    try:
+        yield
+    except ServiceError:
+        logger.warning("Add or delete of collection %r refused: the collection lock was not free in time", name)
+        raise
+
+
 class CollectionRegistryService:
     """Adds a folder as a collection, and removes a collection: its folder list entry, chunk table, metadata row and
     recorded progress. An added folder is watched, a removed one no longer."""
@@ -286,7 +296,8 @@ class CollectionRegistryService:
         watched = False
         try:
             # Taken before the stub write and then held for the ingest task, so no other write of this name interleaves.
-            lock = await self._acquire_lock(name)
+            with _log_lock_refusal(name):
+                lock = await acquire_collection_lock(self._search_store, name)
             # An ingest may have stored the name since the first read; its row must not be overwritten by the stub.
             # A table without a row counts too when its name differs only in letter case.
             row_names, table_names = await self._stored_names()
@@ -472,19 +483,6 @@ class CollectionRegistryService:
         reserve_configured_names(self._search_store, self._config)
         self._save_config_after_rollback("a failed add")
 
-    async def _acquire_lock(self, name: str) -> asyncio.Lock:
-        """``lock_for(name)``, acquired; ``STORE_BUSY`` if it is not free in time.
-
-        Not ``locked_collection``: a configured folder's invalid name stays deletable.
-        """
-        lock = self._search_store.lock_for(name)
-        try:
-            await asyncio.wait_for(lock.acquire(), timeout=_constants.INGEST_LOCK_TIMEOUT_S)
-        except TimeoutError as exc:
-            logger.warning("Add or delete of collection %r refused: the collection lock was not free in time", name)
-            raise ServiceError(ServiceErrorKind.STORE_BUSY) from exc
-        return lock
-
     async def delete(self, command: CollectionDeleteCommand, caller: AuthIdentity) -> CollectionDeleteOutcome | None:
         """Delete the collection; ``None``: *caller* does not see it.
 
@@ -499,7 +497,8 @@ class CollectionRegistryService:
         name = command.collection
         if await self._authorize_delete(name, caller) is None:
             return None
-        lock = await self._acquire_lock(name)
+        with _log_lock_refusal(name):
+            lock = await acquire_collection_lock(self._search_store, name)
 
         folder = ""
         unlisted = False

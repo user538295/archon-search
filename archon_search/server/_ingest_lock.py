@@ -1,6 +1,6 @@
 """Pre-acquire per-collection ingest lock for REST handlers.
 
-Shared lock-acquisition logic of POST /ingest,
+REST wrapper of ``services/collection_lock.py`` for POST /ingest,
 POST /collections/{name}/reindex, POST /collections/{name}/reindex-metadata and
 POST /graph/{collection}/rebuild-communities (the last three through ``_collection_job.create_collection_job``,
 which creates their job and its meta pointer under the lock).
@@ -16,14 +16,13 @@ registered in ``SearchStore.collection_writer`` — may still be writing to the 
 """
 from __future__ import annotations
 
-import asyncio
 import math
 
 from fastapi.responses import JSONResponse
 
 import archon_search.constants as _constants
-from archon_search.services.service_error import STORE_BUSY_CODE
-from archon_search.store import CollectionOwnershipError
+from archon_search.services.collection_lock import acquire_collection_lock
+from archon_search.services.service_error import STORE_BUSY_CODE, ServiceError
 
 #: ``detail`` of the lock-timeout 503 of every :func:`acquire_collection_lock_or_503` caller, and of
 #: DELETE /collections/{name}, which answers it through :func:`store_busy_503`. Names no operation
@@ -49,30 +48,18 @@ async def acquire_collection_lock_or_503(
     collection_name: str,
     namespace: str | None = None,
 ):
-    """Pre-acquire the per-collection ingest lock.
-
-    With a *namespace*, the lock is taken only for a collection that namespace may write: a collection another
-    namespace owns gets no lock (the caller would hold it for up to ``INGEST_LOCK_TIMEOUT_S`` and make the owner's
-    own writes answer ``store_busy``). The caller then proceeds as if the store were unavailable, and its job
-    is refused by the pipeline's own ownership check with the fixed ``COLLECTION_UNAVAILABLE_DETAIL``.
+    """:func:`~archon_search.services.collection_lock.acquire_collection_lock` with REST's answer to a busy lock.
 
     Returns:
         The acquired asyncio.Lock on success.
         A 503 JSONResponse on acquisition timeout.
-        None when store is unavailable, or *namespace* may not write the collection (handler proceeds best-effort).
+        None when store is unavailable, or *namespace* may not write the collection (handler proceeds best-effort; its
+        job is then refused by the pipeline's own ownership check with the fixed ``COLLECTION_UNAVAILABLE_DETAIL``).
     """
     if store is None:
         return None
 
-    if namespace is not None:
-        try:
-            await store.assert_collection_access(collection_name, namespace)
-        except CollectionOwnershipError:
-            return None
-
-    lock = store.lock_for(collection_name)
     try:
-        await asyncio.wait_for(lock.acquire(), timeout=_constants.INGEST_LOCK_TIMEOUT_S)
-    except TimeoutError:
+        return await acquire_collection_lock(store, collection_name, namespace)
+    except ServiceError:
         return store_busy_503(STORE_BUSY_DETAIL)
-    return lock

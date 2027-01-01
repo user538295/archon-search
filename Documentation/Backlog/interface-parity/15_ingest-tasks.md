@@ -224,7 +224,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_finishRequestedCancel_andRefusedClaim` — behaviour of the moved helpers
 
-- [ ] **BE-8** — One bounded collection lock rule for ingest, add and delete #backend-role
+- [x] **BE-8** — One bounded collection lock rule for ingest, add and delete #backend-role
     - Use Case · 3.0h
     - needs K1 · completes C1
     - New `collection_lock.py` in [services](../../../archon_search/services): ownership check optional, `STORE_BUSY`. [_ingest_lock.py](../../../archon_search/server/_ingest_lock.py) wraps it and keeps its 503 body; `CollectionRegistryService._acquire_lock` in [collection_registry_service.py](../../../archon_search/services/collection_registry_service.py) goes.

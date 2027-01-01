@@ -172,6 +172,8 @@ _REMOVE_BANNED_NAMES = _DETAIL_BANNED_NAMES | {
     "configured_collection_paths",
     "save_config",
     "lock_for",
+    "acquire_collection_lock",
+    "acquire_collection_lock_or_503",
     "has_active_writer",
     "find_active_collection_job",
     "store",

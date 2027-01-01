@@ -76,7 +76,7 @@ def test_post_ingest_returns_503_when_lock_held(
             coro.close()  # prevent ResourceWarning
         raise TimeoutError
 
-    monkeypatch.setattr("archon_search.server._ingest_lock.asyncio.wait_for", _raise_timeout)
+    monkeypatch.setattr("archon_search.services.collection_lock.asyncio.wait_for", _raise_timeout)
 
     response = client.post("/ingest", json={"collection": "test-col"})
 
@@ -96,7 +96,7 @@ def test_lock_timeout_detail_names_no_reindex(tmp_path: Path, monkeypatch: pytes
             coro.close()  # prevent ResourceWarning
         raise TimeoutError
 
-    monkeypatch.setattr("archon_search.server._ingest_lock.asyncio.wait_for", _raise_timeout)
+    monkeypatch.setattr("archon_search.services.collection_lock.asyncio.wait_for", _raise_timeout)
 
     body = client.post("/ingest", json={"collection": "test-col"}).json()
 
@@ -191,7 +191,7 @@ def test_post_collections_returns_503_when_lock_held(
             coro.close()  # prevent ResourceWarning
         raise TimeoutError
 
-    monkeypatch.setattr("archon_search.services.collection_registry_service.asyncio.wait_for", _raise_timeout)
+    monkeypatch.setattr("archon_search.services.collection_lock.asyncio.wait_for", _raise_timeout)
 
     response = client.post("/collections/", json={"path": str(src)})
 
@@ -220,7 +220,7 @@ def test_post_collections_503_leaves_no_orphaned_state(
             coro.close()  # prevent ResourceWarning
         raise TimeoutError
 
-    monkeypatch.setattr("archon_search.services.collection_registry_service.asyncio.wait_for", _raise_timeout)
+    monkeypatch.setattr("archon_search.services.collection_lock.asyncio.wait_for", _raise_timeout)
 
     response = client.post("/collections/", json={"path": str(src)})
 
@@ -253,11 +253,6 @@ def test_post_ingest_503_on_A_does_not_block_B(
 
     # Reduce the timeout so the contended case fails fast without a 30 s wait.
     monkeypatch.setattr("archon_search.constants.INGEST_LOCK_TIMEOUT_S", 0.05)
-    # _ingest_lock.py reads _constants.INGEST_LOCK_TIMEOUT_S at call time via the
-    # module alias; patch it there too so the running call sees the new value.
-    import archon_search.constants as _constants_mod
-    import archon_search.server._ingest_lock as _ingest_lock_mod
-    monkeypatch.setattr(_ingest_lock_mod, "_constants", _constants_mod)
 
     # Pre-acquire the lock for collection "A" so the request handler times out.
     # We need the lock to be held BEFORE the TestClient request runs; since the
