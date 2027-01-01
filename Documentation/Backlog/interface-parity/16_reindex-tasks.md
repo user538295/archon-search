@@ -188,7 +188,7 @@ flowchart LR
         - #integration_test — `test_mcpRefresh_foreignNamespaceAndUnknownName_notFound` — S18
         - #integration_test — `test_mcpRefresh_disconnect_jobCreatedAndRuns` — S47
 
-- [ ] **T-1** — e2e: an agent refreshes file details; every interface changes the same fields #tester-role
+- [x] **T-1** — e2e: an agent refreshes file details; every interface changes the same fields #tester-role
     - — · 4.0h
     - needs BE-5 · completes S18, S19, S38, S39
     - New file `test_reindex_interfaces_e2e.py` in [tests/integration](../../../tests/integration). Non-admin case: a tenant admin key adds the folder, a tenant non-admin key refreshes.
