@@ -44,7 +44,7 @@ from archon_search.key_manager import (
 )
 from archon_search.parser import (
     PARSE_FAILED_DETAIL,
-    PARSE_FAILED_TEMPLATE,
+    PARSE_FAILED_REASON_TEMPLATE,
     DocumentParser,
 )
 from archon_search.pipeline import (
@@ -1026,7 +1026,8 @@ async def _ingest_pdf(tmp_path: Path) -> tuple[Any, str, Path]:
 def _assert_parse_error_without_leak(result: Any, wire: str, document: Path) -> None:
     assert isinstance(result, dict), wire
     assert (result.get("status"), result.get("code")) == ("error", PARSE_ERROR_CODE), wire
-    expected = PARSE_FAILED_TEMPLATE.format(path=document.resolve(), reason=PARSE_FAILED_DETAIL)
+    assert result.get("source_path") == str(document.resolve()), wire
+    expected = PARSE_FAILED_REASON_TEMPLATE.format(reason=PARSE_FAILED_DETAIL)
     assert result.get("error") == expected, f"a parse failure must still say what failed: {wire!r}"
     assert LEAK_NEEDLE not in wire, f"parser failure text leaked onto the MCP wire: {wire!r}"
 

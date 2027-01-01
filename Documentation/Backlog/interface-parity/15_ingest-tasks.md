@@ -113,7 +113,7 @@ flowchart LR
 
 ### Phase 1 · An agent adds prepared text to a named collection *(walking skeleton: one call, one result per document)*
 
-- [ ] **BE-1** — Give every pipeline result its `source_path` and a path-free reason, and add `"mcp"` as an `ingested_by` value #backend-role
+- [x] **BE-1** — Give every pipeline result its `source_path` and a path-free reason, and add `"mcp"` as an `ingested_by` value #backend-role
     - Entity (with Use Case and Interface Adapter) · 4.0h
     - needs K1 · completes C1, S39
     - `IngestedBy` and `IngestResult` in [_types.py](../../../archon_search/_types.py) (`source_path` defaulted), `INGESTED_BY_VALUES` in [constants.py](../../../archon_search/constants.py); the header parser and `normalize_ingested_by` follow.

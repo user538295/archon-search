@@ -25,7 +25,7 @@ from unittest.mock import patch
 import pytest
 
 from archon_search._types import FILE_TOO_LARGE_CODE, IngestResult
-from archon_search.pipeline import FILE_SIZE_UNKNOWN_TEMPLATE
+from archon_search.pipeline import FILE_SIZE_UNKNOWN_DETAIL
 
 
 @contextmanager
@@ -183,8 +183,8 @@ async def test_size_guard_oserror_returns_error_result(connected_store, col_name
     assert isinstance(result, IngestResult)
     assert result.status == "error"
     assert result.code is None  # OSError path doesn't set code=FILE_TOO_LARGE_CODE
-    assert result.error == FILE_SIZE_UNKNOWN_TEMPLATE.format(path=missing_file)
-    assert result.error == f"Cannot determine file size for {missing_file}"
+    assert result.error == FILE_SIZE_UNKNOWN_DETAIL == "Cannot determine the file size"
+    assert result.source_path == str(missing_file)
 
 
 # ---------------------------------------------------------------------------

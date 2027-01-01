@@ -239,13 +239,13 @@ async def test_mcp_ingest_file_accepts_legitimate_absolute_path() -> None:
     """ingest_file returns success shape (no 'code' error key) for a valid absolute path."""
     from archon_search._types import IngestResult
 
-    expected = IngestResult(doc_id="doc1", chunks_created=3, status="ok")
+    expected = IngestResult(doc_id="doc1", source_path="/tmp/legit.md", chunks_created=3, status="ok")
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(return_value=expected)
     app = _make_app(pipeline)
     result = await app.tools["ingest_file"](path="/tmp/legit.md", collection=None)
     assert isinstance(result, dict)
-    assert result == {"doc_id": "doc1", "chunks_created": 3, "status": "ok", "error": None, "warnings": [], "code": None}
+    assert result == {"doc_id": "doc1", "source_path": "/tmp/legit.md", "chunks_created": 3, "status": "ok", "error": None, "warnings": [], "code": None}
 
 
 # ---------------------------------------------------------------------------
@@ -294,10 +294,10 @@ async def test_mcp_ingest_directory_accepts_legitimate_absolute_path() -> None:
     """ingest_directory returns success list (not an error envelope) for a valid absolute path."""
     from archon_search._types import IngestResult
 
-    expected = IngestResult(doc_id="d", chunks_created=1, status="ok")
+    expected = IngestResult(doc_id="d", source_path="/tmp/legitdir/a.md", chunks_created=1, status="ok")
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(return_value=[expected])
     app = _make_app(pipeline)
     result = await app.tools["ingest_directory"](path="/tmp/legitdir", collection=None)
     assert isinstance(result, list)
-    assert result == [{"doc_id": "d", "chunks_created": 1, "status": "ok", "error": None, "warnings": [], "code": None}]
+    assert result == [{"doc_id": "d", "source_path": "/tmp/legitdir/a.md", "chunks_created": 1, "status": "ok", "error": None, "warnings": [], "code": None}]

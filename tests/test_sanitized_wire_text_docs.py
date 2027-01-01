@@ -68,10 +68,8 @@ _CASES = [
         id="collection-drop-deferred",
     ),
     pytest.param(
-        lambda: archon_parser.PARSE_FAILED_TEMPLATE.format(
-            path="<absolute path>", reason=archon_parser.PARSE_FAILED_DETAIL
-        ),
-        "Failed to parse <absolute path>: the document could not be parsed; see the server log for details",
+        lambda: archon_parser.PARSE_FAILED_REASON_TEMPLATE.format(reason=archon_parser.PARSE_FAILED_DETAIL),
+        "Failed to parse: the document could not be parsed; see the server log for details",
         (_API_REFERENCE, _MCP_INTEGRATION, _BREAKING_INDEX),
         True,
         id="parse-error",
@@ -92,11 +90,18 @@ _CASES = [
         id="markitdown-missing",
     ),
     pytest.param(
-        lambda: pipeline.FILE_SIZE_UNKNOWN_TEMPLATE.format(path="<path>"),
-        "Cannot determine file size for <path>",
+        lambda: pipeline.FILE_SIZE_UNKNOWN_DETAIL,
+        "Cannot determine the file size",
         (_API_REFERENCE, _BREAKING_INDEX),
         True,
         id="file-size-unknown",
+    ),
+    pytest.param(
+        lambda: pipeline.WRITE_BUSY_DETAIL,
+        "the collection was busy with another write; retry later",
+        (_API_REFERENCE, _BREAKING_INDEX),
+        True,
+        id="write-busy",
     ),
     pytest.param(
         lambda: model_validation.EMBEDDER_PROBE_FAILED_WARNING,

@@ -1305,7 +1305,8 @@
               "cli",
               "http",
               "watcher",
-              "reindex"
+              "reindex",
+              "mcp"
             ],
             "title": "Ingested By",
             "type": "string"
@@ -1646,7 +1647,8 @@
               "cli",
               "http",
               "watcher",
-              "reindex"
+              "reindex",
+              "mcp"
             ],
             "title": "Ingested By",
             "type": "string"

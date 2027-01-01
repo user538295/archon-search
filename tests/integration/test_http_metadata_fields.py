@@ -61,6 +61,25 @@ def test_x_ingested_by_header_flows_through_to_lancedb_row(
         )
 
 
+def test_restHeader_mcpKept_unknownRecordsHttp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S39: ``X-Ingested-By: mcp`` is recorded as sent; an unknown value and no header record ``http``."""
+    cases: list[tuple[str, dict[str, str] | None, str]] = [
+        ("mcp-header", {"X-Ingested-By": "mcp"}, "mcp"),
+        ("unknown-header", {"X-Ingested-By": "external-tool"}, "http"),
+        ("no-header", None, "http"),
+    ]
+    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+        for name, headers, expected in cases:
+            md_file = tmp_path / f"{name}.md"
+            md_file.write_text(f"# {name}\n\nContent of the {name} case.\n" * 4)
+            ingest_file_via_path(client, name, str(md_file), api_key=api_key, extra_headers=headers)
+
+            items = search(client, name, "content of the case", api_key=api_key)
+
+            assert items, name
+            assert {r["ingested_by"] for r in items} == {expected}, name
+
+
 # ---------------------------------------------------------------------------
 # Test 2 — REST /search response carries metadata fields from real ingest
 # ---------------------------------------------------------------------------

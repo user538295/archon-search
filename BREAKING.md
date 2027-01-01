@@ -8,6 +8,25 @@
 
 ## Changelog
 
+### [next release] — Every ingest result names its file in `source_path`, per-file reasons no longer repeat the path, and `ingested_by` gains `mcp` (2027-01-01)
+
+**Surface**: the results of the MCP tools `ingest_file` and `ingest_directory`; the `X-Ingested-By` request header and the `ingested_by` field of search and explain results (REST `/openapi.json` enum).
+
+**What changed:**
+
+- **Each result has a `source_path`**: the file as the server stored it. The item schema of both tools gains the required field.
+- **A parse failure** (`code` `parse_error`) reads `Failed to parse: the document could not be parsed; see the server log for details`; it named the absolute path between `parse` and the colon. A lost parse worker and a missing markitdown keep their own text after the colon.
+- **A file whose size cannot be read** for the `[ingest].max_file_mb` check reads `Cannot determine the file size`; it ended in the path.
+- **A document whose write finds the collection busy** now carries `the collection was busy with another write; retry later` in `error` (it was `null`).
+- **`ingested_by` may be `mcp`.** `X-Ingested-By: mcp` is recorded as `mcp` (it was coerced to `http`). No interface records `mcp` on its own yet.
+- **Downgrade**: an older server reads a stored `mcp` as `cli`, and an archive it imports is stored that way.
+
+**Migration**: read the file of a failed result from `source_path`, not from `error`, and match on `code`, not on the reason text. Clients that validate `ingested_by` or the result shape against a closed schema must accept `mcp` and `source_path`.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — A collection is added and deleted by one set of rules on REST, MCP and the CLI: deleting a listed folder needs an admin key, graph data goes with the collection, and added folders are watched at once (2026-12-31)
 
 **Surface**: REST `POST /collections/` and `DELETE /collections/{name}`; the new MCP tools `add_collection` and `delete_collection` on `/mcp`; the CLI `collection add` and `collection remove`; ingest (REST `POST /ingest`, MCP `ingest_file` and `ingest_directory`) and import, for the name of a configured folder; folder sync (startup and `POST /sync`); the filesystem watcher; maintenance retries. The success bodies of both routes do not change.

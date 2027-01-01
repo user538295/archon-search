@@ -27,13 +27,12 @@ def normalize_iso_utc(dt: datetime | str) -> str:
 
     return dt.strftime("%Y-%m-%dT%H:%M:%S.%f") + "Z"
 
-IngestedBy = Literal["cli", "http", "watcher", "reindex"]
+IngestedBy = Literal["cli", "http", "watcher", "reindex", "mcp"]
 """Canonical call-site identity for ingest writes.
 
-Four members only. The pre-A1 sentinel ``"archon-search-cli"`` is
-normalized to ``"cli"`` at boundaries (header parser, read path) and is
-intentionally *not* a member of this Literal — see
-``archon_search.constants.LEGACY_INGESTED_BY``.
+The pre-A1 sentinel ``"archon-search-cli"`` is normalized to ``"cli"`` at
+boundaries (header parser, read path) and is intentionally *not* a member of
+this Literal — see ``archon_search.constants.LEGACY_INGESTED_BY``.
 """
 IngestErrorCode = Literal["file_too_large", "parse_error", "invalid_document", "path_denied"]
 """``IngestResult.code`` of a failed ingest; ``None`` on success."""
@@ -102,7 +101,7 @@ class ChunkRecord:
     custom_score: float | None = None
     """ranking: reserved scoring input; A1 keeps it nullable + schema-only."""
     ingested_by: IngestedBy = "cli"
-    """audit: which call site emitted this row (cli/http/watcher/reindex).
+    """audit: which call site emitted this row (cli/http/watcher/reindex/mcp).
     Legacy ``"archon-search-cli"`` is normalized at boundaries."""
     updated_at: str = ""
     """filterable: file mtime (ISO 8601 UTC); falls back to indexed_at."""
@@ -204,6 +203,9 @@ class IngestResult:
     needs_recompute: bool = False
     warnings: list[str] = field(default_factory=list)
     code: IngestErrorCode | None = None
+    # The document's ``source_path`` as stored; ``""`` only for an ``invalid_document`` item that named none.
+    # ``error`` never repeats it.
+    source_path: str = ""
 
 
 class IngestError(Exception):

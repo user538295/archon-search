@@ -130,14 +130,15 @@ def _in_parse_worker() -> bool:
 
 
 # Wire-facing ``ParseError.detail`` values. ``pipeline.ingest_file`` formats the detail into
-# ``IngestResult.error`` (:data:`PARSE_FAILED_TEMPLATE`, code ``_types.PARSE_ERROR_CODE``), which
+# ``IngestResult.error`` (:data:`PARSE_FAILED_REASON_TEMPLATE`, code ``_types.PARSE_ERROR_CODE``), which
 # is MCP-visible via ``IngestResultSchema.from_result`` (server/mcp_schemas.py). A library cause
 # (docling, RapidOCR, markitdown, trafilatura, OSError) may embed model or file paths, so its
 # text stays in the exception message and the server log; only codebase-built text goes here.
 PARSE_FAILED_DETAIL: Final[str] = "the document could not be parsed; see the server log for details"
-# ``Failed to parse <path>: <reason>``: ParseError's own log-only message (reason = the raw
-# cause) and the wire-facing ``IngestResult.error`` (reason = ``ParseError.detail``).
+# ParseError's own log-only message (reason = the raw cause).
 PARSE_FAILED_TEMPLATE: Final[str] = "Failed to parse {path}: {reason}"
+# The wire-facing ``IngestResult.error`` (reason = ``ParseError.detail``); ``IngestResult.source_path`` names the file.
+PARSE_FAILED_REASON_TEMPLATE: Final[str] = "Failed to parse: {reason}"
 # A lost parse worker (never surface str(BrokenProcessPool) on the wire).
 PARSE_WORKER_LOST_DETAIL: Final[str] = (
     "The document parser worker was lost while converting this file "

@@ -159,6 +159,7 @@ class IngestResultSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     doc_id: str
+    source_path: str
     chunks_created: int
     status: str
     error: str | None = None
@@ -169,6 +170,7 @@ class IngestResultSchema(BaseModel):
     def from_result(cls, r: IngestResult) -> IngestResultSchema:
         return cls(
             doc_id=r.doc_id,
+            source_path=r.source_path,
             chunks_created=r.chunks_created,
             status=r.status,
             error=r.error,

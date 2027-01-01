@@ -99,7 +99,7 @@ def test_mcp_ingest_file_accepts_chunk_ttl_seconds() -> None:
 def test_mcp_ingest_file_result_has_all_documented_fields() -> None:
     """S469: ingest_file result must carry all fields documented at
     UserManual/50_ingestion_and_collections.md §"MCP tools" (IngestResultSchema dict):
-    doc_id, chunks_created, status, error, warnings, code.
+    doc_id, source_path, chunks_created, status, error, warnings, code.
     """
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
@@ -111,6 +111,9 @@ def test_mcp_ingest_file_result_has_all_documented_fields() -> None:
     assert "doc_id" in result and isinstance(result["doc_id"], str) and result["doc_id"], (
         "result must have a non-empty string doc_id (50_ingestion_and_collections.md §'MCP tools'); "
         f"got: {result!r}"
+    )
+    assert "source_path" in result and isinstance(result["source_path"], str), (
+        f"result must have a string source_path (50_ingestion_and_collections.md §'MCP tools'); got: {result!r}"
     )
     assert "chunks_created" in result and isinstance(result["chunks_created"], int), (
         "result must have an integer chunks_created (50_ingestion_and_collections.md §'MCP tools'); "

@@ -59,7 +59,7 @@ LEGACY_INGESTED_BY: Final[str] = "archon-search-cli"
 # Canonical ``ingested_by`` values (must mirror the ``IngestedBy`` Literal in
 # ``_types.py`` — drift is pinned by tests/test_types_ingested_by.py). Legacy
 # is intentionally NOT included.
-INGESTED_BY_VALUES: Final[tuple[str, ...]] = ("cli", "http", "watcher", "reindex")
+INGESTED_BY_VALUES: Final[tuple[str, ...]] = ("cli", "http", "watcher", "reindex", "mcp")
 
 # Per-collection ingest-lock acquisition timeout (Task 6.1). Hardcoded for v1;
 # the only externally-visible knob is the 503 ``Retry-After`` header derived

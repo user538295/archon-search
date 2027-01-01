@@ -18,7 +18,7 @@ Wired end-to-end at ingest (parser → chunker → store) and returned on the to
 | `language` | Reserved at the storage layer; stays on the chunk record. Filterable, but not populated by ingest yet (deferred to language detection). | storage-only |
 | `indexed_at` | When the chunk was written to the index (ISO 8601 UTC) | store write time |
 | `updated_at` | Source file mtime as ISO 8601 UTC; falls back to `indexed_at` when `stat()` is unavailable (stdin, vanished file) | `path.stat().st_mtime` |
-| `ingested_by` | Call site that ingested the chunk: `cli`, `http`, `watcher`, or `reindex`. The legacy value `archon-search-cli` is normalized to `cli` at the read boundary. | ingest entry point |
+| `ingested_by` | Call site that ingested the chunk: `cli`, `http`, `watcher`, `reindex`, or `mcp`. The legacy value `archon-search-cli` is normalized to `cli` at the read boundary. | ingest entry point |
 | `acl` | Allowed principals for the chunk (from frontmatter, a sidecar, or the collection default). See the [Security guide](../SecurityGuide/03_authorization_and_acl.md). | `acl.py` |
 | `metadata` | `dict[str, str]` holding the auto-enrichment fields and system markers below. No ingest API accepts caller-supplied keys; `import` carries each archived chunk's metadata over as exported, plus the `_imported` marker (overwriting an archived `_imported` of any other value). Bounded by max fields (50, system markers included) / key length / value length. | enrichers + system markers |
 

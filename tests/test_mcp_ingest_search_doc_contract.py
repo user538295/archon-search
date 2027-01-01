@@ -2,8 +2,8 @@
 
 Wire-truth: ``archon_search/server/mcp.py`` defines ``ingest_file`` with params
 ``path``, ``collection``, ``chunk_ttl_seconds``, ``chunk_scopes``; output is
-``IngestResultSchema`` with fields ``doc_id``, ``chunks_created``, ``status``,
-``error``, ``warnings``, ``code``.
+``IngestResultSchema`` with fields ``doc_id``, ``source_path``, ``chunks_created``,
+``status``, ``error``, ``warnings``, ``code``.
 
 Doc contract:
 - ``UserManual/50_ingestion_and_collections.md`` must document the MCP
@@ -24,7 +24,7 @@ def test_mcp_ingest_file_doc_in_ingestion_guide() -> None:
     """50_ingestion must document MCP ingest_file params and output fields."""
     # --- wire truth: IngestResultSchema fields ---
     schema_fields = set(IngestResultSchema.model_fields.keys())
-    for expected in ("doc_id", "chunks_created", "status", "error", "warnings", "code"):
+    for expected in ("doc_id", "source_path", "chunks_created", "status", "error", "warnings", "code"):
         assert expected in schema_fields, (
             f"wire-truth drift: IngestResultSchema missing field `{expected}`"
         )
@@ -44,6 +44,9 @@ def test_mcp_ingest_file_doc_in_ingestion_guide() -> None:
     # Must name all output fields documented at line 180 (S469)
     assert "`doc_id`" in doc, (
         "50_ingestion_and_collections.md must name the `doc_id` output field"
+    )
+    assert "`source_path`" in doc, (
+        "50_ingestion_and_collections.md must name the `source_path` output field"
     )
     assert "`chunks_created`" in doc, (
         "50_ingestion_and_collections.md must name the `chunks_created` output field"

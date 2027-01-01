@@ -80,7 +80,11 @@ from archon_search.graph_expander import (
 from archon_search.graph_types import ChunkInput, GraphNode
 from archon_search.ingest_path_policy import ingest_path_policy
 from archon_search.observability import record_stage
-from archon_search.parser import PARSE_FAILED_TEMPLATE, DocumentParser, ParseError
+from archon_search.parser import (
+    PARSE_FAILED_REASON_TEMPLATE,
+    DocumentParser,
+    ParseError,
+)
 from archon_search.rag_fusion_failure import (
     RAG_FUSION_FAILED_WARNING,
     RAG_FUSION_TIMED_OUT_WARNING,
@@ -166,9 +170,10 @@ class MetadataLookupError(Exception):
 # (another MCP tool's own meta lookup failing answers ``internal_error``). The cause can embed store paths, so it is logged, never sent.
 METADATA_STORE_UNAVAILABLE_DETAIL: Final[str] = "service unavailable: metadata store could not be reached"
 METADATA_STORE_UNAVAILABLE_CODE: Final[str] = "metadata_store_error"
-# ``IngestResult.error`` of a file whose size could not be read for the ``max_file_mb`` guard;
-# ``path`` is the path ``ingest_file`` was given (the caller's own input), not a library message.
-FILE_SIZE_UNKNOWN_TEMPLATE: Final[str] = "Cannot determine file size for {path}"
+# ``IngestResult.error`` of a file whose size could not be read for the ``max_file_mb`` guard, and of a document
+# whose write found the collection busy. Neither names the file: ``IngestResult.source_path`` does.
+FILE_SIZE_UNKNOWN_DETAIL: Final[str] = "Cannot determine the file size"
+WRITE_BUSY_DETAIL: Final[str] = "the collection was busy with another write; retry later"
 
 
 @dataclass
@@ -741,10 +746,11 @@ class SearchPipeline:
         if not _access_checked:
             await self.store.assert_collection_creatable(collection, namespace)
         doc_id = doc_id_for_source_path(path)
+        source_path = str(path)
 
         # Skip .acl sidecar files — they are metadata, not indexable content
         if path.suffix == ".acl" or path.name.endswith(".acl"):
-            return IngestResult(doc_id=doc_id, chunks_created=0, status="ok")
+            return IngestResult(doc_id=doc_id, source_path=source_path, chunks_created=0, status="ok")
 
         # Never read the server's own state or credentials, whoever configured the path (operator-trusted collection
         # paths included); only the client-path scope (``allowed_roots``) is skipped for them.
@@ -753,7 +759,8 @@ class SearchPipeline:
         except PathUnsafeError:
             logger.warning("refusing to ingest a file in a denied location: %s", path)
             return IngestResult(
-                doc_id=doc_id, chunks_created=0, status="error", error=PATH_DENIED_DETAIL, code=PATH_DENIED_CODE
+                doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
+                error=PATH_DENIED_DETAIL, code=PATH_DENIED_CODE,
             )
 
         # Size guard — checked before parse; max_file_mb=0 disables the check.
@@ -768,15 +775,18 @@ class SearchPipeline:
             except OSError:
                 logger.warning("Cannot stat file for size guard: %s", path, exc_info=True)
                 return IngestResult(
-                    doc_id=doc_id, chunks_created=0, status="error",
-                    error=FILE_SIZE_UNKNOWN_TEMPLATE.format(path=path),
+                    doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
+                    error=FILE_SIZE_UNKNOWN_DETAIL,
                 )
             if exceeds:
                 err = IngestError(
                     file_size_mb=math.ceil(_size_bytes / (1024 * 1024)),
                     limit_mb=self._max_file_mb,
                 )
-                return IngestResult(doc_id=doc_id, chunks_created=0, status="error", error=err.message, code=FILE_TOO_LARGE_CODE)
+                return IngestResult(
+                    doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
+                    error=err.message, code=FILE_TOO_LARGE_CODE,
+                )
 
         # Parse
         try:
@@ -785,8 +795,8 @@ class SearchPipeline:
         except ParseError as e:
             logger.warning("Failed to parse %s", path, exc_info=True)
             return IngestResult(
-                doc_id=doc_id, chunks_created=0, status="error",
-                error=PARSE_FAILED_TEMPLATE.format(path=path, reason=e.detail), code=PARSE_ERROR_CODE,
+                doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
+                error=PARSE_FAILED_REASON_TEMPLATE.format(reason=e.detail), code=PARSE_ERROR_CODE,
             )
 
         result = await self._ingest_text(
@@ -844,6 +854,8 @@ class SearchPipeline:
         leak whether an arbitrary server path exists — and marks the chunks so the
         maintenance orphan sweep does not read the missing file as a deleted one.
         """
+        source_path = str(path)
+
         # Extract front matter (text files only; binary files skipped to avoid false positives)
         is_text_type = path.suffix.lower() in _FRONT_MATTER_EXTENSIONS
         if is_text_type:
@@ -942,7 +954,7 @@ class SearchPipeline:
             records = self._ast_chunker.chunk(
                 markdown,
                 doc_id,
-                str(path),
+                source_path,
                 file_type=file_type,
                 updated_at=updated_at,
                 ingested_by=ingested_by,
@@ -953,14 +965,14 @@ class SearchPipeline:
             records = self._chunker.chunk(
                 markdown,
                 doc_id,
-                str(path),
+                source_path,
                 file_type=file_type,
                 updated_at=updated_at,
                 ingested_by=ingested_by,
                 language=lang,
             )
         if not records:
-            return IngestResult(doc_id=doc_id, chunks_created=0, status="ok", warnings=acl_warnings)
+            return IngestResult(doc_id=doc_id, source_path=source_path, chunks_created=0, status="ok", warnings=acl_warnings)
 
         # E2a BE-3: compute expires_at (TTL precedence: request > collection default > null)
         # and assign scopes (normalize [] to None).
@@ -1036,6 +1048,7 @@ class SearchPipeline:
                 if _extraction_result.fatal_error:
                     return IngestResult(
                         doc_id=doc_id,
+                        source_path=source_path,
                         chunks_created=0,
                         status="error",
                         error=_extraction_result.fatal_error,
@@ -1061,7 +1074,10 @@ class SearchPipeline:
                 await self.store.ensure_collection(collection, embedder.embedding_dim, namespace=namespace)
                 await self.store.delete_document(collection, doc_id, namespace=namespace, skip_fts_optimize=True)
             except StoreBusyError:
-                return IngestResult(doc_id=doc_id, chunks_created=0, status="error", warnings=acl_warnings)
+                return IngestResult(
+                    doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
+                    error=WRITE_BUSY_DETAIL, warnings=acl_warnings,
+                )
 
             chunks_created = 0
             needs_recompute = False
@@ -1087,7 +1103,10 @@ class SearchPipeline:
                     chunks_created += ingest_result.chunks_ingested
                     needs_recompute = needs_recompute or ingest_result.needs_recompute
             except StoreBusyError:
-                return IngestResult(doc_id=doc_id, chunks_created=0, status="error", warnings=acl_warnings)
+                return IngestResult(
+                    doc_id=doc_id, source_path=source_path, chunks_created=0, status="error",
+                    error=WRITE_BUSY_DETAIL, warnings=acl_warnings,
+                )
 
             if rebuild_fts and needs_recompute:
                 await self.recompute_collection_meta(collection, self._global_embedder, namespace=namespace)
@@ -1257,6 +1276,7 @@ class SearchPipeline:
 
         return IngestResult(
             doc_id=doc_id,
+            source_path=source_path,
             chunks_created=chunks_created,
             status="ok",
             needs_recompute=needs_recompute,
@@ -1478,6 +1498,7 @@ class SearchPipeline:
                 # which belongs to a genuine ParseError on a real document.
                 results.append(IngestResult(
                     doc_id="",
+                    source_path=str(Path(raw_source_path).resolve()) if raw_source_path else "",
                     chunks_created=0,
                     status="error",
                     error="document requires a non-empty 'text' and 'source_path'",

@@ -15,10 +15,10 @@ from archon_search.constants import INGESTED_BY_VALUES, LEGACY_INGESTED_BY
 def test_ingested_by_values_constant_matches_literal() -> None:
     """``INGESTED_BY_VALUES`` and ``IngestedBy`` Literal args must agree exactly."""
     assert typing.get_args(IngestedBy) == INGESTED_BY_VALUES
-    assert len(INGESTED_BY_VALUES) == 4
+    assert len(INGESTED_BY_VALUES) == 5
 
 
-@pytest.mark.parametrize("value", ["cli", "http", "watcher", "reindex"])
+@pytest.mark.parametrize("value", ["cli", "http", "watcher", "reindex", "mcp"])
 def test_chunk_record_accepts_each_ingested_by_value(value: str) -> None:
     record = ChunkRecord(
         doc_id="d",

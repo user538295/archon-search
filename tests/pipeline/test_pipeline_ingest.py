@@ -15,7 +15,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from archon_search._diagnostics import ScoredSearchCandidate, SearchScoreBreakdown
-from archon_search._types import PARSE_ERROR_CODE, ChunkRecord, IngestResult
+from archon_search._types import (
+    INVALID_DOCUMENT_CODE,
+    PARSE_ERROR_CODE,
+    ChunkRecord,
+    IngestResult,
+)
 from archon_search.embedder import Embedder
 from archon_search.parser import PARSE_FAILED_DETAIL
 from archon_search.store import ChunkIngestResult
@@ -151,7 +156,7 @@ _CURATED_PARSE_DETAIL = "the parser worker was lost; retry the ingest"
 async def test_pipeline_ingest_file_parse_error_keeps_curated_detail_only(
     connected_store, col_name, tmp_path, detail_kwargs: dict[str, str], expected_detail: str
 ):
-    """IngestResult.error names the submitted path and ParseError.detail, never the raw cause."""
+    """IngestResult.error is ParseError.detail, never the path or the raw cause."""
     from archon_search.parser import ParseError
 
     pipeline = make_pipeline(connected_store)
@@ -165,8 +170,69 @@ async def test_pipeline_ingest_file_parse_error_keeps_curated_detail_only(
     result = await pipeline.ingest_file(md_file, col_name, embedder=pipeline._global_embedder)
 
     assert result.code == PARSE_ERROR_CODE
-    assert result.error == f"Failed to parse {md_file}: {expected_detail}"
+    assert result.error == f"Failed to parse: {expected_detail}"
     assert _RAW_PARSE_CAUSE not in result.error
+
+
+@pytest.mark.asyncio
+async def test_everyResult_namesItsSource(connected_store, col_name, tmp_path):
+    pipeline = make_pipeline(connected_store)
+    folder = tmp_path / "docs"
+    folder.mkdir()
+    single = tmp_path / "single.md"
+    single.write_text("# Single\n\nA file ingested on its own.\n")
+    good = folder / "good.md"
+    good.write_text("# Good\n\nA file of the folder.\n")
+    sidecar = folder / "good.md.acl"
+    sidecar.write_text("team-a\n")
+    inline = tmp_path / "inline.md"  # never written: a document's source_path need not exist
+    documents = [
+        {"text": "# Inline\n\nPrepared text.", "source_path": f"{tmp_path}/./inline.md"},
+        {"text": "", "source_path": str(inline)},
+        {"text": "text without a name", "source_path": ""},
+    ]
+
+    file_result = await pipeline.ingest_file(single, col_name, embedder=pipeline._global_embedder)
+    folder_results = await pipeline.ingest_directory(folder, col_name, embedder=pipeline._global_embedder)
+    document_results = await pipeline.ingest_documents(documents, col_name, embedder=pipeline._global_embedder)
+    skipped_result = await pipeline.ingest_file(sidecar, col_name, embedder=pipeline._global_embedder)
+
+    assert file_result.source_path == str(single)
+    assert sorted(r.source_path for r in folder_results) == [str(good)]
+    assert [r.source_path for r in document_results] == [str(inline.resolve()), str(inline.resolve()), ""]
+    assert [r.code for r in document_results[1:]] == [INVALID_DOCUMENT_CODE, INVALID_DOCUMENT_CODE]
+    assert skipped_result.source_path == str(sidecar)
+
+
+@pytest.mark.asyncio
+async def test_reasons_neverRepeatThePath(connected_store, col_name, tmp_path):
+    from archon_search.parser import ParseError
+    from archon_search.store import StoreBusyError
+
+    pipeline = make_pipeline(connected_store)
+    pipeline._max_file_mb = 1  # the size guard runs only with a limit
+    embedder = pipeline._global_embedder
+    md_file = tmp_path / "doc.md"
+    md_file.write_text("# Doc\n\nSome content to ingest.\n")
+
+    with patch("os.path.getsize", side_effect=OSError("file inaccessible")):
+        unknown_size = await pipeline.ingest_file(md_file, col_name, embedder=embedder)
+    with patch.object(pipeline._parser, "parse", AsyncMock(side_effect=ParseError(md_file, RuntimeError("boom")))):
+        parse_error = await pipeline.ingest_file(md_file, col_name, embedder=embedder)
+    busy = []
+    for write in ("delete_document", "ingest_chunks"):  # the two writes of one document
+        with patch.object(pipeline.store, write, AsyncMock(side_effect=StoreBusyError(timeout_s=0.1))):
+            busy.append(await pipeline.ingest_file(md_file, col_name, embedder=embedder))
+
+    results = [unknown_size, parse_error, *busy]
+    assert [r.status for r in results] == ["error"] * 4
+    assert [r.error for r in results] == [
+        "Cannot determine the file size",
+        f"Failed to parse: {PARSE_FAILED_DETAIL}",
+        "the collection was busy with another write; retry later",
+        "the collection was busy with another write; retry later",
+    ]
+    assert [r.source_path for r in results] == [str(md_file)] * 4
 
 
 @pytest.mark.asyncio

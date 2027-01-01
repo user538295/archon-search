@@ -107,7 +107,7 @@ class ScoredSearchCandidate:
         file_type: Source file extension (lowercased at ingest, no leading dot; empty when absent).
         indexed_at: ISO 8601 UTC ingest timestamp (empty when absent).
         updated_at: File mtime ISO 8601 UTC; falls back to indexed_at when absent.
-        ingested_by: Call-site identity for the ingest write (cli/http/watcher/reindex).
+        ingested_by: Call-site identity for the ingest write (cli/http/watcher/reindex/mcp).
         language: Detected language code; '' when untagged.
         metadata: Parsed key/value metadata dict (empty when absent).
         graph_provenance: Graph traversal chain that produced this candidate.
