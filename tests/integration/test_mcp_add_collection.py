@@ -114,6 +114,21 @@ def test_mcpAdd_callersNamespace_chunksRecordedMcp(tmp_path: Path, monkeypatch: 
         assert [hit["ingested_by"] for hit in hits] == ["mcp"]
 
 
+def test_mcpAdd_jobListsItemsNotAdded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = make_folder(tmp_path, "docs")
+    # Not blank by its bytes (they are not all ASCII whitespace), yet no chunk comes out of it.
+    textless = Path(folder) / "textless.md"
+    textless.write_text("\u3000\u00a0\n", encoding="utf-8")
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _, key):
+        persisting(client, tmp_path, key)
+
+        ticket = mcp_tool_call(client, key, mcp_initialize(client, key), "add_collection", {"path": folder})
+        job = wait_for_job_done(client, ticket["job_id"], what="collection add")
+
+    [listed] = job.result["file_results"]
+    assert (listed["source_path"], listed["error"]) == (str(textless.resolve()), "no text to index")
+
+
 def _await(predicate: Callable[[], bool], what: str) -> None:
     deadline = time.monotonic() + _DEADLINE_SECONDS
     while not predicate():

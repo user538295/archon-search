@@ -8,6 +8,21 @@
 
 ## Changelog
 
+### [next release] — An ingest job lists every item that was not added, with its path and reason (2027-01-01)
+
+**Surface**: the `result` of an ingest job on REST `GET /jobs` and `GET /jobs/{job_id}` and on the MCP tools `list_jobs`, `get_job`, `resume_job` and `cancel_job`, for jobs of `POST /ingest`, of an added folder and of a maintenance retry.
+
+**What changed:**
+
+- **`result.file_results` holds every item whose `status` is not `ok`**; it held only the items with an error `code`. Each entry has `doc_id`, `source_path`, `status`, `code` (may be `null`) and `error` (the reason, which does not repeat the path). The list is not capped, and it is absent when everything was added. Jobs saved by an older server keep their shorter entries.
+- **Content that produced no chunks is not added**: prepared text, a directly named file and a non-blank file of a folder with no text to index are listed with `status` `error` and `no text to index`; an empty `text` is listed as `invalid_document`. A blank file found inside a folder is not listed.
+
+**Migration**: do not read a non-empty `file_results` as "every entry has a `code`", and accept the new `source_path` and `error` fields.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `archon-search ingest` refuses a symlinked file, and gains `--glob-pattern`, `--ttl` and `--scope` (2027-01-01)
 
 **Surface**: CLI `archon-search ingest`.
@@ -15,7 +30,7 @@
 **What changed:**
 
 - **A symlink to a file as `--path` is sent as the link** and the server refuses it (`path is unsafe: symlink_path`, exit `1`), as it does for `POST /ingest`; the CLI resolved it and loaded the target before. A dangling link is refused the same way. A symlinked directory, or a symlinked parent folder, is followed as before.
-- **New options** `--glob-pattern`, `--ttl` and `--scope` are sent as `glob_pattern`, `chunk_ttl_seconds` and `chunk_scopes`, only when given.
+- **New options** `--glob-pattern`, `--ttl` and `--scope` are sent as `glob_pattern`, `chunk_ttl_seconds` and `chunk_scopes`, only when given. A server that predates `glob_pattern` ignores it and loads the whole folder.
 
 **Migration**: give `--path` the real file, for example `--path "$(realpath link.md)"`.
 
@@ -31,7 +46,7 @@
 
 - **New optional `glob_pattern`** narrows a folder `path` (`null`, absent and `**/*` mean every file). A server that predates it ignores the field and loads the whole folder. With `documents` or a file `path` it is `422` (`glob_pattern applies to a directory path only`); an unsafe one is `400` (`glob_pattern is unsafe: <reason>`). A refused request creates no job.
 - **Maintenance retries** of a failed folder ingest use the pattern of the original request. A later success with another pattern no longer settles the failure; one without a pattern still does.
-- **Downgrade**: the jobs file stores the pattern only when there is one. An older server drops the stored options of a job that has one, so it never retries that job.
+- **Downgrade**: the jobs file stores the pattern only when there is one. An older server drops the stored options of a job that has one, so it never retries that job. It also does not tell patterned and plain ingests of one path apart: when the newest job of a collection and path is a failed patterned one, the older server ends that path's retries and moves every `FAILED` job of it to `FAILED_EXPIRED`, plain ones it could have retried included.
 
 **Migration**: none for existing requests. Regenerate clients built from the OpenAPI document to send `glob_pattern`.
 
@@ -60,10 +75,12 @@
 
 **What changed:**
 
+- **`--documents FILE` is new.** It sends the JSON list of `{text, source_path}` objects in `FILE` as `documents` and needs `--collection`; giving it with `--path`, or without `--collection`, is a usage error (exit `2`).
 - **The missing-input line names both inputs.** With neither `--path` nor `--documents` it is `Error: give path or documents` (it was `Error: --path is required.`); the exit code is still `1`.
+- **A server refusal prints `Error: <detail>`** (the server's text, control characters removed) and exits `1`; it printed `Error: server returned <status>: <body>`. An answer that is not the expected object prints `Error: server returned unexpected response: ...`.
 - **`--collection ""` is no longer replaced.** The empty name is sent and the server refuses it; a name was derived from `--path` before.
 
-**Migration**: do not match on the old line. Omit `--collection` to have the name derived from `--path`.
+**Migration**: do not match on the old lines; read `Error: <detail>` or, better, the exit code. Omit `--collection` to have the name derived from `--path`.
 
 **Announced in**: this release.
 
@@ -86,13 +103,16 @@
 **What changed:**
 
 - **`collection` is required** on `ingest_file` and `ingest_directory`. A call without it is refused by the tool's argument schema and writes nothing; it wrote a default collection before.
-- **Refusals carry REST's texts.** `path_unsafe` reads `path is unsafe: <reason>` (a refused pattern: `glob_pattern is unsafe: <reason>`), and `invalid_parameter` reads the expiry and tag texts of `POST /ingest`. A boolean `chunk_ttl_seconds` is refused (`true` was read as `1`).
+- **Refusals carry REST's texts.** `path_unsafe` reads `path is unsafe: <reason>`, and `invalid_parameter` reads the expiry and tag texts of `POST /ingest`. A refused pattern reads `glob_pattern is unsafe: <code>`, the code being `glob_empty`, `glob_too_long`, `nul_byte`, `glob_absolute`, `contains_dotdot` or `glob_too_recursive`. A boolean `chunk_ttl_seconds` is refused (`true` was read as `1`).
+- **Collection names are checked.** An empty `collection` (`collection must be non-empty`), a name that cannot be stored and a new name with `__` or a trailing `_` are `validation_error`; a stored collection with such a name still loads.
 - **New refusals.** A path that does not exist is `path_not_found` for both tools (`ingest_directory` answered an empty list). `ingest_file` on a folder and `ingest_directory` on a file are `validation_error`. A single file over `[ingest].max_file_mb` is `{"error", "code": "file_too_large"}` (it was a result with `status` `error`); inside a folder it is still a per-file result.
 - **Ingest slots apply.** Both tools take one of `[ingest].max_concurrent_tasks` slots, shared with REST, and answer `ingest_busy` when none is free. `store_busy` reads `collection is busy with another write; retry later`.
 - **A file no text came out of** is a result with `status` `error` and `no text to index` (it was `ok` with 0 chunks). A blank file found in a folder stays `ok`.
 - **Records say `mcp`.** `ingest_file`, `ingest_directory` and `add_collection` store `ingested_by` `mcp` (it was `http`).
 - **A started ingest is no longer cancelled** by a disconnect, a session `DELETE` or idle timeout, or `notifications/cancelled`; only server shutdown stops it.
 - **Python API**: `mcp.create_app` and `create_mcp_http_app` lose the `default_collection` argument (`sync.first_listed_collection_name`, which chose it, is removed), and every argument after `pipeline` is keyword-only. Both also lose the `ingest_policy` argument; the ingest tools read the policy from `app_state`, and without `app_state` they answer `internal_error`.
+
+This replaces the statements of earlier entries that these tools, without `collection`, write a default collection, and that `add_collection` and the MCP ingest tools record `http` until roadmap S16.
 
 **Migration**: send `collection`. Handle `path_not_found`, `validation_error`, `file_too_large` and `ingest_busy` as errors rather than results, match on `code`, and do not rely on cancelling an ingest.
 

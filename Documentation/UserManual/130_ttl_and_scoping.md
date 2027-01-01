@@ -36,6 +36,8 @@ Until a collection is migrated, TTL data is silently omitted at ingest time (the
 
 ## Setting a TTL on ingested chunks
 
+The CLI sets both on any ingest, files and prepared text alike: `archon-search ingest --path ./docs --collection docs --ttl 86400 --scope team-a --scope team-b` (`--scope` is repeatable). The server checks the values and refuses with the same text on REST, MCP and CLI.
+
 TTL precedence: **per-request `chunk_ttl_seconds`** > **collection `default_ttl_seconds`** > **null (no expiry)**.
 
 ### Per-request TTL (REST)
@@ -203,7 +205,7 @@ The validator (`services/validators.py`) rejects these with HTTP 400 (`code: inv
 
 The same TTL and scoping parameters are available via the MCP endpoint; parameter names match REST exactly:
 
-- `ingest_file` / `ingest_directory` accept `chunk_ttl_seconds: int | null` and `chunk_scopes: list[str] | null`.
+- `ingest_file` / `ingest_directory` / `ingest_documents` accept `chunk_ttl_seconds: int | null` and `chunk_scopes: list[str] | null`.
 - `search` / `search_with_context` / `explain` accept `scope_filter: str | null`.
 
 All validation rules (TTL range, scope list size/length, `scope_filter` syntax, `scope_filter` + `graph_mode` incompatibility) apply identically. MCP errors use the `{"error": "...", "code": "..."}` shape instead of HTTP status codes. See [../Architecture/600_api_reference_or_public_interface.md](../Architecture/600_api_reference_or_public_interface.md) for the full MCP parameter table.

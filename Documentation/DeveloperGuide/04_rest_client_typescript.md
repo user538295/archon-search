@@ -113,9 +113,11 @@ export interface RouteResponse {
 export interface IngestRequest {
   collection: string;
   path?: string | null;
-  documents?: Array<Record<string, unknown>> | null;
+  documents?: Array<{ text: string; source_path: string }> | null;
+  // Folder paths only, e.g. "**/*.md".
+  glob_pattern?: string | null;
   // NOTE: server overwrites this from the `X-Ingested-By` header (default
-  // "archon-search-cli"). Setting it in the JSON body is a no-op — only the
+  // "http"; an unknown value is recorded as "http" too). Setting it in the JSON body is a no-op — only the
   // header is honoured. See routes_jobs.py / routes_collections.py.
   ingested_by?: string;
 }

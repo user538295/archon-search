@@ -363,7 +363,7 @@ The `maintenance.collection_health` block in `GET /status` is namespace-scoped t
 
 **Orphan cleanup takes > 60 s**: a WARNING is logged with the elapsed time. Increase `interval_hours` or reduce collection size. The pass still completes — the warning is advisory.
 
-**Failed ingest job not retried**: look the job up (`GET /jobs/{job_id}`, and `GET /jobs` for its path) and the maintenance log lines naming it. Only a `FAILED` path ingest submitted through `POST /ingest` is retried, and only while it is the newest job for its `{namespace}/{collection}/{source_path}`. Causes, in the order the pass checks them:
+**Failed ingest job not retried**: look the job up (`GET /jobs/{job_id}`, and `GET /jobs` for its path) and the maintenance log lines naming it. Only a `FAILED` path ingest submitted through `POST /ingest` is retried, and only while it is the newest job for its namespace, collection, path and `glob_pattern` (a newer job of the path without a pattern supersedes a patterned one too). Causes, in the order the pass checks them:
 
 - **No `source_path`** — an inline (`documents`) or `POST /collections/` ingest, or a pre-D5 job: never retried (DEBUG `skipping pre-D5 FAILED job`).
 - **Excluded collection** — the collection matches `[maintenance].exclude`: left `FAILED`, neither retried nor expired.
@@ -374,7 +374,7 @@ The `maintenance.collection_health` block in `GET /status` is namespace-scoped t
 - **`process_restart`** — it was running when the server died: expired, as a retry could re-enter the workload that killed the process (WARNING `was running when the previous process died`).
 - **Aged out / exhausted** — the original request is older than `retry_max_age_hours`, or the retries of the current submission (any status — a shutdown-interrupted one counts) reached `retry_max_attempts`: expired (WARNING `has aged out` / `has reached max retry attempts`).
 
-To retry anyway, re-submit the path with `POST /ingest` (with its original `chunk_scopes`, `chunk_ttl_seconds` and `X-Ingested-By`): a new submission starts a new chain with the full attempt budget.
+To retry anyway, re-submit the path with `POST /ingest` (with its original `glob_pattern`, `chunk_scopes`, `chunk_ttl_seconds` and `X-Ingested-By`): a new submission starts a new chain with the full attempt budget.
 
 **FTS index not found (`fts_optimized_at` stays null after a pass)**: the collection has no FTS index (never searched with FTS or no documents ingested). A WARNING is logged at the DEBUG level and the policy skips silently. Ingest at least one document and run a search to create the FTS index, then re-trigger.
 

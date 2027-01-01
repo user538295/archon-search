@@ -16,8 +16,10 @@ Flow:
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock
@@ -26,7 +28,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.types import IngestJob, IngestOptions, JobStatus
-from tests.integration.conftest import make_real_app
+from tests.integration._collection_helpers import stored_rows
+from tests.integration.conftest import (
+    JOBS_FILE_NAME,
+    hold_pipeline_write,
+    make_real_app,
+)
 
 pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("benchmark")]
 
@@ -234,3 +241,93 @@ def test_maintenanceRetry_replaysPattern_neverRetriesText(
         docs = client.get(f"/collections/{col}/documents", headers=headers).json()
         assert [Path(item["source_path"]).name for item in docs["items"]] == ["wanted.md"]
         assert job_store.get(text_job.job_id).status == JobStatus.FAILED
+
+
+def test_maintenanceRetry_runsWhileEveryIngestSlotIsHeld(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``[ingest].max_concurrent_tasks`` caps what clients start; a maintenance retry takes no slot and is not refused."""
+    target = tmp_path / "target.md"
+    target.write_text("# Retry\nThe retry must ingest this quokka document.\n", encoding="utf-8")
+    with make_real_app(
+        tmp_path, monkeypatch, maintenance_enabled=True, toml_content="[ingest]\nmax_concurrent_tasks = 1\n"
+    ) as (client, _cfg, api_key):
+        headers = _auth(api_key)
+        job_store = client.app.state.job_store
+
+        def post_text() -> Any:
+            body = {"collection": "holder", "documents": [{"text": "held text", "source_path": "/virtual/a.md"}]}
+            return client.post("/ingest", json=body, headers=headers)
+
+        entered, release = hold_pipeline_write(monkeypatch, "ingest_documents")
+        holding = post_text()
+        try:
+            assert holding.status_code == 202, holding.text
+            assert entered.wait(_POLL_TIMEOUT_S), "the holding ingest never reached the pipeline"
+            assert post_text().json()["code"] == "ingest_busy", "precondition: every slot is held"
+            failed = job_store.create(
+                namespace="default", source="user", path=str(target), collection="retried",
+                ingest_options=IngestOptions(submitted_path=str(target), ingested_by="http"),
+            )
+            job_store.update(failed.job_id, status=JobStatus.FAILED, error="test failure")
+
+            _run_maintenance_pass(client, headers)
+            _wait_for_done_retry(job_store)
+
+            assert job_store.get(holding.json()["job_id"]).status == JobStatus.RUNNING
+        finally:
+            release.set()
+        assert _wait_until(lambda: _job_with_status(job_store, holding.json()["job_id"], JobStatus.DONE))
+
+
+def test_maintenanceRetry_previousReleaseJobsFile_runsWithStoredOptions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """S41: rows written by the previous release (26.10.2296: ``ingest_options`` without ``glob_pattern``) are retried
+    with their stored options, and the retry rows keep that shape."""
+    file = tmp_path / "old.md"
+    file.write_text("# Old\nA job of the previous release names this quokka document.\n", encoding="utf-8")
+    folder = tmp_path / "old_folder"
+    folder.mkdir()
+    for name in ("a.md", "b.txt"):
+        (folder / name).write_text(f"{name} holds some text.\n", encoding="utf-8")
+    created = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
+
+    def old_row(job_id: str, collection: str, path: Path, options: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "job_id": job_id, "status": "FAILED", "created_at": created, "updated_at": created, "result": None,
+            "error": "ingest failed; see the server log for details", "namespace": "default", "progress": None,
+            "source": "user", "source_path": str(path.resolve()), "collection": collection, "retry_count": 0,
+            "ingest_options": {"submitted_path": str(path), **options},
+        }
+
+    scoped = {"ingested_by": "cli", "chunk_ttl_seconds": 3600, "chunk_scopes": ["team-a"]}
+    plain = {"ingested_by": "http", "chunk_ttl_seconds": None, "chunk_scopes": None}
+    jobs_file = tmp_path / JOBS_FILE_NAME
+    jobs_file.write_text(
+        json.dumps([old_row("old-file", "old_file", file, scoped), old_row("old-dir", "old_dir", folder, plain)]),
+        encoding="utf-8",
+    )
+
+    with make_real_app(tmp_path, monkeypatch, maintenance_enabled=True) as (client, _cfg, api_key):
+        job_store = client.app.state.job_store
+        before = datetime.now(UTC)
+
+        _run_maintenance_pass(client, _auth(api_key))
+
+        def done_retries() -> list[IngestJob]:
+            return [j for j in _maintenance_jobs(job_store) if j.status == JobStatus.DONE]
+
+        assert _wait_until(lambda: len(done_retries()) == 2), _maintenance_jobs(job_store)
+        after = datetime.now(UTC)
+
+        [row] = stored_rows(client, "old_file")
+        assert (row["ingested_by"], row["scopes"]) == ("cli", ["team-a"])
+        hour = timedelta(hours=1)
+        slack = timedelta(seconds=5)
+        assert before + hour - slack <= datetime.fromisoformat(row["expires_at"]) <= after + hour + slack
+        rows = stored_rows(client, "old_dir")
+        assert sorted(Path(r["source_path"]).name for r in rows) == ["a.md", "b.txt"]
+        assert {(r["ingested_by"], r["expires_at"]) for r in rows} == {("http", None)}
+
+    written = [r["ingest_options"] for r in json.loads(jobs_file.read_text()) if r.get("source") == "maintenance"]
+    assert len(written) == 2
+    assert all("glob_pattern" not in options for options in written), written

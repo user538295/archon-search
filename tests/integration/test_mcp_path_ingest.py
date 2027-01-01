@@ -1,5 +1,5 @@
-"""MCP ``ingest_file`` and ``ingest_directory`` load server paths by REST's rules (S11, S18, S21, S22, S33-S37), and
-``add_collection`` records ``mcp`` (S38)."""
+"""MCP ``ingest_file`` and ``ingest_directory`` load server paths by REST's rules (S11, S18, S21, S22, S33-S37), list a
+busy write with its path and reason (S25), and ``add_collection`` records ``mcp`` (S38)."""
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +16,7 @@ import httpx
 import pytest
 
 from archon_search.pipeline import SearchPipeline
+from archon_search.store import StoreBusyError
 from tests.integration._collection_helpers import make_folder, persisting, stored_rows
 from tests.integration.conftest import (
     make_real_app,
@@ -142,6 +143,29 @@ def test_mcpPathIngest_ttlScopesAndMcpRecorded(tmp_path: Path, monkeypatch: pyte
         job = mcp_tool_call(client, key, session, "add_collection", {"path": added})
         wait_for_job_done(client, job["job_id"], what="collection add")
         assert {row["ingested_by"] for row in stored_rows(client, job["collection"])} == {"mcp"}
+
+
+def test_mcpFolder_busyWrite_listedWithPathAndReason(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = _folder(tmp_path, "folder")
+    busy = str((folder / "2.txt").resolve())
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _, key):
+        store = client.app.state.search_store
+        write = store.ingest_chunks
+
+        async def ingest_chunks(collection: str, records: list[Any], **kwargs: Any) -> Any:
+            if records[0].source_path == busy:
+                raise StoreBusyError(timeout_s=1.0)
+            return await write(collection, records, **kwargs)
+
+        monkeypatch.setattr(store, "ingest_chunks", ingest_chunks)
+        results = mcp_tool_call(
+            client, key, mcp_initialize(client, key), "ingest_directory", {"collection": "docs", "path": str(folder)}
+        )
+
+    assert [(r["source_path"], r["status"], r["error"]) for r in results] == [
+        (str((folder / "1.txt").resolve()), "ok", None),
+        (busy, "error", "the collection was busy with another write; retry later"),
+    ]
 
 
 def _hold_writes(monkeypatch: pytest.MonkeyPatch, method: str) -> tuple[threading.Event, threading.Event]:

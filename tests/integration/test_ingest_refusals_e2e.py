@@ -1,6 +1,7 @@
 """What MCP ingest refuses, and what each interface records, on a real server: a call without a collection writes nothing
 (S18), a call over the ingest limit changes nothing (S30), and an added folder says which interface added it (S38).
-REST, the CLI and MCP refuse an unsafe pattern or path (S10, S20) and an oversized input (S23) with the same text."""
+REST, the CLI and MCP refuse an unsafe pattern or path (S10, S20), an oversized input (S23) and an invalid collection
+name (S19) with the same text."""
 from __future__ import annotations
 
 import json
@@ -186,10 +187,10 @@ class _ThreeInterfaces:
         self._tmp_path = tmp_path
         self._session = mcp_initialize(client, key)
 
-    def refusals(self, tool: str, source: dict[str, Any]) -> tuple[str, str, str]:
+    def refusals(self, tool: str, source: dict[str, Any], collection: str = "refused") -> tuple[str, str, str]:
         """``(REST detail, CLI error text, MCP error)`` of *source* (``path``/``glob_pattern`` or ``documents``)."""
         headers = {"Authorization": f"Bearer {self._key}"}
-        response = self._client.post("/ingest", json={"collection": "refused", **source}, headers=headers)
+        response = self._client.post("/ingest", json={"collection": collection, **source}, headers=headers)
         assert 400 <= response.status_code < 500, response.text
 
         if "documents" in source:
@@ -198,12 +199,12 @@ class _ThreeInterfaces:
             args = ["--path", source["path"]]
             if "glob_pattern" in source:
                 args += ["--glob-pattern", source["glob_pattern"]]
-        run = self._cli.invoke(main, ["ingest", *args, "--collection", "refused"], token=self._key)
+        run = self._cli.invoke(main, ["ingest", *args, "--collection", collection], token=self._key)
         assert run.exit_code == 1, run.output
         assert run.stderr.startswith("Error: "), run.stderr
 
         answer = mcp_tool_call(
-            self._client, self._key, self._session, tool, {"collection": "refused", **source}
+            self._client, self._key, self._session, tool, {"collection": collection, **source}
         )
         detail = response.json()["detail"]
         # ``file_too_large`` answers a coded object; its message is the text the other interfaces show.
@@ -277,6 +278,24 @@ def test_e2e_unsafePatternAndPath_nonAdminWithoutRoots_sameTextOnAllThree(
         interfaces = _ThreeInterfaces(client, cli, _NAMESPACE_TOKEN, tmp_path)
         assert interfaces.refusals("ingest_file", {"path": str(loose)}) == (_ROOTS_REQUIRED_DETAIL,) * 3
         _nothing_stored(client, (admin_key, _NAMESPACE_TOKEN), cfg)
+
+
+def test_e2e_invalidCollectionName_sameTextOnAllThree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """S19: a name nothing can be stored under, or unfit for a new collection, is refused with one text."""
+    loose = tmp_path / "loose.md"
+    loose.write_text("loose text\n")
+    detail = (
+        "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or "
+        "digit; a new name has no '__' and no trailing '_'"
+    )
+    with (
+        make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, cfg, key),
+        cli_against_app(client, key, monkeypatch) as cli,
+    ):
+        interfaces = _ThreeInterfaces(client, cli, key, tmp_path)
+        for name in ("bad name", "a__b", "trailing_"):
+            assert interfaces.refusals("ingest_file", {"path": str(loose)}, name) == (detail,) * 3, name
+        _nothing_stored(client, (key,), cfg)
 
 
 def test_e2e_oversizedFileAndDocument_refusedOnAllThree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -217,8 +217,8 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
 - `explain` — per-stage retrieval/reranking trace plus routing decision (mirrors `POST /explain` and `archon-search explain`)
 - `route` — pick the collections to search for a query: pinned names, routable names and a `pre_context` block for a decomposing model (mirrors `POST /route` and `archon-search route`)
-- `ingest_file` — index a single file into a collection
-- `ingest_directory` — recursively index a directory
+- `ingest_file` — index a single file on the server into a collection and wait for it (`collection` is required; mirrors `POST /ingest` and `archon-search ingest`)
+- `ingest_directory` — recursively index a directory, optionally narrowed by `glob_pattern`, with progress and one result per file
 - `ingest_documents` — add prepared text (`text` and `source_path` per document) to a collection, with no file behind it on the server (mirrors the `documents` input of `POST /ingest`)
 - `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
 - `get_collection_meta` — every detail of one collection, the same fields as `GET /collections/{name}`

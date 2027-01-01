@@ -259,6 +259,13 @@ def test_restIngest_pathAndSizeRefusals_likeMcp(tmp_path: Path, monkeypatch: pyt
                 [error] = response.json()["detail"]
                 message = error["msg"].removeprefix("Value error, ")
                 assert mcp(key, tool, {**body, field: value}) == {"error": message, "code": "invalid_parameter"}
+        # Both bad: REST lists both, MCP answers the first.
+        both = {"path": str(file), "chunk_ttl_seconds": 0, "chunk_scopes": [""]}
+        response = rest(key, both)
+        assert response.status_code == 422, response.text
+        first, _second = (error["msg"].removeprefix("Value error, ") for error in response.json()["detail"])
+        assert first.startswith("chunk_ttl_seconds "), first  # C1's field order: the expiry before the tags
+        assert mcp(key, "ingest_file", both) == {"error": first, "code": "invalid_parameter"}
         assert _jobs(client) == []
 
         not_found = f"path does not exist or is not a file/directory: {missing}"

@@ -82,7 +82,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 
 ### Phase D — Ingest and collection lifecycle
 
-- [ ] **S16 Ingest**: converge (D1, D6); REST `documents` input gets MCP and CLI equivalents or a recorded waiver. `add_collection` records `ingested_by` `"http"` like the MCP ingest tools today; switch it to `"mcp"` together with them.
+- [x] **S16 Ingest**: converge (D1, D6). REST, MCP and `ingest` load server files and prepared text through one `IngestService` by the same rules; MCP gains `ingest_documents` and requires a collection, the CLI gains `--documents`, `--glob-pattern`, `--ttl` and `--scope`, REST gains `glob_pattern`, every item not added is listed, and the MCP ingest tools and `add_collection` record `ingested_by` `"mcp"`. [Brief](./15_ingest-brief.md), [Plan](./15_ingest-team-plan.md), [Tasks](./15_ingest-tasks.md)
 - [ ] **S17 Reindex**: MCP new.
 - [ ] **S18 Reindex metadata**: MCP new.
 - [ ] **S19 Migrate (with pending)**: MCP new.

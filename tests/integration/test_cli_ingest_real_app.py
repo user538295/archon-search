@@ -101,6 +101,8 @@ def test_cliRefusals_sameTextAsRest(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     link.symlink_to(file)
     documents = tmp_path / "documents.json"
     documents.write_text(json.dumps([{"text": "x", "source_path": "/virtual/a.md"}]))
+    empty = tmp_path / "empty.json"
+    empty.write_text("[]")
     big = tmp_path / "big.txt"
     big.write_bytes(b"x" * (1024 * 1024 + 1))
     needs_folder = "glob_pattern applies to a directory path only"
@@ -138,6 +140,7 @@ def test_cliRefusals_sameTextAsRest(tmp_path: Path, monkeypatch: pytest.MonkeyPa
             422,
             "chunk_scopes must have at most 100 items, got 101",
         ),
+        (["--documents", str(empty)], {"documents": []}, 422, "documents must not be empty"),
         (["--path", str(link)], {"path": str(link)}, 400, "path is unsafe: symlink_path"),
         (["--path", str(big)], {"path": str(big)}, 413, "File size 2 MB exceeds the configured limit of 1 MB"),
     ]

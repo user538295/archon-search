@@ -262,7 +262,7 @@ See [`90_export_import.md`](./90_export_import.md) for the full export/import wo
 `GET /status` reports `failed_expired_ingest_count > 0`, or `archon-search status` shows a count with a re-ingest hint. A `FAILED_EXPIRED` job failed and either aged past `retry_max_age_hours` (counted from the original request, not from each retry) or exhausted `retry_max_attempts`, or was never eligible for a retry — saved by an older server (no stored request), failed after you cancelled it, or failed `process_restart` (running when the server died); it is never retried automatically. Re-submit the ingests you still need.
 
 1. **List them**: `GET /jobs?status=FAILED_EXPIRED`. Each job's `error` is a short failure summary — an unexpected failure reads `ingest failed; see the server log for details`, so look up the job id in the server log for the cause; `source_path` is the original file. (`result` is `null` for failed jobs.)
-2. **Re-ingest** after fixing the root cause: `archon-search ingest <path>` (or `POST /ingest`).
+2. **Re-ingest** after fixing the root cause: `archon-search ingest --path <path> --collection <name>` (or `POST /ingest`).
 3. **Tune retry policy**: raise `[maintenance].retry_max_age_hours` (default 72) or `retry_max_attempts` (default 3). The `[maintenance]` section is read once at startup, so restart the server for a change to take effect. Raising a limit never revives a `FAILED_EXPIRED` job — it applies only to jobs still `FAILED`; re-submit the expired ones (step 2).
 
 ## Symptom: a sync reports a collection skipped as busy
@@ -276,7 +276,7 @@ These came with the 2026-10-25 hardening (see `BREAKING.md`):
 - **`403 {"detail": "this operation requires an admin API key"}`** — `POST /keys/rotate`, `POST /sync`, `POST /backup/trigger`, `POST /maintenance/trigger`, `POST /collections/`, `DELETE /collections/{name}` of a folder in `[collections].collections`, `GET /telemetry/*` and the MCP `add_collection` and `rotate_key` tools (and `delete_collection` of such a folder) need the default key or another admin key. A namespace key or `[namespaces]` token gets `403`. `a non-admin API key can only manage keys in its own namespace` means a key call named another namespace or asked for `admin`.
 - **`400 path is unsafe: path-based ingest by this API key needs the operator to set [ingest].allowed_roots; send the content as inline documents instead`** — a non-admin key cannot ingest by path until the operator sets `[ingest].allowed_roots`; see [`50_ingestion_and_collections.md`](./50_ingestion_and_collections.md#letting-a-team-key-ingest-by-path). `outside_allowed_roots`, `denied_location` and `symlink_path` (the `path` itself is a symlink: send the real path) are the other reasons.
 - **`413 request_body_too_large`** — the body exceeds `[server].max_request_body_mb` (default 32), refused before authentication. A file over `[ingest].max_file_mb` (default 100) is a `413 file_too_large`.
-- **`503 ingest_busy` with `Retry-After`** — `[ingest].max_concurrent_tasks` (default 4) ingest jobs are already running; retry after the delay.
+- **`503 ingest_busy` with `Retry-After`** — `[ingest].max_concurrent_tasks` (default 4) ingests (REST and `add_collection` jobs, and MCP ingest calls) are already running; retry after the delay. MCP answers `{"code": "ingest_busy"}`.
 - **`collection name is not available to this namespace`** — the collection name belongs to another namespace; pick another name (admin included).
 - **`/docs` or `/redoc` is `404`, `/openapi.json` is `401`** — set `[server].docs_enabled = true` to serve them without authentication, or send a Bearer token to `/openapi.json`.
 - **Files under `node_modules`, `venv`, `site-packages` or a hidden directory are no longer indexed** by directory ingest.
@@ -285,8 +285,8 @@ These came with the 2026-10-25 hardening (see `BREAKING.md`):
 
 `IngestResult.warnings` (or `GET /jobs/{id}` result) contains a message about an ACL sidecar. A `.acl` sidecar next to the document was skipped for exceeding the 64 KB limit (or is a symlink, is not UTF-8, or cannot be read); since 2026-10-25 the document is ingested **deny-all** (`acl: []`, no namespace can see it), not open — a declared ACL that cannot be used fails closed. Fix the sidecar and re-ingest to make the document visible.
 
-1. **Check `archon-search ingest <path>` stderr** — sidecar warnings are printed there.
-2. **Check `GET /jobs/{id}`** — the job `result` includes a `warnings` list naming the oversized file.
+1. **Check the ingest results** — the CLI prints no sidecar warnings; MCP ingest results carry them in `warnings`.
+2. **Check `GET /jobs/{id}`** (or `archon-search jobs show <id>`) — the job `result` includes a `warnings` list naming the oversized file.
 3. **Resolution**: shrink the sidecar (64 KB ≈ 2500 entries at 25 chars each), or use front-matter `_acl` in the document for small ACL lists. See [`../SecurityGuide/03_authorization_and_acl.md`](../SecurityGuide/03_authorization_and_acl.md).
 
 ## Related documents

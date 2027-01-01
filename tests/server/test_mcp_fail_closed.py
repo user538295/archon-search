@@ -16,6 +16,7 @@ import archon_search.server.mcp as mcp_module
 from archon_search.collection_meta import CollectionMeta
 from archon_search.services.authz import ADMIN_REQUIRED_DETAIL, FORBIDDEN_CODE
 from tests._fastmcp_stub import stub_collections_store
+from tests._mcp_ingest_state import ingest_app_state
 
 pytestmark = pytest.mark.usefixtures("real_mcp_auth_context")
 
@@ -28,6 +29,8 @@ _REFUSED_TOOLS = [
     ("route", {"query": "x"}),
     ("delete_document", {"doc_id": "d", "collection": "docs"}),
     ("ingest_file", {"path": "/tmp/x.md", "collection": "docs"}),
+    ("ingest_directory", {"path": "/tmp", "collection": "docs"}),
+    ("ingest_documents", {"documents": [{"text": "x", "source_path": "/tmp/x.md"}], "collection": "docs"}),
 ]
 
 
@@ -42,7 +45,8 @@ def _pipeline() -> MagicMock:
 @pytest.mark.parametrize(("tool", "arguments"), _REFUSED_TOOLS)
 async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool: str, arguments: dict) -> None:
     pipeline = _pipeline()
-    app = mcp_module.create_app(pipeline)
+    # With the server state, as the app builds it: the ingest tools would reach the pipeline but for the refusal.
+    app = mcp_module.create_app(pipeline, app_state=ingest_app_state(pipeline))
 
     async with Client(app) as client:
         with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
@@ -55,6 +59,9 @@ async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool:
     pipeline.store.list_documents.assert_not_called()
     pipeline.store.list_expiring_documents.assert_not_called()
     pipeline.delete_document.assert_not_called()
+    pipeline.ingest_file.assert_not_called()
+    pipeline.ingest_directory.assert_not_called()
+    pipeline.ingest_documents.assert_not_called()
 
 
 async def test_a_refused_call_logs_no_traceback(caplog: pytest.LogCaptureFixture) -> None:

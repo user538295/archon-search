@@ -48,10 +48,11 @@ enabled = true
 
 # Wall-clock bound (seconds) on one PDF / image conversion; the worker is replaced on timeout. 0 (the default)
 # means no bound: a slow conversion is never abandoned, but a wedged one (malformed or hostile PDF) holds the
-# parse worker and, for REST ingest, an ingest slot until the server restarts (after max_concurrent_tasks of them
-# every REST ingest gets 503; MCP, watcher and sync ingests take no slot and block on the parse lock), so set a
-# generous bound such as 3600 if you ingest untrusted files; the first parse of a fresh worker (spawn, docling
-# import, model load) counts against it.
+# parse worker and, for REST and MCP ingest, an ingest slot until the server restarts (after max_concurrent_tasks
+# of them every REST and MCP ingest is refused as busy; watcher and sync ingests take no slot and block on the parse
+# lock), so set a generous bound such as 3600 if
+# you ingest untrusted files; the first parse of a fresh worker (spawn, docling import, model load) counts
+# against it.
 # parse_timeout_seconds = 0
 # Seconds added to a positive parse_timeout_seconds per MiB of the file, so a large scanned PDF is judged by its
 # size (a 100 MiB scan converts in about 6 min, 380 s, on a Mac's CPU, where docling runs). 0 keeps the bound
@@ -63,8 +64,9 @@ enabled = true
 # max_zip_uncompressed_mb = 512
 # Most files one directory ingest enumerates; a larger tree is refused.
 # max_discovered_files = 100000
-# Ingest jobs (POST /ingest, POST /collections/) running at once across all collections.
-# A further request is refused with 503 code ingest_busy and a Retry-After header.
+# Ingests running at once across all collections: POST /ingest and POST /collections/ jobs, the MCP add_collection
+# tool, and every MCP ingest call (which holds its slot until it ends). A further request is refused with code
+# ingest_busy (REST: 503 with a Retry-After header). Maintenance retries run outside the limit.
 # max_concurrent_tasks = 4
 
 # PDFs and images are parsed (and OCR'd) in a separate worker process. The worker exits

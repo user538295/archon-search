@@ -110,13 +110,13 @@ job = r.json()
 
 The path must not already be registered (returns `409 {"detail": "collection already registered"}`). The collection takes the folder's name, or a longer one when another configured folder holds it (`b/docs` beside `a/docs` is `b_docs`); the name must be free in every namespace (`409 {"detail": "collection name already registered"}`) and storable (`409 {"detail": "the folder's collection name is not valid or is longer than 64 characters"}`). The job's `collection` field is the saved name.
 
-You can attach an `X-Ingested-By` header so the job log shows the calling system:
+You can attach an `X-Ingested-By` header to label the stored chunks' `ingested_by`. Only `cli`, `http`, `watcher`, `reindex` and `mcp` are kept; a missing or unknown value is recorded as `http`:
 
 ```python
 client.post(
     "/collections/",
     json={"path": "/Users/me/docs/specs"},
-    headers={"X-Ingested-By": "my-tool/1.0"},
+    headers={"X-Ingested-By": "cli"},
 )
 ```
 
@@ -140,15 +140,16 @@ def wait_for_job(job_id: str, timeout: float = 300.0) -> dict:
 
 `DELETE /jobs/{job_id}` is idempotent: terminal jobs return `200` with the unchanged record; a `QUEUED` export, import or migration job (one waiting for a slot, a resumed job included) has not started and is settled `CANCELLED` at once with `200`; `PENDING` and `RUNNING` jobs transition to `CANCELLING` and return `202` (as does a repeat on a `CANCELLING` job). A migration that is `RUNNING` or `CANCELLING`, and a community-rebuild or metadata-reindex job that is not finished, return `409` (for example `{"detail": "a running migration cannot be cancelled; it cannot stop safely"}`) and are left unchanged: their tasks cannot stop safely. A non-terminal sync job (`kind: "sync"`) cannot be cancelled and returns `409` `{"detail": "a sync cannot be cancelled"}` (so does a non-terminal description job, `job_type: "description"`: `{"detail": "a description job cannot be cancelled"}`) — wait for it with `wait_for_job` instead (a sync row an older server left `QUEUED` is marked `FAILED` when the server starts, a legacy `PENDING` one by the next `POST /sync`).
 
-## Standalone ingest (existing collection)
+## Standalone ingest
 
-`POST /ingest` enqueues an ingest into an already-registered collection. The body schema (`IngestRequest`) supports either a path on disk or an inline document list:
+`POST /ingest` enqueues an ingest into the named collection, which need not be registered: a new one is created (a new name must not contain `__` or end in `_`). The body schema (`IngestRequest`) takes exactly one of a path on the server host or an inline document list, plus optional `glob_pattern` (folder paths only), `chunk_ttl_seconds` and `chunk_scopes`:
 
 ```python
 # Ingest from a directory
 r = client.post("/ingest", json={
     "collection": "code-archon-search",
     "path": "/Users/me/repos/archon-search/docs",
+    "glob_pattern": "**/*.md",
 })
 r.raise_for_status()  # 202
 job = r.json()
@@ -157,12 +158,14 @@ job = r.json()
 r = client.post("/ingest", json={
     "collection": "scratch",
     "documents": [
-        {"doc_id": "note-1", "text": "hello world", "source_path": "memory://note-1"},
+        {"text": "hello world", "source_path": "/notes/note-1.txt"},  # absolute, no "..", need not exist
     ],
 })
 ```
 
 `ingested_by` is taken from the `X-Ingested-By` header: the JSON body field is always overwritten by the header value, and a missing or unknown header records `"http"` (`routes_jobs.py`, `parse_ingested_by_header` in `server/_ingested_by.py`).
+
+A finished job is `DONE` even when some items were not added: check `job["result"].get("file_results")`, which lists each one with `source_path` and `error`.
 
 ## Searching
 
