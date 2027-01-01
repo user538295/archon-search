@@ -386,7 +386,7 @@ flowchart LR
         - #integration_test — `test_rebuild_restIngestAdmissionAndMcpIngest_refused_noJob` — S23
         - #integration_test — `test_rebuild_watcherAndMaintenance_syncAfterJob_retryNotUsed` — S24
 
-- [ ] **BE-14** — Read search, explain and export through one helper that never spans a switch #backend-role
+- [x] **BE-14** — Read search, explain and export through one helper that never spans a switch #backend-role
     - Use Case (with Frameworks & Drivers) · 10.0h
     - needs BE-9 · completes C3, S6, S7, S26
     - `readConsistent` in the store, over BE-9's switch sequence; [search_service.py](../../../archon_search/services/search_service.py) and [explain_service.py](../../../archon_search/services/explain_service.py) wrap the whole read, row lookup to last chunk read. A multi-collection call nests the helper once per named collection, because the pipeline reads every row's model itself; routed explain wraps only the collections it chose, not every candidate it ranked. A rerun re-reads the row and reuses no routing vector of another model. The export task of [routes_export.py](../../../archon_search/server/routes_export.py) restarts its archive and progress on a rerun.

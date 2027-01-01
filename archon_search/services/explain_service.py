@@ -10,6 +10,9 @@ failure: the embedder wait has **no budget** (the cache call returns a lazy embe
 and nothing here bounds it; a call that waits for another call's ``make_embedder`` gives up after the cache's own 120 s) and
 never degrades to keyword-only, and HyDE runs warm, capped only at its own 30 s.
 
+Each read of chunks runs through the store's ``read_consistent`` (a routed call for the chosen collection only), so the
+query vector and the stored vectors are of one model however a model switch falls: a run that crossed one is repeated.
+
 Every failure is a :class:`ServiceError`; nothing transport-specific is accepted or raised (``CancelledError`` and every other
 ``BaseException`` pass through, so a client abort still cancels the wait and the provider call).  A failure with a cause is
 logged here with its exception, under explain's own event texts, because a :class:`ServiceError` carries none.  The stage timings span the
@@ -180,7 +183,7 @@ class ExplainService:
         collection = normalized.collection
         if collection is not None:
             return await self._timed(
-                self._run_pinned(normalized, collection, caller.namespace),
+                self._read_collection(normalized, collection, caller.namespace, routing=None, routing_vector=None),
                 label=collection,
                 logs=_pinned_failure_logs(collection),
                 request_start=request_start,
@@ -261,20 +264,24 @@ class ExplainService:
             timeout=_SEARCH_TIMEOUT_SECONDS,
             failure_kind=ServiceErrorKind.EXPLAIN_FAILED,
         )
-        result = await _guard_stage(
-            self._pipeline.explain(
-                command.query,
-                collections=list(collections),
-                top_k=command.top_k,
-                rerank=command.rerank,
-                namespace=namespace,
-                query_vector=hyde.vector,
-                embedder=None,
-                rag_fusion=command.rag_fusion,
-                rag_fusion_generator=self._rag_fusion_generator,
-                rag_fusion_config=self._config.rag_fusion,
-                scope_filter=command.scope_filter,
-            )
+        # The pipeline reads the rows itself, so the switch-free read starts there.
+        result = await self._pipeline.store.model_switch.read_consistent_each(
+            collections,
+            lambda: _guard_stage(
+                self._pipeline.explain(
+                    command.query,
+                    collections=list(collections),
+                    top_k=command.top_k,
+                    rerank=command.rerank,
+                    namespace=namespace,
+                    query_vector=hyde.vector,
+                    embedder=None,
+                    rag_fusion=command.rag_fusion,
+                    rag_fusion_generator=self._rag_fusion_generator,
+                    rag_fusion_config=self._config.rag_fusion,
+                    scope_filter=command.scope_filter,
+                )
+            ),
         )
         return _build_outcome(
             result,
@@ -288,6 +295,8 @@ class ExplainService:
     async def _run_routed(
         self, command: ExplainCommand, namespace: str, failure_logs: _RoutedFailureLogs
     ) -> ExplainOutcome:
+        # Taken before the rows are read: tells whether the chosen one still holds when its chunks are read.
+        sequences = self._pipeline.store.model_switch.switch_sequences()
         try:
             # Already namespace-filtered, which is the collection-level ACL boundary: routing never sees another tenant's.
             all_meta = await self._pipeline.get_all_collections_meta(namespace=namespace)
@@ -307,13 +316,13 @@ class ExplainService:
             chosen_below_threshold=chosen_score is None or chosen_score < threshold,
             candidates=tuple(RoutingCandidate(meta.name, score) for meta, score in ranked),
         )
-        return await self._explain_collection(
+        return await self._read_collection(
             command,
             chosen_meta.name,
             namespace,
-            resolve_active_model(chosen_meta, self._config),
             routing=routing,
             routing_vector=routing_vector,
+            ranked_row=(chosen_meta, sequences),
         )
 
     async def _rank(
@@ -333,16 +342,38 @@ class ExplainService:
         except Exception as exc:
             raise ServiceError(ServiceErrorKind.ROUTING_UNAVAILABLE) from exc
 
-    async def _run_pinned(self, command: ExplainCommand, collection: str, namespace: str) -> ExplainOutcome:
-        meta = await lookup_collection(self._pipeline, collection, namespace)
-        return await self._explain_collection(
-            command,
-            collection,
-            namespace,
-            resolve_active_model(meta, self._config),
-            routing=None,
-            routing_vector=None,
-        )
+    async def _read_collection(
+        self,
+        command: ExplainCommand,
+        collection: str,
+        namespace: str,
+        *,
+        routing: RoutingRecord | None,
+        routing_vector: list[float] | None,
+        ranked_row: tuple[CollectionMeta, dict[str, int]] | None = None,
+    ) -> ExplainOutcome:
+        """Look *collection* up and explain it, in one read no model switch overlaps.
+
+        A routed call passes as *ranked_row* the row routing ranked and the switch sequences from before it was read:
+        that row is used unless a switch has touched the collection since, and is looked up again otherwise.
+        """
+        switches = self._pipeline.store.model_switch
+
+        async def read() -> ExplainOutcome:
+            if ranked_row is not None and not switches.switched_since(collection, ranked_row[1]):
+                meta = ranked_row[0]
+            else:
+                meta = await lookup_collection(self._pipeline, collection, namespace)
+            return await self._explain_collection(
+                command,
+                collection,
+                namespace,
+                resolve_active_model(meta, self._config),
+                routing=routing,
+                routing_vector=routing_vector,
+            )
+
+        return await switches.read_consistent(collection, read)
 
     async def _explain_collection(
         self,

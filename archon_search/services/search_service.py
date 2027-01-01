@@ -5,8 +5,10 @@ the collection up in the caller's namespace and select its embedder through the 
 :data:`_EMBEDDER_LOAD_WAIT_TIMEOUT_SECONDS`, then degrading to full-text-only) -- the single path -- or fan out over
 ``collections`` with the pipeline's global embedder (a model-mismatched collection is excluded with its reason, never an
 error) -- the multi path.  Both then warm the models, resolve HyDE and RAG Fusion, run the pipeline under the search budget
-and derive the response fields once.  Every failure is a :class:`ServiceError`; nothing transport-specific is accepted or
-raised (``CancelledError`` is never swallowed, so a client abort still cancels the search and its provider call).  Each
+and derive the response fields once.  Each read of chunks runs through the store's ``read_consistent``, so the query
+vector and the stored vectors are of one model however a model switch falls: a run that crossed one is repeated.  Every
+failure is a :class:`ServiceError`; nothing transport-specific is accepted or raised (``CancelledError`` is never
+swallowed, so a client abort still cancels the search and its provider call).  Each
 outcome is recorded once through the existing ``TelemetryEntry`` factories (``search`` for a single success and for every
 error, ``search_multi`` for a multi success; ``search_with_context`` for its own success and errors), and each failure is
 logged here with its exception, because a :class:`ServiceError` carries none.
@@ -20,6 +22,7 @@ import asyncio
 import logging
 import time
 from dataclasses import dataclass
+from functools import partial
 from typing import TYPE_CHECKING, Final, Literal, NamedTuple
 
 from archon_search._types import ChunkRecord, ExcludedCollection, SearchResult
@@ -165,6 +168,31 @@ class SearchWithContextOutcome:
     include_metadata: bool
 
 
+class _SearchBudget:
+    """The one search budget of a request, however often a model switch makes it repeat its read.
+
+    It starts when the pipeline is first called: the steps before that call (lookup, warm-up, HyDE) are outside it on the
+    first attempt and inside it on a repeat.  ``_SEARCH_TIMEOUT_SECONDS`` is read at call time.
+    """
+
+    __slots__ = ("_deadline",)
+
+    def __init__(self) -> None:
+        self._deadline: float | None = None
+
+    @property
+    def left(self) -> float:
+        """Seconds a step may still take: all of the budget until it has started."""
+        return _SEARCH_TIMEOUT_SECONDS if self._deadline is None else self._deadline - time.monotonic()
+
+    def start(self) -> float:
+        """The seconds left, for a pipeline call; the first one starts the budget."""
+        left = self.left
+        if self._deadline is None:
+            self._deadline = time.monotonic() + left
+        return left
+
+
 class SearchService:
     """Runs a search for a resolved caller.  One class and one code path; each adapter builds its own instance."""
 
@@ -236,13 +264,17 @@ class SearchService:
         if collection is None or context_window is None:
             raise AssertionError("normalize_search_with_context_command guarantees a collection and a window")
         try:
-            meta = await lookup_collection(self._pipeline, collection, caller.namespace)
-            outcome = await self._run_with_stage_timings(
+            outcome = await self._run_on_collection(
                 _SWC_ENDPOINT,
                 collection,
-                map_failures(
-                    self._search_collection_with_context(normalized, collection, context_window, caller.namespace, meta),
-                    fallback=ServiceErrorKind.INTERNAL,
+                caller.namespace,
+                partial(
+                    self._search_collection_with_context,
+                    normalized,
+                    collection,
+                    context_window,
+                    caller.namespace,
+                    _SearchBudget(),
                 ),
             )
         except ServiceError as error:
@@ -264,13 +296,11 @@ class SearchService:
         self, command: SearchCommand, collection: str, namespace: str, request_start: float
     ) -> SearchOutcome:
         try:
-            meta = await lookup_collection(self._pipeline, collection, namespace)
-            outcome = await self._run_with_stage_timings(
+            outcome = await self._run_on_collection(
                 _ENDPOINT,
                 collection,
-                map_failures(
-                    self._search_collection(command, collection, namespace, meta), fallback=ServiceErrorKind.INTERNAL
-                ),
+                namespace,
+                partial(self._search_collection, command, collection, namespace, _SearchBudget()),
             )
         except ServiceError as error:
             self._report_failure(_ENDPOINT, error, _single_failure_logs(collection), elapsed_ms(request_start))
@@ -299,6 +329,30 @@ class SearchService:
             raise
         self._record_multi_success(collections, outcome, elapsed_ms(request_start))
         return outcome
+
+    async def _run_on_collection[T](
+        self,
+        endpoint: EndpointKind,
+        collection: str,
+        namespace: str,
+        search: Callable[[CollectionMeta], Awaitable[T]],
+    ) -> T:
+        """Look *collection* up and run *search* on its row, in one read no model switch overlaps.
+
+        The stage timings are one record for the request, repeats included.  The first lookup is outside them (an unknown
+        collection logs none); the row is looked up again only if a switch has touched the collection since.
+        """
+        switches = self._pipeline.store.model_switch
+        sequences = switches.switch_sequences()
+        first_row = await lookup_collection(self._pipeline, collection, namespace)
+
+        async def read() -> T:
+            meta = first_row
+            if switches.switched_since(collection, sequences):
+                meta = await lookup_collection(self._pipeline, collection, namespace)
+            return await map_failures(search(meta), fallback=ServiceErrorKind.INTERNAL)
+
+        return await self._run_with_stage_timings(endpoint, collection, switches.read_consistent(collection, read))
 
     async def _run_with_stage_timings[T](self, endpoint: EndpointKind, collection: str, run: Awaitable[T]) -> T:
         """Await *run* (the search stages), logging their timings (flag permitting) on success and on every ``Exception``."""
@@ -367,7 +421,7 @@ class SearchService:
         enqueue(logger, self._telemetry_writer, build_entry)
 
     async def _search_collection(
-        self, command: SearchCommand, collection: str, namespace: str, meta: CollectionMeta
+        self, command: SearchCommand, collection: str, namespace: str, budget: _SearchBudget, meta: CollectionMeta
     ) -> SearchOutcome:
         pipeline = self._pipeline
         prepared = await self._prepare_embedding(
@@ -376,6 +430,7 @@ class SearchService:
             hyde=command.hyde,
             rag_fusion=command.rag_fusion,
             graph_mode=command.graph_mode,
+            budget=budget,
         )
         # ``run_within_budget``, not a bare ``asyncio.wait_for``: since 3.11 ``asyncio.TimeoutError`` is the builtin
         # ``TimeoutError`` (an ``OSError``), so a socket ETIMEDOUT raised inside the store would be mapped to a timeout.
@@ -396,7 +451,7 @@ class SearchService:
                 fts_only=prepared.fts_only,
                 **_top_k_kwargs(command.top_k),
             ),
-            timeout=_SEARCH_TIMEOUT_SECONDS,
+            timeout=budget.start(),
         )
         return _build_outcome(
             result,
@@ -414,11 +469,12 @@ class SearchService:
         collection: str,
         context_window: int,
         namespace: str,
+        budget: _SearchBudget,
         meta: CollectionMeta,
     ) -> SearchWithContextOutcome:
         pipeline = self._pipeline
         prepared = await self._prepare_embedding(
-            meta, command.query, hyde=command.hyde, rag_fusion=command.rag_fusion, graph_mode=None
+            meta, command.query, hyde=command.hyde, rag_fusion=command.rag_fusion, graph_mode=None, budget=budget
         )
         # ONE budget around the search and the neighbour fetch together (nothing partial on timeout).
         result = await run_within_budget(
@@ -438,7 +494,7 @@ class SearchService:
                 fts_only=prepared.fts_only,
                 **_top_k_kwargs(command.top_k),
             ),
-            timeout=_SEARCH_TIMEOUT_SECONDS,
+            timeout=budget.start(),
         )
         derived = _build_outcome(
             result.pipeline_result,
@@ -483,25 +539,33 @@ class SearchService:
             rag_fusion=command.rag_fusion,
             graph_mode=command.graph_mode,
             fts_only=warmup.fts_only,
-        )
-        # Same overall budget as the single path: ``search_many``'s own fan-out timeout bounds the per-collection legs only.
-        result = await run_within_budget(
-            pipeline.search_many(
-                command.query,
-                list(collections),
-                namespace=namespace,
-                query_vector=hyde_outcome.vector,
-                rag_fusion=command.rag_fusion,
-                rag_fusion_generator=self._rag_fusion_generator,
-                rag_fusion_config=self._config.rag_fusion,
-                filters=command.filters,
-                graph_mode=command.graph_mode,
-                scope_filter=command.scope_filter,
-                rerank=warmup.rerank,
-                fts_only=warmup.fts_only,
-                **_top_k_kwargs(command.top_k),
-            ),
             timeout=_SEARCH_TIMEOUT_SECONDS,
+        )
+        # ``search_many`` reads the rows itself, so the switch-free read starts there: HyDE's global-model vector does
+        # not depend on them and is not asked for again on a rerun.
+        budget = _SearchBudget()
+        result = await pipeline.store.model_switch.read_consistent_each(
+            collections,
+            # Same overall budget as the single path: ``search_many``'s own fan-out timeout bounds the per-collection
+            # legs only.
+            lambda: run_within_budget(
+                pipeline.search_many(
+                    command.query,
+                    list(collections),
+                    namespace=namespace,
+                    query_vector=hyde_outcome.vector,
+                    rag_fusion=command.rag_fusion,
+                    rag_fusion_generator=self._rag_fusion_generator,
+                    rag_fusion_config=self._config.rag_fusion,
+                    filters=command.filters,
+                    graph_mode=command.graph_mode,
+                    scope_filter=command.scope_filter,
+                    rerank=warmup.rerank,
+                    fts_only=warmup.fts_only,
+                    **_top_k_kwargs(command.top_k),
+                ),
+                timeout=budget.start(),
+            ),
         )
         return _build_outcome(
             result,
@@ -514,7 +578,14 @@ class SearchService:
         )
 
     async def _prepare_embedding(
-        self, meta: CollectionMeta, query: str, *, hyde: bool, rag_fusion: bool, graph_mode: str | None
+        self,
+        meta: CollectionMeta,
+        query: str,
+        *,
+        hyde: bool,
+        rag_fusion: bool,
+        graph_mode: str | None,
+        budget: _SearchBudget,
     ) -> _PreparedEmbedding:
         """Select the collection's embedder, warm the models and resolve HyDE: all a search needs before its budget starts.
 
@@ -527,7 +598,13 @@ class SearchService:
         warmup = await warmup_for_search(self._pipeline, embedder)
         fts_only = warmup.fts_only or selected.cold
         hyde_outcome = await self._resolve_hyde(
-            query, embedder, hyde=hyde, rag_fusion=rag_fusion, graph_mode=graph_mode, fts_only=fts_only
+            query,
+            embedder,
+            hyde=hyde,
+            rag_fusion=rag_fusion,
+            graph_mode=graph_mode,
+            fts_only=fts_only,
+            timeout=budget.left,
         )
         return _PreparedEmbedding(
             embedder=embedder,
@@ -546,11 +623,9 @@ class SearchService:
         rag_fusion: bool,
         graph_mode: str | None,
         fts_only: bool,
+        timeout: float,
     ) -> HyDEOutcome:
-        """Resolve the request's HyDE vector with *embedder* through the shared step; a failure is ``hyde_failed``.
-
-        The timeout is read from this module's ``_SEARCH_TIMEOUT_SECONDS`` at call time.
-        """
+        """Resolve the request's HyDE vector with *embedder* through the shared step; a failure is ``hyde_failed``."""
         return await resolve_hyde(
             query,
             embedder,
@@ -560,7 +635,7 @@ class SearchService:
             fts_only=fts_only,
             config=self._config,
             generator=self._hyde_generator,
-            timeout=_SEARCH_TIMEOUT_SECONDS,
+            timeout=timeout,
             failure_kind=ServiceErrorKind.HYDE_FAILED,
         )
 

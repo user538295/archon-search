@@ -5,13 +5,18 @@ the collection row together, so a switch tags the table version, replaces the ve
 drops the tag. The tag names the job and the promoting row write clears the row's ``reindex_job_id``, so one rule holds
 after any failed or interrupted switch (:meth:`ModelSwitchStore.settle`): while the row still points to the tag's job,
 the tagged version is restored; otherwise the switch landed and the table stays as it is.
+
+Between the two commits the vectors and the row disagree on the model, so every reader that pairs them runs its read
+through :meth:`ModelSwitchStore.read_consistent`.
 """
 from __future__ import annotations
 
+import asyncio
 import logging
-from collections.abc import AsyncIterator, Iterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import TYPE_CHECKING
 from uuid import uuid4
 
@@ -62,6 +67,8 @@ class ModelSwitchStore:
         self._store = store
         # Per casefolded name, as the collection locks: see ``switch_sequence``.
         self._sequences: dict[str, int] = {}
+        # Set when the running switch or restore of a casefolded name ends; no entry while none runs.
+        self._switch_ended: dict[str, asyncio.Event] = {}
         # Casefolded names marked by ``mark_rebuilding``. In memory only: a restart has no rebuild running.
         self._rebuilding: set[str] = set()
         self._in_place_migrations = 0
@@ -117,6 +124,16 @@ class ModelSwitchStore:
         """
         return self._sequences.get(collection.casefold(), 0)
 
+    def switch_sequences(self) -> dict[str, int]:
+        """The sequence of every collection that has switched, to hand to :meth:`switched_since` later."""
+        return dict(self._sequences)
+
+    def switched_since(self, collection: str, sequences: dict[str, int]) -> bool:
+        """Whether a row of *collection* read just after *sequences* were taken may name another model by now: a switch
+        was running then, or one has started since."""
+        then = sequences.get(collection.casefold(), 0)
+        return then % 2 == 1 or self.switch_sequence(collection) != then
+
     @contextmanager
     def _running(self, collection: str) -> Iterator[None]:
         """Keep ``switch_sequence`` odd for the block; inside a running switch it changes nothing."""
@@ -126,10 +143,41 @@ class ModelSwitchStore:
             yield
             return
         self._sequences[key] = start + 1
+        ended = self._switch_ended[key] = asyncio.Event()
         try:
             yield
         finally:
             self._sequences[key] = start + 2
+            del self._switch_ended[key]
+            ended.set()
+
+    async def read_consistent[T](self, collection: str, read: Callable[[], Awaitable[T]]) -> T:
+        """Return ``await read()`` from a run that no switch or restore of *collection* overlapped.
+
+        Waits out a running one first, and calls *read* again when one ran meanwhile, dropping that run's result or
+        exception. So *read* must be safe to repeat and must span everything that has to be of one model: the row read,
+        the query embedding and the last chunk read.
+        """
+        key = collection.casefold()
+        while True:
+            while (ended := self._switch_ended.get(key)) is not None:
+                await ended.wait()
+            before = self._sequences.get(key, 0)
+            try:
+                result = await read()
+            except Exception:
+                if self._sequences.get(key, 0) == before:
+                    raise
+                logger.info("A read of %r that crossed a model switch failed; reading again", collection, exc_info=True)
+            else:
+                if self._sequences.get(key, 0) == before:
+                    return result
+
+    async def read_consistent_each[T](self, collections: Sequence[str], read: Callable[[], Awaitable[T]]) -> T:
+        """:meth:`read_consistent` nested once per name, for a *read* that pairs several collections with their rows."""
+        for collection in collections:
+            read = partial(self.read_consistent, collection, read)
+        return await read()
 
     @asynccontextmanager
     async def _exclusive(self, collection: str) -> AsyncIterator[None]:

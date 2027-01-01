@@ -17,6 +17,7 @@ import math
 import struct
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -201,72 +202,87 @@ async def _export_task(
       3. packaging phase: finalize tar.gz archive
       4. mark DONE on success; FAILED on any exception; CANCELLED if CANCELLING detected
 
+    Phases 1 and 2 and the read of the collection row are one ``read_consistent`` read, so every archived vector is of
+    the model the manifest names: a run that a model switch crossed starts over, archive and progress included.
+
     Every run starts over: ``ExportArchiveWriter`` truncates the temp file, so a stale file left by a failed or
     restarted run is discarded and a resumed export re-streams the whole collection, writing each document once.
     The progress checkpoint is informational only; an export is resumable after any failure.
     """
     job_id = job.job_id
-    try:
-        archive_path = Path(job.output_path)
-        tmp_path = Path(job.tmp_path)
-        # Ensure parent directory exists
-        ensure_private_dir(archive_path.parent)
+    writer: ExportArchiveWriter | None = None
 
+    async def stream(tmp_path: Path) -> tuple[int, CollectionMeta | None] | None:
+        """Write every chunk to *tmp_path*; return the chunk total and the collection row, or None when cancelled."""
+        nonlocal writer
         # --- Phase: reading — count total docs ---
         store.update_progress(job_id, 0, 0, "reading")
         total = await search_store.count_chunks(job.collection, job.namespace)
 
         # --- Phase: writing — stream chunks to temp JSONL ---
         store.update_progress(job_id, 0, total, "writing")
+        if writer is not None:
+            writer.cleanup()
         writer = ExportArchiveWriter(tmp_path)
-        with writer:
-            async for raw in search_store.list_chunks_raw(job.collection, job.namespace):
-                # Encode vector as base64 little-endian float32
-                vector_floats = raw.get("vector") or []
-                raw_doc = dict(raw)
-                raw_doc["vector"] = _encode_vector(vector_floats)
-                writer.write_doc(raw_doc)
+        async for raw in search_store.list_chunks_raw(job.collection, job.namespace):
+            # Encode vector as base64 little-endian float32
+            vector_floats = raw.get("vector") or []
+            raw_doc = dict(raw)
+            raw_doc["vector"] = _encode_vector(vector_floats)
+            writer.write_doc(raw_doc)
 
-                # Checkpoint progress every checkpoint_interval docs
-                if writer.lines_written % config.jobs.checkpoint_interval == 0:
-                    store.update_progress(job_id, writer.lines_written, total, "writing")
+            # Checkpoint progress every checkpoint_interval docs
+            if writer.lines_written % config.jobs.checkpoint_interval == 0:
+                store.update_progress(job_id, writer.lines_written, total, "writing")
 
-                # Cancellation check
-                current = store.get(job_id)
-                if current is not None and current.status == JobStatus.CANCELLING:
-                    writer.cleanup()
-                    store.update(job_id, status=JobStatus.CANCELLED)
-                    return
+            # Cancellation check
+            current = store.get(job_id)
+            if current is not None and current.status == JobStatus.CANCELLING:
+                return None
+        return total, await search_store.get_collection_meta(job.collection, job.namespace)
 
-            # --- Phase: packaging — build the tar.gz ---
-            store.update_progress(job_id, writer.lines_written, total, "packaging")
+    try:
+        archive_path = Path(job.output_path)
+        # Ensure parent directory exists
+        ensure_private_dir(archive_path.parent)
 
-            # Build manifest
-            try:
-                archon_version = importlib.metadata.version("archon-search")
-            except importlib.metadata.PackageNotFoundError:
-                archon_version = "dev"
+        streamed = await search_store.model_switch.read_consistent(
+            job.collection, partial(stream, Path(job.tmp_path))
+        )
+        if streamed is None:
+            store.update(job_id, status=JobStatus.CANCELLED)
+            return
+        total, meta = streamed
+        assert writer is not None  # ``stream`` returned, so it opened one
 
-            meta = await search_store.get_collection_meta(job.collection, job.namespace)
-            active_model = meta.active_embedding_model if meta else ""
-            description = (meta.description if meta else None) or ""
+        # --- Phase: packaging — build the tar.gz ---
+        store.update_progress(job_id, writer.lines_written, total, "packaging")
 
-            manifest = {
-                "archon_search_version": archon_version,
-                "schema_version": EXPORT_SCHEMA_VERSION,
-                "collection": job.collection,
-                "namespace": job.namespace,
-                "exported_at": datetime.now(UTC).isoformat(),
-                "doc_count": writer.lines_written,
-                "active_embedding_model": active_model,
-                "description": description,
-                # D2-1.4: record the LanceDB version this archive was produced
-                # against. Null on PackageNotFoundError.
-                "lancedb_version": get_lancedb_version(),
-            }
-            if description and meta is not None and meta.description_source is not None:
-                manifest["description_source"] = meta.description_source
-            writer.finalize(manifest, archive_path)
+        # Build manifest
+        try:
+            archon_version = importlib.metadata.version("archon-search")
+        except importlib.metadata.PackageNotFoundError:
+            archon_version = "dev"
+
+        active_model = meta.active_embedding_model if meta else ""
+        description = (meta.description if meta else None) or ""
+
+        manifest = {
+            "archon_search_version": archon_version,
+            "schema_version": EXPORT_SCHEMA_VERSION,
+            "collection": job.collection,
+            "namespace": job.namespace,
+            "exported_at": datetime.now(UTC).isoformat(),
+            "doc_count": writer.lines_written,
+            "active_embedding_model": active_model,
+            "description": description,
+            # D2-1.4: record the LanceDB version this archive was produced
+            # against. Null on PackageNotFoundError.
+            "lancedb_version": get_lancedb_version(),
+        }
+        if description and meta is not None and meta.description_source is not None:
+            manifest["description_source"] = meta.description_source
+        writer.finalize(manifest, archive_path)
 
         store.update(job_id, status=JobStatus.DONE, result={"archive_path": str(archive_path)})
 
@@ -276,6 +292,10 @@ async def _export_task(
             store.update(job_id, status=JobStatus.FAILED, error=EXPORT_FAILED_DETAIL)
         except (KeyError, OSError):
             logger.error("_export_task: could not persist FAILED status for job %s", job_id)
+    finally:
+        # Gone already after ``finalize``; a cancelled or failed run leaves no temp file.
+        if writer is not None:
+            writer.cleanup()
 
 
 @dataclass(frozen=True)
