@@ -40,12 +40,12 @@ from archon_search.graph_types import (
     ImpactResult,
 )
 from archon_search.jobs.model import job_to_dict
-from archon_search.server._collection_job import (
+from archon_search.server._ingest_lock import (
     SERVICE_NOT_READY_DETAIL,
-    create_collection_job,
-    refuse_active_job_or_fail_legacy,
+    STORE_BUSY_503_DESCRIPTION,
+    STORE_BUSY_DETAIL,
+    store_busy_503,
 )
-from archon_search.server._ingest_lock import STORE_BUSY_503_DESCRIPTION
 from archon_search.server.graph_view_token import mint_view_token
 from archon_search.server.schemas import (
     CrossCollectionGraphInspectionResponse,
@@ -59,8 +59,16 @@ from archon_search.server.schemas import (
     ImpactGroupResponse,
     JobResponse,
 )
+from archon_search.services.collection_job import (
+    create_collection_job,
+    refuse_active_job_or_fail_legacy,
+)
 from archon_search.services.job_status import persist_job_status
-from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
+from archon_search.services.service_error import (
+    REST_INTERNAL_ERROR_DETAIL,
+    ServiceError,
+    ServiceErrorKind,
+)
 from archon_search.types import JobStatus
 
 logger = logging.getLogger(__name__)
@@ -186,6 +194,15 @@ async def _community_rebuild_task(
         )
 
 
+def _rebuild_refusal_response(error: ServiceError) -> JSONResponse:
+    """The REST answer to a refused rebuild job: ``create_collection_job`` raises a busy lock (503), a duplicate
+    (409) or a job that could not be saved (500)."""
+    if error.kind is ServiceErrorKind.STORE_BUSY:
+        return store_busy_503(STORE_BUSY_DETAIL)
+    status = 409 if error.kind is ServiceErrorKind.COLLECTION_CONFLICT else 500
+    return JSONResponse({"detail": error.detail}, status_code=status)
+
+
 @router.post(
     "/graph/{collection}/rebuild-communities",
     name="rebuild_communities",
@@ -269,27 +286,29 @@ async def rebuild_communities(
     # Guard 3 rejects a duplicate rebuild while this one is active) are created under the same lock
     # (create_collection_job). A pointer naming a missing, terminal or legacy QUEUED/PENDING job is stale and is
     # overwritten — the lazy clear that unwedges a collection after a server crash mid-rebuild (S16).
-    running_job = await create_collection_job(
-        search_store,
-        collection,
-        ns,
-        job_store=job_store,
-        log_context="rebuild_communities",
-        not_found_detail="collection not found",
-        refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
-            job_store,
-            meta.community_rebuild_job_id,
-            active_statuses=_REBUILD_ACTIVE_STATUSES,
-            conflict_detail="community rebuild already in progress for this collection",
+    try:
+        running_job = await create_collection_job(
+            search_store,
+            collection,
+            ns,
+            job_store=job_store,
             log_context="rebuild_communities",
-        ),
-        # Created RUNNING in one write: the route runs the task itself, so the response
-        # never reports QUEUED (mirrors migrate_collection, S1).
-        create_job=lambda _meta: job_store.create_community_rebuild(collection=collection, namespace=ns),
-        pointer_field="community_rebuild_job_id",
-    )
-    if isinstance(running_job, JSONResponse):
-        return running_job
+            refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
+                job_store,
+                meta.community_rebuild_job_id,
+                active_statuses=_REBUILD_ACTIVE_STATUSES,
+                conflict_detail="community rebuild already in progress for this collection",
+                log_context="rebuild_communities",
+            ),
+            # Created RUNNING in one write: the route runs the task itself, so the response
+            # never reports QUEUED (mirrors migrate_collection, S1).
+            create_job=lambda _meta: job_store.create_community_rebuild(collection=collection, namespace=ns),
+            pointer_field="community_rebuild_job_id",
+        )
+    except ServiceError as error:
+        return _rebuild_refusal_response(error)
+    if running_job is None:
+        return JSONResponse({"detail": "collection not found"}, status_code=404)
 
     task = asyncio.create_task(
         _community_rebuild_task(

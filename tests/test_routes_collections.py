@@ -2498,7 +2498,7 @@ async def test_job_route_create_failure_answers_sanitized_500_and_releases_the_l
 
     with (
         patch.object(tmp_store, route.create_method, side_effect=create_error),
-        caplog.at_level("ERROR", logger="archon_search.server._collection_job"),
+        caplog.at_level("ERROR", logger="archon_search.services.collection_job"),
     ):
         async with _asgi_client(app) as client:
             response = await asyncio.wait_for(
@@ -2562,7 +2562,7 @@ async def test_job_route_pointer_write_failure_is_best_effort(
     write_error = OSError(_SECRET_EXC_TEXT)
     mock_store.update_collection_meta = AsyncMock(side_effect=write_error)
 
-    with caplog.at_level("WARNING", logger="archon_search.server._collection_job"):
+    with caplog.at_level("WARNING", logger="archon_search.services.collection_job"):
         async with _asgi_client(app) as client, reaping(app.state._background_tasks):
             response = await asyncio.wait_for(
                 client.post(route.path.format(name=name), json=route.body), timeout=_ASYNC_STEP_TIMEOUT_S

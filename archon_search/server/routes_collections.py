@@ -30,16 +30,12 @@ from archon_search.description_lifecycle import DescriptionLifecycle, Generation
 from archon_search.description_writer import ClearChange, ManualSetChange
 from archon_search.jobs.model import job_to_dict
 from archon_search.jobs.store import JobStore
-from archon_search.server._collection_job import (
-    SERVICE_NOT_READY_DETAIL,
-    create_collection_job,
-    refuse_active_job_or_fail_legacy,
-)
 from archon_search.server._ingest_admission import (
     INGEST_BUSY_503_DESCRIPTION,
     ingest_busy_503,
 )
 from archon_search.server._ingest_lock import (
+    SERVICE_NOT_READY_DETAIL,
     STORE_BUSY_503_DESCRIPTION,
     STORE_BUSY_DETAIL,
     store_busy_503,
@@ -77,6 +73,10 @@ from archon_search.server.schemas import (
     render_collection_summary,
     render_documents_expiring_outcome,
     render_documents_list_outcome,
+)
+from archon_search.services.collection_job import (
+    create_collection_job,
+    refuse_active_job_or_fail_legacy,
 )
 from archon_search.services.collection_registry_service import (
     CollectionAddCommand,
@@ -180,6 +180,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
     ``ADMIN_REQUIRED`` (``403``), ``COLLECTION_CONFLICT`` (``409``), ``COLLECTION_IN_USE`` (``503`` with
     ``Retry-After``) and ``CONFIG_PERSIST_FAILED`` and ``COLLECTION_DROP_FAILED`` (``500`` with their code); its
     ``add`` also ``INGEST_BUSY`` (``503`` ``ingest_busy``), ``PATH_UNSAFE`` (``400``) and ``ADD_FAILED`` (``500``).
+    The job creation of a reindex and a metadata reindex (``create_collection_job``) raises ``STORE_BUSY``,
+    ``COLLECTION_CONFLICT`` (``409``) and ``JOB_STORE_WRITE_FAILED`` (``500``).
     Every other kind is an unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
@@ -202,7 +204,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
             return ingest_busy_503()
         case ServiceErrorKind.PATH_UNSAFE:
             return JSONResponse({"detail": error.detail}, status_code=400)
-        case ServiceErrorKind.ADD_FAILED:
+        case ServiceErrorKind.ADD_FAILED | ServiceErrorKind.JOB_STORE_WRITE_FAILED:
             return JSONResponse({"detail": error.detail}, status_code=500)
         case (
             ServiceErrorKind.INVALID_GRAPH_MODE
@@ -228,7 +230,6 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.JOB_NOT_FAILED
             | ServiceErrorKind.JOB_SOURCE_NOT_FOUND
             | ServiceErrorKind.JOB_NOT_CANCELLABLE
-            | ServiceErrorKind.JOB_STORE_WRITE_FAILED
             | ServiceErrorKind.KEY_FORBIDDEN
             | ServiceErrorKind.KEY_NOT_FOUND
             | ServiceErrorKind.KEY_CONFLICT
@@ -766,23 +767,21 @@ _ERROR_REINDEX = {
 }
 
 
-def _reindex_in_progress_409(job_store: JobStore, meta: CollectionMeta) -> JSONResponse | None:
-    """The 409 refusing a reindex while ``meta.reindex_job_id`` names a PENDING/RUNNING job, else ``None`` (a stale
-    pointer — job missing or terminal — is overwritten by the new job's id)."""
+def _refuse_reindex_in_progress(job_store: JobStore, meta: CollectionMeta) -> None:
+    """Refuse a reindex while ``meta.reindex_job_id`` names a PENDING/RUNNING job (a stale pointer — job missing or
+    terminal — is overwritten by the new job's id)."""
     if meta.reindex_job_id is None:
-        return None
+        return
     existing_job = job_store.get(meta.reindex_job_id)
     if existing_job is not None and existing_job.status in {JobStatus.RUNNING, JobStatus.PENDING}:
-        return JSONResponse({"detail": "reindex already in progress"}, status_code=409)
-    return None
+        raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, "reindex already in progress")
 
 
-def _reindex_not_recorded_500(job_store: JobStore, job: ReindexJob, name: str, error: Exception) -> JSONResponse:
-    """After the ``reindex_job_id`` write failed with *error*: log it, end *job* FAILED (best-effort, it never runs)
-    and build the sanitized 500."""
+def _fail_unrecorded_reindex(job_store: JobStore, job: ReindexJob, name: str, error: Exception) -> None:
+    """After the ``reindex_job_id`` write failed with *error*: log it and end *job* FAILED (best-effort, it never
+    runs)."""
     logger.error("Failed to record the reindex job %s on collection %s", job.job_id, name, exc_info=error)
     persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=_REINDEX_COLLECTION_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
-    return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
 
 @router.post("/{name}/reindex", status_code=202, response_model=JobResponse, responses=_ERROR_REINDEX)
@@ -802,23 +801,25 @@ async def reindex_collection(name: str, request: Request) -> JobResponse | JSONR
         return JSONResponse({"detail": SERVICE_NOT_READY_DETAIL}, status_code=503)
 
     # A collection is visible (and reindexable) if it has a meta row in this namespace — which a single-file
-    # POST /ingest writes even without adding a config path (create_collection_job answers 404 without one).
-    job = await create_collection_job(
-        search_store,
-        name,
-        ns,
-        job_store=store,
-        log_context=_REINDEX_COLLECTION_LOG_CONTEXT,
-        not_found_detail=f"Collection {name!r} not found",
-        refuse_duplicate=lambda meta: _reindex_in_progress_409(store, meta),
-        create_job=lambda meta: store.create_reindex(
-            name, namespace=ns, target_embedding_model=meta.pending_embedding_model
-        ),
-        pointer_field="reindex_job_id",
-        on_pointer_write_failure=lambda job, error: _reindex_not_recorded_500(store, job, name, error),
-    )
-    if isinstance(job, JSONResponse):
-        return job
+    # POST /ingest writes even without adding a config path (create_collection_job returns None without one: 404).
+    try:
+        job = await create_collection_job(
+            search_store,
+            name,
+            ns,
+            job_store=store,
+            log_context=_REINDEX_COLLECTION_LOG_CONTEXT,
+            refuse_duplicate=lambda meta: _refuse_reindex_in_progress(store, meta),
+            create_job=lambda meta: store.create_reindex(
+                name, namespace=ns, target_embedding_model=meta.pending_embedding_model
+            ),
+            pointer_field="reindex_job_id",
+            on_pointer_write_failure=lambda job, error: _fail_unrecorded_reindex(store, job, name, error),
+        )
+    except ServiceError as error:
+        return _write_error_response(error)
+    if job is None:
+        raise _collection_not_found(name)
 
     resolved = configured_collection_paths(config).get(name, "")
     task = asyncio.create_task(
@@ -1301,27 +1302,31 @@ async def reindex_metadata(
     # metadata reindex is active. Concurrent dry-runs are harmless (read-only) but serialise: each waits for the
     # collection lock here (create_collection_job) — held for the whole run of an earlier dry-run's
     # SearchStore.reindex_metadata — and answers 503 store_busy if that wait times out.
-    running_job = await create_collection_job(
-        search_store,
-        name,
-        ns,
-        job_store=job_store,
-        log_context="reindex_metadata",
-        not_found_detail=f"Collection {name!r} not found",
-        refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
-            job_store,
-            meta.metadata_reindex_job_id,
-            active_statuses=_REINDEX_METADATA_ACTIVE_STATUSES,
-            conflict_detail="metadata reindex already in progress for this collection",
+    try:
+        running_job = await create_collection_job(
+            search_store,
+            name,
+            ns,
+            job_store=job_store,
             log_context="reindex_metadata",
-        ),
-        # Created RUNNING in one write: the route runs the task itself, so the response never
-        # reports QUEUED (mirrors rebuild_communities).
-        create_job=lambda _meta: job_store.create_metadata_reindex(collection=name, namespace=ns, dry_run=body.dry_run),
-        pointer_field=None if body.dry_run else "metadata_reindex_job_id",
-    )
-    if isinstance(running_job, JSONResponse):
-        return running_job
+            refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
+                job_store,
+                meta.metadata_reindex_job_id,
+                active_statuses=_REINDEX_METADATA_ACTIVE_STATUSES,
+                conflict_detail="metadata reindex already in progress for this collection",
+                log_context="reindex_metadata",
+            ),
+            # Created RUNNING in one write: the route runs the task itself, so the response never
+            # reports QUEUED (mirrors rebuild_communities).
+            create_job=lambda _meta: job_store.create_metadata_reindex(
+                collection=name, namespace=ns, dry_run=body.dry_run
+            ),
+            pointer_field=None if body.dry_run else "metadata_reindex_job_id",
+        )
+    except ServiceError as error:
+        return _write_error_response(error)
+    if running_job is None:
+        raise _collection_not_found(name)
 
     task = asyncio.create_task(
         _reindex_metadata_task(

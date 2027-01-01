@@ -778,8 +778,8 @@ def test_rebuild_route_job_write_failure_returns_sanitized_500_and_never_runs(
     import logging
     from unittest.mock import patch
 
-    import archon_search.server._collection_job as collection_job_mod
     import archon_search.server.routes_graph as routes_graph_mod
+    import archon_search.services.collection_job as collection_job_mod
     from archon_search.types import CommunityRebuildJob
     from tests._job_store_faults import (
         assert_error_logged_with_traceback,

@@ -477,7 +477,7 @@ def test_route_importing_route_or_mcp_is_a_violation(tmp_path: Path) -> None:
         ("archon_search/server/routes_openai_shim.py", "from archon_search.server import mcp", "archon_search.server.mcp"),
         # a non-route importer of a route module
         (
-            "archon_search/server/_collection_job.py",
+            "archon_search/server/_collection_runtime.py",
             "from archon_search.server.routes_jobs import run_job",
             "archon_search.server.routes_jobs",
         ),

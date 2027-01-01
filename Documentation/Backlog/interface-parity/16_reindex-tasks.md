@@ -143,7 +143,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_finishRequestedCancel_andRefusedClaim` — behaviour of the moved helpers
 
-- [ ] **BE-2** — Move create-under-lock to `services/` as one transport-free function and delete `server/_collection_job.py` #backend-role
+- [x] **BE-2** — Move create-under-lock to `services/` as one transport-free function and delete `server/_collection_job.py` #backend-role
     - Use Case · 5.0h
     - needs BE-1 · completes C1
     - `create_collection_job`, `refuse_active_job_or_fail_legacy` and `MetaJobPointer` of [_collection_job.py](../../../archon_search/server/_collection_job.py). Refusals become `ServiceError`, not visible becomes `None`; the lock goes through `services/collection_lock.py` (`STORE_BUSY`).
