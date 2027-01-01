@@ -3993,6 +3993,9 @@ async def refresh_fts(store: SearchStore, collection: str) -> None:
     trigger to create the index (DEBUG, no traceback). Any other optimize failure is a real
     error: WARNING with traceback, then the same rebuild as a safety net.
 
+    A collection whose table was never created (no chunk written yet) has nothing to index, so this is a no-op for
+    it. The tables are listed only after a failure, never on the normal path.
+
     Shared by the ingest pipeline and the collection sync so both treat the same failure the same way.
     """
     if store.supports_incremental_fts_delete:
@@ -4001,14 +4004,29 @@ async def refresh_fts(store: SearchStore, collection: str) -> None:
             return
         except FTSIndexNotFoundError:
             logger.debug("No FTS index for collection %r yet; building it", collection)
-        except Exception:
+        except Exception as exc:
+            # LanceDB refuses to open a missing table with a ``ValueError``; no other failure needs the listing.
+            if isinstance(exc, ValueError) and await _has_no_table(store, collection):
+                return
             logger.warning(
                 "optimize_fts failed for collection %r; falling back to rebuild_fts_index",
                 collection,
                 exc_info=True,
             )
     dominant_lang = await store.get_dominant_language(collection)
-    await store.rebuild_fts_index(collection, language=dominant_lang)
+    try:
+        await store.rebuild_fts_index(collection, language=dominant_lang)
+    except ValueError:
+        if not await _has_no_table(store, collection):
+            raise
+
+
+async def _has_no_table(store: SearchStore, collection: str) -> bool:
+    """Whether *collection* has no table, so there is nothing to index; logged at DEBUG when so."""
+    if collection in await store.table_names():
+        return False
+    logger.debug("Collection %r has no table yet; no FTS index to refresh", collection)
+    return True
 
 
 # ---------------------------------------------------------------------------

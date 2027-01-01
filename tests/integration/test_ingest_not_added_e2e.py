@@ -113,3 +113,32 @@ def test_e2e_cliWaitPartialLoad_exit3ListsAll(tmp_path: Path, monkeypatch: pytes
         f"{textless.resolve()}: no text to index",
     } <= set(lines)
     assert stored == {str(path.resolve()) for path in loadable}
+
+
+def test_e2e_nothingToIndexIntoNewCollection_answersPerItem(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "empty.md").write_text("")
+    blank = [{"text": " ", "source_path": str(tmp_path / "virt" / "b.md")}]
+
+    with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _cfg, api_key):
+        headers = {"Authorization": f"Bearer {api_key}"}
+        session = mcp_initialize(client, api_key)
+        documents = mcp_tool_call(
+            client, api_key, session, "ingest_documents", {"collection": "newdocs", "documents": blank}
+        )
+        directory = mcp_tool_call(
+            client, api_key, session, "ingest_directory", {"collection": "newdir", "path": str(folder)}
+        )
+        jobs = []
+        for body in ({"collection": "restdocs", "documents": blank}, {"collection": "restdir", "path": str(folder)}):
+            submitted = client.post("/ingest", json=body, headers=headers)
+            assert submitted.status_code == 202, submitted.text
+            wait_for_job_done(client, submitted.json()["job_id"], what="ingest of nothing to index")
+            jobs.append(client.get(f"/jobs/{submitted.json()['job_id']}", headers=headers).json())
+
+    assert [(r["status"], r["chunks_created"], r["error"]) for r in documents] == [("error", 0, "no text to index")]
+    assert [(r["status"], r["chunks_created"], r["error"]) for r in directory] == [("ok", 0, None)]
+    assert [job["status"] for job in jobs] == ["DONE", "DONE"]
+    [refused] = jobs[0]["result"]["file_results"]
+    assert refused["error"] == "no text to index"

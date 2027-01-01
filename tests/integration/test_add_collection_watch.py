@@ -195,3 +195,25 @@ def test_syncDuringAdd_addIndexingRecordStands(tmp_path: Path, monkeypatch: pyte
         assert (entry.status, entry.processed_paths) == (IndexingStatus.DONE, [file])
         assert entry.file_mtimes == {file: (Path(folder) / "doc.txt").stat().st_mtime}
         assert ingests == ["ingest"]
+
+
+def test_watchedFolderOfBlankFiles_changeSyncsWithoutATable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing is ever chunked, so the collection has no table for the incremental sync to refresh."""
+    folder = tmp_path / "blank"
+    folder.mkdir()
+    (folder / "first.md").write_text("")
+    with make_real_app(tmp_path, monkeypatch, toml_content=_WATCH_ON) as (client, _cfg, key):
+        persisting(client, tmp_path, key)
+        add_done(client, str(folder))
+        watched(client, "blank")
+        release_synced(client, "blank")
+
+        second = folder / "second.md"
+        second.write_text("")
+        until(
+            lambda: (state := recorded(client, "blank")).status == IndexingStatus.FAILED
+            or (state.status == IndexingStatus.DONE and str(second) in state.file_mtimes),
+            "the new blank file synced",
+        )
+
+        assert recorded(client, "blank").status == IndexingStatus.DONE

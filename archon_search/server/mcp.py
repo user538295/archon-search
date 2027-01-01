@@ -940,12 +940,16 @@ def create_app(
     ) -> dict[str, Any]:
         """Ingest one file on the server (``path``) into a collection. Waits for the ingest to end; check ``status``.
 
+        ``path`` must be absolute (``~`` is expanded). A file with no text to index is an ``error`` result and keeps
+        what ``path`` held before.
+
         ``chunk_ttl_seconds`` (1 to 2147483647) expires the stored chunks; ``chunk_scopes`` (at most 100, each 1 to
         255 characters) tags them.
 
-        A refused call stores nothing and answers ``error`` with a ``code``: ``validation_error``,
-        ``invalid_parameter``, ``path_unsafe``, ``path_not_found``, ``file_too_large``, ``collection_unavailable``,
-        ``embedder_not_ready``, or ``ingest_busy`` and ``store_busy``, which you retry later.
+        A refused call answers ``error`` with a ``code``: ``validation_error``, ``invalid_parameter``,
+        ``path_unsafe``, ``path_not_found``, ``file_too_large``, ``collection_unavailable``, ``embedder_not_ready``,
+        or ``ingest_busy`` and ``store_busy``, which you retry later. It stores nothing, except that ``store_busy``
+        may come after the file was stored; a retry replaces it.
         """
         identity = _get_request_identity()
         command = IngestCommand(
@@ -972,13 +976,19 @@ def create_app(
 
         Waits for the ingest to end, reports progress per file and answers one result per file; check each ``status``.
 
+        ``path`` must be absolute (``~`` is expanded). ``*.md`` matches files of the top folder only, ``**/*.md``
+        reaches subfolders too. Never picked: hidden files, symlinks, binary files by extension, ``.acl`` sidecars,
+        credential files, the server's own state, and anything under ``node_modules``, ``venv``, ``__pycache__`` or
+        ``site-packages``. A pattern that matches nothing answers an empty list. A file with no text to index keeps
+        what its path held before.
+
         ``chunk_ttl_seconds`` (1 to 2147483647) expires the stored chunks; ``chunk_scopes`` (at most 100, each 1 to
         255 characters) tags them.
 
-        A refused call stores nothing and answers ``error`` with a ``code``: ``validation_error``,
-        ``invalid_parameter``, ``path_unsafe``, ``path_not_found``, ``collection_unavailable``,
-        ``embedder_not_ready``, or ``ingest_busy`` and ``store_busy``, which you retry later. A file over the size
-        limit is a result with ``code`` ``file_too_large``.
+        A refused call answers ``error`` with a ``code``: ``validation_error``, ``invalid_parameter``,
+        ``path_unsafe``, ``path_not_found``, ``collection_unavailable``, ``embedder_not_ready``, or ``ingest_busy``
+        and ``store_busy``, which you retry later. It stores nothing, except that ``store_busy`` may come after files
+        were stored; a retry replaces them. A file over the size limit is a result with ``code`` ``file_too_large``.
         """
         identity = _get_request_identity()
         command = IngestCommand(
@@ -1009,9 +1019,22 @@ def create_app(
     ) -> list[dict[str, Any]] | McpErrorResponse:
         """Add prepared text to a collection: the server stores what you send and needs no file behind it.
 
-        Each document is ``text`` plus ``source_path``, its identity: an absolute path without ``..`` that need not
-        exist. A ``source_path`` already in the collection is replaced. Waits for the ingest to end and answers one
-        result per document, in list order; check each ``status``. On ``ingest_busy`` or ``store_busy``, retry later.
+        Each document is ``text`` plus ``source_path``, its identity: an absolute path (``~`` is expanded) without
+        ``..`` that need not exist. Only these two are stored; any other field is ignored. A ``source_path`` already
+        in the collection is replaced, and of two documents with the same ``source_path`` the later one with text to
+        index wins. A document with no text to index is an ``error`` result and keeps what its ``source_path`` held
+        before. Waits for the ingest to end and answers one result per document, in list order; check each
+        ``status``.
+
+        ``chunk_ttl_seconds`` (1 to 2147483647) expires the stored chunks; ``chunk_scopes`` (at most 100, each 1 to
+        255 characters) tags them. Each ``text`` may be at most ``[ingest].max_file_mb`` megabytes of UTF-8 (0 means
+        no limit).
+
+        A refused call answers ``error`` with a ``code``: ``validation_error``, ``invalid_parameter``,
+        ``path_unsafe``, ``file_too_large`` (one oversized document refuses the whole list),
+        ``collection_unavailable``, ``embedder_not_ready``, or ``ingest_busy`` and ``store_busy``, which you retry
+        later. It stores nothing, except that ``store_busy`` may come after documents were stored; a retry replaces
+        them. A result with ``code`` ``invalid_document`` has an empty ``text``; the other documents are still stored.
         """
         identity = _get_request_identity()
         command = IngestCommand(

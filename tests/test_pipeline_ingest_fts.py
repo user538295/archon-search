@@ -395,3 +395,36 @@ async def test_reingest_file_old_content_not_searchable(
     assert fts_indices, (
         "FTS index must be present after ingest_file (created via rebuild_fts_index fallback on first ingest)"
     )
+
+
+# ---------------------------------------------------------------------------
+# refresh_fts: a collection without a table
+# ---------------------------------------------------------------------------
+
+
+def _plan_b_store(tables: list[str]) -> AsyncMock:
+    store = AsyncMock()
+    store.supports_incremental_fts_delete = False
+    store.get_dominant_language.return_value = ""
+    store.rebuild_fts_index.side_effect = ValueError("Table 'col' was not found")
+    store.table_names.return_value = tables
+    return store
+
+
+@pytest.mark.asyncio
+async def test_refreshFts_rebuildWithoutATable_isANoOp() -> None:
+    from archon_search.store import refresh_fts
+
+    store = _plan_b_store([])
+
+    await refresh_fts(store, "col")
+
+    store.rebuild_fts_index.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_refreshFts_rebuildValueErrorOnAnExistingTable_raises() -> None:
+    from archon_search.store import refresh_fts
+
+    with pytest.raises(ValueError, match="was not found"):
+        await refresh_fts(_plan_b_store(["col"]), "col")
