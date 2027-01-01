@@ -17,9 +17,11 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from archon_search.embedder import ModelEmbedder
 from archon_search.services.reindex_service import ReindexService
 from archon_search.sync import path_to_collection_name
 from archon_search.types import JobStatus
+from tests._model_dependent_embedder import use_model_dependent_embedder
 from tests.integration.conftest import ingest_file_via_path, make_real_app, search
 
 pytestmark = pytest.mark.integration
@@ -82,6 +84,7 @@ def test_full_lifecycle_patch_reindex_get(
     doc.write_text("# Lifecycle test\n\nContent for per-collection model lifecycle.\n" * 6)
 
     col_name = path_to_collection_name(str(col_dir))
+    use_model_dependent_embedder(monkeypatch)
 
     with make_real_app(tmp_path, monkeypatch) as (client, cfg, api_key):
         # Register the collection path so PATCH/GET /collections/{name} can find it.
@@ -124,6 +127,8 @@ def test_full_lifecycle_patch_reindex_get(
         assert final["status"] == "DONE", (
             f"reindex job ended with {final['status']}: {final}"
         )
+        assert final["result"] == {"unit": "documents", "succeeded": 1, "failed": 0}
+        assert search(client, col_name, "per-collection model lifecycle", api_key=api_key)
 
         # GET /collections/{name} — assert model promoted and all reindex state cleared.
         get_resp = client.get(
@@ -158,7 +163,7 @@ def test_full_lifecycle_patch_reindex_get(
 def test_reindex_task_vectors_intact_after_failure(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When pipeline.ingest_directory raises, active_embedding_model stays at model-A.
+    """When embedding with model-B raises, active_embedding_model stays at model-A.
 
     Uses the real reindex job so its failure handling actually runs: it catches the
     exception, marks the job FAILED, and does NOT touch active_embedding_model.
@@ -166,7 +171,7 @@ def test_reindex_task_vectors_intact_after_failure(
     Flow:
     1. Ingest with the default model (model-A).
     2. PATCH to set model-B as pending.
-    3. Monkeypatch pipeline.ingest_directory to raise RuntimeError.
+    3. Make every model-B embedding raise RuntimeError.
     4. POST reindex.  Poll until job FAILED.
     5. Assert active_embedding_model is still model-A.
     6. Assert documents are still searchable.
@@ -199,14 +204,16 @@ def test_reindex_task_vectors_intact_after_failure(
         assert patch_resp.status_code == 200
         assert patch_resp.json()["needs_reindex"] is True
 
-        # Patch pipeline.ingest_directory to raise — the real reindex job runs and
-        # its exception handler marks the job FAILED without touching active_embedding_model.
-        # monkeypatch.setattr is used instead of a `with` context so the mock persists
-        # until test teardown, guaranteeing it is in effect when the background asyncio
-        # task eventually calls ingest_directory (which runs after the HTTP response is sent).
-        pipeline = client.app.state.pipeline
-        failing_ingest = AsyncMock(side_effect=RuntimeError("simulated ingest failure"))
-        monkeypatch.setattr(pipeline, "ingest_directory", failing_ingest)
+        # Only model-B fails, so search (model-A) keeps working. monkeypatch.setattr is used instead of a `with`
+        # context so the patch is still in effect when the background task embeds, after the HTTP response.
+        real_encode = ModelEmbedder.encode
+
+        def encode(self: ModelEmbedder, texts: list[str]) -> list[list[float]]:
+            if self.model_name == _MODEL_B:
+                raise RuntimeError("simulated embedding failure")
+            return real_encode(self, texts)
+
+        monkeypatch.setattr(ModelEmbedder, "encode", encode)
         reindex_resp = client.post(
             f"/collections/{col_name}/reindex",
             headers=_auth(api_key),
@@ -217,8 +224,9 @@ def test_reindex_task_vectors_intact_after_failure(
         # Poll until terminal — expect FAILED (the real job marks FAILED on exception).
         final = _poll_job_until_terminal(client, job_id, api_key)
         assert final["status"] == "FAILED", (
-            f"expected job status FAILED after ingest_directory raised, got: {final['status']}"
+            f"expected job status FAILED after the embedding raised, got: {final['status']}"
         )
+        assert final["result"] == {"unit": "documents", "succeeded": 0, "failed": 1}
 
         # active_embedding_model must still be model-A (not promoted to model-B).
         get_resp = client.get(f"/collections/{col_name}", headers=_auth(api_key))

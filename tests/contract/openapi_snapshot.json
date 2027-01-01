@@ -6185,7 +6185,7 @@
     },
     "/collections/{name}/reindex": {
       "post": {
-        "description": "Start a reindex job for a collection: its source folder is read again, in the pending model if a model change\nwaits. The finished job's ``result`` is ``{unit, succeeded, failed}``.",
+        "description": "Start a reindex job for a collection. With a pending model change every document is rebuilt from its saved text\nand the model switches only if all succeed; otherwise the source folder is read again. The finished job's\n``result`` is ``{unit, succeeded, failed}``, counting ``documents`` for a model change and ``files`` otherwise.",
         "operationId": "reindex_collection_collections__name__reindex_post",
         "parameters": [
           {

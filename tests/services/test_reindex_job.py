@@ -1,15 +1,16 @@
-"""The job of ``ReindexService.reindex`` over mocked collaborators: what it does on every way a run can end — the
-model switch, the terminal status and counts, the meta pointer, and cancels that land at each step."""
+"""The job of ``ReindexService.reindex``: what it does on every way a run can end — the terminal status and counts, the
+meta pointer, and cancels that land at each step; over mocked collaborators for a re-read, over a real store for the
+rebuild of a model change."""
 from __future__ import annotations
 
 import asyncio
 import itertools
 import logging
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, call
 
 import httpx
 import pytest
@@ -23,11 +24,20 @@ from archon_search.embedder_cache import (
     EmbedderNotReadyError,
 )
 from archon_search.jobs.store import JobStore
+from archon_search.progress import (
+    CollectionProgress,
+    IndexingStateStore,
+    IndexingStatus,
+)
 from archon_search.server.app import create_app
+from archon_search.services.authz import AuthIdentity
 from archon_search.services.reindex_service import (
     REINDEX_FAILED_DETAIL,
+    ReindexCommand,
     ReindexService,
 )
+from archon_search.services.service_error import ServiceError
+from archon_search.store import SearchStore
 from archon_search.types import IngestJob, JobStatus, ReindexJob
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._internal_error_leak import assert_logged_with_traceback
@@ -54,6 +64,7 @@ async def _run_job(
         MagicMock(),
         pipeline=pipeline,
         embedder_cache=embedder_cache,
+        state_store=None,
     )
     await service._run_reindex(job, None if folder is None else str(folder))
 
@@ -78,13 +89,13 @@ def _fail_running_persist(job_store: JobStore, job_id: str, monkeypatch: pytest.
 
 
 # ---------------------------------------------------------------------------
-# promotion of a pending model
+# the re-read of the source folder
 # ---------------------------------------------------------------------------
 
 
 def _make_reindex_job(
     job_id: str = "job-reindex-1",
-    target_embedding_model: str | None = "model-B",
+    target_embedding_model: str | None = None,
     status: JobStatus = JobStatus.PENDING,
     namespace: str = DEFAULT_NAMESPACE,
 ) -> ReindexJob:
@@ -148,190 +159,6 @@ def _make_mocks(
         pipeline.ingest_directory = AsyncMock(return_value=[])
 
     return job_store, search_store, embedder_cache, pipeline
-
-
-@pytest.mark.anyio
-async def test_reindex_job_promotes_active_on_success(tmp_path: Path) -> None:
-    """After successful reindex: active=target_model, pending=None, needs_reindex=False."""
-
-    job = _make_reindex_job(target_embedding_model="model-B")
-    meta = _make_collection_meta(
-        active_embedding_model="model-A",
-        pending_embedding_model="model-B",
-        needs_reindex=True,
-    )
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(job, meta)
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, tmp_path)
-
-    # update_collection_meta was called; inspect the meta that was written
-    assert search_store.update_collection_meta.called
-    written_meta: CollectionMeta = search_store.update_collection_meta.call_args[0][0]
-    assert written_meta.active_embedding_model == "model-B"
-    assert written_meta.pending_embedding_model is None
-    assert written_meta.needs_reindex is False
-    assert written_meta.reindex_job_id is None
-
-    # job was marked DONE
-    job_store.update.assert_called_with(job.job_id, status=JobStatus.DONE, result=_NO_FILES)
-
-
-@pytest.mark.anyio
-async def test_reindex_job_no_source_dir_skips_scan_and_completes() -> None:
-    """S22: a meta-only collection (collection_path=None) must NOT scan the CWD.
-
-    The reindex is a data-only no-op: ``ingest_directory`` is never called (which
-    with the old empty-path would have walked the entire server CWD), and even when
-    a target model is set the active model is NOT promoted over un-re-embedded
-    vectors. The job still reaches DONE so ``reindex --wait`` exits 0.
-    """
-
-    job = _make_reindex_job(target_embedding_model="model-B")
-    meta = _make_collection_meta(
-        active_embedding_model="model-A",
-        pending_embedding_model="model-B",
-        needs_reindex=True,
-    )
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(job, meta)
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, None)
-
-    # The directory scan was skipped entirely — the core of the S22 fix.
-    pipeline.ingest_directory.assert_not_called()
-
-    # Model NOT promoted (vectors were never re-embedded); only reindex_job_id cleared.
-    written_meta: CollectionMeta = search_store.update_collection_meta.call_args[0][0]
-    assert written_meta.active_embedding_model == "model-A"
-    assert written_meta.pending_embedding_model == "model-B"
-    assert written_meta.needs_reindex is True
-    assert written_meta.reindex_job_id is None
-
-    # Job completes DONE so the CLI --wait exits 0 with a completion message.
-    job_store.update.assert_called_with(job.job_id, status=JobStatus.DONE, result=_NO_FILES)
-
-
-@pytest.mark.anyio
-async def test_reindex_job_preserves_active_on_failure(tmp_path: Path) -> None:
-    """When ingest_directory raises, active_embedding_model is left unchanged."""
-
-    job = _make_reindex_job(target_embedding_model="model-B")
-    meta = _make_collection_meta(active_embedding_model="model-A")
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(
-        job, meta, ingest_raises=RuntimeError("ingest boom")
-    )
-    # Return the same meta on success-path fetch
-    search_store.get_collection_meta = AsyncMock(return_value=meta)
-    with_locked_collection_meta(search_store)
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, tmp_path)
-
-    written_meta: CollectionMeta = search_store.update_collection_meta.call_args[0][0]
-    assert written_meta.active_embedding_model == "model-A"
-    assert written_meta.reindex_job_id is None
-
-    # job was marked FAILED
-    update_calls = [str(c) for c in job_store.update.call_args_list]
-    assert any("FAILED" in c for c in update_calls)
-
-
-@pytest.mark.anyio
-async def test_reindex_job_writes_collection_meta_before_job_done(tmp_path: Path) -> None:
-    """CollectionMeta write must precede the DONE job_store.update."""
-
-    call_order: list[str] = []
-
-    job = _make_reindex_job(target_embedding_model="model-B")
-    meta = _make_collection_meta(active_embedding_model="model-A")
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(job, meta)
-
-    async def track_meta_write(m: CollectionMeta, **_kwargs: object) -> None:
-        call_order.append("meta_write")
-
-    def track_job_update(job_id: str, **kwargs: object) -> None:
-        call_order.append(f"job_update:{kwargs.get('status')}")
-
-    search_store.update_collection_meta = AsyncMock(side_effect=track_meta_write)
-    job_store.update.side_effect = track_job_update
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, tmp_path)
-
-    meta_idx = call_order.index("meta_write")
-    done_idx = call_order.index(f"job_update:{JobStatus.DONE}")
-    assert meta_idx < done_idx, f"Expected meta write before DONE, got order: {call_order}"
-
-
-@pytest.mark.anyio
-async def test_reindex_job_uses_target_model_from_job(tmp_path: Path) -> None:
-    """embedder_cache is called with target_embedding_model from the job."""
-
-    job = _make_reindex_job(target_embedding_model="model-X")
-    meta = _make_collection_meta(active_embedding_model="model-A")
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(job, meta)
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, tmp_path)
-
-    embedder_cache.get_or_load.assert_called_once_with("model-X")
-
-
-@pytest.mark.anyio
-async def test_reindex_job_concurrent_patch_preserves_new_pending(tmp_path: Path) -> None:
-    """Simulate concurrent PATCH that changes pending to model-C while reindex runs.
-
-    After reindex of model-B: active=B, pending=C, needs_reindex=True (unchanged from PATCH).
-    """
-
-    job = _make_reindex_job(target_embedding_model="model-B")
-    # Initial meta at job start
-    initial_meta = _make_collection_meta(
-        active_embedding_model="model-A",
-        pending_embedding_model="model-B",
-        needs_reindex=True,
-    )
-    # Meta as it appears when read on success-path (concurrent PATCH happened)
-    concurrent_meta = _make_collection_meta(
-        active_embedding_model="model-A",
-        pending_embedding_model="model-C",
-        needs_reindex=True,
-    )
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(job, initial_meta)
-    # First call returns initial_meta (for embedder resolution in data-only path, not needed here)
-    # success-path read returns concurrent_meta
-    search_store.get_collection_meta = AsyncMock(return_value=concurrent_meta)
-    with_locked_collection_meta(search_store)
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, tmp_path)
-
-    written_meta: CollectionMeta = search_store.update_collection_meta.call_args[0][0]
-    # active promoted to B (we completed the reindex for B)
-    assert written_meta.active_embedding_model == "model-B"
-    # pending=C and needs_reindex=True are preserved (concurrent PATCH set them)
-    assert written_meta.pending_embedding_model == "model-C"
-    assert written_meta.needs_reindex is True
-
-
-@pytest.mark.anyio
-async def test_reindex_job_after_patch_revert_promotes_active_clears_needs_reindex(
-    tmp_path: Path,
-) -> None:
-    """Simulate revert (pending=None, needs_reindex=False) — after reindex: active=B, pending=None, needs_reindex=False."""
-
-    job = _make_reindex_job(target_embedding_model="model-B")
-    # Success-path meta: pending reverted to None
-    reverted_meta = _make_collection_meta(
-        active_embedding_model="model-A",
-        pending_embedding_model=None,
-        needs_reindex=False,
-    )
-    job_store, search_store, embedder_cache, pipeline = _make_mocks(job, reverted_meta)
-    search_store.get_collection_meta = AsyncMock(return_value=reverted_meta)
-    with_locked_collection_meta(search_store)
-
-    await _run_job(job, job_store, search_store, embedder_cache, pipeline, tmp_path)
-
-    written_meta: CollectionMeta = search_store.update_collection_meta.call_args[0][0]
-    assert written_meta.active_embedding_model == "model-B"
-    assert written_meta.pending_embedding_model is None
-    assert written_meta.needs_reindex is False
 
 
 @pytest.mark.anyio
@@ -412,7 +239,7 @@ async def test_reindex_job_data_only_failure_clears_job_id_only(tmp_path: Path) 
 async def test_reindex_job_embedder_cache_failure_marks_job_failed(tmp_path: Path) -> None:
     """If embedder_cache.get_or_load raises, job is marked FAILED and reindex_job_id cleared."""
 
-    job = _make_reindex_job(target_embedding_model="model-B")
+    job = _make_reindex_job()
     meta = _make_collection_meta(active_embedding_model="model-A")
     job_store, search_store, embedder_cache, pipeline = _make_mocks(
         job, meta, embedder_raises=RuntimeError("model load failed")
@@ -438,7 +265,7 @@ async def test_reindex_job_unexpected_failure_records_sanitized_error(
 ) -> None:
     """An unexpected embedder-resolution or ingest failure leaves the reindex job FAILED with the fixed
     REINDEX_FAILED_DETAIL, never the exception text; the exception is logged."""
-    job = _make_reindex_job(target_embedding_model="model-B")
+    job = _make_reindex_job()
     meta = _make_collection_meta(active_embedding_model="model-A")
     failure = OSError(5, "Input/output error", _SECRET_PATH)
     job_store, search_store, embedder_cache, pipeline = _make_mocks(
@@ -459,8 +286,8 @@ async def test_reindex_job_unexpected_failure_records_sanitized_error(
 
 def _reindex_scenario(scenario: str) -> tuple:
     """(job_store, search_store, embedder_cache, pipeline) mocks steering the reindex job into one branch."""
-    job = _make_reindex_job(target_embedding_model="model-B")
-    meta = _make_collection_meta(active_embedding_model="model-A", pending_embedding_model="model-B")
+    job = _make_reindex_job()
+    meta = _make_collection_meta(active_embedding_model="model-A")
     embedder_raises = {
         "embedder-not-ready": EmbedderNotReadyError("model still loading"),
         "embedder-failure": RuntimeError("model load failed"),
@@ -473,9 +300,9 @@ def _reindex_scenario(scenario: str) -> tuple:
         job, meta, ingest_raises=ingest_raises, embedder_raises=embedder_raises
     )
     if scenario == "already-cancelling":
-        job_store.get.return_value = _make_reindex_job(target_embedding_model="model-B", status=JobStatus.CANCELLING)
+        job_store.get.return_value = _make_reindex_job(status=JobStatus.CANCELLING)
     elif scenario == "cancelling-after-ingest":
-        cancelling = _make_reindex_job(target_embedding_model="model-B", status=JobStatus.CANCELLING)
+        cancelling = _make_reindex_job(status=JobStatus.CANCELLING)
         job_store.get.side_effect = itertools.chain([job], itertools.repeat(cancelling))
     return job_store, search_store, embedder_cache, pipeline
 
@@ -522,8 +349,6 @@ async def test_reindex_job_never_raises_when_job_update_fails(
         pipeline.ingest_directory.assert_not_awaited()
     written_meta: CollectionMeta = search_store.update_collection_meta.call_args[0][0]
     assert written_meta.reindex_job_id is None
-    # Only a completed reindex promotes the target model.
-    assert written_meta.active_embedding_model == ("model-B" if scenario == "success" else "model-A")
     assert any(r.exc_info is not None and r.exc_info[1] is persist_error for r in caplog.records)
 
 
@@ -576,7 +401,7 @@ def _failing_writes_job_store(
 ) -> tuple[JobStore, ReindexJob, list[JobStatus]]:
     """A real JobStore whose ``update`` to ``fail_on`` raises (``times`` times, or always)."""
     job_store = JobStore(path=tmp_path / "jobs.json")
-    job = job_store.create_reindex("col", namespace=DEFAULT_NAMESPACE, target_embedding_model="model-B")
+    job = job_store.create_reindex("col", namespace=DEFAULT_NAMESPACE)
     real_update = job_store.update
     attempted: list[JobStatus] = []
     remaining = [times]
@@ -728,11 +553,11 @@ async def _run_reindex(
 
 @pytest.mark.anyio
 @pytest.mark.parametrize("target_model", ["model-B", None], ids=["model-change", "data-only"])
-async def test_reindex_job_cancel_during_embedder_load_skips_ingest_and_promotion(
+async def test_reindex_job_cancel_during_embedder_load_runs_nothing(
     tmp_path: Path, target_model: str | None
 ) -> None:
     """A cancel requested during the embedder load must be honoured before any work: the job ends CANCELLED (not
-    overwritten to RUNNING and completed DONE), with no directory re-ingest, no promotion of the target model, and
+    overwritten to RUNNING and completed DONE), with no directory re-ingest, no switch to the target model, and
     the collection's reindex_job_id cleared."""
     job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, target_model)
     embedder_cache = _cancel_during_embedder_load(job_store, job.job_id)
@@ -849,8 +674,8 @@ _EXITS_AFTER_INGEST = {"after-ingest", "ingest-failure", "ingest-failure-after-c
 def _reindex_exit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exit_at: str, newer_reindex_job_id: str | None = None
 ) -> _ReindexExit:
-    """A ``_reindex_cancel_fixture`` run (target model-B) set up to end through the terminal path *exit_at*."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    """A ``_reindex_cancel_fixture`` re-read set up to end through the terminal path *exit_at*."""
+    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
     run = _ReindexExit(
@@ -891,7 +716,6 @@ async def test_reindex_job_exit_keeps_a_newer_reindex_pointer(
     _, expected_status, _ = _REINDEX_EXITS[exit_at]
     assert run.meta.reindex_job_id == "job-newer"
     run.search_store.update_collection_meta.assert_not_awaited()
-    assert run.meta.active_embedding_model == "model-A"
     final = run.job_store.get(run.job_id)
     assert final is not None and final.status == expected_status
     assert run.pipeline.ingest_directory.await_count == (1 if exit_at in _EXITS_AFTER_INGEST else 0)
@@ -924,30 +748,6 @@ async def test_reindex_job_clears_pointer_before_terminal_status(
     assert len(status_at_clear) == 1
     assert status_at_clear[0] not in (JobStatus.CANCELLED, JobStatus.FAILED)
     assert run.meta.reindex_job_id is None
-    assert run.meta.active_embedding_model == "model-A"
-
-
-@pytest.mark.anyio
-async def test_reindex_job_success_writes_the_meta_row_before_done(tmp_path: Path) -> None:
-    """On success the promotion's meta write (which also clears reindex_job_id) runs while the job is still RUNNING,
-    and DONE is written after it: DELETE /collections/{name} refuses only while the job is PENDING/RUNNING/CANCELLING,
-    so a meta write after DONE could land after the collection was dropped, which the job no longer guards."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
-    embedder_cache = MagicMock()
-    embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
-    status_at_write: list[JobStatus] = []
-
-    async def _record_write(_meta: CollectionMeta, **_kwargs: object) -> None:
-        status_at_write.append(job_store.get(job.job_id).status)  # type: ignore[union-attr]
-
-    search_store.update_collection_meta = AsyncMock(side_effect=_record_write)
-
-    await _run_reindex(job_store, job.job_id, search_store, embedder_cache, pipeline, tmp_path)
-
-    assert status_at_write == [JobStatus.RUNNING]
-    final = job_store.get(job.job_id)
-    assert final is not None and final.status == JobStatus.DONE
-    assert (meta.reindex_job_id, meta.active_embedding_model) == (None, "model-B")
 
 
 @pytest.mark.anyio
@@ -956,7 +756,7 @@ async def test_reindex_job_cancel_via_delete_route_during_embedder_load_ends_can
 ) -> None:
     """HTTP-level: a real DELETE /jobs/{id} issued while the reindex job awaits the embedder load answers 202
     CANCELLING, and the job must then end CANCELLED (GET /jobs/{id} agrees), not DONE."""
-    job_store, job, _, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    job_store, job, _, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
     config = SearchConfig()
     config.db_path = str(tmp_path / "search")
     app = create_app(config, job_store)
@@ -988,10 +788,10 @@ async def test_reindex_job_cancel_via_delete_route_during_embedder_load_ends_can
 async def test_reindex_job_running_claim_persist_failure_marks_failed_without_ingest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """When persisting the reindex job's PENDING -> RUNNING claim fails, nothing is re-ingested or promoted, the
+    """When persisting the reindex job's PENDING -> RUNNING claim fails, nothing is re-ingested, the
     collection's reindex_job_id is cleared and the job ends FAILED — a job left PENDING would never run and
     would keep POST /collections/{name}/reindex answering 409."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
     _fail_running_persist(job_store, job.job_id, monkeypatch)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
@@ -1003,7 +803,6 @@ async def test_reindex_job_running_claim_persist_failure_marks_failed_without_in
     assert final.status == JobStatus.FAILED
     assert final.error == REINDEX_FAILED_DETAIL
     pipeline.ingest_directory.assert_not_awaited()
-    assert meta.active_embedding_model == "model-A"
     assert meta.reindex_job_id is None
 
 
@@ -1013,7 +812,7 @@ async def test_reindex_job_running_claim_persist_failure_honours_cancel_landing_
 ) -> None:
     """After a failed persist of the RUNNING claim the job is PENDING again; a DELETE landing while the task clears
     reindex_job_id moves it to CANCELLING, and the task must then end it CANCELLED, not overwrite it FAILED."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
     _fail_running_persist(job_store, job.job_id, monkeypatch)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
@@ -1038,7 +837,7 @@ async def test_reindex_job_refused_claim_on_running_job_keeps_pointer_and_is_log
 ) -> None:
     """A claim refused because the job is already RUNNING runs nothing, writes no status and keeps the collection's
     reindex_job_id: it names a live job, which the reindex and PATCH 409 guards must still see."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
 
     async def _load(_model: str) -> MagicMock:
         job_store.update(job.job_id, status=JobStatus.RUNNING)
@@ -1062,7 +861,7 @@ async def test_reindex_job_refused_claim_on_running_job_keeps_pointer_and_is_log
 @pytest.mark.anyio
 async def test_reindex_job_shutdown_before_claim_ends_cancelled(tmp_path: Path) -> None:
     """A task cancelled while the model loads ran nothing: CANCELLED with zero counts, pointer cleared."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(side_effect=asyncio.CancelledError)
 
@@ -1082,7 +881,7 @@ async def test_reindex_job_refused_claim_on_missing_or_terminal_job_clears_point
     """A RUNNING claim refused because the job vanished from the JobStore or went terminal during the embedder load
     runs nothing and writes no status, but clears the collection's reindex_job_id (no live job owns it any more, so
     it must not keep the reindex/PATCH 409 guards answering 409) and logs a WARNING naming the job and its status."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, None)
 
     async def _load(_model: str) -> MagicMock:
         if state == "missing":
@@ -1101,7 +900,6 @@ async def test_reindex_job_refused_claim_on_missing_or_terminal_job_clears_point
     expected_status = None if state == "missing" else JobStatus.FAILED
     assert (final.status if final is not None else None) == expected_status
     pipeline.ingest_directory.assert_not_awaited()
-    assert meta.active_embedding_model == "model-A"
     assert meta.reindex_job_id is None
     search_store.update_collection_meta.assert_awaited_once()
     [record] = [r for r in caplog.records if "not claimed as RUNNING" in r.getMessage()]
@@ -1110,42 +908,315 @@ async def test_reindex_job_refused_claim_on_missing_or_terminal_job_clears_point
     assert job.job_id in record.getMessage() and f"status {status_text}" in record.getMessage()
 
 
-@pytest.mark.anyio
-async def test_reindex_job_cancel_during_model_promotion_ends_cancelled_with_model_promoted(tmp_path: Path) -> None:
-    """A DELETE landing while step 5 writes the promoted model (job RUNNING -> CANCELLING) must not be overwritten
-    by DONE: the job ends CANCELLED. The model stays promoted — the vectors were already re-embedded with it."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
+# ---------------------------------------------------------------------------
+# the rebuild of a model change, over a real store
+# ---------------------------------------------------------------------------
+
+_OLD_VECTOR = [1.0, 0.0, 0.0, 0.0]
+#: Two documents, three chunks.
+_CHUNKS = {"a-0": "alpha", "a-1": "alpha two", "b-0": "bravo one two"}
+
+
+def _new_vector(text: str) -> list[float]:
+    return [0.0, 1.0, float(len(text)), 0.0]
+
+
+class _TextEmbedder:
+    """The target model: a vector per text, after an optional *during* step (a cancel, a failure)."""
+
+    def __init__(self, during: Callable[[], Awaitable[None]] | None = None) -> None:
+        self.during = during
+
+    async def embed(self, texts: list[str]) -> list[list[float]]:
+        if self.during is not None:
+            await self.during()
+        return [_new_vector(text) for text in texts]
+
+
+def _chunk_row(chunk_id: str, text: str) -> dict[str, object]:
+    stamp = "2026-01-01T00:00:00.000000Z"
+    return {
+        "doc_id": chunk_id[:1] * 64,
+        "chunk_id": chunk_id,
+        "text": text,
+        "vector": _OLD_VECTOR,
+        "source_path": f"/tmp/{chunk_id}.txt",
+        "indexed_at": stamp,
+        "file_type": "txt",
+        "language": "",
+        "metadata": "{}",
+        "custom_score": None,
+        "ingested_by": "cli",
+        "updated_at": stamp,
+        "acl": None,
+        "expires_at": None,
+        "scopes": None,
+    }
+
+
+@dataclass
+class _Rebuild:
+    store: SearchStore
+    job_store: JobStore
+    job: ReindexJob
+    state_store: IndexingStateStore
+    runtime: MagicMock
+    embedder: _TextEmbedder
+    embedder_cache: MagicMock
+    service: ReindexService
+    task: asyncio.Task[None] | None = None
+
+    async def run(self) -> None:
+        """Run the job in its own task, as the server does: a shutdown cancels that one."""
+        self.task = asyncio.create_task(self.service._run_reindex(self.job, None))
+        await self.task
+
+    async def row(self) -> CollectionMeta:
+        meta = await self.store.get_collection_meta("col", DEFAULT_NAMESPACE)
+        assert meta is not None
+        return meta
+
+    async def vectors(self) -> list[tuple[str, list[float]]]:
+        table = await self.store._require_connected().open_table("col")
+        rows = (await table.query().select(["chunk_id", "vector"]).to_arrow()).to_pylist()
+        return sorted((row["chunk_id"], row["vector"]) for row in rows)
+
+    def outcome(self) -> tuple[JobStatus, dict[str, object] | None, str | None]:
+        job = self.job_store.get(self.job.job_id)
+        assert job is not None
+        return job.status, job.result, job.error
+
+    def indexed_model(self) -> str:
+        state = self.state_store.read()
+        assert state is not None
+        entry = state.collections["col"]
+        assert entry.total_files == 2, "the rest of the entry is kept"
+        return entry.indexed_embedding_model
+
+
+async def _seed_pending(store: SearchStore, chunks: list[tuple[str, str]], reindex_job_id: str | None) -> None:
+    await store.ensure_collection("col", embedding_dim=4)
+    table = await store._require_connected().open_table("col")
+    await table.add([_chunk_row(chunk_id, text) for chunk_id, text in chunks])
+    await store.update_collection_meta(
+        CollectionMeta(
+            name="col",
+            centroid=_OLD_VECTOR,
+            chunk_count=len(chunks),
+            active_embedding_model="model-A",
+            pending_embedding_model="model-B",
+            needs_reindex=True,
+            reindex_job_id=reindex_job_id,
+        )
+    )
+
+
+@pytest.fixture
+async def rebuild_store(tmp_path: Path) -> AsyncIterator[SearchStore]:
+    store = SearchStore(tmp_path / "db")
+    await store.connect()
+    yield store
+    await store.disconnect()
+
+
+async def _rebuild(
+    store: SearchStore, tmp_path: Path, chunks: list[tuple[str, str]] | None = None
+) -> _Rebuild:
+    job_store = JobStore(path=tmp_path / "jobs.json")
+    job = job_store.create_reindex("col", namespace=DEFAULT_NAMESPACE, target_embedding_model="model-B")
+    await _seed_pending(store, list(_CHUNKS.items()) if chunks is None else chunks, job.job_id)
+    state_store = IndexingStateStore(tmp_path / "state")
+    state_store.update_collection(
+        "col", CollectionProgress(status=IndexingStatus.DONE, total_files=2, indexed_embedding_model="model-A")
+    )
+    embedder = _TextEmbedder()
     embedder_cache = MagicMock()
-    embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
-
-    async def _promote_while_a_delete_lands(_meta: CollectionMeta, **_kwargs: object) -> None:
-        _cancel_job(job_store, job.job_id)
-
-    search_store.update_collection_meta = AsyncMock(side_effect=_promote_while_a_delete_lands)
-
-    await _run_reindex(job_store, job.job_id, search_store, embedder_cache, pipeline, tmp_path)
-
-    final = job_store.get(job.job_id)
-    assert final is not None
-    assert final.status == JobStatus.CANCELLED
-    pipeline.ingest_directory.assert_awaited_once()
-    search_store.update_collection_meta.assert_awaited_once()
-    assert meta.active_embedding_model == "model-B"
-    assert meta.reindex_job_id is None
+    embedder_cache.get_or_load = AsyncMock(return_value=embedder)
+    runtime = MagicMock()
+    service = ReindexService(
+        store, SearchConfig(), job_store, runtime,
+        pipeline=MagicMock(), embedder_cache=embedder_cache, state_store=state_store,
+    )
+    return _Rebuild(store, job_store, job, state_store, runtime, embedder, embedder_cache, service)
 
 
-@pytest.mark.anyio
-async def test_reindex_job_success_keeps_a_newer_reindex_pointer(tmp_path: Path) -> None:
-    """When the collection's reindex_job_id names another job by the time step 5 promotes the model, the success
-    write must leave that pointer alone (another reindex owns it); the job still ends DONE."""
-    job_store, job, meta, search_store, pipeline = _reindex_cancel_fixture(tmp_path, "model-B")
-    meta.reindex_job_id = "job-newer"
-    embedder_cache = MagicMock()
-    embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
+def _documents(succeeded: int, failed: int) -> dict[str, object]:
+    return {"unit": "documents", "succeeded": succeeded, "failed": failed}
 
-    await _run_reindex(job_store, job.job_id, search_store, embedder_cache, pipeline, tmp_path)
 
-    final = job_store.get(job.job_id)
-    assert final is not None and final.status == JobStatus.DONE
-    search_store.update_collection_meta.assert_awaited_once()
-    assert meta.reindex_job_id == "job-newer"
+def _wrap_switch(
+    env: _Rebuild, monkeypatch: pytest.MonkeyPatch, before: Callable[[], Awaitable[None]]
+) -> None:
+    real = env.store.model_switch.switch_model
+
+    async def switch(*args: Any) -> bool:
+        await before()
+        return await real(*args)
+
+    monkeypatch.setattr(env.store.model_switch, "switch_model", switch)
+
+
+def _in_embed(env: _Rebuild, step: Callable[[], None]) -> None:
+    async def during() -> None:
+        step()
+        await asyncio.sleep(0)
+
+    env.embedder.during = during
+
+
+def _raise(error: Exception) -> None:
+    raise error
+
+
+def _fail_load(env: _Rebuild, _monkeypatch: pytest.MonkeyPatch) -> None:
+    env.embedder_cache.get_or_load = AsyncMock(side_effect=EmbedderNotReadyError("loading"))
+
+
+def _switch_not_landed(env: _Rebuild, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(env.store.model_switch, "switch_model", AsyncMock(return_value=False))
+
+
+def _switch_raises(env: _Rebuild, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(env.store.model_switch, "switch_model", AsyncMock(side_effect=OSError("disk")))
+
+
+def _cancel_before_claim(env: _Rebuild, _monkeypatch: pytest.MonkeyPatch) -> None:
+    _cancel_job(env.job_store, env.job.job_id)
+
+
+def _cancel_in_embed(env: _Rebuild, _monkeypatch: pytest.MonkeyPatch) -> None:
+    _in_embed(env, lambda: _cancel_job(env.job_store, env.job.job_id))
+
+
+def _shutdown_in_embed(env: _Rebuild, _monkeypatch: pytest.MonkeyPatch) -> None:
+    _in_embed(env, lambda: asyncio.current_task().cancel())  # type: ignore[union-attr]
+
+
+def _cancel_in_switch(env: _Rebuild, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def cancel() -> None:
+        _cancel_job(env.job_store, env.job.job_id)
+
+    _wrap_switch(env, monkeypatch, cancel)
+
+
+def _shutdown_in_switch(env: _Rebuild, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def shut_down() -> None:
+        # The switch runs in its own task: cancel the job's, and let the cancel arrive before the switch goes on.
+        env.task.cancel()  # type: ignore[union-attr]
+        await asyncio.sleep(0.01)
+
+    _wrap_switch(env, monkeypatch, shut_down)
+
+
+_Setup = Callable[[_Rebuild, pytest.MonkeyPatch], None]
+# scenario -> (setup, status, (succeeded, failed), error, switched, watch synced)
+_REBUILD_OUTCOMES: dict[str, tuple[_Setup, JobStatus, tuple[int, int], str | None, bool, bool]] = {
+    "done": (lambda *_: None, JobStatus.DONE, (2, 0), None, True, True),
+    "embed-fails": (
+        lambda env, _: _in_embed(env, lambda: _raise(OSError("no space"))),
+        JobStatus.FAILED, (0, 2), REINDEX_FAILED_DETAIL, False, True,
+    ),
+    "model-not-ready": (_fail_load, JobStatus.FAILED, (0, 0), EMBEDDER_NOT_READY_DETAIL, False, True),
+    "switch-not-landed": (_switch_not_landed, JobStatus.FAILED, (0, 2), REINDEX_FAILED_DETAIL, False, True),
+    "cancel-before-claim": (_cancel_before_claim, JobStatus.CANCELLED, (0, 0), None, False, True),
+    "cancel-during-embed": (_cancel_in_embed, JobStatus.CANCELLED, (0, 0), None, False, True),
+    "shutdown-during-embed": (_shutdown_in_embed, JobStatus.CANCELLED, (0, 0), None, False, False),
+    "cancel-during-switch": (_cancel_in_switch, JobStatus.DONE, (2, 0), None, True, True),
+    "shutdown-during-switch": (_shutdown_in_switch, JobStatus.DONE, (2, 0), None, True, False),
+}
+
+
+@pytest.mark.parametrize("scenario", list(_REBUILD_OUTCOMES))
+async def test_rebuild_outcomeCounts_doneFailedCancelledShutdown(
+    rebuild_store: SearchStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scenario: str
+) -> None:
+    setup, status, (succeeded, failed), error, switched, synced = _REBUILD_OUTCOMES[scenario]
+    env = await _rebuild(rebuild_store, tmp_path)
+    indexed_at_release: list[tuple[str, JobStatus]] = []
+    env.runtime.release_watch.side_effect = lambda *_a, **_k: indexed_at_release.append(
+        (env.indexed_model(), env.outcome()[0])
+    )
+    setup(env, monkeypatch)
+
+    await env.run()
+
+    assert env.outcome() == (status, _documents(succeeded, failed), error)
+    row = await env.row()
+    assert row.reindex_job_id is None
+    if switched:
+        assert (row.active_embedding_model, row.pending_embedding_model, row.needs_reindex) == ("model-B", None, False)
+        assert await env.vectors() == [(chunk_id, _new_vector(text)) for chunk_id, text in _CHUNKS.items()]
+        total = [sum(values) for values in zip(*map(_new_vector, _CHUNKS.values()))]
+        assert row.centroid_sum == total
+        assert row.centroid == pytest.approx([value / 3 for value in total])
+        assert env.indexed_model() == "model-B"
+    else:
+        assert (row.active_embedding_model, row.pending_embedding_model) == ("model-A", "model-B")
+        assert await env.vectors() == [(chunk_id, _OLD_VECTOR) for chunk_id in _CHUNKS]
+        assert env.indexed_model() == "model-A"
+    assert env.runtime.release_watch.call_args_list == ([call("col", sync=True)] if synced else [])
+    if synced:
+        # The sync that follows reads the state and the job's end: both are written first.
+        assert indexed_at_release == [("model-B" if switched else "model-A", status)]
+
+
+async def test_rebuild_switchRaises_failedAndThePointerKeptForSettle(
+    rebuild_store: SearchStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    env = await _rebuild(rebuild_store, tmp_path)
+    _switch_raises(env, monkeypatch)
+
+    await env.run()
+
+    assert env.outcome() == (JobStatus.FAILED, _documents(0, 2), REINDEX_FAILED_DETAIL)
+    # Settle restores the old vectors only while the row points to this job.
+    assert (await env.row()).reindex_job_id == env.job.job_id
+    # A sync would write into the table the settle still restores, and record the files as indexed.
+    env.runtime.release_watch.assert_not_called()
+
+
+async def test_rebuild_rowsSharingAChunkId_switched_sumLeftForARecompute(
+    rebuild_store: SearchStore, tmp_path: Path
+) -> None:
+    env = await _rebuild(rebuild_store, tmp_path, [("a-0", "alpha"), ("a-0", "alpha"), ("b-0", "bravo!!")])
+
+    await env.run()
+
+    assert env.outcome() == (JobStatus.DONE, _documents(2, 0), None)
+    assert await env.vectors() == [
+        ("a-0", _new_vector("alpha")), ("a-0", _new_vector("alpha")), ("b-0", _new_vector("bravo!!"))
+    ]
+    row = await env.row()
+    # A sum over two distinct ids would not fit the three chunks the next ingest adds to.
+    assert (row.centroid_sum, row.centroid) == (None, [0.0, 1.0, 6.0, 0.0])
+
+
+@pytest.mark.parametrize("how", ["start-fails", "cancelled-before-it-ran"])
+async def test_rebuild_jobThatNeverRuns_countsDocuments(
+    rebuild_store: SearchStore, tmp_path: Path, how: str
+) -> None:
+    await _seed_pending(rebuild_store, list(_CHUNKS.items()), None)
+    job_store = JobStore(path=tmp_path / "jobs.json")
+    runtime = MagicMock()
+
+    def start_task(_job_id: str, work: Any, *, on_end: Callable[[], None]) -> None:
+        if how == "start-fails":
+            raise RuntimeError("no loop")
+        work.close()
+        on_end()
+
+    runtime.start_task.side_effect = start_task
+    service = ReindexService(
+        rebuild_store, SearchConfig(), job_store, runtime, pipeline=None, embedder_cache=None, state_store=None
+    )
+    caller = AuthIdentity(namespace=DEFAULT_NAMESPACE, admin=False)
+
+    if how == "start-fails":
+        with pytest.raises(ServiceError):
+            await service.reindex(ReindexCommand("col"), caller)
+    else:
+        await service.reindex(ReindexCommand("col"), caller)
+
+    [job] = job_store.list()
+    assert job.status == (JobStatus.FAILED if how == "start-fails" else JobStatus.CANCELLED)
+    assert job.result == _documents(0, 0)

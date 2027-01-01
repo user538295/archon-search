@@ -6920,7 +6920,7 @@ def _poll_reindex_job_until_terminal(
 def _run_refresh(job: MetadataReindexJob, job_store: JobStore, search_store: MagicMock) -> Coroutine[Any, Any, None]:
     """The body of a metadata-reindex job, as the task of ``ReindexService`` runs it."""
     service = ReindexService(
-        search_store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None
+        search_store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None, state_store=None
     )
     return service._run_metadata_reindex(job, normalize_timestamps=False)
 

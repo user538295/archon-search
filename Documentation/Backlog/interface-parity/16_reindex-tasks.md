@@ -324,7 +324,7 @@ flowchart LR
         - #integration_test — `test_switch_sharedChunkId_allRowsGetNewVector` — S50
         - #integration_test — `test_switchTag_survivesVersionPruning`
 
-- [ ] **BE-10** — Rebuild a pending model change from saved text in the reindex job, all or nothing #backend-role
+- [x] **BE-10** — Rebuild a pending model change from saved text in the reindex job, all or nothing #backend-role
     - Use Case · 12.0h
     - needs BE-7, BE-9 · completes C2, S3, S4, S5, S9, S10, S11, S13, S27, S28, S31, S32
     - In `reindex_service.py`: target embedder from `EmbedderCache`, vectors packed float32, centroid and sum, last cancel check, shielded switch that absorbs `CancelledError`. A task cancel is a shutdown; a job cancel shows as `CANCELLING`.

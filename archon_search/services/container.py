@@ -234,6 +234,7 @@ def build_reindex_service_from_state(state: Any) -> ReindexService:
         state.collection_runtime,
         pipeline=getattr(state, "pipeline", None),
         embedder_cache=getattr(state, "embedder_cache", None),
+        state_store=getattr(state, "state_store", None),
     )
 
 

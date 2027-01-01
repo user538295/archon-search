@@ -768,8 +768,9 @@ _ERROR_REINDEX = {
 
 @router.post("/{name}/reindex", status_code=202, response_model=JobResponse, responses=_ERROR_REINDEX)
 async def reindex_collection(name: str, request: Request) -> JobResponse | JSONResponse:
-    """Start a reindex job for a collection: its source folder is read again, in the pending model if a model change
-    waits. The finished job's ``result`` is ``{unit, succeeded, failed}``."""
+    """Start a reindex job for a collection. With a pending model change every document is rebuilt from its saved text
+    and the model switches only if all succeed; otherwise the source folder is read again. The finished job's
+    ``result`` is ``{unit, succeeded, failed}``, counting ``documents`` for a model change and ``files`` otherwise."""
     # ``ReindexService.reindex`` holds the rules.
     # Readiness is checked first: no 404 or refusal for a request that cannot run until the service is ready.
     state = request.app.state

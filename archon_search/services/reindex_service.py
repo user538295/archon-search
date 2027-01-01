@@ -3,6 +3,9 @@ metadata reindex): what is refused, how their jobs are created and recorded, and
 
 Nothing here imports a transport: a refusal is a :class:`ServiceError`, and "not visible" is a ``None`` result. A job's
 task is run by the server through :meth:`CollectionRuntime.start_task`.
+
+A reindex job reads the collection's source folder again, file by file. A job of a pending model change reads no file:
+it rebuilds every vector from the saved chunk text and switches them all at once, or not at all.
 """
 from __future__ import annotations
 
@@ -10,10 +13,11 @@ import asyncio
 import logging
 import os
 from collections.abc import Awaitable, Callable, Coroutine
-from dataclasses import dataclass
+from contextlib import aclosing
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Literal
 
 from archon_search._types import IngestTooManyFilesError
 from archon_search.config import resolve_active_model
@@ -22,6 +26,7 @@ from archon_search.embedder_cache import (
     EmbedderNotReadyError,
 )
 from archon_search.jobs.store import may_write_collection
+from archon_search.model_switch_store import Promotion
 from archon_search.services.collection_job import (
     MetaJobPointer,
     create_collection_job,
@@ -39,12 +44,15 @@ from archon_search.sync import configured_collection_paths
 from archon_search.types import JobStatus
 
 if TYPE_CHECKING:
+    import numpy as np
+
     from archon_search.collection_meta import CollectionMeta
     from archon_search.config import SearchConfig
     from archon_search.embedder import Embedder
     from archon_search.embedder_cache import EmbedderCache
     from archon_search.jobs.store import JobStore
     from archon_search.pipeline import SearchPipeline
+    from archon_search.progress import IndexingStateStore
     from archon_search.services.authz import AuthIdentity
     from archon_search.services.collection_runtime import CollectionRuntime
     from archon_search.store import SearchStore
@@ -83,13 +91,29 @@ class ReindexCommand:
 
 
 @dataclass(slots=True)
-class _FileTally:
-    """The files a running reindex is done with, fed by the folder ingest's callbacks (it returns no results when it
-    is cancelled or fails), and whether the run was told to stop."""
+class _Tally:
+    """What a running reindex has done, and how it was told to stop.
 
+    A re-read counts the files it is done with, fed by the folder ingest's callbacks (it returns no results when it is
+    cancelled or fails). A rebuild counts documents, and only once it ended: all of them succeeded or all failed.
+    """
+
+    unit: Literal["files", "documents"]
     processed: int = 0
     succeeded: int = 0
     stopped: bool = False
+    #: The task was cancelled: the server is shutting down (a job cancel shows as ``CANCELLING``).
+    shutting_down: bool = False
+    #: A rebuild's document count, 0 until known.
+    documents: int = 0
+    #: A model switch started and did not report back: only a later settle can tell what it left behind.
+    switch_open: bool = False
+    #: The new model is in use.
+    switched: bool = False
+
+    @classmethod
+    def of(cls, job: ReindexJob) -> _Tally:
+        return cls("files" if job.target_embedding_model is None else "documents")
 
     @property
     def failed(self) -> int:
@@ -103,7 +127,7 @@ class _FileTally:
 
     def result(self) -> dict[str, object]:
         """``job.result`` of a reindex job."""
-        return {"unit": "files", "succeeded": self.succeeded, "failed": self.failed}
+        return {"unit": self.unit, "succeeded": self.succeeded, "failed": self.failed}
 
 
 def _can_list(folder: Path) -> bool:
@@ -129,7 +153,7 @@ class ReindexService:
     """The reindex and the file-details refresh of a collection, shared by every interface.
 
     *pipeline* and *embedder_cache* are used by :meth:`reindex` only; the adapter answers "service not ready" without
-    them.
+    them. *state_store*, the indexing state the folder sync reads, is used by a model change (``None``: nothing syncs).
     """
 
     def __init__(
@@ -141,6 +165,7 @@ class ReindexService:
         *,
         pipeline: SearchPipeline | None,
         embedder_cache: EmbedderCache | None,
+        state_store: IndexingStateStore | None,
     ) -> None:
         self._search_store = search_store
         self._config = config
@@ -148,12 +173,13 @@ class ReindexService:
         self._runtime = runtime
         self._pipeline = pipeline
         self._embedder_cache = embedder_cache
+        self._state_store = state_store
 
     async def reindex(self, command: ReindexCommand, caller: AuthIdentity) -> ReindexJob | None:
         """Start the reindex and return its job, ``PENDING``; ``None``: *caller* does not see the collection.
 
-        The job reads the collection's source folder again, in the pending model when a model change waits, and counts
-        the files in ``result``.
+        The job reads the collection's source folder again and counts the files in ``result``; with a model change
+        pending it rebuilds from the saved text instead, switches all or nothing, and counts the documents.
 
         Any key may reindex the collections it sees. Raises ``ServiceError``, checked in this order: ``VALIDATION`` (a
         folder never indexed; no source folder and no pending model), ``COLLECTION_CONFLICT`` (a reindex job may still
@@ -187,9 +213,9 @@ class ReindexService:
                 partial(self._run_reindex, job, folder),
                 log_context=_REINDEX_LOG_CONTEXT,
                 clear_pointer=partial(self._clear_pointer, job, "reindex_job_id", _REINDEX_LOG_CONTEXT),
-                fail_start=partial(self._end_unrun_reindex, job.job_id, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL),
+                fail_start=partial(self._end_unrun_reindex, job, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL),
                 # A task cancelled before its first step: the server is shutting down.
-                fail_unstarted=partial(self._end_unrun_reindex, job.job_id, JobStatus.CANCELLED),
+                fail_unstarted=partial(self._end_unrun_reindex, job, JobStatus.CANCELLED),
             )
         return job
 
@@ -213,22 +239,26 @@ class ReindexService:
             "%s: failed to record job %s on collection %s", _REINDEX_LOG_CONTEXT, job.job_id, job.collection,
             exc_info=error,
         )
-        self._end_unrun_reindex(job.job_id, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL)
+        self._end_unrun_reindex(job, JobStatus.FAILED, error=REINDEX_FAILED_DETAIL)
 
-    def _end_unrun_reindex(self, job_id: str, status: JobStatus, **fields: object) -> None:
+    def _end_unrun_reindex(self, job: ReindexJob, status: JobStatus, **fields: object) -> None:
         """Write the terminal *status* of a reindex job that no task runs, with zero counts (best-effort)."""
         persist_job_status(
-            self._job_store, job_id, status, context=_REINDEX_LOG_CONTEXT, result=_FileTally().result(), **fields
+            self._job_store, job.job_id, status, context=_REINDEX_LOG_CONTEXT, result=_Tally.of(job).result(), **fields
         )
 
     async def _run_reindex(self, job: ReindexJob, folder: str | None) -> None:
         """Drive the ``PENDING`` *job* to its end over *folder* (``None``: the collection has none).
 
         The job is claimed ``RUNNING`` after the model is loaded, so a cancel that lands meanwhile runs nothing. The
-        meta pointer is cleared BEFORE the terminal write, so a client that sees the terminal status can start the next
-        reindex. A task cancel (the server is shutting down) ends the job ``CANCELLED``.
+        meta pointer is cleared (by a landed switch's own row write) BEFORE the terminal write, so a client that sees
+        the terminal status can start the next reindex; it stays after a switch that did not report back, for the
+        settle that needs it. A task cancel (the server is shutting down) ends the job ``CANCELLED``, unless the switch
+        had started: it runs to its end and the job says how it ended. After a model change the watched folder is synced
+        once, as its changes were refused while the rebuild ran; not on shutdown, and not while a switch awaits its
+        settle, which would drop the synced chunks of files the indexing state then calls read.
         """
-        tally = _FileTally()
+        tally = _Tally.of(job)
         claimed = False
         error: str | None = None
         try:
@@ -237,9 +267,10 @@ class ReindexService:
                 embedder = await self._reindex_embedder(job)
                 claimed = self._job_store.transition(job.job_id, {JobStatus.PENDING}, JobStatus.RUNNING) is not None
                 if claimed:
-                    error = await self._reread(job, folder, embedder, tally)
+                    run = self._reread if job.target_embedding_model is None else self._rebuild
+                    error = await run(job, folder, embedder, tally)
         except asyncio.CancelledError:
-            tally.stopped = True
+            tally.stopped = tally.shutting_down = True
         except EmbedderNotReadyError as exc:
             logger.warning("%s: embedder not ready for job %s: %s", _REINDEX_LOG_CONTEXT, job.job_id, exc)
             error = EMBEDDER_NOT_READY_DETAIL
@@ -250,24 +281,17 @@ class ReindexService:
             logger.exception("%s: job %s failed", _REINDEX_LOG_CONTEXT, job.job_id)
             error = REINDEX_FAILED_DETAIL
 
-        # The model switches only when every file was read again with it.
-        switches = (
-            claimed
-            and job.target_embedding_model is not None
-            and folder is not None
-            and error is None
-            and not tally.stopped
-            and not tally.failed
-            and not is_cancelling(self._job_store, job.job_id)
-        )
-        if switches:
-            error = await self._promote_model(job)
         # A claim refused because the job is RUNNING: another task owns it, and its pointer names a live job.
         current = None if claimed else self._job_store.get(job.job_id)
         owned_elsewhere = current is not None and current.status == JobStatus.RUNNING
-        if not owned_elsewhere and (not switches or error is not None):
-            await self._clear_pointer(job, "reindex_job_id", _REINDEX_LOG_CONTEXT)
-        self._record_reindex_end(job.job_id, claimed, error, tally)
+        if tally.switched:
+            self._record_switched(job, tally.documents)
+        else:
+            if not owned_elsewhere and not tally.switch_open:
+                await self._clear_pointer(job, "reindex_job_id", _REINDEX_LOG_CONTEXT)
+            self._record_reindex_end(job.job_id, claimed, error, tally)
+        if job.target_embedding_model is not None and not (owned_elsewhere or tally.shutting_down or tally.switch_open):
+            self._runtime.release_watch(job.collection, sync=True)
 
     async def _reindex_embedder(self, job: ReindexJob) -> Embedder:
         """The embedder of *job*: the pending model's, else the collection's active one."""
@@ -278,25 +302,21 @@ class ReindexService:
         assert self._embedder_cache is not None  # the adapter refuses a reindex until the server is ready
         return await self._embedder_cache.get_or_load(model)
 
-    async def _reread(self, job: ReindexJob, folder: str | None, embedder: Embedder, tally: _FileTally) -> str | None:
+    def _stop_requested(self, job: ReindexJob, tally: _Tally) -> bool:
+        """Whether *job* has to stop before its next step."""
+        if is_cancelling(self._job_store, job.job_id):
+            tally.stopped = True
+        return tally.stopped
+
+    async def _reread(self, job: ReindexJob, folder: str | None, embedder: Embedder, tally: _Tally) -> str | None:
         """Read every file of *folder* again, counting into *tally*; return the job ``error`` of a folder that cannot
         be read, before anything changes. A file that fails is counted and the others are still read; a requested cancel
         stops before the next file."""
-        if folder is None:
-            logger.info(
-                "%s: collection %r has no source folder; nothing read for job %s",
-                _REINDEX_LOG_CONTEXT, job.collection, job.job_id,
-            )
-            return None
+        assert folder is not None  # a reindex without a pending model and without a folder is refused
         root = Path(folder)
         # The folder walk treats a missing or unlistable folder as an empty one.
         if not await asyncio.to_thread(_can_list, root):
             return SOURCE_FOLDER_UNAVAILABLE_DETAIL
-
-        def should_stop() -> bool:
-            if is_cancelling(self._job_store, job.job_id):
-                tally.stopped = True
-            return tally.stopped
 
         assert self._pipeline is not None  # the adapter refuses a reindex until the server is ready
         await self._pipeline.ingest_directory(
@@ -308,44 +328,98 @@ class ReindexService:
             collection_root=root,
             reread=True,
             isolate_failures=True,
-            should_stop=should_stop,
+            should_stop=partial(self._stop_requested, job, tally),
             on_file_complete=tally.file_ok,
             progress_cb=tally.progress,
         )
         return None
 
-    async def _promote_model(self, job: ReindexJob) -> str | None:
-        """Make *job*'s target the active model and clear the meta pointer, in one row write; ``None``, or the job
-        ``error`` when that failed.
+    async def _rebuild(self, job: ReindexJob, folder: str | None, embedder: Embedder, tally: _Tally) -> str | None:
+        """Embed the saved text of every chunk with the target model and switch the collection to it; return the job
+        ``error`` of a run that did not switch.
 
-        The row is read under the collection lock and written back as read, so a description write or a drop that
-        landed during the reindex is carried, not overwritten or re-inserted.
+        No file is read: a configured *folder* only has to be listable, as the sync that follows needs it. Nothing
+        stored changes before the switch, and a requested cancel stops before it. A started switch runs to its end,
+        also when the task is cancelled meanwhile.
         """
-        target = job.target_embedding_model
-        try:
-            async with self._search_store.locked_collection_meta(job.collection, job.namespace) as meta:
-                if meta is None:
-                    logger.warning("%s: no collection row at the end of job %s", _REINDEX_LOG_CONTEXT, job.job_id)
-                    return None
-                if meta.reindex_job_id == job.job_id:
-                    meta.reindex_job_id = None
-                if meta.active_embedding_model != target and meta.description_embedding is not None:
-                    # A vector of the old model must not route against the new one. The shared write refreshes it with
-                    # the text; the flag lets the next recompute repair it when its embedder has the new model.
-                    meta.description_embedding = None
-                    meta.needs_recompute = True
-                meta.active_embedding_model = target
-                # A different pending model set meanwhile stays pending.
-                if meta.pending_embedding_model in (target, None):
-                    meta.pending_embedding_model = None
-                    meta.needs_reindex = False
-                await self._search_store.update_collection_meta(meta, _locked_by_caller=True)
-        except Exception:
-            logger.exception("%s: could not switch the model for job %s", _REINDEX_LOG_CONTEXT, job.job_id)
-            return REINDEX_FAILED_DETAIL
-        return None
+        import numpy as np  # lazy: a re-read needs none
 
-    def _record_reindex_end(self, job_id: str, claimed: bool, error: str | None, tally: _FileTally) -> None:
+        if folder is not None and not await asyncio.to_thread(_can_list, Path(folder)):
+            return SOURCE_FOLDER_UNAVAILABLE_DETAIL
+        store = self._search_store
+        tally.documents = await store.count_documents(job.collection)
+        # One packed float32 row per distinct chunk id, so at most one per stored row.
+        row_count = await store.count_chunks(job.collection, job.namespace)
+        chunk_ids: list[str] = []
+        matrix = np.empty((0, 0), np.float32)
+        async with aclosing(store.model_switch.read_chunk_texts(job.collection, job.namespace)) as batches:
+            async for batch in batches:
+                if self._stop_requested(job, tally):
+                    return None
+                vectors = await embedder.embed([chunk.text for chunk in batch])
+                if not chunk_ids:
+                    matrix = np.empty((row_count, len(vectors[0])), np.float32)
+                matrix[len(chunk_ids) : len(chunk_ids) + len(batch)] = vectors
+                chunk_ids.extend(chunk.chunk_id for chunk in batch)
+
+        matrix = matrix[: len(chunk_ids)]
+        centroid = centroid_sum = None
+        if chunk_ids:
+            total = matrix.sum(axis=0, dtype=np.float64)
+            centroid = (total / len(chunk_ids)).tolist()
+            # Rows that share a chunk id share one vector: a sum over the distinct ids does not fit the collection's
+            # chunk count, so it is left for the next recompute.
+            if len(chunk_ids) == row_count:
+                centroid_sum = total.tolist()
+        # The last point a cancel is honoured.
+        if self._stop_requested(job, tally):
+            return None
+        promotion = Promotion(job.job_id, job.target_embedding_model, centroid, centroid_sum)
+        tally.switched = await self._switch(job.collection, chunk_ids, matrix, promotion, tally)
+        return None if tally.switched else REINDEX_FAILED_DETAIL
+
+    async def _switch(
+        self, collection: str, chunk_ids: list[str], vectors: np.ndarray, promotion: Promotion, tally: _Tally
+    ) -> bool:
+        """The store's model switch, run to its end whatever happens to this task; whether the new model is in use."""
+        tally.switch_open = True
+        switch = asyncio.ensure_future(
+            self._search_store.model_switch.switch_model(collection, chunk_ids, vectors, promotion)
+        )
+        while not switch.done():
+            try:
+                await asyncio.wait([switch])  # unlike ``await switch``, a cancel of this task leaves the switch alone
+            except asyncio.CancelledError:
+                tally.shutting_down = True
+                asyncio.current_task().uncancel()
+        landed = switch.result()
+        tally.switch_open = False
+        return landed
+
+    def _record_switched(self, job: ReindexJob, documents: int) -> None:
+        """The end of a landed model switch, whose row write already made the new model active.
+
+        The indexing state names the new model before the job is ``DONE``, so no sync reads the folder again for the
+        change (best-effort: a failure costs one such re-read).
+        """
+        if self._state_store is not None:
+            try:
+                state = self._state_store.read()
+                entry = state.collections.get(job.collection) if state else None
+                if entry is not None:
+                    self._state_store.update_collection(
+                        job.collection, replace(entry, indexed_embedding_model=job.target_embedding_model)
+                    )
+            except Exception:
+                logger.warning(
+                    "%s: could not record the indexed model of %r", _REINDEX_LOG_CONTEXT, job.collection, exc_info=True
+                )
+        tally = _Tally("documents", processed=documents, succeeded=documents)
+        persist_job_status(
+            self._job_store, job.job_id, JobStatus.DONE, context=_REINDEX_LOG_CONTEXT, result=tally.result(), error=None
+        )
+
+    def _record_reindex_end(self, job_id: str, claimed: bool, error: str | None, tally: _Tally) -> None:
         """Write the terminal status of *job_id*, with its counts (best-effort).
 
         A claimed job's work wins over a pending cancel: a failure is ``FAILED``; only a run that the cancel stopped, or
@@ -353,6 +427,8 @@ class ReindexService:
         ``CANCELLED``. No await happens between the cancel check and the write.
         """
         cancelling = is_cancelling(self._job_store, job_id)
+        if error is not None and tally.unit == "documents":
+            tally.processed = tally.documents  # all or nothing: every document failed
         fields: dict[str, object] = {"result": tally.result()}
         if claimed:
             if error is None and tally.failed and not tally.stopped:

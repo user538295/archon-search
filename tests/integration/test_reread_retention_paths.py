@@ -131,7 +131,8 @@ async def test_reindexJob_keepsTagsAndDate_removedFileStaysRemoved(
                 return pipeline._global_embedder
 
         service = ReindexService(
-            store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=_Embedders()
+            store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=_Embedders(),
+            state_store=None,
         )
         await service._run_reindex(job, str(folder))
 

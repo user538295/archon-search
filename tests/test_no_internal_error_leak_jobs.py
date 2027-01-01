@@ -108,7 +108,9 @@ async def _run_reindex(
     job: ReindexJob, store: MagicMock, job_store: JobStore, cache: MagicMock, pipeline: MagicMock, folder: Path
 ) -> None:
     """Run the body of reindex job *job* over *folder*."""
-    service = ReindexService(store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=cache)
+    service = ReindexService(
+        store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=cache, state_store=None
+    )
     await service._run_reindex(job, str(folder))
 
 
@@ -146,7 +148,9 @@ async def test_reindex_metadata_task_failure_does_not_echo_store_error(
     store = _search_store()
     store.reindex_metadata = AsyncMock(side_effect=OSError(LANCE_MSG))
 
-    service = ReindexService(store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None)
+    service = ReindexService(
+        store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None, state_store=None
+    )
     with caplog.at_level(logging.ERROR):
         await service._run_metadata_reindex(running, normalize_timestamps=False)
 
@@ -336,7 +340,7 @@ async def test_reindex_task_ingest_failure_does_not_echo_pipeline_error(
 ) -> None:
     """routes_jobs.py ``error=str(ingest_error)`` — the same leak, not listed in the audit's group F."""
     job_store = _job_store(tmp_path)
-    job = job_store.create_reindex(_COLLECTION, namespace=_NAMESPACE, target_embedding_model=_TARGET_MODEL)
+    job = job_store.create_reindex(_COLLECTION, namespace=_NAMESPACE, target_embedding_model=None)
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
 

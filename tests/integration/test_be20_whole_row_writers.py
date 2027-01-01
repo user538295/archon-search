@@ -84,7 +84,9 @@ async def _point_at(store: SearchStore, **pointers: str) -> None:
 async def _clear_reindex_pointer(store: SearchStore, job_store: JobStore, tmp_path: Path) -> Prepared:
     job = job_store.create_reindex(_NAME, _NAMESPACE)
     await _point_at(store, reindex_job_id=job.job_id)
-    service = ReindexService(store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None)
+    service = ReindexService(
+        store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None, state_store=None
+    )
     return "reindex_job_id", lambda: service._clear_pointer(job, "reindex_job_id", "reindex")
 
 
@@ -98,7 +100,8 @@ async def _reindex(
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
     service = ReindexService(
-        store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=embedder_cache
+        store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=embedder_cache,
+        state_store=None,
     )
     return "reindex_job_id", lambda: service._run_reindex(job, str(tmp_path))
 
@@ -106,7 +109,9 @@ async def _reindex(
 async def _metadata_reindex_pointer(store: SearchStore, job_store: JobStore, tmp_path: Path) -> Prepared:
     job = job_store.create_metadata_reindex(_NAME, _NAMESPACE)
     await _point_at(store, metadata_reindex_job_id=job.job_id)
-    service = ReindexService(store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None)
+    service = ReindexService(
+        store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None, state_store=None
+    )
 
     async def run() -> None:
         # The reindex itself fails: the pointer is cleared in the task's ``finally`` either way.
