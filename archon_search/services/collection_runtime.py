@@ -1,8 +1,8 @@
-"""The port through which adding and deleting a collection reach the server process: ingest slots, the ingest task,
-task tracking and the filesystem watcher.
+"""The port through which ingest jobs and collection deletes reach the server process: ingest slots, the ingest job
+task, task tracking and the filesystem watcher.
 
-``services/`` imports nothing from ``server/``, so ``CollectionRegistryService`` declares what it needs here and the
-server package implements it.
+``services/`` imports nothing from ``server/``, so the application layer declares what it needs here and the server
+package implements it.
 """
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 if TYPE_CHECKING:
     import asyncio
 
-    from archon_search._types import IngestedBy
+    from archon_search.services.ingest_command import ResolvedIngest
 
 
 class IngestSlot(Protocol):
@@ -30,44 +30,44 @@ class IngestSlot(Protocol):
 
 
 @dataclass(frozen=True, slots=True)
-class AddedFolderIngest:
-    """The first ingest of an added folder."""
+class JobIngest:
+    """One ingest job to run."""
 
     job_id: str
-    collection: str
-    #: As the caller typed it: used in the job's error text.
-    submitted_path: str
-    resolved_path: str
-    ingested_by: IngestedBy
     namespace: str
+    ingest: ResolvedIngest
+    #: An add: True. ``POST /ingest`` and a retry: False, so a job whose task ends before its first step stays
+    #: PENDING, loads as "never started" and, with ingest options, is retried.
+    cancel_if_unstarted: bool
 
 
 @dataclass(frozen=True, slots=True)
 class IngestOutcome:
-    """How the first ingest of an added folder ended."""
+    """What the background work of an add reads of how its ingest ended."""
 
     #: The job ended ``DONE``; otherwise ``FAILED`` or ``CANCELLED``.
     done: bool
-    #: Resolved paths of the files ingested from a folder, also when the job then failed; no failed or skipped ones.
+    #: Resolved paths of the folder files the pipeline finished "ok", also when the job then failed.
     ingested_files: list[str]
 
 
 class PendingIngest(Protocol):
-    """The first ingest of an added folder, not running yet: awaiting it runs it."""
+    """An ingest job, not running yet: awaiting it runs it."""
 
     def __await__(self) -> Generator[Any, Any, IngestOutcome]:
-        """Run the ingest task of ``POST /ingest``; return once the job is terminal.
+        """Run the ingest job task; return once the job is terminal.
 
-        It takes the held collection lock over and releases it, early and in every case by its end. Cancellation
+        It takes a handed collection lock over and releases it, early or by its end, in every case. Cancellation
         propagates.
         """
 
     def release_unstarted(self) -> None:
-        """Release the held lock and cancel the job if this ingest never started; otherwise do nothing."""
+        """If this ingest never started, release a handed lock and, with ``cancel_if_unstarted``, cancel the job;
+        otherwise do nothing."""
 
 
 class CollectionRuntime(Protocol):
-    """What an add and a delete need from the server process."""
+    """What an ingest job, an add and a delete need from the server process."""
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         """A slot, or ``None`` while ``[ingest].max_concurrent_tasks`` ingest jobs run."""
@@ -77,14 +77,20 @@ class CollectionRuntime(Protocol):
     ) -> None:
         """Run *work* as a tracked task that owns *slot* until it ends.
 
-        *ingest* is the :meth:`run_ingest` result *work* awaits. If the task ends before *ingest* started, the
-        collection lock is released and the job cancelled.
+        *ingest* is the :meth:`run_ingest` result *work* awaits. If the task ends before *ingest* started, its
+        ``release_unstarted`` is called.
 
-        If it raises, *work* never runs: the caller closes it, releases *slot* and takes back the add.
+        If it raises, *work* never runs: the caller closes it and releases *slot*.
         """
 
-    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> PendingIngest:
-        """The ingest of *ingest* that takes over the held collection *lock*; it runs when awaited."""
+    def run_ingest(
+        self, ingest: JobIngest, lock: asyncio.Lock | None, *, collect_files: bool = False
+    ) -> PendingIngest:
+        """The ingest of *ingest* that takes over the held collection *lock*; it runs when awaited.
+
+        ``None``: no lock was taken (the namespace may not write the collection); the job then fails on the store's own
+        ownership check. With *collect_files* the outcome lists the files read; otherwise its list is empty.
+        """
 
     def watch(self, collection: str, resolved_path: str) -> bool:
         """Record the folder's watch entry with its changes held, without an observer; return at once.

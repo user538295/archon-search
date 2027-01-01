@@ -40,9 +40,9 @@ from archon_search.services.collection_registry_service import (
     CollectionRegistryService,
 )
 from archon_search.services.collection_runtime import (
-    AddedFolderIngest,
     IngestOutcome,
     IngestSlot,
+    JobIngest,
     PendingIngest,
 )
 from archon_search.services.container import (
@@ -487,7 +487,7 @@ class _Runtime:
     def __init__(self) -> None:
         self.admission = IngestAdmission()
         self.limit = _INGEST_LIMIT
-        self.ingests: list[AddedFolderIngest] = []
+        self.ingests: list[JobIngest] = []
         self.tasks: list[asyncio.Task[None]] = []
         #: The watch, ingest and record steps in the order they happened; ``_Sync`` may share the list.
         self.calls: list[tuple[Any, ...]] = []
@@ -496,7 +496,7 @@ class _Runtime:
         self.ingest_done = True
         self.during_ingest: Any = None
         #: When set, runs in place of the ingest's own release of the lock.
-        self.hold_ingest: Callable[[AddedFolderIngest, asyncio.Lock], Coroutine[Any, Any, None]] | None = None
+        self.hold_ingest: Callable[[JobIngest, asyncio.Lock], Coroutine[Any, Any, None]] | None = None
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         return self.admission.reserve(self.limit)
@@ -523,13 +523,14 @@ class _Runtime:
         task.add_done_callback(lambda _: slot.release())
         self.tasks.append(task)
 
-    def run_ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> PendingIngest:
+    def run_ingest(self, ingest: JobIngest, lock: asyncio.Lock, *, collect_files: bool = False) -> PendingIngest:
+        assert collect_files, "an add records the files its ingest read"
         return _Pending(functools.partial(self._ingest, ingest, lock))
 
-    async def _ingest(self, ingest: AddedFolderIngest, lock: asyncio.Lock) -> IngestOutcome:
+    async def _ingest(self, ingest: JobIngest, lock: asyncio.Lock) -> IngestOutcome:
         assert lock.locked()
         self.ingests.append(ingest)
-        self.calls.append(("ingest", ingest.collection))
+        self.calls.append(("ingest", ingest.ingest.command.collection))
         if self.hold_ingest is not None:
             await self.hold_ingest(ingest, lock)
         else:
@@ -778,14 +779,16 @@ async def test_add_sameFolderTwiceAtOnce_oneJob(server: _Server, monkeypatch: py
     assert server.names_record() == {folder: "docs"}
     assert await server.runtime.free_slots_taken() == 0
     [ingest] = server.runtime.ingests
-    assert (ingest.job_id, ingest.collection, ingest.resolved_path, ingest.namespace, ingest.ingested_by) == (
+    command = ingest.ingest.command
+    assert (ingest.job_id, command.collection, ingest.ingest.resolved_path, ingest.namespace, command.ingested_by) == (
         job.job_id,
         "docs",
         folder,
         job.namespace,
         "http",
     )
-    assert ingest.submitted_path == (f"{folder}/" if job.namespace == "default" else folder)
+    assert (command.path_kind, ingest.cancel_if_unstarted) == ("any", True)
+    assert command.path == (f"{folder}/" if job.namespace == "default" else folder)
     row = await server.store.get_collection_meta("docs", namespace=job.namespace)
     assert row is not None
     assert row.active_embedding_model == server.config.embedding_model
@@ -1050,7 +1053,7 @@ async def test_delete_duringAddIngest_refusedAndKeepsWatch(server: _Server) -> N
     server.runtime.watching = True
     claim, finish = asyncio.Event(), asyncio.Event()
 
-    async def hold(ingest: AddedFolderIngest, lock: asyncio.Lock) -> None:
+    async def hold(ingest: JobIngest, lock: asyncio.Lock) -> None:
         await claim.wait()
         server.job_store.transition(ingest.job_id, {JobStatus.PENDING}, JobStatus.RUNNING)
         lock.release()

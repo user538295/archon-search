@@ -10,23 +10,28 @@ from archon_search._types import IngestTooManyFilesError
 from archon_search.config import SearchConfig
 from archon_search.jobs.model import JobStatus
 from archon_search.jobs.store import JobStore
-from archon_search.server import routes_jobs
-from archon_search.server.routes_jobs import IngestRequest, _default_ingest_task
+from archon_search.server.routes_jobs import IngestRequest
 from tests._fastmcp_stub import stub_mcp_tool
+from tests._ingest_job import run_ingest_job_of
 
 _LIMIT = 7
 
 
 @pytest.mark.asyncio
-async def test_rest_job_fails_with_the_curated_text(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(routes_jobs, "_dispatch_ingest", AsyncMock(side_effect=IngestTooManyFilesError(_LIMIT)))
+async def test_rest_job_fails_with_the_curated_text(tmp_path: Path) -> None:
+    search_store = MagicMock()
+    search_store.get_collection_meta = AsyncMock(return_value=None)
+    embedder_cache = MagicMock()
+    embedder_cache.get_or_load = AsyncMock()
+    pipeline = MagicMock()
+    pipeline.ingest_directory = AsyncMock(side_effect=IngestTooManyFilesError(_LIMIT))
     job_store = JobStore(path=tmp_path / "jobs.json")
     body = IngestRequest(collection="docs", path=str(tmp_path))
     job = job_store.create(namespace="default", collection="docs", path=str(tmp_path))
 
-    await _default_ingest_task(
+    await run_ingest_job_of(
         job.job_id, job_store, body,
-        search_store=MagicMock(), embedder_cache=MagicMock(), pipeline=MagicMock(), config=SearchConfig(),
+        search_store=search_store, embedder_cache=embedder_cache, pipeline=pipeline, config=SearchConfig(),
     )
 
     finished = job_store.get(job.job_id)

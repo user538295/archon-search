@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import itertools
 import json
 import logging
@@ -34,17 +35,17 @@ from archon_search.jobs.store import (
     PROCESS_RESTART_ERROR,
     JobStore,
 )
+from archon_search.server._collection_runtime import ServerCollectionRuntime
 from archon_search.server.app import create_app
 from archon_search.server.routes_jobs import (
-    INGEST_FAILED_DETAIL,
     REINDEX_FAILED_DETAIL,
     IngestRequest,
-    _default_ingest_task,
-    _default_ingest_task_with_lock,
     _reindex_task,
-    _run_pipeline,
+    _track_background_task,
     make_retry_dispatcher,
 )
+from archon_search.services.ingest_command import ResolvedIngest
+from archon_search.services.ingest_job import INGEST_FAILED_DETAIL
 from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.types import (
     CommunityRebuildJob,
@@ -57,6 +58,7 @@ from archon_search.types import (
 )
 from tests._collection_access_stub import allow_collection_access_everywhere
 from tests._collection_lock_stub import with_locked_collection_meta
+from tests._ingest_job import run_ingest_job_of
 from tests._internal_error_leak import (
     LEAK_NEEDLE,
     assert_logged_with_traceback,
@@ -241,13 +243,13 @@ def test_delete_job_pending_returns_202(client: TestClient, tmp_store: JobStore)
 
 @pytest.mark.anyio
 async def test_ingest_background_task_completes(tmp_path: Path) -> None:
-    """_default_ingest_task transitions PENDING → RUNNING → DONE."""
+    """the ingest task transitions PENDING → RUNNING → DONE."""
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
     assert job.status == JobStatus.PENDING
 
     body = IngestRequest(collection="docs")
-    await _default_ingest_task(job.job_id, store, body)
+    await run_ingest_job_of(job.job_id, store, body)
 
     completed = store.get(job.job_id)
     assert completed is not None
@@ -309,18 +311,18 @@ def test_get_job_response_includes_job_type(client: TestClient, tmp_store: JobSt
 
 
 # ---------------------------------------------------------------------------
-# _default_ingest_task namespace parameter
+# the ingest task namespace parameter
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_takes_namespace_param(tmp_path: Path) -> None:
-    """_default_ingest_task accepts namespace as 4th positional param and completes."""
+async def test_ingest_task_takes_namespace_param(tmp_path: Path) -> None:
+    """the ingest task accepts namespace as 4th positional param and completes."""
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
     body = IngestRequest(collection="docs")
 
-    await _default_ingest_task(job.job_id, store, body, namespace="tenantA")
+    await run_ingest_job_of(job.job_id, store, body, namespace="tenantA")
 
     completed = store.get(job.job_id)
     assert completed is not None
@@ -328,13 +330,13 @@ async def test_default_ingest_task_takes_namespace_param(tmp_path: Path) -> None
 
 
 # ---------------------------------------------------------------------------
-# _run_pipeline and _default_ingest_task namespace forwarding
+# namespace forwarding to the ingest_pipeline hook
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.anyio
-async def test_run_pipeline_forwards_namespace(tmp_path: Path) -> None:
-    """_run_pipeline passes namespace= kwarg to pipeline_fn."""
+async def test_ingest_task_forwards_namespace_to_the_hook(tmp_path: Path) -> None:
+    """The ingest task passes its namespace to pipeline_fn."""
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
     body = IngestRequest(collection="docs")
@@ -344,24 +346,7 @@ async def test_run_pipeline_forwards_namespace(tmp_path: Path) -> None:
     async def mock_fn(job_id: str, s: JobStore, b: IngestRequest, namespace: str = "default") -> None:
         received["namespace"] = namespace
 
-    await _run_pipeline(job.job_id, store, body, namespace="tenantA", pipeline_fn=mock_fn)
-
-    assert received["namespace"] == "tenantA"
-
-
-@pytest.mark.anyio
-async def test_default_ingest_task_forwards_namespace_to_run_pipeline(tmp_path: Path) -> None:
-    """_default_ingest_task passes its namespace to _run_pipeline (and on to pipeline_fn)."""
-    store = JobStore(path=tmp_path / "jobs.json")
-    job = store.create()
-    body = IngestRequest(collection="docs")
-
-    received: dict = {}
-
-    async def mock_fn(job_id: str, s: JobStore, b: IngestRequest, namespace: str = "default") -> None:
-        received["namespace"] = namespace
-
-    await _default_ingest_task(job.job_id, store, body, namespace="tenantA", pipeline_fn=mock_fn)
+    await run_ingest_job_of(job.job_id, store, body, namespace="tenantA", pipeline_fn=mock_fn)
 
     assert received["namespace"] == "tenantA"
 
@@ -520,23 +505,15 @@ def test_ingest_uses_validator_returned_path(
         lambda raw, policy, *, admin: Path("/sentinel/value"),
     )
 
-    # Capture the IngestRequest passed to whichever ingest task variant the handler uses.
-    # The handler branches to _default_ingest_task_with_lock when search_store has lock_for.
+    # Capture the ingest the task hands to the ``ingest_pipeline`` hook.
     # Must stay await-free: completes in a single event-loop step before the response
     # is returned (no await point => no race with asyncio.create_task).
     captured: list[str] = []
 
-    async def _capturing_ingest_task(job_id, store, body, **kwargs):  # type: ignore[no-untyped-def]
-        captured.append(body.path)
+    async def _capturing_hook(job_id, store, ingest, **kwargs):  # type: ignore[no-untyped-def]
+        captured.append(ingest.resolved_path)
 
-    monkeypatch.setattr(
-        "archon_search.server.routes_jobs._default_ingest_task",
-        _capturing_ingest_task,
-    )
-    monkeypatch.setattr(
-        "archon_search.server.routes_jobs._default_ingest_task_with_lock",
-        _capturing_ingest_task,
-    )
+    app.state.ingest_pipeline = _capturing_hook
 
     response = c.post("/ingest", json={"collection": "c", "path": "/some/legitimate/path"})
 
@@ -554,22 +531,22 @@ def test_ingest_keeps_submitted_path_beside_resolved_one(
     store = JobStore(path=tmp_path / "jobs.json")
     config = SearchConfig()
     config.db_path = str(tmp_path / "search")
-    c = TestClient(create_app(config, store), headers=auth_headers)
+    app = create_app(config, store)
+    c = TestClient(app, headers=auth_headers)
     # Await-free capture: it completes before the response returns (see the test above).
-    captured: list[IngestRequest] = []
+    captured: list[ResolvedIngest] = []
 
-    async def _capturing_ingest_task(job_id, store, body, **kwargs):  # type: ignore[no-untyped-def]
-        captured.append(body)
+    async def _capturing_hook(job_id, store, ingest, **kwargs):  # type: ignore[no-untyped-def]
+        captured.append(ingest)
 
-    monkeypatch.setattr("archon_search.server.routes_jobs._default_ingest_task", _capturing_ingest_task)
-    monkeypatch.setattr("archon_search.server.routes_jobs._default_ingest_task_with_lock", _capturing_ingest_task)
+    app.state.ingest_pipeline = _capturing_hook
 
     response = c.post("/ingest", json={"collection": "c", "path": "~/corpus"})
 
     assert response.status_code == 202
-    [body] = captured
-    assert body.path == str((home / "corpus").resolve())
-    assert body.submitted_path == "~/corpus"
+    [ingest] = captured
+    assert ingest.resolved_path == str((home / "corpus").resolve())
+    assert ingest.command.path == "~/corpus"
 
 
 def test_with_resolved_path_returns_resolved_copy_keeping_submitted_path() -> None:
@@ -831,7 +808,7 @@ async def test_background_ingest_oserror_logs_and_marks_failed(
 
     body = IngestRequest(collection="docs")
     with caplog.at_level("ERROR"):
-        await _default_ingest_task(job.job_id, store, body, pipeline_fn=None)
+        await run_ingest_job_of(job.job_id, store, body, pipeline_fn=None)
 
     # The job ended FAILED with an error message set
     completed = real_store.get(job.job_id)
@@ -843,7 +820,17 @@ async def test_background_ingest_oserror_logs_and_marks_failed(
     assert record.exc_info is not None and record.exc_info[1] is primary_error
 
 
-_INGEST_TASK_FNS = [_default_ingest_task, _default_ingest_task_with_lock]
+async def _run_holding_lock(job_id: str, store: Any, body: IngestRequest, **kwargs: Any) -> None:
+    """The ingest task handed the held collection lock."""
+    lock = asyncio.Lock()
+    await lock.acquire()
+    try:
+        await run_ingest_job_of(job_id, store, body, held_lock=lock, **kwargs)
+    finally:
+        assert not lock.locked()
+
+
+_INGEST_TASK_FNS = [run_ingest_job_of, _run_holding_lock]
 _INGEST_TASK_IDS = ["plain", "with_lock"]
 
 
@@ -853,7 +840,7 @@ async def test_background_ingest_double_oserror_suppressed(
     tmp_path: Path, caplog: pytest.LogCaptureFixture, task_fn: Any
 ) -> None:
     """If EVERY status write (the RUNNING claim and store.update) raises OSError, no exception escapes
-    _default_ingest_task."""
+    the ingest task."""
     real_store = JobStore(path=tmp_path / "jobs.json")
     job = real_store.create()
 
@@ -1018,7 +1005,7 @@ async def test_background_ingest_failed_status_persist_error_suppressed(
 ) -> None:
     """When the ingest itself fails and persisting FAILED then raises (OSError, KeyError for a job no longer in
     the store, or a non-OSError such as a JSON-serialization TypeError), both ingest tasks log the persist
-    failure with its traceback and suppress it (no exception escapes); _default_ingest_task_with_lock still
+    failure with its traceback and suppress it (no exception escapes); the ingest task still
     releases the held lock."""
     status_writes: list[dict[str, object]] = []
 
@@ -1038,10 +1025,10 @@ async def test_background_ingest_failed_status_persist_error_suppressed(
         if with_lock:
             held_lock = asyncio.Lock()
             await held_lock.acquire()
-            await _default_ingest_task_with_lock("job-1", store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
+            await run_ingest_job_of("job-1", store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
             assert not held_lock.locked()
         else:
-            await _default_ingest_task("job-1", store, body, pipeline_fn=pipeline_fn)
+            await run_ingest_job_of("job-1", store, body, pipeline_fn=pipeline_fn)
 
     store.transition.assert_called_once_with("job-1", {JobStatus.PENDING}, JobStatus.RUNNING)
     assert status_writes == [{"status": JobStatus.FAILED, "error": expected_error}]
@@ -1068,10 +1055,10 @@ async def test_background_ingest_job_missing_at_done_is_logged_not_raised(
         if with_lock:
             held_lock = asyncio.Lock()
             await held_lock.acquire()
-            await _default_ingest_task_with_lock(job.job_id, real_store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
+            await run_ingest_job_of(job.job_id, real_store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
             assert not held_lock.locked()
         else:
-            await _default_ingest_task(job.job_id, real_store, body, pipeline_fn=pipeline_fn)
+            await run_ingest_job_of(job.job_id, real_store, body, pipeline_fn=pipeline_fn)
 
     assert real_store.get(job.job_id) is None
     [record] = [r for r in caplog.records if r.getMessage() == f"background ingest: could not persist DONE status for job {job.job_id}"]
@@ -1083,7 +1070,7 @@ async def test_background_ingest_job_missing_at_done_is_logged_not_raised(
 async def test_background_ingest_with_lock_cancelled_oserror_suppressed_and_reraises_cancelled(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Like _default_ingest_task: an OSError persisting CANCELLED is logged and suppressed,
+    """Like the ingest task: an OSError persisting CANCELLED is logged and suppressed,
     CancelledError is still re-raised, and the held lock is released."""
 
     def update_side_effect(job_id: str, **kwargs: object) -> None:
@@ -1101,7 +1088,7 @@ async def test_background_ingest_with_lock_cancelled_oserror_suppressed_and_rera
     body = IngestRequest(collection="docs")
     with caplog.at_level("ERROR"):
         task = asyncio.create_task(
-            _default_ingest_task_with_lock("job-1", store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
+            run_ingest_job_of("job-1", store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
         )
         await asyncio.sleep(0)
         await asyncio.sleep(0)
@@ -1125,18 +1112,18 @@ async def test_background_ingest_with_lock_never_releases_a_lock_another_holder_
     held_lock = asyncio.Lock()
     await held_lock.acquire()
 
-    async def _dispatch_while_another_holder_acquires(*args: object, **kwargs: object) -> tuple[list, list]:
+    async def _dispatch_while_another_holder_acquires(*args: object, **kwargs: object) -> list:
         assert not held_lock.locked(), "the task must release its lock before dispatching"
         await held_lock.acquire()  # the other holder
         if dispatch_fails:
             raise RuntimeError("ingest failed")
-        return [], []
+        return []
 
     pipeline = MagicMock()
     pipeline.warmup_models = AsyncMock()
-    with patch("archon_search.server.routes_jobs._dispatch_ingest", new=_dispatch_while_another_holder_acquires):
-        await _default_ingest_task_with_lock(
-            "job-1", store, IngestRequest(collection="docs"), held_lock=held_lock,
+    with patch(_RUN, new=_dispatch_while_another_holder_acquires):
+        await run_ingest_job_of(
+            "job-1", store, IngestRequest(collection="docs", documents=[]), held_lock=held_lock,
             search_store=MagicMock(), embedder_cache=MagicMock(), pipeline=pipeline, config=MagicMock(),
         )
 
@@ -1165,9 +1152,9 @@ async def test_background_ingest_with_lock_marks_job_running_before_early_releas
     await held_lock.acquire()
     pipeline = MagicMock()
     pipeline.warmup_models = AsyncMock()
-    with patch("archon_search.server.routes_jobs._dispatch_ingest", new=AsyncMock(return_value=([], []))):
-        await _default_ingest_task_with_lock(
-            job.job_id, real_store, IngestRequest(collection="docs"), held_lock=held_lock,
+    with patch(_RUN, new=AsyncMock(return_value=[])):
+        await run_ingest_job_of(
+            job.job_id, real_store, IngestRequest(collection="docs", documents=[]), held_lock=held_lock,
             search_store=MagicMock(), embedder_cache=MagicMock(), pipeline=pipeline, config=MagicMock(),
         )
 
@@ -1175,6 +1162,7 @@ async def test_background_ingest_with_lock_marks_job_running_before_early_releas
     assert not held_lock.locked()
 
 
+_RUN = "archon_search.services.ingest_service.IngestService.run"
 _SECRET_PATH = "/very/secret/internal/path/store.lance"
 
 
@@ -1184,7 +1172,7 @@ _SECRET_PATH = "/very/secret/internal/path/store.lance"
     "failure",
     [
         OSError(5, "Input/output error", _SECRET_PATH),
-        # A deep FileNotFoundError (not archon-search's own IngestPathNotFoundError) is no user-facing refusal.
+        # A deep FileNotFoundError (not archon-search's own PATH_NOT_FOUND refusal) is no user-facing refusal.
         FileNotFoundError(2, "No such file or directory", _SECRET_PATH),
     ],
     ids=["oserror", "deep-file-not-found"],
@@ -1201,13 +1189,13 @@ async def test_background_ingest_unexpected_failure_records_sanitized_error(
         raise failure
 
     body = IngestRequest(collection="docs")
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("ERROR", logger="archon_search.services.ingest_job"):
         if with_lock:
             held_lock = asyncio.Lock()
             await held_lock.acquire()
-            await _default_ingest_task_with_lock(job.job_id, real_store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
+            await run_ingest_job_of(job.job_id, real_store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
         else:
-            await _default_ingest_task(job.job_id, real_store, body, pipeline_fn=pipeline_fn)
+            await run_ingest_job_of(job.job_id, real_store, body, pipeline_fn=pipeline_fn)
 
     failed = real_store.get(job.job_id)
     assert failed is not None
@@ -1216,6 +1204,29 @@ async def test_background_ingest_unexpected_failure_records_sanitized_error(
     assert _SECRET_PATH not in failed.error
     [record] = [r for r in caplog.records if r.getMessage() == f"Ingest task {job.job_id} failed"]
     assert record.exc_info is not None and record.exc_info[1] is failure
+
+
+@pytest.mark.asyncio
+async def test_ingest_task_missing_path_is_refused_before_a_cold_embedder(tmp_path: Path) -> None:
+    """A path that does not exist is reported as such: the embedder, still loading, is not asked for."""
+    store = JobStore(path=tmp_path / "jobs.json")
+    job = store.create()
+    missing = tmp_path / "nope"
+    search_store, embedder_cache, pipeline, config, _ = _make_ingest_mocks()
+    embedder_cache.get_or_load = AsyncMock(side_effect=EmbedderNotReadyError("still loading"))
+
+    await run_ingest_job_of(
+        job.job_id, store, IngestRequest(collection="docs", path=str(missing)),
+        search_store=search_store, embedder_cache=embedder_cache, pipeline=pipeline, config=config,
+    )
+
+    failed = store.get(job.job_id)
+    assert failed is not None
+    assert (failed.status, failed.error) == (
+        JobStatus.FAILED,
+        f"path does not exist or is not a file/directory: {missing}",
+    )
+    embedder_cache.get_or_load.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -1238,9 +1249,9 @@ async def test_background_ingest_missing_path_keeps_its_user_facing_error(
     if with_lock:
         held_lock = asyncio.Lock()
         await held_lock.acquire()
-        await _default_ingest_task_with_lock(job.job_id, real_store, body, held_lock=held_lock, **deps)
+        await run_ingest_job_of(job.job_id, real_store, body, held_lock=held_lock, **deps)
     else:
-        await _default_ingest_task(job.job_id, real_store, body, **deps)
+        await run_ingest_job_of(job.job_id, real_store, body, **deps)
 
     failed = real_store.get(job.job_id)
     assert failed is not None
@@ -1281,10 +1292,10 @@ async def test_background_ingest_final_status_persist_failure_is_not_an_ingest_f
         if with_lock:
             held_lock = asyncio.Lock()
             await held_lock.acquire()
-            await _default_ingest_task_with_lock(job.job_id, real_store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
+            await run_ingest_job_of(job.job_id, real_store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
             assert not held_lock.locked()
         else:
-            await _default_ingest_task(job.job_id, real_store, body, pipeline_fn=pipeline_fn)
+            await run_ingest_job_of(job.job_id, real_store, body, pipeline_fn=pipeline_fn)
 
     final = real_store.get(job.job_id)
     assert final is not None
@@ -2135,7 +2146,7 @@ async def test_reindex_task_wrong_job_type_failed_write_is_logged_not_raised(
 
 
 # ---------------------------------------------------------------------------
-# _default_ingest_task — Task 8.2: per-collection embedding model dispatch
+# the ingest task — Task 8.2: per-collection embedding model dispatch
 # ---------------------------------------------------------------------------
 
 
@@ -2162,6 +2173,7 @@ def _make_ingest_mocks(
         return_value=IngestResult(doc_id="test-doc-id", chunks_created=0, status="ok")
     )
     pipeline.ingest_directory = AsyncMock(return_value=[])
+    pipeline.ingest_documents = AsyncMock(return_value=[])
 
     config = MagicMock()
     config.embedding_model = config_model
@@ -2170,18 +2182,16 @@ def _make_ingest_mocks(
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_reads_embedder_from_collection_meta(
+async def test_ingest_task_reads_embedder_from_collection_meta(
     tmp_path: Path,
 ) -> None:
-    """_default_ingest_task resolves the embedder from active_embedding_model on CollectionMeta."""
-    from archon_search.server.routes_jobs import _default_ingest_task
-
+    """the ingest task resolves the embedder from active_embedding_model on CollectionMeta."""
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
-    body = IngestRequest(collection="col")
+    body = IngestRequest(collection="col", documents=[])
     search_store, embedder_cache, pipeline, config, _ = _make_ingest_mocks(active_model="model-X")
 
-    await _default_ingest_task(
+    await run_ingest_job_of(
         job.job_id, store, body,
         search_store=search_store, embedder_cache=embedder_cache,
         pipeline=pipeline, config=config,
@@ -2191,18 +2201,16 @@ async def test_default_ingest_task_reads_embedder_from_collection_meta(
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_does_not_use_target_embedding_model(
+async def test_ingest_task_does_not_use_target_embedding_model(
     tmp_path: Path,
 ) -> None:
-    """_default_ingest_task reads from CollectionMeta, not from any 'target_embedding_model' field."""
-    from archon_search.server.routes_jobs import _default_ingest_task
-
+    """the ingest task reads from CollectionMeta, not from any 'target_embedding_model' field."""
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
-    body = IngestRequest(collection="col")
+    body = IngestRequest(collection="col", documents=[])
     search_store, embedder_cache, pipeline, config, _ = _make_ingest_mocks(active_model="model-X")
 
-    await _default_ingest_task(
+    await run_ingest_job_of(
         job.job_id, store, body,
         search_store=search_store, embedder_cache=embedder_cache,
         pipeline=pipeline, config=config,
@@ -2214,18 +2222,16 @@ async def test_default_ingest_task_does_not_use_target_embedding_model(
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_with_lock_reads_embedder_from_collection_meta(
+async def test_ingest_task_with_lock_reads_embedder_from_collection_meta(
     tmp_path: Path,
 ) -> None:
-    """_default_ingest_task_with_lock also reads embedder from CollectionMeta.active_embedding_model."""
-    from archon_search.server.routes_jobs import _default_ingest_task_with_lock
-
+    """the ingest task also reads embedder from CollectionMeta.active_embedding_model."""
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
-    body = IngestRequest(collection="col")
+    body = IngestRequest(collection="col", documents=[])
     search_store, embedder_cache, pipeline, config, _ = _make_ingest_mocks(active_model="model-X")
 
-    await _default_ingest_task_with_lock(
+    await run_ingest_job_of(
         job.job_id, store, body,
         search_store=search_store, embedder_cache=embedder_cache,
         pipeline=pipeline, config=config,
@@ -2235,20 +2241,18 @@ async def test_default_ingest_task_with_lock_reads_embedder_from_collection_meta
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_empty_active_model_uses_global_fallback(
+async def test_ingest_task_empty_active_model_uses_global_fallback(
     tmp_path: Path,
 ) -> None:
     """When active_embedding_model is empty, falls back to config.embedding_model."""
-    from archon_search.server.routes_jobs import _default_ingest_task
-
     store = JobStore(path=tmp_path / "jobs.json")
     job = store.create()
-    body = IngestRequest(collection="col")
+    body = IngestRequest(collection="col", documents=[])
     search_store, embedder_cache, pipeline, config, _ = _make_ingest_mocks(
         active_model="", config_model="global-default"
     )
 
-    await _default_ingest_task(
+    await run_ingest_job_of(
         job.job_id, store, body,
         search_store=search_store, embedder_cache=embedder_cache,
         pipeline=pipeline, config=config,
@@ -2258,12 +2262,10 @@ async def test_default_ingest_task_empty_active_model_uses_global_fallback(
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_file_path_calls_ingest_file(
+async def test_ingest_task_file_path_calls_ingest_file(
     tmp_path: Path,
 ) -> None:
     """When body.path points to a file, pipeline.ingest_file is called."""
-    from archon_search.server.routes_jobs import _default_ingest_task
-
     # Create a real file so is_file() returns True
     test_file = tmp_path / "doc.md"
     test_file.write_text("hello")
@@ -2275,7 +2277,7 @@ async def test_default_ingest_task_file_path_calls_ingest_file(
         active_model="model-X"
     )
 
-    await _default_ingest_task(
+    await run_ingest_job_of(
         job.job_id, store, body,
         search_store=search_store, embedder_cache=embedder_cache,
         pipeline=pipeline, config=config,
@@ -2290,12 +2292,10 @@ async def test_default_ingest_task_file_path_calls_ingest_file(
 
 
 @pytest.mark.anyio
-async def test_default_ingest_task_dir_path_calls_ingest_directory(
+async def test_ingest_task_dir_path_calls_ingest_directory(
     tmp_path: Path,
 ) -> None:
     """When body.path points to a directory, pipeline.ingest_directory is called."""
-    from archon_search.server.routes_jobs import _default_ingest_task
-
     corpus_dir = tmp_path / "corpus"
     corpus_dir.mkdir()
 
@@ -2306,7 +2306,7 @@ async def test_default_ingest_task_dir_path_calls_ingest_directory(
         active_model="model-X"
     )
 
-    await _default_ingest_task(
+    await run_ingest_job_of(
         job.job_id, store, body,
         search_store=search_store, embedder_cache=embedder_cache,
         pipeline=pipeline, config=config,
@@ -2391,15 +2391,15 @@ async def _run_reindex(
 
 
 async def _run_ingest_task(store: JobStore, job_id: str, pipeline_fn: AsyncMock, *, with_lock: bool) -> None:
-    """Run _default_ingest_task, or _default_ingest_task_with_lock with a pre-acquired lock it must release."""
+    """Run the ingest task, with or without a pre-acquired lock it must release."""
     body = IngestRequest(collection="docs")
     if with_lock:
         held_lock = asyncio.Lock()
         await held_lock.acquire()
-        await _default_ingest_task_with_lock(job_id, store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
+        await run_ingest_job_of(job_id, store, body, pipeline_fn=pipeline_fn, held_lock=held_lock)
         assert not held_lock.locked()
     else:
-        await _default_ingest_task(job_id, store, body, pipeline_fn=pipeline_fn)
+        await run_ingest_job_of(job_id, store, body, pipeline_fn=pipeline_fn)
 
 
 def _fail_running_persist(job_store: JobStore, job_id: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -2988,7 +2988,9 @@ def _create_retry_job(
 
 
 def _retry_app_state(store: JobStore, **attrs: Any) -> State:
-    return State({"job_store": store, "_background_tasks": set(), **attrs})
+    state = State({"job_store": store, "_background_tasks": set(), "ingest_path_policy": MagicMock(), **attrs})
+    state.collection_runtime = ServerCollectionRuntime(state, track=functools.partial(_track_background_task, state))
+    return state
 
 
 async def _run_dispatched(state: State, job: IngestJob) -> None:
@@ -3040,18 +3042,19 @@ async def test_retry_dispatcher_runs_pending_job_with_its_request_options(tmp_pa
     job = _create_retry_job(store, namespace="tenantA")
     seen: dict[str, Any] = {}
 
-    async def pipeline_fn(job_id: str, s: JobStore, body: IngestRequest, **kwargs: Any) -> None:
+    async def pipeline_fn(job_id: str, s: JobStore, ingest: ResolvedIngest, **kwargs: Any) -> None:
         claimed = s.get(job_id)
         assert claimed is not None
-        seen.update(status=claimed.status, body=body, namespace=kwargs["namespace"])
+        seen.update(status=claimed.status, ingest=ingest, namespace=kwargs["namespace"])
 
     state = _retry_app_state(store, ingest_pipeline=pipeline_fn)
     await _run_dispatched(state, job)
 
-    body: IngestRequest = seen["body"]
+    ingest: ResolvedIngest = seen["ingest"]
+    command = ingest.command
     assert (seen["status"], seen["namespace"]) == (JobStatus.RUNNING, "tenantA")
-    assert (body.collection, body.path, body.submitted_path) == ("docs", "/data/retry.md", "~/retry.md")
-    assert (body.ingested_by, body.chunk_ttl_seconds, body.chunk_scopes) == ("cli", 3600, ["team-a"])
+    assert (command.collection, ingest.resolved_path, command.path) == ("docs", "/data/retry.md", "~/retry.md")
+    assert (command.ingested_by, command.chunk_ttl_seconds, command.chunk_scopes) == ("cli", 3600, ["team-a"])
     final = store.get(job.job_id)
     assert final is not None
     assert final.status == JobStatus.DONE
@@ -3065,6 +3068,7 @@ async def test_retry_dispatcher_reads_app_state_when_a_job_is_dispatched(tmp_pat
     dispatch = make_retry_dispatcher(state)
     store = JobStore(path=tmp_path / "jobs.json")
     state.job_store, state._background_tasks, state.ingest_pipeline = store, set(), AsyncMock()
+    state.collection_runtime = ServerCollectionRuntime(state, track=functools.partial(_track_background_task, state))
     job = _create_retry_job(store)
 
     dispatch(job)

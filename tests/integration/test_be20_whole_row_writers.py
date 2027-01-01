@@ -20,9 +20,15 @@ import pytest
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
+from archon_search.services.ingest_command import IngestCommand, ResolvedIngest
+from archon_search.services.ingest_service import IngestService
+from archon_search.services.service_error import (
+    INGEST_PATH_NOT_FOUND_PREFIX,
+    ServiceError,
+)
 from archon_search.store import (
+    COLLECTION_UNAVAILABLE_DETAIL,
     STORE_SCHEMA_VERSION,
-    CollectionOwnershipError,
     SearchStore,
 )
 from archon_search.types import MigrationKind, MigrationSpec
@@ -215,24 +221,27 @@ async def test_reindex_promotion_promotes_the_model_and_drops_the_vector_of_the_
     assert final.needs_recompute is True, "flagged so the next recompute can repair the vector"
 
 
+def _missing_path_ingest(collection: str, tmp_path: Path) -> ResolvedIngest:
+    path = str(tmp_path / "does-not-exist")
+    return ResolvedIngest(IngestCommand(collection=collection, ingested_by="http", path_kind="any", path=path), path)
+
+
+def _ingest_service(store: SearchStore, embedder_cache: MagicMock) -> IngestService:
+    return IngestService(store, SearchConfig(), MagicMock(), embedder_cache, MagicMock(), MagicMock())
+
+
 async def test_ingest_stub_meta_is_not_written_over_a_row_created_meanwhile(
     store: SearchStore, tmp_path: Path
 ) -> None:
     """The stub row for an ingest of a missing path is written only while the row is still absent under the lock: a
     concurrent ingest that created the collection since the first read keeps its row."""
-    from archon_search.server.routes_jobs import (
-        IngestPathNotFoundError,
-        IngestRequest,
-        _dispatch_ingest,
-    )
-
     new_name = "fresh"
-    body = IngestRequest(collection=new_name, path=str(tmp_path / "does-not-exist"))
+    ingest = _missing_path_ingest(new_name, tmp_path)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
     lock = store.lock_for(new_name)
     await lock.acquire()
-    task = asyncio.create_task(_dispatch_ingest(body, _NAMESPACE, store, embedder_cache, MagicMock(), SearchConfig()))
+    task = asyncio.create_task(_ingest_service(store, embedder_cache).run(ingest, _NAMESPACE))
     async with reaping({task}):
         await _until_queued(lock)
         db = store._require_connected()
@@ -240,7 +249,7 @@ async def test_ingest_stub_meta_is_not_written_over_a_row_created_meanwhile(
             db, new_name, CollectionMeta(name=new_name, description=_MANUAL_TEXT, doc_count=7, schema_version=1)
         )
         lock.release()
-        with pytest.raises(IngestPathNotFoundError):
+        with pytest.raises(ServiceError, match=INGEST_PATH_NOT_FOUND_PREFIX):
             await task
 
     row = await store.get_collection_meta(new_name, _NAMESPACE)
@@ -254,15 +263,13 @@ async def test_ingest_stub_meta_is_refused_for_a_name_taken_while_waiting(
 ) -> None:
     """The ownership check of the stub row runs under the lock: a name another namespace claimed, or that became a
     configured folder's, while the job waited gets no second owner."""
-    from archon_search.server.routes_jobs import IngestRequest, _dispatch_ingest
-
     new_name = "fresh"
-    body = IngestRequest(collection=new_name, path=str(tmp_path / "does-not-exist"))
+    ingest = _missing_path_ingest(new_name, tmp_path)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
     lock = store.lock_for(new_name)
     await lock.acquire()
-    task = asyncio.create_task(_dispatch_ingest(body, "tenant", store, embedder_cache, MagicMock(), SearchConfig()))
+    task = asyncio.create_task(_ingest_service(store, embedder_cache).run(ingest, "tenant"))
     async with reaping({task}):
         await _until_queued(lock)
         if reserved:
@@ -272,7 +279,7 @@ async def test_ingest_stub_meta_is_refused_for_a_name_taken_while_waiting(
                 store._require_connected(), new_name, CollectionMeta(name=new_name, schema_version=1)
             )
         lock.release()
-        with pytest.raises(CollectionOwnershipError):
+        with pytest.raises(ServiceError, match=COLLECTION_UNAVAILABLE_DETAIL):
             await task
 
     assert await store.collection_owners(new_name) == (set() if reserved else {_NAMESPACE})
@@ -281,18 +288,12 @@ async def test_ingest_stub_meta_is_refused_for_a_name_taken_while_waiting(
 async def test_ingest_stub_meta_is_written_when_the_collection_is_still_absent(
     store: SearchStore, tmp_path: Path
 ) -> None:
-    from archon_search.server.routes_jobs import (
-        IngestPathNotFoundError,
-        IngestRequest,
-        _dispatch_ingest,
-    )
-
-    body = IngestRequest(collection="fresh", path=str(tmp_path / "does-not-exist"))
+    ingest = _missing_path_ingest("fresh", tmp_path)
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
 
-    with pytest.raises(IngestPathNotFoundError):
-        await _dispatch_ingest(body, _NAMESPACE, store, embedder_cache, MagicMock(), SearchConfig())
+    with pytest.raises(ServiceError, match=INGEST_PATH_NOT_FOUND_PREFIX):
+        await _ingest_service(store, embedder_cache).run(ingest, _NAMESPACE)
 
     row = await store.get_collection_meta("fresh", _NAMESPACE)
     assert row is not None and row.doc_count == 0 and row.description is None

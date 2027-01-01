@@ -15,7 +15,7 @@ Root cause. ``POST /ingest`` accepts a ``documents`` payload — it is a field o
 published OpenAPI contract, which ``Documentation/Architecture/600_api_reference_or_public_interface.md``
 describes as "``path: null`` documents-only ingest". A network client is the only
 kind this server has for that mode: it cannot place files on the server host, so
-the ``documents`` payload is its ingest path. ``_dispatch_ingest``
+the ``documents`` payload is its ingest path. The ingest dispatch of that time
 (``routes_jobs.py``, the ``elif body.documents is not None:`` branch) dispatches
 that payload with ``if hasattr(pipeline, "ingest_documents")`` — and
 ``SearchPipeline`` implements no ``ingest_documents``, so the branch only logs

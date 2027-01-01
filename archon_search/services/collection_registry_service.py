@@ -21,11 +21,12 @@ from archon_search._path_safety import (
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import save_config
 from archon_search.services.collection_lock import acquire_collection_lock
-from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
+from archon_search.services.collection_runtime import IngestOutcome, JobIngest
 from archon_search.services.collections_service import (
     lookup_visible,
     supported_model_dimension,
 )
+from archon_search.services.ingest_command import IngestCommand, ResolvedIngest
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import (
     STORE_SCHEMA_VERSION,
@@ -322,15 +323,19 @@ class CollectionRegistryService:
             # Under the lock, so no delete interleaves; the observer starts in the background work.
             watched = runtime.watch(name, resolved)
             ingest = runtime.run_ingest(
-                AddedFolderIngest(
+                JobIngest(
                     job_id=job.job_id,
-                    collection=name,
-                    submitted_path=command.path,
-                    resolved_path=resolved,
-                    ingested_by=command.ingested_by,
                     namespace=caller.namespace,
+                    ingest=ResolvedIngest(
+                        IngestCommand(
+                            collection=name, ingested_by=command.ingested_by, path_kind="any", path=command.path
+                        ),
+                        resolved,
+                    ),
+                    cancel_if_unstarted=True,
                 ),
                 lock,
+                collect_files=True,
             )
             work = self._index_added_folder(runtime, sync, ingest, name, resolved, model, watched)
             try:

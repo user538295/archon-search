@@ -24,12 +24,13 @@
 
 ### [next release] — `POST /ingest` refuses a boolean `chunk_ttl_seconds`, and the unstorable-collection-name text names the new-name rules (2027-01-01)
 
-**Surface**: REST `POST /ingest` (`chunk_ttl_seconds`); REST `PATCH /collections/{name}` and the MCP tool `update_collection` (the refusal of a name nothing can be stored under).
+**Surface**: REST `POST /ingest` (`chunk_ttl_seconds`); REST `PATCH /collections/{name}` and the MCP tool `update_collection` (the refusal of a name nothing can be stored under); the `error` of an ingest job.
 
 **What changed:**
 
 - **A boolean `chunk_ttl_seconds` is refused** with `422` `Value error, chunk_ttl_seconds must be an integer, not a boolean`. `true` was read as `1` and stored chunks that expired after one second.
 - **The text reads** `collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or digit; a new name has no '__' and no trailing '_'`; the part after the last semicolon is new. The code and the status do not change.
+- **A missing path is reported as such while the embedder is still loading.** The ingest job's `error` is `path does not exist or is not a file/directory: <path>`; it was the embedder-not-ready text when the model was not loaded in time.
 
 **Migration**: send `chunk_ttl_seconds` as a number or omit it. Match on the code, not on the text.
 

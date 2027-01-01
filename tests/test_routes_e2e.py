@@ -442,7 +442,7 @@ def test_H3_11_x_ingested_by_header_replaces_body_value(tmp_path: Path) -> None:
     captured: dict = {}
 
     async def capturing_pipeline(job_id: str, store: object, body: object, **kwargs: object) -> None:
-        captured["ingested_by"] = body.ingested_by  # type: ignore[attr-defined]
+        captured["ingested_by"] = body.command.ingested_by  # type: ignore[attr-defined]
 
     client, _ = _make_ingest_client(tmp_path, pipeline_fn=capturing_pipeline)
 

@@ -1546,7 +1546,7 @@ def test_delete_collection_503_when_ingest_active(
     """DELETE returns 503 when a base IngestJob is RUNNING or CANCELLING for this collection.
 
     Regression test for S399/S428/S430:
-    - RUNNING: the collection lock is released early in _default_ingest_task_with_lock
+    - RUNNING: the collection lock is released early in run_ingest_job
       (before writes complete), so a free lock does not mean the collection is safe to delete.
     - CANCELLING: DELETE /jobs/{id} transitions RUNNING→CANCELLING but does NOT cancel the
       asyncio task; the ingest continues writing until it finishes.
@@ -2849,7 +2849,7 @@ async def test_delete_collection_503_when_ingest_turns_running_while_delete_wait
             assert waiting_task.done(), "DELETE never blocked on the held collection lock"
 
             # While DELETE waits for the lock, the ingest task marks its job RUNNING and only then releases
-            # the lock early before dispatching its writes (_default_ingest_task_with_lock).
+            # the lock early before dispatching its writes (run_ingest_job).
             tmp_store.update(job_id, status=JobStatus.RUNNING)
             test_holds_lock = False
             lock.release()
@@ -4005,29 +4005,21 @@ def test_add_collection_uses_validator_returned_path(
 
     monkeypatch.setattr("archon_search.services.collection_registry_service.validate_ingest_source", _sentinel_validator)
 
-    # Capture the IngestRequest passed to either ingest task variant.
-    # The handler branches to _default_ingest_task_with_lock when lock_result is not None.
+    # Capture the ingest the task hands to the ``ingest_pipeline`` hook.
     captured: list[str] = []
 
     # Must stay await-free: the assertion below relies on this completing in a single
     # event-loop step before the response is returned (no await point => no race).
-    async def _capturing_ingest_task(job_id, store, body, **kwargs):  # type: ignore[no-untyped-def]
-        captured.append(body.path)
+    async def _capturing_hook(job_id, store, ingest, **kwargs):  # type: ignore[no-untyped-def]
+        captured.append(ingest.resolved_path)
 
-    monkeypatch.setattr(
-        "archon_search.server.routes_jobs._default_ingest_task",
-        _capturing_ingest_task,
-    )
-    monkeypatch.setattr(
-        "archon_search.server.routes_jobs._default_ingest_task_with_lock",
-        _capturing_ingest_task,
-    )
+    app.state.ingest_pipeline = _capturing_hook
 
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
     # Do NOT patch asyncio.create_task here — the task must actually run so that
-    # captured receives body.path.  TestClient drives a real event loop that will
+    # captured receives the resolved path.  TestClient drives a real event loop that will
     # schedule and execute the capturing task before the response is returned.
     response = c.post("/collections/", json={"path": "/some/legitimate/path"})
 
@@ -4060,11 +4052,6 @@ def test_add_collection_ingest_body_keeps_the_submitted_path(
     """The ingest job's not-found text must echo the caller's raw path, not the server's resolution of it."""
     import asyncio as _asyncio
 
-    from archon_search.server.routes_jobs import (
-        IngestPathNotFoundError,
-    )
-    from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
-
     submitted, resolved = submitted_path(tmp_path, monkeypatch)
     cfg = SearchConfig()
     cfg.db_path = str(tmp_path / "search")
@@ -4079,23 +4066,22 @@ def test_add_collection_ingest_body_keeps_the_submitted_path(
     app.state.search_store = mock_store
     captured: list[object] = []
 
-    async def _capturing_ingest_task(job_id, store, body, **kwargs):  # type: ignore[no-untyped-def]
-        captured.append(body)
+    async def _capturing_hook(job_id, store, ingest, **kwargs):  # type: ignore[no-untyped-def]
+        captured.append(ingest)
 
-    monkeypatch.setattr("archon_search.server.routes_jobs._default_ingest_task", _capturing_ingest_task)
-    monkeypatch.setattr("archon_search.server.routes_jobs._default_ingest_task_with_lock", _capturing_ingest_task)
+    app.state.ingest_pipeline = _capturing_hook
     key = os.environ.get("ARCHON_SEARCH_API_KEY", "")
     c = TestClient(app, headers={"Authorization": f"Bearer {key}"})
 
     response = c.post("/collections/", json={"path": submitted})
 
     assert response.status_code == 202, response.text
-    [body] = captured
+    [ingest] = captured
     # Presence anchor: the ingest itself runs on the server's resolved path.
-    assert body.path == str(resolved)
-    assert body.path != submitted
-    assert body.submitted_path == submitted
-    assert str(IngestPathNotFoundError(body.submitted_path)) == f"{INGEST_PATH_NOT_FOUND_PREFIX}: {submitted}"
+    assert ingest.resolved_path == str(resolved)
+    assert ingest.resolved_path != submitted
+    # The path ``IngestService.run`` echoes in its not-found text.
+    assert ingest.command.path == submitted
 
 
 def test_add_collection_rejects_relative_path(
@@ -7306,46 +7292,6 @@ def test_get_collection_info_ttl_null_when_not_set(
 # ---------------------------------------------------------------------------
 # S284 — collection add with nonexistent path: behavioral + doc-consistency
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_dispatch_ingest_raises_for_nonexistent_path() -> None:
-    """_dispatch_ingest raises IngestPathNotFoundError when the path does not exist (S284).
-
-    This proves the wire-truth: a nonexistent path → FAILED job whose error is this
-    curated message, because both ingest tasks record IngestPathNotFoundError's text
-    verbatim (tests/test_no_internal_error_leak_jobs.py drives that end to end).
-    """
-    from archon_search.server.routes_jobs import (
-        IngestPathNotFoundError,
-        IngestRequest,
-        _dispatch_ingest,
-    )
-    from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
-
-    body = IngestRequest(
-        collection="test-col",
-        path="/nonexistent/archon/s284/path",
-    )
-    mock_store = _mock_store()
-    mock_store.get_collection_meta = AsyncMock(return_value=None)
-    mock_store.assert_collection_creatable = AsyncMock()
-    mock_embedder_cache = MagicMock()
-    mock_embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
-    mock_config = MagicMock()
-    mock_config.embedding_model = "test-model"
-
-    with pytest.raises(IngestPathNotFoundError) as excinfo:
-        await _dispatch_ingest(
-            body,
-            namespace="default",
-            search_store=mock_store,
-            embedder_cache=mock_embedder_cache,
-            pipeline=MagicMock(),
-            config=mock_config,
-        )
-    assert isinstance(excinfo.value, FileNotFoundError)
-    assert str(excinfo.value) == f"{INGEST_PATH_NOT_FOUND_PREFIX}: /nonexistent/archon/s284/path"
 
 
 def test_nonexistent_path_behavior_documented() -> None:

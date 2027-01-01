@@ -49,16 +49,15 @@ from archon_search.server.routes_graph import (
     _community_rebuild_task,
 )
 from archon_search.server.routes_jobs import (
-    INGEST_FAILED_DETAIL,
     REINDEX_FAILED_DETAIL,
     IngestRequest,
-    _default_ingest_task,
-    _default_ingest_task_with_lock,
     _reindex_task,
 )
+from archon_search.services.ingest_job import INGEST_FAILED_DETAIL
 from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
 from archon_search.types import JobStatus, MigrationKind, MigrationSpec
 from tests._collection_lock_stub import with_locked_collection_meta
+from tests._ingest_job import run_ingest_job_of
 from tests._internal_error_leak import (
     LANCE_MSG,
     LEAK_NEEDLE,
@@ -150,57 +149,42 @@ async def test_reindex_metadata_task_failure_does_not_echo_store_error(
 # ---------------------------------------------------------------------------
 
 
-async def test_default_ingest_task_failure_does_not_echo_embedder_error(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("task", ["plain", "with_lock"])
+async def test_ingest_task_failure_does_not_echo_embedder_error(
+    tmp_path: Path, task: str, caplog: pytest.LogCaptureFixture
 ) -> None:
     job_store = _job_store(tmp_path)
     job = job_store.create(collection=_COLLECTION, path=str(tmp_path))
     cache = _embedder_cache(RuntimeError(ONNX_MSG))
+    held_lock = None
+    if task == "with_lock":
+        held_lock = asyncio.Lock()
+        await held_lock.acquire()
 
     with caplog.at_level(logging.ERROR):
-        await _default_ingest_task(
-            job.job_id, job_store, IngestRequest(collection=_COLLECTION, path=str(tmp_path)),
-            search_store=_search_store(), embedder_cache=cache, pipeline=MagicMock(), config=SearchConfig(),
-        )
-
-    cache.get_or_load.assert_awaited_once()
-    _assert_failed_without_leak(job_store, job.job_id, INGEST_FAILED_DETAIL)
-    assert_logged_with_traceback(caplog, ONNX_MSG)
-
-
-async def test_default_ingest_task_with_lock_failure_does_not_echo_embedder_error(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    job_store = _job_store(tmp_path)
-    job = job_store.create(collection=_COLLECTION, path=str(tmp_path))
-    cache = _embedder_cache(RuntimeError(ONNX_MSG))
-    held_lock = asyncio.Lock()
-    await held_lock.acquire()
-
-    with caplog.at_level(logging.ERROR):
-        await _default_ingest_task_with_lock(
+        await run_ingest_job_of(
             job.job_id, job_store, IngestRequest(collection=_COLLECTION, path=str(tmp_path)),
             held_lock=held_lock,
             search_store=_search_store(), embedder_cache=cache, pipeline=MagicMock(), config=SearchConfig(),
         )
 
     cache.get_or_load.assert_awaited_once()
-    assert not held_lock.locked()
+    assert held_lock is None or not held_lock.locked()
     _assert_failed_without_leak(job_store, job.job_id, INGEST_FAILED_DETAIL)
     assert_logged_with_traceback(caplog, ONNX_MSG)
 
 
 async def _run_ingest_task(task: str, job_store: JobStore, job_id: str, body: IngestRequest, pipeline: Any) -> None:
-    """Drive one of the two ingest lifecycle wrappers through the real ``_dispatch_ingest``."""
+    """Drive the ingest task, with or without a handed lock, through the real ``IngestService.run``."""
     deps: dict[str, Any] = {
         "search_store": _search_store(), "embedder_cache": _embedder_cache(), "pipeline": pipeline, "config": SearchConfig(),
     }
     if task == "plain":
-        await _default_ingest_task(job_id, job_store, body, **deps)
+        await run_ingest_job_of(job_id, job_store, body, **deps)
         return
     held_lock = asyncio.Lock()
     await held_lock.acquire()
-    await _default_ingest_task_with_lock(job_id, job_store, body, held_lock=held_lock, **deps)
+    await run_ingest_job_of(job_id, job_store, body, held_lock=held_lock, **deps)
     assert not held_lock.locked()
 
 
@@ -269,7 +253,7 @@ async def test_ingest_path_not_found_echoes_submitted_path_not_resolved_one(
 async def test_ingest_task_pipeline_file_not_found_does_not_echo_internal_path(
     tmp_path: Path, task: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Only the curated subclass keeps its text: a plain FileNotFoundError from the pipeline is sanitized."""
+    """Only the curated refusal keeps its text: a plain FileNotFoundError from the pipeline is sanitized."""
     source = tmp_path / "doc.md"
     source.write_text("hello", encoding="utf-8")
     job_store = _job_store(tmp_path)

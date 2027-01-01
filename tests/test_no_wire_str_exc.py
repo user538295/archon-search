@@ -198,20 +198,6 @@ _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     # Curated job errors: no pending REWRITE migration, no graph nodes, ingest path not found.
     (f"{_SERVER}/routes_collections.py", "_migration_task", "NoPendingRewriteMigrationError", 1),
     (f"{_SERVER}/routes_graph.py", "_community_rebuild_task", "NoGraphNodesError", 1),
-    # An ingest job's error: the caller's own missing path, the fixed COLLECTION_UNAVAILABLE_DETAIL (another namespace
-    # owns the collection) and the fixed max_discovered_files text; none embeds a server path or the owner.
-    (
-        f"{_SERVER}/routes_jobs.py",
-        "_default_ingest_task",
-        "(IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError)",
-        1,
-    ),
-    (
-        f"{_SERVER}/routes_jobs.py",
-        "_default_ingest_task_with_lock",
-        "(IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError)",
-        1,
-    ),
     # Archive rejection text / PathUnsafeError reason code archon-search built itself.
     (f"{_SERVER}/routes_export.py", "_import_task", "(ArchiveRejectedError, PathUnsafeError)", 1),
     # TelemetryReader.resolve_dates' date-range text, about the caller's since/until.

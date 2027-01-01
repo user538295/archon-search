@@ -232,7 +232,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_lock_timeoutIsStoreBusy_foreignNamespaceTakesNone`
 
-- [ ] **BE-9** — Move the ingest job task to `services/`, run it through `IngestService.run`, and widen `CollectionRuntime` to any ingest job #backend-role
+- [x] **BE-9** — Move the ingest job task to `services/`, run it through `IngestService.run`, and widen `CollectionRuntime` to any ingest job #backend-role
     - Use Case (with Interface Adapter) · 10.0h
     - needs BE-4, BE-7, BE-8 · completes C2, S28, S46
     - Write characterization tests of status, error text and lock release first.

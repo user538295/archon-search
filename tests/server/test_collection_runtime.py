@@ -5,6 +5,7 @@ import asyncio
 import functools
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from starlette.datastructures import State
@@ -13,10 +14,11 @@ from archon_search.jobs.store import JobStore
 from archon_search.server._collection_runtime import ServerCollectionRuntime
 from archon_search.server.routes_jobs import _track_background_task
 from archon_search.services.collection_runtime import (
-    AddedFolderIngest,
     IngestOutcome,
+    JobIngest,
     PendingIngest,
 )
+from archon_search.services.ingest_command import IngestCommand, ResolvedIngest
 from archon_search.types import JobStatus
 
 
@@ -24,32 +26,32 @@ async def _awaiting(pending: PendingIngest) -> IngestOutcome:
     return await pending
 
 
-def _setup(tmp_path: Path, prepare_ingest: Any) -> tuple[ServerCollectionRuntime, State, AddedFolderIngest]:
+def _setup(
+    tmp_path: Path, hook: Any, *, cancel_if_unstarted: bool = True
+) -> tuple[ServerCollectionRuntime, State, JobIngest]:
     state = State()
     state._background_tasks = set()
     state.job_store = JobStore(tmp_path / "jobs.json")
+    state.ingest_pipeline = hook
     job = state.job_store.create(namespace="default", collection="docs")
-    runtime = ServerCollectionRuntime(
-        state, prepare_ingest=prepare_ingest, track=functools.partial(_track_background_task, state)
-    )
-    ingest = AddedFolderIngest(
-        job_id=job.job_id,
-        collection="docs",
-        submitted_path="docs",
-        resolved_path=str(tmp_path),
-        ingested_by="http",
-        namespace="default",
-    )
+    runtime = ServerCollectionRuntime(state, track=functools.partial(_track_background_task, state))
+    command = IngestCommand(collection="docs", ingested_by="http", path_kind="any", path="docs")
+    ingest = JobIngest(job.job_id, "default", ResolvedIngest(command, str(tmp_path)), cancel_if_unstarted)
     return runtime, state, ingest
 
 
-async def test_cancelledBeforeFirstStep_releasesLockSlotAndCancelsJob(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("cancel_if_unstarted", "status"), [(True, JobStatus.CANCELLED), (False, JobStatus.PENDING)]
+)
+async def test_cancelledBeforeFirstStep_releasesLockAndSlot(
+    tmp_path: Path, cancel_if_unstarted: bool, status: JobStatus
+) -> None:
     ran: list[str] = []
 
-    async def _ingest(_on_file_complete: Any) -> None:
+    async def _hook(*_args: Any, **_kwargs: Any) -> None:
         ran.append("ran")
 
-    runtime, state, ingest = _setup(tmp_path, lambda _ingest_request, _lock: _ingest)
+    runtime, state, ingest = _setup(tmp_path, _hook, cancel_if_unstarted=cancel_if_unstarted)
     lock = asyncio.Lock()
     await lock.acquire()
     slot = runtime.reserve_ingest_slot()
@@ -65,29 +67,31 @@ async def test_cancelledBeforeFirstStep_releasesLockSlotAndCancelsJob(tmp_path: 
     assert ran == []
     assert not lock.locked()
     assert state.ingest_admission._active == 0
-    assert state.job_store.get(ingest.job_id).status == JobStatus.CANCELLED
+    assert state.job_store.get(ingest.job_id).status == status
 
 
-async def test_startedIngest_keepsTheLockItDoesNotRelease(tmp_path: Path) -> None:
-    async def _ingest(on_file_complete: Any) -> None:
-        on_file_complete(tmp_path / "doc.md")
+async def test_startedIngest_releaseIsNotRepeatedByTheRuntime(tmp_path: Path) -> None:
+    async def _hook(*_args: Any, **_kwargs: Any) -> None:
+        pass
 
-    runtime, state, ingest = _setup(tmp_path, lambda _ingest_request, _lock: _ingest)
+    runtime, state, ingest = _setup(tmp_path, _hook)
     lock = asyncio.Lock()
     await lock.acquire()
     slot = runtime.reserve_ingest_slot()
     assert slot is not None
-
     pending = runtime.run_ingest(ingest, lock)
-    runtime.start_tracked(slot, _awaiting(pending), ingest=pending)
+    outcomes: list[IngestOutcome] = []
+
+    async def _work() -> None:
+        outcomes.append(await pending)
+        await lock.acquire()  # another holder
+
+    runtime.start_tracked(slot, _work(), ingest=pending)
     (task,) = state._background_tasks
-    outcome = await task
+    await task
     await asyncio.sleep(0)
 
-    # The job was never claimed: not DONE, and the files reported so far are still returned.
-    assert outcome == IngestOutcome(done=False, ingested_files=[str(tmp_path / "doc.md")])
-
-    # The ingest task owns the release: the runtime must not release an acquisition someone else may hold by now.
+    assert outcomes == [IngestOutcome(done=True, ingested_files=[])]
     assert lock.locked()
 
 
@@ -96,10 +100,10 @@ async def test_cancelledWhilePreparing_releasesLockSlotAndCancelsJob(tmp_path: P
     ran: list[str] = []
     preparing = asyncio.Event()
 
-    async def _ingest(_on_file_complete: Any) -> None:
+    async def _hook(*_args: Any, **_kwargs: Any) -> None:
         ran.append("ran")
 
-    runtime, state, ingest = _setup(tmp_path, lambda _ingest_request, _lock: _ingest)
+    runtime, state, ingest = _setup(tmp_path, _hook)
     lock = asyncio.Lock()
     await lock.acquire()
     slot = runtime.reserve_ingest_slot()
@@ -125,11 +129,15 @@ async def test_cancelledWhilePreparing_releasesLockSlotAndCancelsJob(tmp_path: P
     assert state.job_store.get(ingest.job_id).status == JobStatus.CANCELLED
 
 
-def test_buildFailure_raisesFromRunIngest(tmp_path: Path) -> None:
-    def _prepare(ingest: AddedFolderIngest, lock: asyncio.Lock) -> Any:
-        raise ValueError("bad request model")
+async def test_partlyWiredState_endsTheJobAndReleasesTheLock(tmp_path: Path) -> None:
+    """Without everything ``IngestService`` is built from, the job still ends and the handed lock is released."""
+    runtime, state, ingest = _setup(tmp_path, None)
+    state.search_store = state.embedder_cache = state.config = object()
+    state.pipeline = MagicMock(warmup_models=AsyncMock())
+    lock = asyncio.Lock()
+    await lock.acquire()
 
-    runtime, _state, ingest = _setup(tmp_path, _prepare)
+    await runtime.run_ingest(ingest, lock)
 
-    with pytest.raises(ValueError, match="bad request model"):
-        runtime.run_ingest(ingest, asyncio.Lock())
+    assert state.job_store.get(ingest.job_id).status == JobStatus.DONE
+    assert not lock.locked()

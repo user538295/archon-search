@@ -15,8 +15,9 @@ import pytest
 
 from archon_search import constants
 from archon_search.progress import IndexingStatus
-from archon_search.server import routes_jobs
-from archon_search.services.collection_runtime import AddedFolderIngest, IngestOutcome
+from archon_search.services import ingest_job
+from archon_search.services.collection_runtime import IngestOutcome, JobIngest
+from archon_search.services.ingest_command import IngestCommand, ResolvedIngest
 from archon_search.sync import SyncResult
 from archon_search.types import JobStatus
 from tests.integration._collection_helpers import (
@@ -156,6 +157,12 @@ def test_restAdd_failedIndexing_staysListed_syncIndexes(tmp_path: Path, monkeypa
         assert [hit["text"].strip() for hit in hits] == ["docs document text."]
 
 
+def _added(job_id: str, collection: str, folder: Path) -> JobIngest:
+    """The first ingest of an added *folder*."""
+    command = IngestCommand(collection=collection, ingested_by="http", path_kind="any", path=str(folder))
+    return JobIngest(job_id, "default", ResolvedIngest(command, str(folder)), cancel_if_unstarted=True)
+
+
 @pytest.mark.parametrize("status", [JobStatus.DONE, JobStatus.FAILED])
 def test_ingestTask_perFileCallback_reportsIngestedOnly(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: JobStatus
@@ -164,7 +171,7 @@ def test_ingestTask_perFileCallback_reportsIngestedOnly(
     job then ends ``FAILED`` (S36)."""
     if status == JobStatus.FAILED:
         # Fails the job after the folder was ingested.
-        monkeypatch.setattr(routes_jobs, "await_models_warm", AsyncMock(side_effect=RuntimeError("warm-up failed")))
+        monkeypatch.setattr(ingest_job, "await_models_warm", AsyncMock(side_effect=RuntimeError("warm-up failed")))
     folder = Path(make_folder(tmp_path, "mixed"))
     (folder / "too_large.txt").write_text("x" * (2 * 1024 * 1024))
     (folder / "binary.png").write_bytes(b"\x89PNG")
@@ -176,8 +183,8 @@ def test_ingestTask_perFileCallback_reportsIngestedOnly(
             job = state.job_store.create(namespace="default", collection="mixed")
             lock = state.search_store.lock_for("mixed")
             await lock.acquire()
-            ingest = AddedFolderIngest(job.job_id, "mixed", str(folder), str(folder), "http", "default")
-            return job.job_id, await state.collection_runtime.run_ingest(ingest, lock)
+            ingest = _added(job.job_id, "mixed", folder)
+            return job.job_id, await state.collection_runtime.run_ingest(ingest, lock, collect_files=True)
 
         job_id, outcome = client.portal.call(_ingest)
 
@@ -203,8 +210,8 @@ def test_failedRecord_resumedBySync_rereadsChangedKeepsRemoved(
             job = state.job_store.create(namespace="default", collection="resumed")
             lock = state.search_store.lock_for("resumed")
             await lock.acquire()
-            ingest = AddedFolderIngest(job.job_id, "resumed", str(folder), str(folder), "http", "default")
-            outcome = await state.collection_runtime.run_ingest(ingest, lock)
+            ingest = _added(job.job_id, "resumed", folder)
+            outcome = await state.collection_runtime.run_ingest(ingest, lock, collect_files=True)
             (folder / "edited.txt").write_text("second wording.\n")
             os.utime(folder / "edited.txt", (snapshot[str(folder / "edited.txt")] + 10,) * 2)
             (folder / "removed.txt").unlink()

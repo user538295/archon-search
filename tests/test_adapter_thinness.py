@@ -109,8 +109,8 @@ _ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
 _ROUTES_JOBS = f"{_SERVER}/routes_jobs.py"
 _ROUTES_COLLECTIONS = f"{_SERVER}/routes_collections.py"
 _MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list_jobs", "get_job", "resume_job", "cancel_job")
-# Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps ``_ingest_task`` and
-# ``_reindex_task`` and the MCP module keeps ``ingest_file``, which write the store).
+# Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps ``_reindex_task``,
+# and the MCP module keeps ``ingest_file``, which write the store).
 _STORE_CALL_MCP_TOOLS = ("resume_job", "cancel_job")
 _STORE_CALL_ROUTE_HANDLERS = ("resume_job", "delete_job")
 _STORE_NAMES = frozenset({"job_store", "_job_store", "JobStore"})
@@ -1198,7 +1198,7 @@ def test_scan_flags_a_store_call_in_a_new_mcp_tool_body(tmp_path: Path, tool: st
 
 
 def test_scan_ignores_store_writes_outside_the_four_bodies(tmp_path: Path) -> None:
-    # The route module keeps `_ingest_task` and `_reindex_task`, the MCP module keeps `ingest_file`: all write the store.
+    # The route module keeps `_reindex_task`, the MCP module keeps `ingest_file`: all write the store.
     tree = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
     assert "job_store.update" in (tree / _ROUTES_JOBS).read_text(encoding="utf-8")
     assert "job_store.create_import" in (tree / _MCP).read_text(encoding="utf-8")

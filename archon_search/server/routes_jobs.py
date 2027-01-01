@@ -5,7 +5,7 @@ import asyncio
 import logging
 import math
 import os
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Callable, Coroutine
 from pathlib import Path
 from typing import Any, Final, assert_never
 
@@ -27,11 +27,9 @@ from archon_search._path_safety import (
 )
 from archon_search._types import (
     IngestError,
-    IngestTooManyFilesError,
     _file_exceeds_limit,
 )
 from archon_search.config import SearchConfig, resolve_active_model
-from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
     EmbedderCache,
@@ -59,21 +57,28 @@ from archon_search.server.schemas import (
     render_job_outcome,
     render_jobs_list_outcome,
 )
-from archon_search.services.collection_runtime import IngestSlot
+from archon_search.services.collection_runtime import (
+    CollectionRuntime,
+    IngestSlot,
+    JobIngest,
+    PendingIngest,
+)
 from archon_search.services.container import build_jobs_service_from_state
 from archon_search.services.ingest_command import (
+    IngestCommand,
+    ResolvedIngest,
     chunk_scopes_problem,
     chunk_ttl_problem,
     collection_problem,
 )
+from archon_search.services.ingest_command import IngestDocument as CommandDocument
+from archon_search.services.ingest_job import INGEST_LOG_CONTEXT
 from archon_search.services.job_status import (
-    complete_refused_claim,
     finish_requested_cancel,
     is_cancelling,
     log_refused_claim,
     persist_job_status,
 )
-from archon_search.services.job_warmup import await_models_warm
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
     JobsGetCommand,
@@ -83,7 +88,6 @@ from archon_search.services.jobs_command import (
 from archon_search.services.service_error import (
     COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
     DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
-    INGEST_PATH_NOT_FOUND_PREFIX,
     METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL,
     MIGRATION_JOB_NOT_CANCELLABLE_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
@@ -91,7 +95,7 @@ from archon_search.services.service_error import (
     ServiceError,
     ServiceErrorKind,
 )
-from archon_search.store import CollectionOwnershipError, SearchStore
+from archon_search.store import SearchStore
 from archon_search.types import (
     IngestOptions,
     ReindexJob,
@@ -102,27 +106,12 @@ logger = logging.getLogger(__name__)
 router = APIRouter()
 
 
-#: Wire-facing job ``error`` (served by GET /jobs) for an unexpected ingest / reindex failure; the
+#: Wire-facing job ``error`` (served by GET /jobs) for an unexpected reindex failure; the
 #: exception text can embed server paths and library internals, so it is logged only.
-INGEST_FAILED_DETAIL = "ingest failed; see the server log for details"
 REINDEX_FAILED_DETAIL = "reindex failed; see the server log for details"
 #: Log-line prefixes naming the writer of a best-effort job status write (see ``persist_job_status``).
-_INGEST_LOG_CONTEXT = "background ingest"
 _REINDEX_LOG_CONTEXT = "_reindex_task"
 _REINDEX_COLLECTION_LOG_CONTEXT = "reindex_collection"
-
-class IngestPathNotFoundError(FileNotFoundError):
-    """An ingest ``path`` names neither a file nor a directory on the server host.
-
-    Its message is curated wire text that echoes the caller's ``path`` exactly as
-    submitted — never the server's ``~`` expansion or symlink resolution of it — so
-    both ingest tasks record it verbatim as the job ``error`` instead of the
-    catch-all's INGEST_FAILED_DETAIL.
-    """
-
-    def __init__(self, submitted_path: str) -> None:
-        super().__init__(f"{INGEST_PATH_NOT_FOUND_PREFIX}: {submitted_path}")
-
 
 class IngestDocument(BaseModel):
     """One document whose text is sent inline rather than read from the server host.
@@ -197,270 +186,6 @@ def _refuse_field(problem: str | None) -> None:
         raise ValueError(problem)
 
 
-async def _run_pipeline(
-    job_id: str,
-    store: JobStore,
-    body: IngestRequest,
-    pipeline_fn: Callable[..., Awaitable[None]] | None,
-    namespace: str = DEFAULT_NAMESPACE,
-    locked_by_caller: bool = False,
-) -> None:
-    """Run the ingest pipeline (real or stub). Raises on failure."""
-    if pipeline_fn is not None:
-        kwargs: dict = {"namespace": namespace}
-        if locked_by_caller:
-            kwargs["locked_by_caller"] = True
-        await pipeline_fn(job_id, store, body, **kwargs)
-    else:
-        # Stub: succeed immediately
-        await asyncio.sleep(0)
-
-
-async def _dispatch_ingest(
-    body: IngestRequest,
-    namespace: str,
-    search_store: Any,
-    embedder_cache: EmbedderCache,
-    pipeline: Any,
-    config: Any,
-    on_file_complete: Callable[[Path], None] | None = None,
-) -> tuple[list[str], list[dict]]:
-    """Resolve per-collection embedder and dispatch to the pipeline ingest for this body.
-
-    Three targets: ``ingest_file`` and ``ingest_directory`` for a ``path`` body,
-    ``ingest_documents`` for an inline ``documents`` body. *on_file_complete* is handed to ``ingest_directory``, which
-    calls it with each file it ingested.
-
-    Returns a tuple of:
-    - warnings: flat list of warning strings from all IngestResult objects
-    - file_results: list of per-file dicts with ``doc_id``, ``status``, and optional ``code``
-      (non-empty only when at least one file has a non-None code, e.g. ``"file_too_large"``)
-    """
-    meta = await search_store.get_collection_meta(body.collection, namespace)
-    active_model = resolve_active_model(meta, config)
-    embedder = await embedder_cache.get_or_load(active_model)
-
-    if body.path is not None:
-        p = Path(body.path)
-        if p.is_file():
-            result = await pipeline.ingest_file(
-                p, body.collection, embedder=embedder, namespace=namespace,
-                ingested_by=body.ingested_by,
-                chunk_ttl_seconds=body.chunk_ttl_seconds,
-                chunk_scopes=body.chunk_scopes,
-            )
-            file_results = []
-            if result.code is not None:
-                file_results.append({"doc_id": result.doc_id, "status": result.status, "code": result.code})
-            return list(result.warnings), file_results
-        elif p.is_dir():
-            results = await pipeline.ingest_directory(
-                p, body.collection, embedder=embedder, namespace=namespace,
-                ingested_by=body.ingested_by,
-                chunk_ttl_seconds=body.chunk_ttl_seconds,
-                chunk_scopes=body.chunk_scopes,
-                on_file_complete=on_file_complete,
-            )
-            warnings = [w for r in results for w in r.warnings]
-            file_results = [
-                {"doc_id": r.doc_id, "status": r.status, "code": r.code}
-                for r in results
-                if r.code is not None
-            ]
-            return warnings, file_results
-        else:
-            # Write a stub meta row so the collection appears in GET /collections/
-            # with docs=0 after the job transitions to FAILED — mirrors the guarantee
-            # documented in 50_ingestion_and_collections.md:113 for POST /collections/.
-            if meta is None:
-                from archon_search.collection_meta import CollectionMeta
-                from archon_search.store import STORE_SCHEMA_VERSION
-                # Only while the row is still missing under the collection lock: a concurrent ingest may have
-                # created the collection since the read above, and the upsert would reset its row.
-                async with search_store.locked_collection_meta(body.collection, namespace) as current:
-                    if current is None:
-                        # Under the lock, so no claim or reservation made while waiting for it is missed, and outside
-                        # the ``try``, which only logs: a refused name must fail the job with the refusal.
-                        await search_store.assert_collection_creatable(body.collection, namespace)
-                        try:
-                            await search_store.update_collection_meta(
-                                CollectionMeta(
-                                    name=body.collection,
-                                    namespace=namespace,
-                                    active_embedding_model=active_model,
-                                    schema_version=STORE_SCHEMA_VERSION,
-                                ),
-                                _locked_by_caller=True,
-                            )
-                        except Exception:
-                            logger.warning(
-                                "_dispatch_ingest: could not write stub meta for %r on path-not-found",
-                                body.collection,
-                                exc_info=True,
-                            )
-            # Echo the caller's raw string: body.path may be the server's ~ / symlink resolution.
-            raise IngestPathNotFoundError(body.submitted_path)
-    elif body.documents is not None:
-        results = await pipeline.ingest_documents(
-            [{"text": d.text, "source_path": d.source_path} for d in body.documents],
-            body.collection,
-            embedder=embedder,
-            namespace=namespace,
-            ingested_by=body.ingested_by,
-            chunk_ttl_seconds=body.chunk_ttl_seconds,
-            chunk_scopes=body.chunk_scopes,
-        )
-        warnings = [w for r in results for w in r.warnings]
-        file_results = [
-            {"doc_id": r.doc_id, "status": r.status, "code": r.code}
-            for r in results
-            if r.code is not None
-        ]
-        return warnings, file_results
-    return [], []
-
-
-def _claim_ingest(store: JobStore, job_id: str) -> bool:
-    """Claim an ingest job RUNNING by compare-and-set from PENDING; False (nothing to run) when the claim is refused.
-
-    Unlike ``_claim_reindex``, a failed persist of the claim raises (the job stays PENDING): the ingest task's
-    own exception handler then writes it FAILED.
-    """
-    if store.transition(job_id, {JobStatus.PENDING}, JobStatus.RUNNING) is not None:
-        return True
-    complete_refused_claim(store, job_id, context=_INGEST_LOG_CONTEXT)
-    return False
-
-
-def _persist_final_ingest_status(
-    store: JobStore, job_id: str, ingest_warnings: list[str], ingest_file_results: list[dict]
-) -> None:
-    """Write a successful ingest's terminal status: CANCELLED when cancellation was requested meanwhile, else DONE."""
-    if finish_requested_cancel(store, job_id, context=_INGEST_LOG_CONTEXT):
-        return
-    result_dict: dict = {"warnings": ingest_warnings}
-    if ingest_file_results:
-        result_dict["file_results"] = ingest_file_results
-    persist_job_status(store, job_id, JobStatus.DONE, context=_INGEST_LOG_CONTEXT, result=result_dict)
-
-
-async def _default_ingest_task(
-    job_id: str,
-    store: JobStore,
-    body: IngestRequest,
-    namespace: str = DEFAULT_NAMESPACE,
-    pipeline_fn: Callable[..., Awaitable[None]] | None = None,
-    *,
-    search_store: Any = None,
-    embedder_cache: EmbedderCache | None = None,
-    pipeline: Any = None,
-    config: Any = None,
-) -> None:
-    """Lifecycle wrapper: PENDING → RUNNING → DONE/FAILED/CANCELLED.
-
-    RUNNING is claimed by compare-and-set from PENDING: a job cancelled before the task starts ends CANCELLED
-    without running, and a failed persist of the claim (the job stays PENDING) is an ingest failure → FAILED.
-    """
-    try:
-        if not _claim_ingest(store, job_id):
-            return
-        ingest_warnings: list[str] = []
-        ingest_file_results: list[dict] = []
-        if pipeline_fn is None and search_store is not None and embedder_cache is not None and pipeline is not None and config is not None:
-            ingest_warnings, ingest_file_results = await _dispatch_ingest(body, namespace, search_store, embedder_cache, pipeline, config)
-        else:
-            await _run_pipeline(job_id, store, body, pipeline_fn, namespace=namespace)
-        await await_models_warm(pipeline, job_id)
-    except asyncio.CancelledError:
-        persist_job_status(store, job_id, JobStatus.CANCELLED, context=_INGEST_LOG_CONTEXT)
-        raise
-    except EmbedderNotReadyError as exc:
-        # Not a genuine failure: FAILED with a clean message. MaintenanceLoop._run_failed_ingest_retry re-enqueues a
-        # FAILED POST /ingest path job (one with ingest_options) as a new PENDING job, run here via
-        # make_retry_dispatcher; an inline or POST /collections/ ingest has no options and is never retried.
-        logger.warning("Ingest task %s: embedder not ready — %s", job_id, exc)
-        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
-    except (IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError) as exc:
-        # Curated text: the caller's own path, or the fixed COLLECTION_UNAVAILABLE_DETAIL (another namespace owns
-        # the collection, or it is a configured folder's name with nothing stored; nothing was parsed, embedded or written). Safe as the job error.
-        logger.warning("Ingest task %s failed: %s", job_id, exc)
-        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
-    except Exception:
-        logger.exception("Ingest task %s failed", job_id)
-        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=INGEST_FAILED_DETAIL)
-    else:
-        # Outside the ``try``: failing to persist a successful ingest's terminal status is no ingest
-        # failure — it is logged, never reported FAILED (which MaintenanceLoop would then retry).
-        _persist_final_ingest_status(store, job_id, ingest_warnings, ingest_file_results)
-
-
-async def _default_ingest_task_with_lock(
-    job_id: str,
-    store: JobStore,
-    body: IngestRequest,
-    namespace: str = DEFAULT_NAMESPACE,
-    pipeline_fn: Callable[..., Awaitable[None]] | None = None,
-    held_lock: asyncio.Lock | None = None,
-    *,
-    on_file_complete: Callable[[Path], None] | None = None,
-    search_store: Any = None,
-    embedder_cache: EmbedderCache | None = None,
-    pipeline: Any = None,
-    config: Any = None,
-) -> None:
-    """Lifecycle wrapper that releases held_lock in try/finally on success, failure, and cancellation.
-
-    The held_lock was pre-acquired by the request handler; passing locked_by_caller=True
-    to _run_pipeline signals the pipeline not to re-acquire the same lock. RUNNING is claimed
-    as in _default_ingest_task.
-    """
-    # The lock while this task still owns it; None once released early, so the ``finally``
-    # never releases an acquisition another holder (e.g. a DELETE) made in between.
-    owned_lock = held_lock
-    try:
-        if not _claim_ingest(store, job_id):
-            return
-        ingest_warnings: list[str] = []
-        ingest_file_results: list[dict] = []
-        if pipeline_fn is None and search_store is not None and embedder_cache is not None and pipeline is not None and config is not None:
-            # Release the pre-acquired lock before dispatch: pipeline.ingest_file /
-            # ingest_directory will acquire it internally. Holding it here would
-            # deadlock since asyncio.Lock is not reentrant.
-            if owned_lock is not None and owned_lock.locked():
-                owned_lock.release()
-            owned_lock = None
-            ingest_warnings, ingest_file_results = await _dispatch_ingest(
-                body, namespace, search_store, embedder_cache, pipeline, config, on_file_complete
-            )
-        else:
-            await _run_pipeline(
-                job_id, store, body, pipeline_fn, namespace=namespace, locked_by_caller=True
-            )
-        await await_models_warm(pipeline, job_id)
-    except asyncio.CancelledError:
-        persist_job_status(store, job_id, JobStatus.CANCELLED, context=_INGEST_LOG_CONTEXT)
-        raise
-    except EmbedderNotReadyError as exc:
-        # Not a genuine failure — see the sibling handler in _default_ingest_task.
-        logger.warning("Ingest task %s: embedder not ready — %s", job_id, exc)
-        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
-    except (IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError) as exc:
-        # Curated text (the caller's own path, or the fixed COLLECTION_UNAVAILABLE_DETAIL) — see the sibling handler
-        # in _default_ingest_task.
-        logger.warning("Ingest task %s failed: %s", job_id, exc)
-        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
-    except Exception:
-        logger.exception("Ingest task %s failed", job_id)
-        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=INGEST_FAILED_DETAIL)
-    else:
-        # Outside the ``try`` — see the sibling ``else`` in _default_ingest_task.
-        _persist_final_ingest_status(store, job_id, ingest_warnings, ingest_file_results)
-    finally:
-        # Release the pre-acquired lock regardless of outcome or cancellation — unless already released.
-        if owned_lock is not None and owned_lock.locked():
-            owned_lock.release()
-
-
 async def _clear_reindex_job_id(search_store: SearchStore, collection: str, namespace: str, job_id: str) -> None:
     """Best-effort: clear the collection's ``reindex_job_id`` if it still names *job_id*; a failure is logged, never raised.
 
@@ -499,7 +224,7 @@ async def _claim_reindex(
 ) -> bool:
     """Claim a reindex job RUNNING by compare-and-set from PENDING; on False the caller runs nothing more.
 
-    Unlike ``_claim_ingest``, a failed persist of the claim is handled here and never raised: it leaves the job
+    Unlike the ingest job's claim, a failed persist of the claim is handled here and never raised: it leaves the job
     PENDING, which nothing would ever run, so the job is ended FAILED — or CANCELLED, when a DELETE landed meanwhile
     (``_end_reindex_cancelled_or_failed``). A refused claim ends the same way with no FAILED write: a requested
     cancel is completed, any other status is logged (``log_refused_claim``). A RUNNING job is the exception — owned
@@ -574,7 +299,7 @@ async def _reindex_task(
             meta = await store.get_collection_meta(collection, namespace)
             embedder = await embedder_cache.get_or_load(resolve_active_model(meta, config))
     except EmbedderNotReadyError as exc:
-        # Unlike _default_ingest_task's IngestJob, a FAILED ReindexJob is not
+        # Unlike an IngestJob, a FAILED ReindexJob is not
         # auto-retried by MaintenanceLoop._run_failed_ingest_retry (base ingest
         # jobs only, ``is_base_ingest``) — an operator must manually re-run
         # `collection reindex`. That gap predates this fix and is out of scope
@@ -794,9 +519,11 @@ async def ingest(body: IngestRequest, request: Request) -> JobResponse | JSONRes
                 lock_result.release()
             return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
-        _track_background_task(
-            request.app.state, _ingest_task(request.app.state, job.job_id, body, ns, lock_result), slot=slot
+        runtime: CollectionRuntime = request.app.state.collection_runtime
+        pending = runtime.run_ingest(
+            JobIngest(job.job_id, ns, _resolved_ingest(body), cancel_if_unstarted=False), lock_result
         )
+        runtime.start_tracked(slot, _await_ingest(pending), ingest=pending)
         return JobResponse(**job_to_dict(job))
     finally:
         slot.release_unless_attached()
@@ -815,34 +542,26 @@ def _ingest_options(body: IngestRequest) -> IngestOptions | None:
     )
 
 
-def _ingest_task(
-    app_state: State,
-    job_id: str,
-    body: IngestRequest,
-    namespace: str,
-    held_lock: asyncio.Lock | None,
-    on_file_complete: Callable[[Path], None] | None = None,
-) -> Coroutine[Any, Any, None]:
-    """The ingest task coroutine for *job_id*: ``_default_ingest_task_with_lock`` when the caller holds the
-    collection lock (*held_lock*), else ``_default_ingest_task``.
+def _resolved_ingest(body: IngestRequest) -> ResolvedIngest:
+    """*body*, its paths already checked and resolved, as the ingest its job runs. With a ``path``, ``documents`` are
+    ignored."""
+    documents = None
+    if body.path is None and body.documents is not None:
+        documents = [CommandDocument(text=d.text, source_path=d.source_path) for d in body.documents]
+    command = IngestCommand(
+        collection=body.collection,
+        ingested_by=body.ingested_by,
+        path_kind="any",
+        path=None if body.path is None else body.submitted_path,
+        documents=documents,
+        chunk_ttl_seconds=body.chunk_ttl_seconds,
+        chunk_scopes=body.chunk_scopes,
+    )
+    return ResolvedIngest(command, body.path)
 
-    Its dependencies are read from *app_state* the way POST /ingest always has: an absent attribute is ``None``, so
-    the ``ingest_pipeline`` test hook, or the stub pipeline when the real dependencies are not all wired, runs.
-    *on_file_complete* (see ``_dispatch_ingest``) is for the ingest of an added folder, which holds the lock.
-    """
-    deps: dict[str, Any] = {
-        "pipeline_fn": getattr(app_state, "ingest_pipeline", None),
-        "search_store": getattr(app_state, "search_store", None),
-        "embedder_cache": getattr(app_state, "embedder_cache", None),
-        "pipeline": getattr(app_state, "pipeline", None),
-        "config": getattr(app_state, "config", None),
-    }
-    if held_lock is not None:
-        return _default_ingest_task_with_lock(
-            job_id, app_state.job_store, body, namespace=namespace, held_lock=held_lock,
-            on_file_complete=on_file_complete, **deps
-        )
-    return _default_ingest_task(job_id, app_state.job_store, body, namespace=namespace, **deps)
+
+async def _await_ingest(pending: PendingIngest) -> None:
+    await pending
 
 
 def _track_background_task[T](
@@ -862,7 +581,7 @@ def _track_background_task[T](
     return task
 
 
-async def _run_maintenance_retry(app_state: State, job_id: str, body: IngestRequest, namespace: str) -> None:
+async def _run_maintenance_retry(app_state: State, ingest: JobIngest) -> None:
     """Run a MaintenanceLoop retry job as POST /ingest runs its job, taking the collection lock BEFORE the
     PENDING -> RUNNING claim, as POST /ingest does.
 
@@ -875,20 +594,21 @@ async def _run_maintenance_retry(app_state: State, job_id: str, body: IngestRequ
     marks it FAILED "never started", which ``MaintenanceLoop`` retries.
     """
     search_store = getattr(app_state, "search_store", None)
-    lock: asyncio.Lock | None = search_store.lock_for(body.collection) if search_store is not None else None
+    collection = ingest.ingest.command.collection
+    lock: asyncio.Lock | None = search_store.lock_for(collection) if search_store is not None else None
     if lock is not None:
         try:
             await lock.acquire()
         except asyncio.CancelledError:
-            finish_requested_cancel(app_state.job_store, job_id, context=_INGEST_LOG_CONTEXT)
+            finish_requested_cancel(app_state.job_store, ingest.job_id, context=INGEST_LOG_CONTEXT)
             raise
-    await _ingest_task(app_state, job_id, body, namespace, lock)
+    await app_state.collection_runtime.run_ingest(ingest, lock)
 
 
 def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
     """Build ``MaintenanceLoop``'s ``dispatch_retry``: it runs an already-created PENDING path ``IngestJob`` (a retry).
 
-    The job runs through POST /ingest's own task on the request the original ingest made — its ``ingest_options``:
+    The job runs through POST /ingest's own task, through ``CollectionRuntime.run_ingest``, on the request the original ingest made — its ``ingest_options``:
     ``path`` as submitted (resolved: the job's ``source_path``), ``ingested_by``, ``chunk_ttl_seconds`` and
     ``chunk_scopes`` — with the same collection lock, PENDING -> RUNNING claim and sanitized terminal status
     (``_run_maintenance_retry``). *app_state* is read when a job is dispatched, so the dispatcher may be built before
@@ -908,7 +628,8 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
             chunk_ttl_seconds=options.chunk_ttl_seconds,
             chunk_scopes=list(options.chunk_scopes) if options.chunk_scopes is not None else None,
         ).with_resolved_path(job.source_path)
-        _track_background_task(app_state, _run_maintenance_retry(app_state, job.job_id, body, job.namespace))
+        ingest = JobIngest(job.job_id, job.namespace, _resolved_ingest(body), cancel_if_unstarted=False)
+        _track_background_task(app_state, _run_maintenance_retry(app_state, ingest))
 
     return dispatch_retry
 
