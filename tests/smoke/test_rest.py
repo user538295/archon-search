@@ -527,7 +527,7 @@ def test_full_smoke_suite_passes() -> None:
         "test_e2e_cli_jobs_cancel_of_a_done_export_prints_already_done_exit_0_and_repeat_cancel_has_no_already_line",
         "test_e2e_resume_then_cancel_on_each_interface_agree_with_get_job_and_jobs_show",
         "test_e2e_cli_jobs_cancel_wait_on_a_just_resumed_job_exits_0",
-        "test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_30_tools",
+        "test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_31_tools",
     ):
         # The unknown-id test is parametrised over the tool, so its node id carries a ``[...]`` suffix.
         assert re.search(rf"{resume_cancel_test}(\[[^\]]*\])?\s+PASSED", output), (

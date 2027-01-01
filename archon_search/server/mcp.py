@@ -112,6 +112,7 @@ from archon_search.services.container import (
     build_ingest_service_from_state,
     build_jobs_service,
     build_keys_service_from_state,
+    build_reindex_service_from_state,
     build_route_service,
     build_search_service,
 )
@@ -139,6 +140,7 @@ from archon_search.services.keys_command import (
     KeysRotateCommand,
 )
 from archon_search.services.list_limits import LIST_DEFAULT_LIMIT
+from archon_search.services.reindex_service import MetadataReindexCommand
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
     SearchCommand,
@@ -487,7 +489,7 @@ def create_app(
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 26 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 27 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -505,8 +507,8 @@ def create_app(
     ``app_state`` — the server's live state (the REST app's ``app.state`` when mounted). ``rotate_key``
     reads the default key to retire from its ``api_key`` and publishes the new one to it, exactly like
     ``POST /keys/rotate``; when omitted, ``rotate_key`` re-reads ``.search.env`` and publishes nothing.
-    ``add_collection``, ``delete_collection`` and the three ingest tools build their service from it on every call;
-    without the server's state they answer ``internal_error``.
+    ``add_collection``, ``delete_collection``, ``reindex_metadata`` and the three ingest tools build their service from it
+    on every call; without the server's state they answer ``internal_error``.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The
     collection tools read the status overlay from it (``pending`` while a generation is in flight, ``failed`` for a failed
@@ -1243,6 +1245,35 @@ def create_app(
             return McpErrorResponse(error=error.detail, code=error.code)
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error("delete_collection failed")
+
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+    )
+    async def reindex_metadata(
+        collection: str, dry_run: bool = False, normalize_timestamps: bool = True
+    ) -> dict[str, Any]:
+        """Refresh the file details (file type, update time, ingester) stored for a collection, as a job.
+
+        The answer is the job: follow it with ``get_job`` until it ends, then read ``result`` (counted in chunks).
+        ``dry_run`` previews without writing; ``normalize_timestamps`` rewrites stored dates into one fixed format.
+        The job cannot be cancelled. A collection you cannot see is ``not_found``; ``conflict`` means a refresh of it is
+        already running, ``store_busy`` that you retry later.
+        """
+        identity = _get_request_identity()
+        try:
+            service = build_reindex_service_from_state(app_state)
+            command = MetadataReindexCommand(collection, dry_run, normalize_timestamps)
+            job = await _run_to_completion(app_state, service.reindex_metadata(command, identity))
+            if job is None:
+                return McpErrorResponse(error=collection_not_found_detail(collection), code="not_found")
+            try:
+                return render_job_outcome(job).model_dump(mode="json")
+            except ValidationError:
+                return _schema_error("reindex_metadata")
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
+        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+            return _internal_error("reindex_metadata failed")
 
     @app.tool()
     async def update_collection(

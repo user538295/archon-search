@@ -29,12 +29,12 @@ _COLLECTION = "manual-notes"
 _MANUAL_TEXT = "Hand written note about the planning documents."
 _NEW_TOOLS = {"set_collection_description", "clear_collection_description"}
 _KEY_TOOLS = {"create_key", "list_keys", "revoke_key", "rotate_key"}
-_TOTAL_WITH_KEY_STORE = 30
-_TOTAL_WITHOUT_KEY_STORE = 26
+_TOTAL_WITH_KEY_STORE = 31
+_TOTAL_WITHOUT_KEY_STORE = 27
 _DOCUMENTS = 3
 
 
-def test_mcp_tools_list_returns_30_with_a_key_store_and_26_without() -> None:
+def test_mcp_tools_list_returns_31_with_a_key_store_and_27_without() -> None:
     without = registered_tools(key_store=None)
     with_keys = registered_tools(key_store=MagicMock(spec=KeyStore))
 

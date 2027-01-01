@@ -211,7 +211,7 @@ Breaking changes to REST or MCP land in [`BREAKING.md`](BREAKING.md), not buried
 
 ## MCP tools
 
-Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 26 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 30 total (`archon_search/server/mcp.py`):
+Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 27 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 31 total (`archon_search/server/mcp.py`):
 
 - `search` — hybrid vector + FTS search; returns `{"results": [...], "acl_filtered": bool}`
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
@@ -227,6 +227,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `delete_document` — remove one document from a collection's search index by `collection` and `doc_id`; the file on disk is kept, and an admin key reaches every namespace (mirrors `DELETE /collections/{name}/documents/{doc_id}` and `archon-search document delete`)
 - `add_collection` — add a folder on the server as a collection by `path` (optional `embedding_model`) and get the ingest job to follow with `get_job`; needs an admin key (mirrors `POST /collections/` and `archon-search collection add`)
 - `delete_collection` — remove a collection from the index and the server's folder list by `collection`, keeping the files on disk; a listed folder needs an admin key (mirrors `DELETE /collections/{name}` and `archon-search collection remove`)
+- `reindex_metadata` — refresh the file details stored for a collection (optional `dry_run` preview, `normalize_timestamps`) and get the job to follow with `get_job` (mirrors `POST /collections/{name}/reindex-metadata` and `archon-search collection reindex-metadata`)
 - `update_collection` — change a collection's embedding model and/or default expiry (mirrors `PATCH /collections/{name}` and `archon-search collection update <name> [--model <model>] [--default-ttl <seconds> | --no-default-ttl]`)
 - `set_collection_description` / `clear_collection_description` — set a collection's description by hand or clear it; open to the key whose namespace owns the collection, admin or not (mirrors `PUT` / `DELETE /collections/{name}/description`)
 - `export_collection` / `import_collection` — archive a collection out or restore it

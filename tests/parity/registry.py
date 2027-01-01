@@ -472,7 +472,7 @@ REGISTRY = [
     },
     {
         "name": "S18 Reindex metadata",
-        "service_method": None,
+        "service_method": "ReindexService.reindex_metadata",
         "claims": [
             {
                 "surface": "rest",
@@ -481,12 +481,8 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S18",
-                },
+                "identifier": "reindex_metadata",
+                "waiver": None,
             },
             {
                 "surface": "cli",

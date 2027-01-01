@@ -872,6 +872,28 @@ COLLECTION_ADD_RESPONSE_FIELD_MAPPINGS = JOBS_GET_RESPONSE_FIELD_MAPPINGS
 
 
 # ---------------------------------------------------------------------------
+# Metadata reindex (roadmap S18): one operation. The REST ``name`` path parameter and the CLI ``collection_name`` argument fill
+# ``collection``; the answer is the job, the same leaves as ``jobs get``.
+# ---------------------------------------------------------------------------
+
+METADATA_REINDEX_CLI_OPTION_EXEMPTION_REASONS = dict(COLLECTION_ADD_CLI_OPTION_EXEMPTION_REASONS)
+METADATA_REINDEX_TRANSPORT_EXEMPTIONS = {"cli_options": list(METADATA_REINDEX_CLI_OPTION_EXEMPTION_REASONS)}
+
+METADATA_REINDEX_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "name", "mcp_param": "collection", "cli_option": "collection_name"},
+    {"command_field": "dry_run", "rest_field": "dry_run", "mcp_param": "dry_run", "cli_option": "--dry-run"},
+    {
+        "command_field": "normalize_timestamps",
+        "rest_field": "normalize_timestamps",
+        "mcp_param": "normalize_timestamps",
+        "cli_option": "--normalize-timestamps",
+    },
+]
+
+METADATA_REINDEX_RESPONSE_FIELD_MAPPINGS = JOBS_GET_RESPONSE_FIELD_MAPPINGS
+
+
+# ---------------------------------------------------------------------------
 # Ingest (roadmap S16): one command behind POST /ingest, the CLI ``ingest`` and three MCP tools, whose fields are joined here;
 # ``INGEST_MCP_TOOL_OMISSIONS`` says what each tool alone does not take. The CLI's ``--documents`` names a file that holds the
 # documents and is sent as it is, so it carries both document fields. The result rows compare the per-item report: REST

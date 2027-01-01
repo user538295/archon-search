@@ -62,6 +62,10 @@ The collection add bodies (roadmap S15), ``add_collection`` of ``routes_collecti
 for the delete names plus the ingest slot and task, the path and model checks, the row write, the name record and the job
 store (:data:`_ADD_BANNED_NAMES`).
 
+The metadata reindex bodies (roadmap S18), ``reindex_metadata`` of ``routes_collections.py`` and of ``mcp.py``, are
+scanned for the visibility rule, the lock, the job store, job creation and the task start
+(:data:`_REFRESH_BANNED_NAMES`): ``ReindexService`` owns them.
+
 The ingest bodies (roadmap S16), ``ingest`` of ``routes_jobs.py`` and the ``ingest_file``, ``ingest_directory`` and
 ``ingest_documents`` tools of ``mcp.py``, are scanned for the path, pattern, field, kind and size checks, the slot, lock and
 job store, the pipeline, embedder and collection row, and the core exceptions (:data:`_INGEST_BANNED_NAMES`):
@@ -205,6 +209,31 @@ _ADD_BANNED_NAMES = _REMOVE_BANNED_NAMES | {
     "record_folder_names",
     "job_store",
 }
+# Metadata reindex scope (roadmap S18): the route and the tool build a command and render the job. ``reindex_metadata`` is
+# not banned: the store method, both adapters and the service method share that name.
+_REFRESH_ADAPTER = "reindex_metadata"
+_REFRESH_BANNED_NAMES = frozenset(
+    {
+        "configured_collection_paths",
+        "lookup_visible",
+        "get_collection_meta",
+        "update_collection_meta",
+        "locked_collection_meta",
+        "lock_for",
+        "acquire_collection_lock",
+        "acquire_collection_lock_or_503",
+        "create_collection_job",
+        "refuse_active_job_or_fail_legacy",
+        "metadata_reindex_job_id",
+        "create_metadata_reindex",
+        "job_store",
+        "persist_job_status",
+        "start_task",
+        "start_tracked",
+        "ReindexResult",
+        "JobStatus",
+    }
+)
 # Ingest scope (roadmap S16): the route and the three tool bodies build a command and render the outcome: no path, pattern or
 # field check, no slot, lock or job, no pipeline, embedder or size rule and no core exception; ``IngestService`` owns them.
 # Each tool is named like the pipeline method it must not call and passes that name to ``_ingest``: that one string is allowed.
@@ -617,6 +646,8 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         (collections_route_source, _ROUTES_COLLECTIONS, _ADD_ROUTE_HANDLER),
     ):
         found |= service_name_violations(source, file, function, _ADD_BANNED_NAMES, "add")
+    for source, file in ((mcp_source, _MCP), (collections_route_source, _ROUTES_COLLECTIONS)):
+        found |= service_name_violations(source, file, _REFRESH_ADAPTER, _REFRESH_BANNED_NAMES, "refresh")
     found |= service_name_violations(
         mcp_source, _MCP, _EXPIRING_MCP_TOOL, _EXPIRING_BANNED_NAMES, "documents", own_name_calls=_OWN_NAME_CALLS
     )
@@ -866,6 +897,22 @@ async def add_collection(body, request):
 """
 
 
+_CLEAN_REFRESH_TOOL = """\
+@app.tool()
+async def reindex_metadata(collection):
+    service = build_reindex_service_from_state(app_state)
+    return await service.reindex_metadata(collection, _get_request_identity())
+"""
+
+
+_CLEAN_REFRESH_ROUTE = """\
+@router.post("/{name}/reindex-metadata")
+async def reindex_metadata(name, request):
+    service = build_reindex_service_from_state(request.app.state)
+    return await service.reindex_metadata(name, caller_identity(request))
+"""
+
+
 _CLEAN_EXPIRING_ROUTE = """\
 @router.get("/{name}/expiring")
 async def list_expiring_documents(name, request):
@@ -905,7 +952,7 @@ async def ingest(body, request):
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
     bodies, the patch body, the two document list, two document delete and two expiring list bodies, the two collection
-    delete and two collection add bodies, and the ingest route and three ingest tools get their clean handlers unless the given source defines its own."""
+    delete and two collection add bodies, the two metadata reindex bodies, and the ingest route and three ingest tools get their clean handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
         path = root / relative
@@ -953,6 +1000,10 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
             source += f"\n\n{_CLEAN_ADD_TOOL}"
         if relative == _ROUTES_COLLECTIONS and "def add_collection(" not in source:
             source += f"\n\n{_CLEAN_ADD_ROUTE}"
+        if relative == _MCP and "def reindex_metadata(" not in source:
+            source += f"\n\n{_CLEAN_REFRESH_TOOL}"
+        if relative == _ROUTES_COLLECTIONS and "def reindex_metadata(" not in source:
+            source += f"\n\n{_CLEAN_REFRESH_ROUTE}"
         path.write_text(source, encoding="utf-8")
     return root
 
@@ -1735,6 +1786,21 @@ def test_collectionAddAdapters_areThin(tmp_path: Path, file: str, clean: str, fu
     found = scan_adapters(_list_tree(tmp_path, file, source))
 
     assert ThinnessViolation(file, f"add {name}", f"function {function}") in found
+
+
+@pytest.mark.parametrize("name", ["lookup_visible", "create_collection_job", "job_store", "start_task", "JobStatus"])
+@pytest.mark.parametrize(
+    ("file", "clean"),
+    [(_ROUTES_COLLECTIONS, _CLEAN_REFRESH_ROUTE), (_MCP, _CLEAN_REFRESH_TOOL)],
+    ids=["route", "tool"],
+)
+def test_metadataReindexAdapters_areThin(tmp_path: Path, file: str, clean: str, name: str) -> None:
+    """Each banned name in a fake metadata reindex body is reported."""
+    source = _inject(clean, _REFRESH_ADAPTER, f"x = reader.{name}")
+
+    found = scan_adapters(_list_tree(tmp_path, file, source))
+
+    assert ThinnessViolation(file, f"refresh {name}", f"function {_REFRESH_ADAPTER}") in found
 
 
 @pytest.mark.parametrize(

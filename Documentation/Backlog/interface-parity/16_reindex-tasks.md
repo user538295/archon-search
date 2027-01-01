@@ -178,7 +178,7 @@ flowchart LR
         - #integration_test — `test_restRefresh_validRequestUnchanged` — S46
         - #integration_test — `test_refresh_previewEmptyMissingFileAndLegacyValues` — S39, S40, S41, S42
 
-- [ ] **BE-5** — Add the MCP `reindex_metadata` tool and claim roadmap S18 in the parity registry #backend-role
+- [x] **BE-5** — Add the MCP `reindex_metadata` tool and claim roadmap S18 in the parity registry #backend-role
     - Interface Adapter · 6.0h
     - needs BE-4 · completes C5, S18, S38, S47
     - In [mcp.py](../../../archon_search/server/mcp.py), on the pattern of `add_collection`: identity from the request, service built per call, run to the end across a disconnect, `render_job_outcome`, C5 annotations, not in `SEARCH_TOOL_NAMES`.

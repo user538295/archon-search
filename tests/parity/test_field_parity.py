@@ -38,6 +38,7 @@ from tests.parity.field_parity import (
     KEYS_LIST_SURFACES,
     KEYS_REVOKE_SURFACES,
     KEYS_ROTATE_SURFACES,
+    METADATA_REINDEX_SURFACES,
     ROUTE_SURFACES,
     SEARCH_SURFACES,
     SEARCH_WITH_CONTEXT_SURFACES,
@@ -65,6 +66,8 @@ from tests.parity.field_parity import (
     collect_jobs_response_fields,
     collect_keys_request_fields,
     collect_keys_response_fields,
+    collect_metadata_reindex_request_fields,
+    collect_metadata_reindex_response_fields,
     collect_request_fields,
     collect_response_fields,
     leaf_names,
@@ -130,6 +133,9 @@ from tests.parity.field_registry import (
     KEYS_ROTATE_REQUEST_FIELD_MAPPINGS,
     KEYS_ROTATE_RESPONSE_FIELD_MAPPINGS,
     KEYS_ROTATE_TRANSPORT_EXEMPTIONS,
+    METADATA_REINDEX_REQUEST_FIELD_MAPPINGS,
+    METADATA_REINDEX_RESPONSE_FIELD_MAPPINGS,
+    METADATA_REINDEX_TRANSPORT_EXEMPTIONS,
     REQUEST_FIELD_MAPPINGS,
     RESPONSE_FIELD_MAPPINGS,
     ROUTE_REQUEST_FIELD_MAPPINGS,
@@ -1756,6 +1762,21 @@ def test_collectionAddFields_matchAcrossInterfaces() -> None:
     )
     response = verify_response(
         COLLECTION_ADD_RESPONSE_FIELD_MAPPINGS, collect_collection_add_response_fields(COLLECTION_ADD_SURFACES)
+    )
+
+    assert request == []
+    assert response == []
+
+
+def test_metadataReindexFields_matchAcrossInterfaces() -> None:
+    """C5: REST, MCP and the CLI carry the same request fields of a metadata reindex; REST and MCP answer the same job."""
+    request = verify_request(
+        METADATA_REINDEX_REQUEST_FIELD_MAPPINGS,
+        collect_metadata_reindex_request_fields(METADATA_REINDEX_SURFACES),
+        METADATA_REINDEX_TRANSPORT_EXEMPTIONS,
+    )
+    response = verify_response(
+        METADATA_REINDEX_RESPONSE_FIELD_MAPPINGS, collect_metadata_reindex_response_fields(METADATA_REINDEX_SURFACES)
     )
 
     assert request == []
