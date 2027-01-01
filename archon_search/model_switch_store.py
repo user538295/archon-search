@@ -62,6 +62,53 @@ class ModelSwitchStore:
         self._store = store
         # Per casefolded name, as the collection locks: see ``switch_sequence``.
         self._sequences: dict[str, int] = {}
+        # Casefolded names marked by ``mark_rebuilding``. In memory only: a restart has no rebuild running.
+        self._rebuilding: set[str] = set()
+        self._in_place_migrations = 0
+
+    def mark_rebuilding(self, collection: str) -> None:
+        """Refuse every chunk write of *collection* from now on; metadata edits and reads keep working.
+
+        The caller holds ``lock_for(collection)``, so no chunk writer is past its check and still writing: a delete,
+        a prune, a metadata reindex and a rewrite migration register nowhere else.
+
+        Raises:
+            CollectionLockNotHeldError: if ``lock_for(collection)`` is not held.
+        """
+        if not self._store.lock_for(collection).locked():
+            # Lazy: store.py imports this module.
+            from archon_search.store import CollectionLockNotHeldError
+
+            raise CollectionLockNotHeldError(f"mark_rebuilding: lock_for({collection!r}) is not held")
+        self._rebuilding.add(collection.casefold())
+
+    def clear_rebuilding(self, collection: str) -> None:
+        self._rebuilding.discard(collection.casefold())
+
+    def refuses_writes(self, collection: str) -> bool:
+        """The one admission question: whether *collection* takes no chunk write now.
+
+        A caller that creates a job before it writes asks it under the collection lock, before the job exists.
+        """
+        return collection.casefold() in self._rebuilding
+
+    def refuses_any_writes(self) -> bool:
+        """Whether some collection refuses writes: an in-place migration touches every table."""
+        return bool(self._rebuilding)
+
+    @contextmanager
+    def in_place_migration(self) -> Iterator[None]:
+        """Report an in-place migration as running for the block (``SearchStore.apply_in_place_migrations``)."""
+        self._in_place_migrations += 1
+        try:
+            yield
+        finally:
+            self._in_place_migrations -= 1
+
+    def is_migrating_in_place(self) -> bool:
+        """Whether an in-place migration is running. It creates no job, takes no lock and touches every table, so a
+        model change asks here, with no ``await`` between the answer and ``mark_rebuilding``."""
+        return self._in_place_migrations > 0
 
     def switch_sequence(self, collection: str) -> int:
         """Odd while a switch or a restore of *collection* is running, and larger after each one than before it.

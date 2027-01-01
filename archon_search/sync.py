@@ -20,6 +20,7 @@ from archon_search.constants import DEFAULT_NAMESPACE
 from archon_search.embedder import Embedder, make_embedder
 from archon_search.store import (
     StoreBusyError,
+    StoreRebuildingError,
     is_valid_collection_name,
     other_spelling_in,
     refresh_fts,
@@ -1403,6 +1404,13 @@ class SearchCollectionSync:
             try:
                 await stack.enter_async_context(self._pipeline.store.collection_writer(name))
                 registered = True
+            except StoreRebuildingError:
+                logger.warning(
+                    "sync: collection %r skipped — it is being rebuilt for another embedding model; "
+                    "the next sync retries it",
+                    name,
+                )
+                return True, collection_sync_busy_detail(name)
             except StoreBusyError:
                 logger.warning(
                     "sync: collection %r skipped — its collection lock was not acquired in time; the next sync retries it",

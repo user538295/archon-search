@@ -119,15 +119,27 @@ class StoreBusyError(Exception):
     """Raised when ``update_collection_meta``, ``locked_collection_meta``, ``locked_collection``,
     ``collection_writer``, ``ingest_chunks`` or ``delete_document`` cannot acquire the per-collection lock within
     ``INGEST_LOCK_TIMEOUT_S`` seconds (any other write may hold it: an ingest, a delete, a metadata reindex, ...).
+    Its subclass :class:`StoreRebuildingError` is a chunk write refused during a model rebuild.
 
     REST callers translate this into HTTP 503 + ``Retry-After``; the MCP tools into ``code="store_busy"``.
     """
 
-    def __init__(self, timeout_s: float) -> None:
-        super().__init__(
-            f"store busy: lock acquisition exceeded {timeout_s}s"
-        )
+    def __init__(self, timeout_s: float, message: str | None = None) -> None:
+        super().__init__(message or f"store busy: lock acquisition exceeded {timeout_s}s")
         self.timeout_s = timeout_s
+
+
+class StoreRebuildingError(StoreBusyError):
+    """A chunk write refused at once, without waiting for the lock: ``ModelSwitchStore.refuses_writes`` said so.
+
+    A :class:`StoreBusyError` so every caller answers it as ``store_busy``; ``timeout_s`` is 0, nothing was waited for.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            timeout_s=0.0,
+            message="store busy: a collection is being rebuilt for another embedding model; retry when its reindex ends",
+        )
 
 
 #: Wire-facing text of every refused cross-namespace access (REST job error, MCP ``error``): fixed, so it names no
@@ -788,6 +800,41 @@ class SearchStore:
         """Whether a :meth:`collection_writer` block for *collection* is running (a plain read, any namespace)."""
         return collection in self._active_writers
 
+    def _refuse_rebuilding(self, collection: str) -> None:
+        """Raise :class:`StoreRebuildingError` if *collection* takes no chunk write now."""
+        if self.model_switch.refuses_writes(collection):
+            raise StoreRebuildingError
+
+    @asynccontextmanager
+    async def _chunk_write_lock(
+        self,
+        collection: str,
+        *,
+        wait_forever: bool = False,
+        locked_by_caller: bool = False,
+        writes: bool = True,
+    ) -> AsyncIterator[None]:
+        """Hold ``lock_for(collection)`` for a chunk write; every chunk writer takes the lock through this.
+
+        It asks :meth:`_refuse_rebuilding` before it waits, so the write fails at once, and again once it holds the
+        lock: the mark is set under the lock, so a writer already queued for it would otherwise write after the mark.
+
+        *wait_forever* waits without ``INGEST_LOCK_TIMEOUT_S`` (a long job is itself the holder others wait for),
+        *locked_by_caller* takes no lock, and ``writes=False`` (a preview) is never refused.
+        """
+        if writes:
+            self._refuse_rebuilding(collection)
+        if locked_by_caller:
+            guard: AbstractAsyncContextManager[Any] = nullcontext()
+        elif wait_forever:
+            guard = self.lock_for(collection)
+        else:
+            guard = self.locked_collection(collection)
+        async with guard:
+            if writes:
+                self._refuse_rebuilding(collection)
+            yield
+
     @asynccontextmanager
     async def locked_collection(self, collection: str) -> AsyncIterator[None]:
         """Hold ``lock_for(collection)`` for the block, so no other write of the collection interleaves.
@@ -839,8 +886,9 @@ class SearchStore:
             CollectionOwnershipError: if *namespace* may not write *collection* (another namespace owns it).
             ValueError: if *collection* is not a valid collection name (no lock entry is created).
             StoreBusyError: if the lock cannot be acquired within ``INGEST_LOCK_TIMEOUT_S``.
+            StoreRebuildingError: at once, while *collection* refuses writes.
         """
-        async with self.locked_collection(collection):
+        async with self._chunk_write_lock(collection):
             if namespace is not None:
                 await self.assert_collection_access(collection, namespace)
             self._active_writers[collection] = self._active_writers.get(collection, 0) + 1
@@ -1923,19 +1971,25 @@ class SearchStore:
         Raises:
             StoreBusyError: if the per-collection lock cannot be acquired within
                 ``INGEST_LOCK_TIMEOUT_S``; the specs have then been applied.
+            StoreRebuildingError: while any collection refuses writes (the specs touch every table); none is applied.
         """
         if not specs:
             return True
+        if self.model_switch.refuses_any_writes():
+            raise StoreRebuildingError
 
-        for spec in specs:
-            method = getattr(self, spec.name)
-            await method()
+        with self.model_switch.in_place_migration():
+            for spec in specs:
+                method = getattr(self, spec.name)
+                await method()
 
-        # Update schema_version to reflect all applied migrations.
-        async with self.locked_collection_meta(collection, namespace) as meta:
-            if meta is None:
-                return False
-            await self.update_collection_meta(replace(meta, schema_version=STORE_SCHEMA_VERSION), _locked_by_caller=True)
+            # Update schema_version to reflect all applied migrations.
+            async with self.locked_collection_meta(collection, namespace) as meta:
+                if meta is None:
+                    return False
+                await self.update_collection_meta(
+                    replace(meta, schema_version=STORE_SCHEMA_VERSION), _locked_by_caller=True
+                )
         return True
 
     async def _run_startup_migrations(self) -> None:
@@ -2129,6 +2183,7 @@ class SearchStore:
         Raises:
             StoreBusyError: if the per-collection lock cannot be acquired for the ``schema_version`` stamp within
                 ``INGEST_LOCK_TIMEOUT_S``; the rewrite itself has then been applied.
+            StoreRebuildingError: while *collection* refuses writes; nothing is rewritten.
         """
         if spec.kind != MigrationKind.REWRITE:
             raise ValueError(
@@ -2137,11 +2192,9 @@ class SearchStore:
         self._validate_collection(collection)
         db = self._require_connected()
 
-        lock = self.lock_for(collection)
-        await lock.acquire()
         success = False
         processed = 0
-        try:
+        async with self._chunk_write_lock(collection, wait_forever=True):
             table = await db.open_table(collection)
             rows: list[dict] = await table.query().to_list()
             total = len(rows)
@@ -2167,8 +2220,6 @@ class SearchStore:
                     progress_cb(processed, total, "rewrite")
 
             success = True
-        finally:
-            lock.release()
 
         if success:
             async with self.locked_collection_meta(collection, namespace) as meta:
@@ -2768,6 +2819,8 @@ class SearchStore:
             The caller's namespace (default ``DEFAULT_NAMESPACE``). It must own *collection* — or *collection* has no
             meta row yet and is empty (a new collection: this write claims it; a reserved name only ``default`` may
             claim) — else :class:`CollectionOwnershipError` is raised under the lock, before any row or meta is written.
+
+        Raises :class:`StoreRebuildingError` at once while *collection* refuses writes.
         """
         self._validate_collection(collection)
         db = self._require_connected()
@@ -2777,13 +2830,7 @@ class SearchStore:
         if not chunks:
             return ChunkIngestResult(chunks_ingested=0, needs_recompute=False)
 
-        lock = None if _locked_by_caller else self.lock_for(collection)
-        if lock is not None:
-            try:
-                await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
-            except TimeoutError as e:
-                raise StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S) from e
-        try:
+        async with self._chunk_write_lock(collection, locked_by_caller=_locked_by_caller):
             owners = await self._require_collection_creation(db, collection, namespace)
             # No owner on record yet: this write claims the collection, and the claim is recorded BEFORE the rows
             # land. The meta row is the only record of the owner, so a crash or a failed meta write after the rows
@@ -2813,9 +2860,6 @@ class SearchStore:
                 )
 
             return ChunkIngestResult(chunks_ingested=chunks_ingested, needs_recompute=needs_recompute)
-        finally:
-            if lock is not None:
-                lock.release()
 
     async def write_claim_row(self, collection: str, namespace: str, embedding_model: str) -> None:
         """Replace *collection*'s meta row in *namespace* with a bare claim row (:meth:`_do_claim_collection`).
@@ -3158,6 +3202,8 @@ class SearchStore:
         discards the accumulated ``updates`` batch.
 
         A collection without a chunk table has no row to refresh: all counts are zero.
+
+        Raises :class:`StoreRebuildingError` at once, unless *dry_run*, while *collection* refuses writes.
         """
         from archon_search.constants import LEGACY_INGESTED_BY
 
@@ -3165,9 +3211,7 @@ class SearchStore:
         db = self._require_connected()
         result = ReindexResult()
 
-        lock = self.lock_for(collection)
-        await lock.acquire()
-        try:
+        async with self._chunk_write_lock(collection, wait_forever=True, writes=not dry_run):
             if collection not in await list_all_table_names(db):
                 return result
             table = await db.open_table(collection)
@@ -3268,8 +3312,6 @@ class SearchStore:
             # is never modified by reindex_metadata, so the FTS index is unaffected.
             if progress_cb is not None:
                 progress_cb(result.processed, len(rows))
-        finally:
-            lock.release()
         return result
 
     # ------------------------------------------------------------------
@@ -3366,6 +3408,7 @@ class SearchStore:
             StoreReadError: the ownership or ACL read failed; nothing is removed.
             CollectionOwnershipError: another namespace owns *collection*.
             StoreBusyError: the collection lock was not acquired in time.
+            StoreRebuildingError: at once, while *collection* refuses writes.
             RuntimeError: if the store is not connected.
             ValueError: if *collection*, *doc_id* or *namespace* is invalid.
         """
@@ -3374,13 +3417,8 @@ class SearchStore:
         if not is_valid_doc_id(doc_id):
             raise ValueError(f"Invalid doc_id: {doc_id!r} — must be 64 hex chars")
         _validate_namespace(namespace)
-        lock = self.lock_for(collection)
-        try:
-            await asyncio.wait_for(lock.acquire(), timeout=INGEST_LOCK_TIMEOUT_S)
-        except TimeoutError as e:
-            raise StoreBusyError(timeout_s=INGEST_LOCK_TIMEOUT_S) from e
         count: int = 0
-        try:
+        async with self._chunk_write_lock(collection):
             with _translate_read_errors(collection):
                 await self._require_collection_access(db, collection, namespace)
             try:
@@ -3402,8 +3440,6 @@ class SearchStore:
             # doc_id validated above by is_valid_doc_id; _where_eq is defense-in-depth
             await table.delete(_where_eq("doc_id", doc_id))
             await self._do_subtract_meta_on_delete(db, collection, del_vectors, namespace=namespace)
-        finally:
-            lock.release()
         # FTS maintenance is performed AFTER lock release to avoid holding the lock
         # during a potentially long optimize/rebuild operation.
         if count > 0 and not skip_fts_optimize:
@@ -3560,6 +3596,8 @@ class SearchStore:
 
         Raises:
             StoreBusyError: if the collection lock was not acquired in time; earlier batches stay pruned.
+            StoreRebuildingError: while *collection* refuses writes and nothing is pruned yet. A refusal after a pruned
+                batch ends the run instead and returns what those batches removed, so their follow-up still runs.
 
         The ``namespace`` parameter is accepted for API symmetry only.  The delete
         operates on the entire collection table — it is NOT scoped to a single
@@ -3586,31 +3624,39 @@ class SearchStore:
         # The expired rows alone give what is remembered: they hold a document's earliest date.
         columns = ["doc_id", *(c for c in ("expires_at", "scopes", "updated_at") if c in schema.names)]
 
+        pruned_a_batch = False
         while True:
-            async with self.locked_collection(collection):
-                raw_rows = (
-                    await table.query()
-                    .where(expired_pred)
-                    .select(columns)
-                    .limit(_EXPIRING_SCAN_CEILING)
-                    .to_list()
-                )
-                memories = memories_of_rows(raw_rows)
-                if not memories:
-                    break
-
-                await self._file_memory.remember(collection, memories)
-                await table.delete("(" + expired_pred + ") AND " + _where_in("doc_id", list(memories)))
-                for doc_id in memories:
-                    remaining_rows = (
+            try:
+                async with self._chunk_write_lock(collection):
+                    raw_rows = (
                         await table.query()
-                        .where(_where_eq("doc_id", doc_id))
-                        .select(["doc_id"])
-                        .limit(1)
+                        .where(expired_pred)
+                        .select(columns)
+                        .limit(_EXPIRING_SCAN_CEILING)
                         .to_list()
                     )
-                    if not remaining_rows:
-                        fully_pruned_doc_ids[doc_id] = None
+                    memories = memories_of_rows(raw_rows)
+                    if not memories:
+                        break
+
+                    await self._file_memory.remember(collection, memories)
+                    await table.delete("(" + expired_pred + ") AND " + _where_in("doc_id", list(memories)))
+                    for doc_id in memories:
+                        remaining_rows = (
+                            await table.query()
+                            .where(_where_eq("doc_id", doc_id))
+                            .select(["doc_id"])
+                            .limit(1)
+                            .to_list()
+                        )
+                        if not remaining_rows:
+                            fully_pruned_doc_ids[doc_id] = None
+                    pruned_a_batch = True
+            except StoreRebuildingError:
+                # Between batches the lock is free, so a rebuild may be marked there.
+                if not pruned_a_batch:
+                    raise
+                break
 
         return list(fully_pruned_doc_ids)
 

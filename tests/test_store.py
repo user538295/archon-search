@@ -6734,10 +6734,12 @@ async def test_apply_in_place_calls_add_columns_for_each_spec() -> None:
     from unittest.mock import AsyncMock
 
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
 
     real_meta = CollectionMeta(name="col1", namespace="default", schema_version=0)
@@ -6771,10 +6773,12 @@ async def test_apply_in_place_is_idempotent() -> None:
     from unittest.mock import AsyncMock
 
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
 
     real_meta = CollectionMeta(name="col1", namespace="default", schema_version=0)
@@ -6821,10 +6825,12 @@ async def test_apply_in_place_unknown_collection_no_version_update() -> None:
     """apply_in_place_migrations records no schema_version, and reports it, when the collection has no meta row."""
     from unittest.mock import AsyncMock
 
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store.get_collection_meta = AsyncMock(return_value=None)
     store.update_collection_meta = AsyncMock()
@@ -6851,10 +6857,12 @@ async def test_apply_in_place_updates_schema_version() -> None:
     from unittest.mock import AsyncMock
 
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import STORE_SCHEMA_VERSION, SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
 
     real_meta = CollectionMeta(name="col1", namespace="default", schema_version=0)
@@ -7001,6 +7009,7 @@ async def test_apply_rewrite_calls_progress_cb_every_100_chunks() -> None:
     """progress_cb is called at processed=100, 200, and 250 for a 250-chunk collection."""
     from unittest.mock import AsyncMock, MagicMock
 
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import _MIGRATION_PROGRESS_INTERVAL, SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
@@ -7009,6 +7018,7 @@ async def test_apply_rewrite_calls_progress_cb_every_100_chunks() -> None:
     rows = [_make_rewrite_chunk_row(i) for i in range(250)]
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)
@@ -7056,12 +7066,14 @@ async def test_apply_rewrite_progress_cb_exact_multiple_of_interval() -> None:
     """progress_cb is called exactly twice for a 200-chunk collection (exact multiple of 100)."""
     from unittest.mock import AsyncMock, MagicMock
 
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     rows = [_make_rewrite_chunk_row(i) for i in range(200)]
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)
@@ -7133,10 +7145,12 @@ async def test_apply_rewrite_empty_collection_completes_immediately() -> None:
     """Zero chunks → progress_cb not called; result is 0; no error raised."""
     from unittest.mock import AsyncMock, MagicMock
 
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)
@@ -7180,10 +7194,12 @@ async def test_apply_rewrite_acquires_collection_lock() -> None:
     import asyncio
     from unittest.mock import AsyncMock, MagicMock, patch
 
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore, StoreBusyError
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
     store.get_collection_meta = AsyncMock(return_value=None)
@@ -7250,10 +7266,12 @@ async def test_apply_rewrite_schema_version_not_updated_on_error() -> None:
     from unittest.mock import AsyncMock, MagicMock
 
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
 
@@ -7305,10 +7323,12 @@ async def test_apply_rewrite_schema_version_not_updated_on_cancel() -> None:
     from unittest.mock import AsyncMock, MagicMock
 
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
 
@@ -7354,10 +7374,12 @@ async def test_apply_rewrite_schema_version_not_updated_on_midway_cancel() -> No
     from unittest.mock import AsyncMock, MagicMock
 
     from archon_search.collection_meta import CollectionMeta
+    from archon_search.model_switch_store import ModelSwitchStore
     from archon_search.store import SearchStore
     from archon_search.types import MigrationKind, MigrationSpec
 
     store = SearchStore.__new__(SearchStore)
+    store.model_switch = ModelSwitchStore(store)
     store._collection_locks = {}
     store._validate_collection = MagicMock()
 

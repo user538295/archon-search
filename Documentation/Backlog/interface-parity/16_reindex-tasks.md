@@ -362,7 +362,7 @@ flowchart LR
 
 ### Phase 6 · Search and writes stay correct while a model change runs
 
-- [ ] **BE-12** — Give the store a rebuild mark that refuses chunk writes at once #backend-role
+- [x] **BE-12** — Give the store a rebuild mark that refuses chunk writes at once #backend-role
     - Frameworks & Drivers · 6.0h
     - needs BE-9 · completes C3
     - In-memory mark keyed as `lock_for`, with `refusesWrites` as the one admission question (BE-15 makes it true for a quarantined collection too). BE-13 sets and clears it. Refused: `collection_writer`, `ingest_chunks`, `delete_document`, `prune_expired_chunks`, a writing `reindex_metadata` (a preview only reads and passes), `apply_rewrite_migration`, and `apply_in_place_migrations` while any collection is marked (not the `migrate_*` methods startup uses).
