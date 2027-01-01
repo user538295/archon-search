@@ -317,7 +317,7 @@ flowchart LR
 
 ### Phase 5 · A CLI operator has the same choices: prepared text, pattern, expiry, tags *(and every refusal matches on all three)*
 
-- [ ] **FE-3** — Add `ingest --documents` #frontend-role
+- [x] **FE-3** — Add `ingest --documents` #frontend-role
     - Presentation · 4.0h
     - needs FE-1, BE-10 · completes C5, S2, S13, S14, S15, S44
     - In [ingest.py](../../../archon_search/cli/ingest.py), checked before the API key is read: `--documents` with `--path` or without `--collection` is a usage error; neither prints `Error: give path or documents`. Use `click.Path(readable=False)` so an unreadable file exits 1, not click's 2. Derive the collection only when `--collection` is omitted (`is None`): today `""` is silently replaced.

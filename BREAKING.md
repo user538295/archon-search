@@ -23,6 +23,21 @@
 
 ---
 
+### [next release] — `archon-search ingest` without `--path` names both inputs, and an empty `--collection` is sent as given (2027-01-01)
+
+**Surface**: CLI `archon-search ingest` (new option `--documents`).
+
+**What changed:**
+
+- **The missing-input line names both inputs.** With neither `--path` nor `--documents` it is `Error: give path or documents` (it was `Error: --path is required.`); the exit code is still `1`.
+- **`--collection ""` is no longer replaced.** The empty name is sent and the server refuses it; a name was derived from `--path` before.
+
+**Migration**: do not match on the old line. Omit `--collection` to have the name derived from `--path`.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `archon-search ingest --wait` exits `3` when not everything was added (2027-01-01)
 
 **Surface**: CLI `archon-search ingest --wait` exit code, stdout and stderr.

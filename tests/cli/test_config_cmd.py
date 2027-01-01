@@ -386,7 +386,7 @@ def test_sync_calls_collection_sync(runner: CliRunner, tmp_path: Path) -> None:
 def test_ingest_exits_with_error_when_no_path_given(runner: CliRunner) -> None:
     result = runner.invoke(main, ["ingest"])
     assert result.exit_code == 1
-    assert "Error: --path is required." in result.output
+    assert "Error: give path or documents" in result.output
 
 
 def test_collection_group_available(runner: CliRunner) -> None:

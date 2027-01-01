@@ -2,6 +2,8 @@
 """
 from __future__ import annotations
 
+import json
+import os
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -304,17 +306,118 @@ def test_ingest_generic_http_error_exits_1(tmp_path: Path) -> None:
     assert "Error contacting server" in result.output
 
 
+def test_unsendableCollectionName_namesIt_sendsNothing(tmp_path: Path) -> None:
+    """A collection name of invalid bytes in argv is one error line, not a traceback or a blamed documents file."""
+    test_file = tmp_path / "docs.md"
+    test_file.write_text("some content")
+    with patch("archon_search.cli.ingest.httpx.post") as post:
+        result = CliRunner().invoke(
+            ingest, ["--path", str(test_file), "--collection", "c\udce9", "--api-key", "test-key"]
+        )
+
+    assert result.exit_code == 1, result.output
+    assert result.stderr == "Error: the path or collection name holds a value that cannot be sent\n"
+    post.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
-# test_ingest_missing_path_exits_1
+# --documents: usage errors and a bad file stop before any request (S13-S15)
 # ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("args", "content", "exit_code", "line"),
+    [
+        (["--path", "x.md"], b"[]", 2, "Error: give either path or documents, not both"),
+        (["--path", "x.md", "--collection", "c"], b"[]", 2, "Error: give either path or documents, not both"),
+        ([], b"[]", 2, "Error: --documents needs --collection"),
+        (["--collection", "c"], None, 1, "Error: cannot read the documents file: "),
+        (["--collection", "c"], b"[{", 1, "Error: the documents file is not JSON"),
+        (["--collection", "c"], b"\xff\xfe\x00", 1, "Error: the documents file is not JSON"),
+        (["--collection", "c"], b"[" * 100_000, 1, "Error: the documents file is not JSON"),
+        (["--collection", "c"], b'[{"text": NaN}]', 1, "Error: the documents file is not JSON"),
+        (["--collection", "c"], b'{"text": "a"}', 1, "Error: the documents file is not a list of objects"),
+        (["--collection", "c"], b'["a"]', 1, "Error: the documents file is not a list of objects"),
+        (["--collection", "c"], b'[{"text": "\\ud800"}]', 1, "Error: the documents file holds a value that cannot be sent"),
+    ],
+    ids=[
+        "path-and-documents", "path-documents-collection", "no-collection", "missing", "truncated",
+        "not-utf8", "too-deep", "nan", "object", "list-of-texts", "lone-surrogate",
+    ],
+)
+def test_documents_conflictsAndBadFile_sendNothing(
+    tmp_path: Path, args: list[str], content: bytes | None, exit_code: int, line: str
+) -> None:
+    documents = tmp_path / "documents.json"
+    if content is not None:
+        documents.write_bytes(content)
+
+    # A client that never connects: a request that is built is harmless, one that is sent fails the test.
+    with patch("httpx.Client.send", side_effect=AssertionError("a request was sent")) as send:
+        result = CliRunner().invoke(ingest, ["--documents", str(documents), "--api-key", "test-key", *args])
+
+    assert result.exit_code == exit_code, result.output
+    assert result.stderr.splitlines()[-1].startswith(line)
+    assert result.stdout == ""
+    send.assert_not_called()
+
+
+def test_documents_conflictsAndBadFile_sendNothing_unreadableFile(tmp_path: Path) -> None:
+    """A file without read permission is one error line and exit 1, not click's usage error."""
+    documents = tmp_path / "documents.json"
+    documents.write_text("[]")
+    documents.chmod(0)
+    if os.access(documents, os.R_OK):
+        pytest.skip("permission bits do not restrict this user")
+
+    with patch("archon_search.cli.ingest.httpx.post") as post:
+        result = CliRunner().invoke(ingest, ["--documents", str(documents), "--collection", "c"])
+
+    assert result.exit_code == 1, result.output
+    assert result.stderr.startswith("Error: cannot read the documents file: ")
+    post.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "documents",
+    [[], [{"text": "a", "source_path": "/no/such/file.md", "extra": 1}, {}]],
+    ids=["empty", "as-is"],
+)
+def test_documents_listSentAsIs_emptyIncluded(tmp_path: Path, documents: list[dict]) -> None:
+    source = tmp_path / "documents.json"
+    source.write_text(json.dumps(documents))
+    response = httpx.Response(202, json={"job_id": "job-1"})
+
+    with patch("archon_search.cli.ingest.httpx.post", return_value=response) as post:
+        result = CliRunner().invoke(
+            ingest, ["--documents", str(source), "--collection", "mycol", "--api-key", "test-key"]
+        )
+
+    assert result.exit_code == 0, result.output
+    assert post.call_args.kwargs["json"] == {"collection": "mycol", "documents": documents}
+    assert post.call_args.kwargs["headers"]["X-Ingested-By"] == "cli"
+
+
+def test_ingest_emptyCollection_sentNotDerived(tmp_path: Path) -> None:
+    """``--collection ""`` reaches the server, which refuses it; no name is derived in its place."""
+    test_file = tmp_path / "docs.md"
+    test_file.write_text("some content")
+
+    with patch(
+        "archon_search.cli.ingest.httpx.post", return_value=httpx.Response(202, json={"job_id": "job-1"})
+    ) as post:
+        CliRunner().invoke(ingest, ["--path", str(test_file), "--collection", "", "--api-key", "test-key"])
+
+    assert post.call_args.kwargs["json"]["collection"] == ""
 
 
 def test_ingest_missing_path_exits_1() -> None:
-    """Invoking ingest with no --path → exit 1, 'Error: --path is required.' in output."""
-    runner = CliRunner()
-    result = runner.invoke(ingest, ["--api-key", "test-key"])
+    """Neither --path nor --documents → one error line, exit 1, before the API key is read."""
+    with patch("archon_search.cli.ingest._resolve_api_key") as resolve_key:
+        result = CliRunner().invoke(ingest, [])
     assert result.exit_code == 1
-    assert "Error: --path is required." in result.output
+    assert result.stderr == "Error: give path or documents\n"
+    resolve_key.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

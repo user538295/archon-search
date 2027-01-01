@@ -443,15 +443,6 @@ REGISTRY = [
                 "identifier": "ingest",
                 "waiver": None,
             },
-            {
-                "surface": "cli",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": "REST `documents` input has no CLI equivalent yet; S16 adds one or records a waiver",
-                    "pending_slice": "S16",
-                },
-            },
         ],
     },
     {

@@ -119,7 +119,7 @@ At startup the server logs one WARNING when non-admin keys exist and `allowed_ro
 
 ### `archon-search ingest`
 
-One-shot ingest of a **file or directory**. Submits an async `POST /ingest` job; the server processes every file under `--path`.
+One-shot ingest of a **file or directory** (`--path`) or of **prepared text** (`--documents`). Submits an async `POST /ingest` job. Give exactly one of the two.
 
 ```bash
 # Ingest a directory
@@ -130,12 +130,18 @@ archon-search ingest --path /Users/me/report.pdf     # → collection "report_pd
 
 # Ingest and block until the job completes
 archon-search ingest --path /Users/me/docs --collection docs --wait
+
+# Send text the server has no file for (for example a server in a container without a mount)
+archon-search ingest --documents ./documents.json --collection docs --wait
 ```
+
+The `--documents` file is on your machine and holds a JSON list such as `[{"text": "...", "source_path": "/notes/a.md"}]`. It is sent as the [`documents`](#rest-equivalents) of `POST /ingest`, so `source_path` names the document and need not exist anywhere.
 
 | Flag | Default | Effect |
 | --- | --- | --- |
-| `--path PATH` | **required** | File or directory to ingest (resolved to an absolute path; a symlink is resolved by the CLI before it is sent, so `ingest` follows it, unlike a raw `POST /ingest` whose `path` is a symlink to a file, which is refused). Omitting it exits `1`. |
-| `--collection NAME` | `path_to_collection_name(path)` | Override the derived collection name. |
+| `--path PATH` | — | File or directory to ingest (resolved to an absolute path; a symlink is resolved by the CLI before it is sent, so `ingest` follows it, unlike a raw `POST /ingest` whose `path` is a symlink to a file, which is refused). With neither `--path` nor `--documents` the command prints `Error: give path or documents` and exits `1`. |
+| `--documents FILE` | — | JSON file with a list of `{text, source_path}` objects. With `--path`, or without `--collection`, it is a usage error (exit `2`). A file that cannot be read, is not JSON or is not a list of objects exits `1`. Neither case sends a request. |
+| `--collection NAME` | `path_to_collection_name(path)` | Override the derived collection name; required with `--documents`. An empty name is sent as given and refused by the server. |
 | `--wait` | off | Poll `GET /jobs/{id}` until terminal and print progress. Exits `1` on a non-DONE terminal state, and `3` when the job is done but not everything was added: each such item and its reason is printed on stderr. |
 | `--api-url URL` | `http://localhost:8765` | Base URL of the server. |
 | `--api-key KEY` | env `ARCHON_SEARCH_API_KEY` or key file | Bearer token for server auth. |
