@@ -347,7 +347,7 @@ def _mcp_update_collection(env: _Env) -> Callable[..., Awaitable[dict[str, Any]]
 
         pipeline = MagicMock()
         pipeline.store = env.store
-        app = mcp_module.create_app(pipeline, "default", config=env.app.state.config, job_store=env.app.state.job_store)
+        app = mcp_module.create_app(pipeline, config=env.app.state.config, job_store=env.app.state.job_store)
     tool = app.tools["update_collection"]
 
     async def call() -> dict[str, Any]:

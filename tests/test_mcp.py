@@ -118,7 +118,7 @@ def _make_pipeline_mock(meta):
 def _get_tool_fn(tool_name: str, meta):
     """Build a StubFastMCP-backed app and return the named tool's inner function."""
     pipeline = _make_pipeline_mock(meta)
-    return stub_mcp_tool(tool_name, pipeline, "col1")
+    return stub_mcp_tool(tool_name, pipeline)
 
 
 def test_list_collections_strips_description_embedding() -> None:
@@ -182,7 +182,7 @@ def test_mcp_search_tool_maps_embedder_not_ready_to_embedder_not_ready_code() ->
     )
 
     tool_fn = stub_mcp_tool(
-        "search", pipeline, "col1", config=SearchConfig(), embedder_cache=embedder_cache
+        "search", pipeline, config=SearchConfig(), embedder_cache=embedder_cache
     )
 
     result = asyncio.run(tool_fn(query="test", collection="col1"))
@@ -254,7 +254,7 @@ def _make_hyde_generator_mock(vector=None):
 
 def _get_hyde_tool_fn(tool_name: str, pipeline, config=None, hyde_generator=None):
     """Build a stub-backed MCP app and return the named tool function."""
-    return stub_mcp_tool(tool_name, pipeline, "col1", config=config, hyde_generator=hyde_generator)
+    return stub_mcp_tool(tool_name, pipeline, config=config, hyde_generator=hyde_generator)
 
 
 def test_mcp_search_tool_hyde_parameter_accepted() -> None:
@@ -448,7 +448,7 @@ def test_mcp_explain_hyde_applies_with_the_cached_embedder_of_the_global_model()
     hyde_vector = [0.5] * 5
     gen = _make_hyde_generator_mock(vector=hyde_vector)
     tools = stub_mcp_tools(
-        pipeline, "col1", config=_make_config_with_hyde(enabled=True),
+        pipeline, config=_make_config_with_hyde(enabled=True),
         embedder_cache=embedder_cache, hyde_generator=gen,
     )
 
@@ -676,7 +676,7 @@ def _routed_explain(*, chosen_model: str, hyde: bool, hyde_vector: list[float] |
     gen = _make_hyde_generator_mock()
     gen.generate = AsyncMock(return_value=hyde_vector)  # None: HyDE requested but failed
     tools = stub_mcp_tools(
-        pipeline, "col1", config=_make_config_with_hyde(enabled=True),
+        pipeline, config=_make_config_with_hyde(enabled=True),
         embedder_cache=embedder_cache, hyde_generator=gen,
     )
     result = asyncio.run(tools["explain"](query="test query", hyde=hyde, graph_mode=graph_mode))
@@ -852,7 +852,6 @@ def _get_rag_fusion_tool_fn(
     return stub_mcp_tool(
         tool_name,
         pipeline,
-        "col1",
         config=config,
         hyde_generator=hyde_generator,
         rag_fusion_generator=rag_fusion_generator,
@@ -905,7 +904,7 @@ def test_mcp_search_tool_rag_fusion_true_skips_hyde() -> None:
     hyde_gen.generate = AsyncMock(return_value=[0.5] * 5)
 
     tool_fn = stub_mcp_tool(
-        "search", pipeline, "col1", config=config,
+        "search", pipeline, config=config,
         hyde_generator=hyde_gen, rag_fusion_generator=rf_gen,
     )
 
@@ -952,7 +951,7 @@ def test_mcp_search_with_context_telemetry_includes_feature_flags() -> None:
 
     writer = MagicMock(spec=TelemetryWriter)
 
-    tool_fn = stub_mcp_tool("search_with_context", pipeline, "col1", config=config, writer=writer)
+    tool_fn = stub_mcp_tool("search_with_context", pipeline, config=config, writer=writer)
 
     asyncio.run(tool_fn(query="test query", collection="col1", hyde=False, rag_fusion=False))
 
@@ -996,7 +995,7 @@ def test_mcp_search_with_context_rag_fusion_true_skips_hyde() -> None:
     hyde_gen.generate = AsyncMock(return_value=[0.5] * 5)
 
     tool_fn = stub_mcp_tool(
-        "search_with_context", pipeline, "col1", config=config,
+        "search_with_context", pipeline, config=config,
         hyde_generator=hyde_gen, rag_fusion_generator=rf_gen,
     )
 
@@ -1059,7 +1058,7 @@ def _make_search_pipeline_with_result(result=None, acl_filtered=False, excluded=
 
 def _get_search_tool_fn(pipeline, config=None):
     """Build a stub-backed MCP app (a real ``SearchConfig`` unless given one) and return the search tool function."""
-    return stub_mcp_tool("search", pipeline, "col1", config=SearchConfig() if config is None else config)
+    return stub_mcp_tool("search", pipeline, config=SearchConfig() if config is None else config)
 
 
 _REST_SEARCH_RESPONSE_KEYS = {
@@ -1254,7 +1253,7 @@ def _make_swc_pipeline_with_result(result=None, hyde_applied=False, with_context
 
 def _get_swc_tool_fn(pipeline, config=None):
     """Build a stub-backed MCP app and return the search_with_context tool function (it needs a config)."""
-    return stub_mcp_tool("search_with_context", pipeline, "col1", config=config if config is not None else SearchConfig())
+    return stub_mcp_tool("search_with_context", pipeline, config=config if config is not None else SearchConfig())
 
 
 def test_search_with_context_result_shape() -> None:
@@ -1448,7 +1447,7 @@ def _make_ingest_pipeline_with_result(needs_recompute=True):
 
 def _get_ingest_tool_fn(tool_name: str, pipeline, config=None):
     """Build a stub-backed MCP app and return the ingest tool function."""
-    return stub_mcp_tool(tool_name, pipeline, "col1", app_state=ingest_app_state(pipeline, config))
+    return stub_mcp_tool(tool_name, pipeline, app_state=ingest_app_state(pipeline, config))
 
 
 def _ingest_document(folder: Path) -> Path:
@@ -1583,7 +1582,7 @@ def _get_collections_tool_fn(tool_name: str, meta, config=None):
     pipeline = MagicMock()
     pipeline.get_all_collections_meta = AsyncMock(return_value=[meta])
     stub_collections_store(pipeline, meta)
-    return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
+    return stub_mcp_tool(tool_name, pipeline, config=config)
 
 
 _INTERNAL_FIELDS = {
@@ -1621,7 +1620,7 @@ def test_list_collections_metadata_error_returns_coded_error() -> None:
     import asyncio
     pipeline = MagicMock()
     pipeline.store.get_all_collections_meta = AsyncMock(side_effect=RuntimeError("db down"))
-    tool_fn = stub_mcp_tool("list_collections", pipeline, "col1")
+    tool_fn = stub_mcp_tool("list_collections", pipeline)
 
     result = asyncio.run(tool_fn())
 
@@ -1641,7 +1640,7 @@ def _get_single_collection_tool_fn(tool_name: str, meta, pipeline_override=None,
     else:
         pipeline = MagicMock()
         pipeline.get_collection_meta = AsyncMock(return_value=meta)
-    return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
+    return stub_mcp_tool(tool_name, pipeline, config=config)
 
 
 def _get_update_tool_fn(meta, pipeline):

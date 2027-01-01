@@ -54,7 +54,7 @@ async def test_search_tool_logs_entry_on_success() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         await search_fn(query="hello world", collection=_COLLECTION)
 
@@ -76,7 +76,7 @@ async def test_search_tool_logs_error_entry_on_exception(caplog: pytest.LogCaptu
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
 
         with caplog.at_level(logging.ERROR, logger="archon_search"):
@@ -110,7 +110,7 @@ async def test_fan_out_failure_enqueues_an_internal_error_entry(
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         result = await app.tools[tool_name](query="boom test", collections=["a", "b"])  # type: ignore[attr-defined]
 
     assert result["code"] == "internal_error"
@@ -138,7 +138,7 @@ async def test_search_tool_query_text_never_in_factory_args() -> None:
     with stubbed_fastmcp(), patch.object(TelemetryEntry, "from_search_tool_result", side_effect=recording_factory):
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         await search_fn(query=sentinel, collection=_COLLECTION)
 
@@ -158,7 +158,7 @@ async def test_search_tool_does_not_log_when_writer_none() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         # Should not raise
         output = await search_fn(query="anything", collection=_COLLECTION)
@@ -207,7 +207,7 @@ async def test_search_with_context_tool_logs_entry_on_success() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
         await swc_fn(query="hello", collection="col")
 
@@ -233,7 +233,7 @@ async def test_search_with_context_tool_logs_error_entry_on_exception(
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
 
         with caplog.at_level(logging.ERROR, logger="archon_search"):
@@ -266,7 +266,7 @@ async def test_search_with_context_tool_query_text_never_in_factory_args() -> No
     with stubbed_fastmcp(), patch.object(TelemetryEntry, "from_search_tool_result", side_effect=recording_factory):
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
         await swc_fn(query=sentinel, collection="col")
 
@@ -290,7 +290,7 @@ async def test_mcp_search_returns_results_and_acl_filtered() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         output = await search_fn(query="hello", collection=_COLLECTION)
 
@@ -315,7 +315,7 @@ async def test_mcp_search_acl_filtered_propagated() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         output = await search_fn(query="secret", collection=_COLLECTION)
 
@@ -330,7 +330,7 @@ async def test_mcp_search_error_returns_dict_not_list() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         output = await search_fn(query="fail", collection=_COLLECTION)
 
@@ -350,7 +350,7 @@ async def test_search_with_context_tool_does_not_log_when_writer_none() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         swc_fn = app.tools["search_with_context"]  # type: ignore[attr-defined]
         output = await swc_fn(query="anything", collection="col")
 
@@ -378,7 +378,7 @@ async def test_mcp_search_telemetry_has_correlation_id() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
 
         token = _correlation_id.set(cid)
@@ -402,7 +402,7 @@ async def test_mcp_search_telemetry_correlation_id_none_when_unset() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(pipeline, "default", writer=writer, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=writer, config=SearchConfig())  # type: ignore[call-arg]
         search_fn = app.tools["search"]  # type: ignore[attr-defined]
         await search_fn(query="hello", collection=_COLLECTION)
 

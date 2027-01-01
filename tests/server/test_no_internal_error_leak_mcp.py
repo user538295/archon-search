@@ -139,7 +139,7 @@ def _tools(pipeline: MagicMock, *, tool: str | None = None, **kwargs: Any) -> di
     if tool == "explain":
         # explain embeds with the service's global embedder; a bare mock's ``embed_one`` is not awaitable.
         pipeline.global_embedder.embed_one = AsyncMock(return_value=[0.1, 0.2, 0.3, 0.4])
-    return stub_mcp_tools(pipeline, "default", **kwargs)
+    return stub_mcp_tools(pipeline, **kwargs)
 
 
 async def _wire(tools: dict[str, Any], tool_name: str, /, **kwargs: Any) -> tuple[Any, str]:
@@ -948,7 +948,7 @@ async def test_fastmcp_masks_an_exception_escaping_a_tool(tmp_path: Path, monkey
     module = _mcp_module()
     # Sibling modules can leave a stub FastMCP on the module; build with the real server class.
     with patch.object(module, "FastMCP", fastmcp.server.server.FastMCP):
-        app = module.create_app(mock_pipeline(), "default", writer=None, key_store=key_store)
+        app = module.create_app(mock_pipeline(), writer=None, key_store=key_store)
 
     with pytest.raises(ToolError) as excinfo:
         await app.call_tool("list_keys", {})
@@ -961,7 +961,7 @@ async def test_fastmcp_masks_an_exception_escaping_a_tool(tmp_path: Path, monkey
 def test_create_app_turns_fastmcp_error_masking_on() -> None:
     module = _mcp_module()
     with stubbed_fastmcp():
-        app = module.create_app(mock_pipeline(), "default", writer=None)
+        app = module.create_app(mock_pipeline(), writer=None)
 
     assert app.init_kwargs.get("mask_error_details") is True, app.init_kwargs
 

@@ -23,7 +23,7 @@ def _make_app(pipeline: MagicMock, timings_enabled: bool = True) -> StubFastMCP:
     cfg.observability.stage_timings_enabled = timings_enabled
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        return mcp_module.create_app(pipeline, "default", writer=None, config=cfg)  # type: ignore[call-arg]
+        return mcp_module.create_app(pipeline, writer=None, config=cfg)  # type: ignore[call-arg]
 
 
 def _make_search_pipeline() -> MagicMock:

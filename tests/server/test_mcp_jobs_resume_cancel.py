@@ -46,7 +46,7 @@ def _store(tmp_path: Path, *jobs: IngestJob) -> JobStore:
 
 def _app(**kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
-        return mcp_module.create_app(MagicMock(), "configured-default", **kwargs)
+        return mcp_module.create_app(MagicMock(), **kwargs)
 
 
 def _call(app: StubFastMCP, tool: str, **arguments: Any) -> Any:

@@ -76,7 +76,7 @@ def _make_mcp_app(pipeline: Any, *, graph_enabled: bool = True, hyde_generator: 
 
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        app = mcp_module.create_app(pipeline, "default", config=config, hyde_generator=hyde_generator)
+        app = mcp_module.create_app(pipeline, config=config, hyde_generator=hyde_generator)
     return app  # type: ignore[return-value]
 
 
@@ -91,7 +91,7 @@ def test_mcp_explain_tool_graph_mode_parameter_accepted() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         pipeline = _make_pipeline()
-        app = mcp_module.create_app(pipeline, "default")
+        app = mcp_module.create_app(pipeline)
     explain_fn = app.tools["explain"]  # type: ignore[union-attr]
     sig = inspect.signature(explain_fn)
     assert "graph_mode" in sig.parameters, (

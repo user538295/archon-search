@@ -84,7 +84,7 @@ def _config(*, graph_enabled: bool = False, stage_timings: bool = False) -> Sear
 
 def _app(pipeline: Any, *, config: SearchConfig | None = None, **kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
-        return mcp_module.create_app(pipeline, "configured-default", config=config, **kwargs)
+        return mcp_module.create_app(pipeline, config=config, **kwargs)
 
 
 # --- the behaviours the old tool had and the service now replaces (flipped S50 pins) ---------------------------

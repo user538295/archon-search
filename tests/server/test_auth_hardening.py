@@ -77,7 +77,7 @@ def test_non_ascii_bearer_token_is_401_on_the_mounted_mcp_endpoint(tmp_path: Pat
 
     from archon_search.server.mcp import create_mcp_http_app
 
-    mcp_app = create_mcp_http_app(MagicMock(), "default", key_store=None)
+    mcp_app = create_mcp_http_app(MagicMock(), key_store=None)
 
     with TestClient(mcp_app, raise_server_exceptions=True) as client:
         response = client.post("/", json={}, headers=[(b"authorization", _NON_ASCII_BEARER)])

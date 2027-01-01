@@ -710,7 +710,7 @@ def test_scan_reports_line_number_inside_a_function() -> None:
 
 _SANCTIONED = [
     "from tests._fastmcp_stub import stubbed_fastmcp\nwith stubbed_fastmcp():\n    pass\n",
-    'from tests._fastmcp_stub import stub_mcp_tool\nfn = stub_mcp_tool("search", pipeline, "col1")\n',
+    'from tests._fastmcp_stub import stub_mcp_tool\nfn = stub_mcp_tool("search", pipeline)\n',
     'def t(monkeypatch, mcp_module):\n    monkeypatch.setattr(mcp_module, "FastMCP", Stub)\n',
     "from unittest.mock import patch\nwith patch.object(mcp_module, 'FastMCP', Stub):\n    pass\n",
     'from unittest.mock import patch\nwith patch("archon_search.server.mcp.FastMCP", new=Stub):\n    pass\n',
@@ -739,7 +739,7 @@ _SANCTIONED = [
     'import sys\nwith patch.dict(sys.modules, values={"openai": stub}):\n    pass\n',
     'import sys\ndef t(monkeypatch):\n    monkeypatch.setitem(dic=sys.modules, name="openai", value=stub)\n',
     'delattr(mod, "Context")\n',
-    'from tests._fastmcp_stub import stub_mcp_tools\ntools = stub_mcp_tools(pipeline, "col1")\n',
+    'from tests._fastmcp_stub import stub_mcp_tools\ntools = stub_mcp_tools(pipeline)\n',
     # The sys_modules_patch target gates: a guarded key in any other dict is not a sys.modules edit.
     'import os\nwith patch.dict(os.environ, {"fastmcp": x}):\n    pass\n',
     'with patch.dict("os.environ", {"fastmcp": x}):\n    pass\n',

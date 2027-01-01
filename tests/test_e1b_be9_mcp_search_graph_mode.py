@@ -58,7 +58,7 @@ def _make_config_with_graph_enabled():
 
 def _get_tool_fn(tool_name: str, pipeline, config=None):
     """Build a stub-backed MCP app and return the named tool function."""
-    return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
+    return stub_mcp_tool(tool_name, pipeline, config=config)
 
 
 # ---------------------------------------------------------------------------
@@ -173,7 +173,7 @@ def test_mcp_search_communities_not_built_returns_error() -> None:
 def test_mcp_search_with_context_refuses_a_stale_graph_mode(graph_mode: str) -> None:
     """S31: search_with_context has no graph_mode, so real FastMCP refuses it and nothing is searched."""
     pipeline = _make_pipeline_mock_with_result()
-    app = mcp_module.create_app(pipeline, "col1", config=_make_config_with_graph_enabled())
+    app = mcp_module.create_app(pipeline, config=_make_config_with_graph_enabled())
 
     with pytest.raises(FastMcpValidationError, match="graph_mode"):
         asyncio.run(

@@ -46,7 +46,7 @@ async def test_rest_job_fails_with_the_curated_text(tmp_path: Path) -> None:
 async def test_mcp_ingest_directory_reports_the_limit(tmp_path: Path) -> None:
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(side_effect=IngestTooManyFilesError(_LIMIT))
-    tool = stub_mcp_tool("ingest_directory", pipeline, "col", app_state=ingest_app_state(pipeline))
+    tool = stub_mcp_tool("ingest_directory", pipeline, app_state=ingest_app_state(pipeline))
 
     result = await tool(path=str(tmp_path), collection="col")
 

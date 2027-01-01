@@ -220,7 +220,7 @@ def _mcp_import_tool(backups: Path, store: JobStore):
     config.backup.output_dir = str(backups)
     pipeline = MagicMock()
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
-    return stub_mcp_tool("import_collection", pipeline, "col", config=config, job_store=store)
+    return stub_mcp_tool("import_collection", pipeline, config=config, job_store=store)
 
 
 @pytest.mark.asyncio

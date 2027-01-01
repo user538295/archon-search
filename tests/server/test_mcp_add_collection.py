@@ -13,7 +13,7 @@ from archon_search.services.collection_registry_service import CollectionRegistr
 
 
 async def test_addCollectionTool_annotationsAndMissingIdentity(real_mcp_auth_context: None) -> None:
-    app = mcp_module.create_app(MagicMock(), "docs")
+    app = mcp_module.create_app(MagicMock())
     request = types.SimpleNamespace(state=types.SimpleNamespace(namespace="ns-a", admin=True))
     add = AsyncMock()
 

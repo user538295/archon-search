@@ -72,7 +72,7 @@ def _mcp_tool():
     config.graph.max_cross_collection_collections = _LIMIT
     pipeline = MagicMock()
     pipeline.get_collection_meta = AsyncMock(return_value=None)
-    return stub_mcp_tool("get_graph_cross_collection", pipeline, "col", config=config, graph_store=MagicMock()), pipeline
+    return stub_mcp_tool("get_graph_cross_collection", pipeline, config=config, graph_store=MagicMock()), pipeline
 
 
 @pytest.mark.asyncio

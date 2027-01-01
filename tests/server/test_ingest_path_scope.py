@@ -180,7 +180,7 @@ def test_mcp_ingest_tools_refuse_a_secret_path(tool_name: str, data_dir: Path) -
 
     secret = _write(data_dir / ".search.env", "ARCHON_SEARCH_API_KEY=" + "f" * 64)
     pipeline = _mcp_pipeline()
-    tool = stub_mcp_tool(tool_name, pipeline, "col", app_state=ingest_app_state(pipeline, SearchConfig()))
+    tool = stub_mcp_tool(tool_name, pipeline, app_state=ingest_app_state(pipeline, SearchConfig()))
 
     result = asyncio.run(tool(path=str(secret), collection="col"))
 
@@ -196,7 +196,7 @@ def test_mcp_ingest_file_refuses_a_path_outside_allowed_roots(tmp_path: Path, da
     config = SearchConfig()
     config.ingest.allowed_roots = [str(tmp_path / "corpus")]
     pipeline = _mcp_pipeline()
-    tool = stub_mcp_tool("ingest_file", pipeline, "col", app_state=ingest_app_state(pipeline, config))
+    tool = stub_mcp_tool("ingest_file", pipeline, app_state=ingest_app_state(pipeline, config))
 
     result = asyncio.run(tool(path=str(_write(tmp_path / "elsewhere" / "a.md")), collection="col"))
 
@@ -211,7 +211,7 @@ def test_mcp_ingest_directory_refuses_an_unsafe_glob(pattern: str, tmp_path: Pat
     docs = tmp_path / "docs"
     docs.mkdir()
     pipeline = _mcp_pipeline()
-    tool = stub_mcp_tool("ingest_directory", pipeline, "col", app_state=ingest_app_state(pipeline, SearchConfig()))
+    tool = stub_mcp_tool("ingest_directory", pipeline, app_state=ingest_app_state(pipeline, SearchConfig()))
 
     result = asyncio.run(tool(path=str(docs), collection="col", glob_pattern=pattern))
 

@@ -501,7 +501,7 @@ def _mcp_answer(factory: str, tool_name: str, service: MagicMock, arguments: dic
         patch.object(mcp_module, "_get_request_identity", return_value=identity),
     ):
         # The write tools track their task on the app state.
-        app = mcp_module.create_app(MagicMock(), "default", app_state=MagicMock())
+        app = mcp_module.create_app(MagicMock(), app_state=MagicMock())
         return asyncio.run(app.call_tool(tool_name, arguments)).structured_content
 
 

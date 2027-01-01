@@ -33,7 +33,7 @@ def _make_mcp_app(
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         return mcp_module.create_app(
-            pipeline, "default", config=config, job_store=job_store
+            pipeline, config=config, job_store=job_store
         )
 
 

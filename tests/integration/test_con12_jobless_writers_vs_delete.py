@@ -122,7 +122,7 @@ async def test_delete_is_refused_while_an_mcp_ingest_is_writing_the_collection_a
     state = ingest_app_state(
         world.pipeline, world.app.state.config, search_store=world.store, ingest_path_policy=IngestPathPolicy()
     )
-    tool = stub_mcp_tool(tool_name, world.pipeline, world.name, app_state=state)
+    tool = stub_mcp_tool(tool_name, world.pipeline, app_state=state)
     ingest = asyncio.create_task(tool(collection=world.name, **_TOOL_ARGUMENTS[tool_name](world.corpus)))
     try:
         await _within_timeout(world.first_write_started.wait())

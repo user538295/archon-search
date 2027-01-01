@@ -45,7 +45,7 @@ def _use_router(monkeypatch: pytest.MonkeyPatch, fake: MagicMock) -> MagicMock:
 
 def _app(pipeline: Any, *, config: SearchConfig | None = None, **kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
-        return mcp_module.create_app(pipeline, "configured-default", config=config, **kwargs)
+        return mcp_module.create_app(pipeline, config=config, **kwargs)
 
 
 @pytest.mark.asyncio

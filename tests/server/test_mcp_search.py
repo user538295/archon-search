@@ -54,7 +54,7 @@ def _build_app(pipeline: Any, **kwargs: Any) -> Any:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        return mcp_module.create_app(pipeline, "default", **kwargs)
+        return mcp_module.create_app(pipeline, **kwargs)
 
 
 async def _call_mcp_search(pipeline_result: SearchPipelineResult, include_metadata: bool | None = None) -> dict[str, Any]:
@@ -170,7 +170,7 @@ async def test_mcp_search_with_context_forwards_filters_to_pipeline() -> None:
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
 
     with stubbed_fastmcp():
-        fake_app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+        fake_app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
         fn = fake_app.tools["search_with_context"]
         await fn(
             query="hello",
@@ -218,7 +218,7 @@ async def test_mcp_search_with_context_invalid_filter_surfaces_validator_error()
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
 
     with stubbed_fastmcp():
-        fake_app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+        fake_app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
         fn = fake_app.tools["search_with_context"]
         # indexed_after > indexed_before is rejected
         result = await fn(
@@ -272,7 +272,7 @@ async def _published_tools() -> dict[str, Any]:
     pipeline.warmup_models = AsyncMock(return_value=True)
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
 
-    real_app = mcp_module.create_app(pipeline, "default", writer=None)
+    real_app = mcp_module.create_app(pipeline, writer=None)
     return {t.name: t for t in await real_app.list_tools()}
 
 
@@ -666,7 +666,7 @@ async def test_search_tool_language_param_described() -> None:
     pipeline.search = AsyncMock(return_value=SearchPipelineResult(results=[], acl_filtered=False))
     pipeline.warmup_models = AsyncMock(return_value=True)
 
-    real_app = mcp_module.create_app(pipeline, "default", writer=None)
+    real_app = mcp_module.create_app(pipeline, writer=None)
     tools_list = await real_app.list_tools()
     schema_by_name = {t.name: t.to_mcp_tool().input_schema for t in tools_list}
 
@@ -688,7 +688,7 @@ async def test_search_with_context_tool_language_param_described() -> None:
     from archon_search.pipeline import SearchPipelineResult, SearchWithContextResult
     pipeline.search_with_context = AsyncMock(return_value=SearchWithContextResult(results=[], pipeline_result=SearchPipelineResult(results=[], acl_filtered=False)))
 
-    real_app = mcp_module.create_app(pipeline, "default", writer=None)
+    real_app = mcp_module.create_app(pipeline, writer=None)
     tools_list = await real_app.list_tools()
     schema_by_name = {t.name: t.to_mcp_tool().input_schema for t in tools_list}
 
@@ -762,7 +762,7 @@ async def test_mcp_search_tool_returns_expansion_fields_on_hyde_failure() -> Non
     generator = stub_hyde_generator(return_value=None)
     with stubbed_fastmcp():
         fake_app = mcp_module.create_app(
-            pipeline, "default", writer=None, config=hyde_enabled_config(),
+            pipeline, writer=None, config=hyde_enabled_config(),
             hyde_generator=generator,
         )
         fn = fake_app.tools["search"]
@@ -791,7 +791,7 @@ async def test_mcp_search_tool_expansion_used_true_on_hyde_success() -> None:
     fake_vector = np.ones(384, dtype=np.float32)
     with stubbed_fastmcp():
         fake_app = mcp_module.create_app(
-            pipeline, "default", writer=None, config=hyde_enabled_config(),
+            pipeline, writer=None, config=hyde_enabled_config(),
             hyde_generator=stub_hyde_generator(return_value=fake_vector),
         )
         fn = fake_app.tools["search"]
@@ -835,7 +835,7 @@ async def test_mcp_search_multi_collection_expansion_warning_on_hyde_failure() -
     generator = stub_hyde_generator(return_value=None)
     with stubbed_fastmcp():
         fake_app = mcp_module.create_app(
-            pipeline, "default", writer=None, config=hyde_enabled_config(),
+            pipeline, writer=None, config=hyde_enabled_config(),
             hyde_generator=generator,
         )
         fn = fake_app.tools["search"]

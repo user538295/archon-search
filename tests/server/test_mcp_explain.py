@@ -30,7 +30,7 @@ from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 def _make_mcp_app(pipeline: Any, *, config: SearchConfig | None = None, writer: Any = None) -> StubFastMCP:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        return mcp_module.create_app(pipeline, "default", writer=writer, config=config)
+        return mcp_module.create_app(pipeline, writer=writer, config=config)
 
 
 # ---------------------------------------------------------------------------

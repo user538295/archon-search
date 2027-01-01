@@ -58,7 +58,7 @@ _NON_ADMIN = AuthIdentity(namespace="team-b", admin=False)
 
 def _app(key_store: Any, **kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
-        return mcp_module.create_app(MagicMock(), "configured-default", key_store=key_store, **kwargs)
+        return mcp_module.create_app(MagicMock(), key_store=key_store, **kwargs)
 
 
 async def _create(app: StubFastMCP, **arguments: Any) -> Any:

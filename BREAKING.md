@@ -31,7 +31,7 @@
 - **A file no text came out of** is a result with `status` `error` and `no text to index` (it was `ok` with 0 chunks). A blank file found in a folder stays `ok`.
 - **Records say `mcp`.** `ingest_file`, `ingest_directory` and `add_collection` store `ingested_by` `mcp` (it was `http`).
 - **A started ingest is no longer cancelled** by a disconnect, a session `DELETE` or idle timeout, or `notifications/cancelled`; only server shutdown stops it.
-- **Python API**: `mcp.create_app` and `create_mcp_http_app` lose the `ingest_policy` argument; the ingest tools read the policy from `app_state`, and without `app_state` they answer `internal_error`.
+- **Python API**: `mcp.create_app` and `create_mcp_http_app` lose the `default_collection` argument (`sync.first_listed_collection_name`, which chose it, is removed), and every argument after `pipeline` is keyword-only. Both also lose the `ingest_policy` argument; the ingest tools read the policy from `app_state`, and without `app_state` they answer `internal_error`.
 
 **Migration**: send `collection`. Handle `path_not_found`, `validation_error`, `file_too_large` and `ingest_busy` as errors rather than results, match on `code`, and do not rely on cancelling an ingest.
 

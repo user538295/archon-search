@@ -158,8 +158,8 @@ def test_jsonl_key_set_equals_documented_schema(tmp_path: Path) -> None:
         with stubbed_fastmcp():
             from archon_search.server import mcp as mcp_module
 
-            ok_mcp = mcp_module.create_app(ok_pipeline, "col1", writer=writer, config=SearchConfig())
-            err_mcp = mcp_module.create_app(err_pipeline, "col1", writer=writer, config=SearchConfig())
+            ok_mcp = mcp_module.create_app(ok_pipeline, writer=writer, config=SearchConfig())
+            err_mcp = mcp_module.create_app(err_pipeline, writer=writer, config=SearchConfig())
 
             # search ok → provides: collection, result_count, result_doc_ids
             await ok_mcp.tools["search"](query="q1", collection="col1")
@@ -318,7 +318,7 @@ def test_handler_does_not_leak_query_text_into_log(
         with stubbed_fastmcp():
             from archon_search.server import mcp as mcp_module
 
-            mcp_app = mcp_module.create_app(ok_pipeline, "col1", writer=writer, config=SearchConfig())
+            mcp_app = mcp_module.create_app(ok_pipeline, writer=writer, config=SearchConfig())
             await mcp_app.tools["search"](query=SENTINEL, collection="col1")
             await mcp_app.tools["search_with_context"](query=SENTINEL, collection="col1")
 
@@ -405,7 +405,7 @@ def test_handler_does_not_leak_query_text_via_exception_message(
         with stubbed_fastmcp():
             from archon_search.server import mcp as mcp_module
 
-            mcp_app = mcp_module.create_app(err_pipeline, "col1", writer=writer, config=SearchConfig())
+            mcp_app = mcp_module.create_app(err_pipeline, writer=writer, config=SearchConfig())
 
             with caplog.at_level(logging.ERROR, logger="archon_search"):
                 # Raises internally; tool catches and enqueues an error entry

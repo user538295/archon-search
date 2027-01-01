@@ -22,7 +22,6 @@ from tests._fastmcp_stub import (
     stubbed_fastmcp,
 )
 
-_COLLECTION = "col1"
 _STAND_IN_MODULE = "tests._stand_in_mcp_module"
 _ORIGINAL = object()
 
@@ -47,7 +46,7 @@ def test_create_app_builds_real_fastmcp_after_a_stub_scope_exits() -> None:
     with stubbed_fastmcp():
         pass
 
-    app = mcp_module.create_app(MagicMock(), _COLLECTION)
+    app = mcp_module.create_app(MagicMock())
 
     assert isinstance(app, RealFastMCP)
     _assert_real_fastmcp_installed()
@@ -57,7 +56,7 @@ def test_stubbed_fastmcp_makes_create_app_build_a_tool_capturing_stub() -> None:
     with stubbed_fastmcp() as stub_cls:
         assert stub_cls is StubFastMCP
         assert mcp_module.FastMCP is StubFastMCP
-        app = mcp_module.create_app(MagicMock(), _COLLECTION)
+        app = mcp_module.create_app(MagicMock())
 
     assert isinstance(app, StubFastMCP)
     assert "search" in app.tools
@@ -129,7 +128,7 @@ def test_stub_records_constructor_keywords() -> None:
 
 
 def test_stub_mcp_tools_returns_every_registered_tool_and_restores_real_class() -> None:
-    tools = stub_mcp_tools(MagicMock(), _COLLECTION)
+    tools = stub_mcp_tools(MagicMock())
 
     assert tools["search"].__name__ == "search"
     assert all(callable(fn) for fn in tools.values())
@@ -137,7 +136,7 @@ def test_stub_mcp_tools_returns_every_registered_tool_and_restores_real_class() 
 
 
 def test_stub_mcp_tool_returns_named_tool_and_restores_real_class() -> None:
-    tool_fn = stub_mcp_tool("search", MagicMock(), _COLLECTION)
+    tool_fn = stub_mcp_tool("search", MagicMock())
 
     assert tool_fn.__name__ == "search"
     _assert_real_fastmcp_installed()

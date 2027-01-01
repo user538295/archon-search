@@ -141,7 +141,7 @@ def _mcp_app(allowed_roots: tuple[Path, ...] = ()) -> StubFastMCP:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        return mcp_module.create_app(pipeline, "default", writer=None, app_state=state)  # type: ignore[call-arg]
+        return mcp_module.create_app(pipeline, writer=None, app_state=state)  # type: ignore[call-arg]
 
 
 def _as(namespace: str, *, admin: bool):

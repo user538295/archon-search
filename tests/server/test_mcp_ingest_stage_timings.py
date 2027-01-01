@@ -30,7 +30,7 @@ def _make_app(pipeline: MagicMock, config: SearchConfig | None = None) -> StubFa
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         return mcp_module.create_app(  # type: ignore[call-arg]
-            pipeline, "default", writer=None, config=cfg, app_state=ingest_app_state(pipeline, cfg)
+            pipeline, writer=None, config=cfg, app_state=ingest_app_state(pipeline, cfg)
         )
 
 
@@ -229,7 +229,7 @@ async def test_mcp_ingest_total_excludes_the_wait_for_the_writer_lock(
     state.search_store.collection_writer = _slow_writer
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        app = mcp_module.create_app(pipeline, "default", config=cfg, app_state=state)  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, config=cfg, app_state=state)  # type: ignore[call-arg]
 
     with caplog.at_level(logging.INFO, logger="archon_search"):
         await app.tools["ingest_file"](path=str(_document(tmp_path)), collection="col")

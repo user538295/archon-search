@@ -474,7 +474,7 @@ def test_mcp_search_rag_fusion_true_applied_in_result(tmp_path: Path) -> None:
         mock_generate_variants = AsyncMock(return_value=_FIXED_VARIANTS)
         with patch.object(rf_generator, "generate_variants", new=mock_generate_variants):
             tool_fn = stub_mcp_tool(
-                "search", pipeline, _COLLECTION, config=config, rag_fusion_generator=rf_generator
+                "search", pipeline, config=config, rag_fusion_generator=rf_generator
             )
             result = asyncio.run(
                 tool_fn(
@@ -513,7 +513,6 @@ def test_mcp_search_rag_fusion_true_hyde_true_mutual_exclusion(tmp_path: Path) -
             tool_fn = stub_mcp_tool(
                 "search",
                 pipeline,
-                _COLLECTION,
                 config=config,
                 rag_fusion_generator=rf_generator,
                 hyde_generator=app.state.hyde_generator,
@@ -557,7 +556,6 @@ def test_mcp_search_with_context_rag_fusion_result_and_telemetry(tmp_path: Path)
             tool_fn = stub_mcp_tool(
                 "search_with_context",
                 pipeline,
-                _COLLECTION,
                 config=config,
                 rag_fusion_generator=rf_generator,
                 writer=writer,

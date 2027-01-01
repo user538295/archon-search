@@ -1,11 +1,14 @@
 """Tests for APIKeyMiddleware on the FastMCP HTTP transport ."""
 from __future__ import annotations
 
+import inspect
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
 from starlette.testclient import TestClient
 
 from archon_search.embedder_cache import EmbedderCache
+from archon_search.server import mcp as mcp_module
 
 VALID_KEY = "ab" * 32  # 64-char hex
 
@@ -34,10 +37,9 @@ def _make_starlette_client(valid_key: str = VALID_KEY) -> TestClient:
     """Build a TestClient against create_mcp_http_app() with a known key."""
     pipeline = _make_pipeline()
     with patch("archon_search.server.mcp.load_or_generate_key", return_value=(valid_key, "test")):
-        from archon_search.server import mcp as mcp_module
 
         starlette_app = mcp_module.create_mcp_http_app(
-            pipeline, "default", embedder_cache=EmbedderCache(max_size=3)
+            pipeline, embedder_cache=EmbedderCache(max_size=3)
         )
     return TestClient(starlette_app, raise_server_exceptions=False)
 
@@ -105,9 +107,8 @@ def test_mcp_request_id_on_valid_message() -> None:
     """MCP responses carry X-Request-ID header on a valid authenticated request."""
     pipeline = _make_pipeline()
     with patch("archon_search.server.mcp.load_or_generate_key", return_value=(VALID_KEY, "test")):
-        from archon_search.server import mcp as mcp_module
         starlette_app = mcp_module.create_mcp_http_app(
-            pipeline, "default", embedder_cache=EmbedderCache(max_size=3)
+            pipeline, embedder_cache=EmbedderCache(max_size=3)
         )
     with TestClient(starlette_app, raise_server_exceptions=False) as client:
         resp = client.post(
@@ -129,9 +130,8 @@ def test_request_id_present_when_timings_disabled() -> None:
     cfg.observability = ObservabilityConfig(stage_timings_enabled=False)
 
     with patch("archon_search.server.mcp.load_or_generate_key", return_value=(VALID_KEY, "test")):
-        from archon_search.server import mcp as mcp_module
         starlette_app = mcp_module.create_mcp_http_app(
-            pipeline, "default", config=cfg, embedder_cache=EmbedderCache(max_size=3)
+            pipeline, config=cfg, embedder_cache=EmbedderCache(max_size=3)
         )
 
     with TestClient(starlette_app, raise_server_exceptions=False) as client:
@@ -143,3 +143,11 @@ def test_request_id_present_when_timings_disabled() -> None:
     assert _REQUEST_ID_RE.match(resp.headers.get("x-request-id", "")), (
         f"X-Request-ID must be present when timings disabled, got: {dict(resp.headers)}"
     )
+
+
+@pytest.mark.parametrize("factory_name", ["create_app", "create_mcp_http_app"])
+def test_mcpFactories_takeNoDefaultCollection(factory_name: str) -> None:
+    """S18: neither MCP factory can be given a collection that a call without one would fall back to."""
+    factory = getattr(mcp_module, factory_name)
+
+    assert not [name for name in inspect.signature(factory).parameters if "collection" in name]

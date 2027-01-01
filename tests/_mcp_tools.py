@@ -13,12 +13,10 @@ from fastmcp.tools import Tool
 from archon_search.key_manager import KeyStore
 from archon_search.server import mcp as mcp_module
 
-_DEFAULT_COLLECTION = "default"
-
 
 def registered_tools(key_store: KeyStore | None) -> dict[str, Tool]:
     """Return ``{tool name: tool}`` as the real FastMCP ``tools/list`` advertises them."""
-    app = mcp_module.create_app(MagicMock(), _DEFAULT_COLLECTION, key_store=key_store)
+    app = mcp_module.create_app(MagicMock(), key_store=key_store)
     return {tool.name: tool for tool in asyncio.run(app.list_tools())}
 
 

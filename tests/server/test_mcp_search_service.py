@@ -70,7 +70,7 @@ def _config(*, graph_enabled: bool = False) -> SearchConfig:
 
 def _app(pipeline: Any, *, config: SearchConfig | None = None, **kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
-        return mcp_module.create_app(pipeline, "configured-default", config=config or _config(), **kwargs)
+        return mcp_module.create_app(pipeline, config=config or _config(), **kwargs)
 
 
 async def _never_finishes(*_args: Any, **_kwargs: Any) -> Any:
@@ -199,7 +199,7 @@ async def test_mcp_search_without_config_answers_the_fixed_internal_error_and_lo
     pipeline = _pipeline()
     pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "configured-default")
+        app = mcp_module.create_app(pipeline)
 
     with caplog.at_level(logging.ERROR, logger=mcp_module.logger.name):
         result = await app.tools["search"](query="q", collection=_COLLECTION)
@@ -334,7 +334,7 @@ async def test_mcp_search_missing_identity_is_refused_before_the_service(with_co
     writer = MagicMock()
     config = _config() if with_config else None  # with a config the service could be built: the refusal still comes first
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "configured-default", config=config, writer=writer)
+        app = mcp_module.create_app(pipeline, config=config, writer=writer)
 
     with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
         await app.tools["search"](query="")  # invalid on every other count: no validation ran first

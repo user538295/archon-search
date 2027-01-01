@@ -71,7 +71,7 @@ def _make_mcp_app(pipeline: Any) -> StubFastMCP:
     """
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_mod
-        app = mcp_mod.create_app(pipeline, "col1", app_state=ingest_app_state(pipeline))
+        app = mcp_mod.create_app(pipeline, app_state=ingest_app_state(pipeline))
     return app  # type: ignore[return-value]
 
 

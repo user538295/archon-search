@@ -42,7 +42,6 @@ def _make_mcp_app(pipeline: Any) -> StubFastMCP:
 
         return mcp_module.create_app(  # type: ignore[call-arg]
             pipeline,
-            "default",
             writer=None,
             config=None,
         )

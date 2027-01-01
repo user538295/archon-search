@@ -100,7 +100,7 @@ async def test_search_tool_uses_resolved_namespace() -> None:
     pipeline._global_embedder = MagicMock()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
         fn = app.tools["search"]
 
     with _patch_identity("ns-a"):
@@ -133,7 +133,7 @@ async def test_search_with_context_tool_uses_resolved_namespace() -> None:
     pipeline._global_embedder = MagicMock()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
         fn = app.tools["search_with_context"]
 
     with _patch_identity("ns-b"):
@@ -162,7 +162,7 @@ async def test_list_documents_uses_resolved_namespace() -> None:
     pipeline.store.list_documents = AsyncMock(return_value=[])
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["list_documents"]
 
     with _patch_identity("ns-a"):
@@ -201,7 +201,7 @@ async def test_explain_uses_resolved_namespace() -> None:
     cfg = SearchConfig()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=cfg)
+        app = mcp_module.create_app(pipeline, writer=None, config=cfg)
         fn = app.tools["explain"]
 
     with _patch_identity("ns-explain"):
@@ -232,7 +232,7 @@ async def test_list_collections_uses_resolved_namespace() -> None:
     )
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["list_collections"]
 
     with _patch_identity("ns-list"):
@@ -255,7 +255,7 @@ async def test_get_collection_meta_uses_resolved_namespace() -> None:
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)  # not found → McpErrorResponse
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["get_collection_meta"]
 
     with _patch_identity("ns-single"):
@@ -283,7 +283,7 @@ async def test_ingest_file_uses_resolved_namespace(tmp_path) -> None:
     test_file.write_text("hello world")
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, app_state=ingest_app_state(pipeline))
+        app = mcp_module.create_app(pipeline, writer=None, app_state=ingest_app_state(pipeline))
         fn = app.tools["ingest_file"]
 
     with _patch_identity("ns-ingest"):
@@ -312,7 +312,7 @@ async def test_ingest_directory_uses_resolved_namespace(tmp_path) -> None:
     pipeline._global_embedder = MagicMock()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, app_state=ingest_app_state(pipeline))
+        app = mcp_module.create_app(pipeline, writer=None, app_state=ingest_app_state(pipeline))
         fn = app.tools["ingest_directory"]
 
     with _patch_identity("ns-dir"):
@@ -362,7 +362,7 @@ async def test_export_collection_uses_resolved_namespace(tmp_path, monkeypatch) 
     job_store.create_export = MagicMock(return_value=fake_job)
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, job_store=job_store)
+        app = mcp_module.create_app(pipeline, writer=None, job_store=job_store)
         fn = app.tools["export_collection"]
 
     with _patch_namespace("ns-export"):
@@ -464,7 +464,7 @@ async def test_import_collection_uses_resolved_namespace(tmp_path, monkeypatch) 
             ),
         ),
     ):
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=cfg, job_store=job_store)
+        app = mcp_module.create_app(pipeline, writer=None, config=cfg, job_store=job_store)
         fn = app.tools["import_collection"]
 
         with _patch_namespace("ns-import"):
@@ -509,7 +509,7 @@ async def test_delete_document_uses_resolved_namespace() -> None:
     pipeline.delete_document = AsyncMock(return_value=1)
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["delete_document"]
 
     with _patch_identity("ns-del"):
@@ -546,7 +546,7 @@ async def test_update_collection_uses_resolved_namespace() -> None:
     store.get_stored_vector_dimension = AsyncMock(return_value=None)
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["update_collection"]
 
     with _patch_identity("ns-update"):
@@ -582,7 +582,7 @@ def test_get_request_identity_refuses_without_an_http_request() -> None:
     pipeline.store.get_all_collections_meta = AsyncMock(return_value=[])
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["list_collections"]
 
     with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
@@ -613,7 +613,7 @@ def test_get_request_identity_returns_state_namespace() -> None:
     )
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, writer=None)
         fn = app.tools["list_collections"]
 
     with patch(
@@ -723,7 +723,7 @@ async def test_search_tool_multi_collection_uses_resolved_namespace() -> None:
     pipeline._global_embedder = MagicMock()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
         fn = app.tools["search"]
 
     with _patch_identity("ns-fanout"):
@@ -770,7 +770,7 @@ async def test_explain_multi_collection_uses_resolved_namespace() -> None:
     cfg = SearchConfig()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=cfg)
+        app = mcp_module.create_app(pipeline, writer=None, config=cfg)
         fn = app.tools["explain"]
 
     with _patch_identity("ns-mc-explain"):

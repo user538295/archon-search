@@ -66,15 +66,13 @@ def stub_collections_store(pipeline: Any, *rows: Any) -> None:
     pipeline.store.count_documents = AsyncMock(return_value=0)
 
 
-def stub_mcp_tools(pipeline: Any, collection: str, **create_app_kwargs: Any) -> dict[str, Callable[..., Any]]:
+def stub_mcp_tools(pipeline: Any, **create_app_kwargs: Any) -> dict[str, Callable[..., Any]]:
     """Build a :class:`StubFastMCP`-backed MCP app over ``pipeline`` and return its tools by name."""
     with stubbed_fastmcp():
-        app = importlib.import_module(_MCP_MODULE).create_app(pipeline, collection, **create_app_kwargs)
+        app = importlib.import_module(_MCP_MODULE).create_app(pipeline, **create_app_kwargs)
     return app.tools
 
 
-def stub_mcp_tool(
-    tool_name: str, pipeline: Any, collection: str, **create_app_kwargs: Any
-) -> Callable[..., Any]:
+def stub_mcp_tool(tool_name: str, pipeline: Any, **create_app_kwargs: Any) -> Callable[..., Any]:
     """Like :func:`stub_mcp_tools`, but return only the tool registered as ``tool_name``."""
-    return stub_mcp_tools(pipeline, collection, **create_app_kwargs)[tool_name]
+    return stub_mcp_tools(pipeline, **create_app_kwargs)[tool_name]

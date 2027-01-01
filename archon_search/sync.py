@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import hashlib
 import json
 import logging
@@ -281,15 +280,14 @@ def configured_collection_paths(config: SearchConfig) -> dict[str, str]:
     return _name_resolved(paths, _db_dir(config.db_path))
 
 
-def _resolvable_folder_names(config: SearchConfig, *, warn: bool = True) -> dict[str, str]:
-    """:func:`configured_collection_paths` over the folders that resolve; each other one is left out, logged if *warn*."""
+def _resolvable_folder_names(config: SearchConfig) -> dict[str, str]:
+    """:func:`configured_collection_paths` over the folders that resolve; each other one is left out and logged."""
     resolved: dict[str, None] = {}
     for path in (*config.pinned_collections, *config.collections):
         try:
             resolved[str(Path(path).expanduser().resolve())] = None
         except (OSError, RuntimeError, ValueError) as exc:  # an unknown ``~user``, a NUL byte
-            if warn:
-                logger.warning("Configured folder %r cannot be resolved and has no collection name: %s", path, exc)
+            logger.warning("Configured folder %r cannot be resolved and has no collection name: %s", path, exc)
     return _name_resolved(list(resolved), _db_dir(config.db_path))
 
 
@@ -303,22 +301,6 @@ def reserve_configured_names(store: SearchStore, config: SearchConfig) -> None:
         store.set_reserved_collection_names(_resolvable_folder_names(config))
     except Exception:
         logger.warning("Could not reserve the configured folder names", exc_info=True)
-
-
-def first_listed_collection_name(config: SearchConfig) -> str | None:
-    """The collection name of the first folder of ``config.collections`` that resolves; None with no such folder.
-
-    Never raises: the server's startup asks for it. An unresolvable folder is not logged here:
-    :func:`reserve_configured_names` does that.
-    """
-    try:
-        names = {path: name for name, path in _resolvable_folder_names(config, warn=False).items()}
-        for folder in config.collections:
-            with contextlib.suppress(OSError, RuntimeError, ValueError):
-                return names.get(str(Path(folder).expanduser().resolve()))
-    except Exception:
-        logger.warning("Could not name the first configured folder", exc_info=True)
-    return None
 
 
 def pinned_collection_names(config: SearchConfig) -> list[str]:

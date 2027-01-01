@@ -357,7 +357,7 @@ class TestCreateAppPipelineWiring:
 
         # Pinned like tests/_mcp_tools.py: sibling tests may leave a stub FastMCP on the module.
         with patch.object(mcp_module, "FastMCP", _RealFastMCP):
-            mcp_app = mcp_module.create_app(app.state.pipeline, "default", config=cfg)
+            mcp_app = mcp_module.create_app(app.state.pipeline, config=cfg)
         result = await mcp_app.call_tool("search_with_context", {"query": "q", "collection": "col", "context_window": 3})
 
         assert result.structured_content == {
@@ -389,7 +389,7 @@ class TestCreateAppPipelineWiring:
             patch.object(pipeline, "get_collection_meta", new=AsyncMock(return_value=MagicMock())),
             patch.object(pipeline, "search", new=AsyncMock(return_value=empty)) as search_mock,
         ):
-            mcp_app = mcp_module.create_app(pipeline, "default", config=cfg)
+            mcp_app = mcp_module.create_app(pipeline, config=cfg)
             result = await mcp_app.call_tool(
                 "search_with_context", {"query": "q", "collection": "col", "context_window": raised_max}
             )

@@ -25,9 +25,9 @@ async def test_mcpListDocuments_requiresCollectionAndIdentity() -> None:
     store.list_documents = AsyncMock(
         return_value=[DocumentInfo(doc_id="d", source_path="/a.md", chunk_count=2, indexed_at="t", scopes=["s"])]
     )
-    tool = stub_mcp_tool("list_documents", pipeline, "fallback")
+    tool = stub_mcp_tool("list_documents", pipeline)
 
-    async with Client(create_app(pipeline, "fallback")) as client:
+    async with Client(create_app(pipeline)) as client:
         published = {t.name: t for t in await client.list_tools()}["list_documents"]
     # a plain object, not the wrapped array/error union it was
     assert published.output_schema == {"type": "object", "additionalProperties": True}

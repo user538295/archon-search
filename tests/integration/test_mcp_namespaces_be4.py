@@ -62,7 +62,6 @@ def test_mcp_middleware_receives_namespaces(tmp_path) -> None:
     with patch.object(Starlette, "add_middleware", spy_add_middleware):
         create_mcp_http_app(
             pipeline=mock_pipeline,
-            default_collection="default",
             config=cfg,
             embedder_cache=mock_embedder_cache,
             job_store=mock_job_store,
@@ -108,7 +107,6 @@ def test_toml_namespace_token_accepted_by_mcp_namespaces_path(tmp_path, monkeypa
     # can authenticate. This proves BE-4 wired config.namespaces to the middleware.
     mcp_starlette = create_mcp_http_app(
         pipeline=mock_pipeline,
-        default_collection="default",
         config=cfg,
         key_store=None,
     )
@@ -163,7 +161,6 @@ def test_mcp_middleware_receives_empty_namespaces_when_config_none(tmp_path, mon
     with patch.object(Starlette, "add_middleware", spy_add_middleware):
         create_mcp_http_app(
             pipeline=mock_pipeline,
-            default_collection="default",
             config=None,  # the None branch under test
         )
 

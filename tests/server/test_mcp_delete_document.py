@@ -24,7 +24,7 @@ _SECRET = "/private/store/path.lance"
 
 
 async def test_mcpDeleteDocument_schemaAndAnswers() -> None:
-    app = mcp_module.create_app(MagicMock(), "docs")
+    app = mcp_module.create_app(MagicMock())
     request = types.SimpleNamespace(state=types.SimpleNamespace(namespace="ns-a", admin=False))
     cases = [
         ({"return_value": DocumentsDeleteOutcome(deleted=3)}, {"deleted": 3}),
@@ -68,7 +68,7 @@ async def test_mcpDeleteDocument_schemaAndAnswers() -> None:
 
 @pytest.mark.parametrize("admin", [True, False])
 async def test_mcpDeleteDocument_passesTheFullIdentity(admin: bool) -> None:
-    app = mcp_module.create_app(MagicMock(), "docs")
+    app = mcp_module.create_app(MagicMock())
     request = types.SimpleNamespace(state=types.SimpleNamespace(namespace="ns-a", admin=admin))
     delete = AsyncMock(return_value=DocumentsDeleteOutcome(deleted=1))
 

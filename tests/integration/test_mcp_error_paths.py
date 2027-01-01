@@ -42,7 +42,6 @@ def _make_mcp_app(
 
         return mcp_module.create_app(  # type: ignore[call-arg]
             pipeline,
-            "default",
             writer=None,
             config=SearchConfig() if config is None else config,
             hyde_generator=hyde_generator,

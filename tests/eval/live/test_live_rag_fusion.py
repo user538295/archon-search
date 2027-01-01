@@ -512,7 +512,7 @@ async def test_live_mcp_search_rag_fusion(
 
         # Invoke the MCP tool function inside the context so the store remains connected
         tool_fn = stub_mcp_tool(
-            "search", pipeline, _COLLECTION, config=config, rag_fusion_generator=rf_generator
+            "search", pipeline, config=config, rag_fusion_generator=rf_generator
         )
         result = await tool_fn(
             query="document retrieval architecture",

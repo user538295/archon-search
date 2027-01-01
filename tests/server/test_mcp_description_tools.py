@@ -89,7 +89,7 @@ def _tools(
     pipeline = MagicMock()
     pipeline.store = store
     writer = _RecordingWriter(store, outcome)
-    return stub_mcp_tools(pipeline, "default", description_writer=writer), writer
+    return stub_mcp_tools(pipeline, description_writer=writer), writer
 
 
 def _arguments(tool: str, collection_name: str = _COLLECTION) -> dict[str, Any]:
@@ -227,7 +227,7 @@ async def test_the_answer_is_the_stored_state_even_while_a_generation_is_in_flig
     pipeline = MagicMock()
     pipeline.store = store
     tools = stub_mcp_tools(
-        pipeline, "default", description_writer=_RecordingWriter(store), description_lifecycle=_InFlightLifecycle()
+        pipeline, description_writer=_RecordingWriter(store), description_lifecycle=_InFlightLifecycle()
     )
 
     set_result = await tools[_SET](**_arguments(_SET))
@@ -273,7 +273,7 @@ async def test_a_response_that_fails_its_schema_is_a_schema_validation_error(too
 @pytest.mark.asyncio
 @pytest.mark.parametrize("tool", _TOOLS)
 async def test_without_a_description_writer_the_tool_is_an_internal_error(tool: str) -> None:
-    tools = stub_mcp_tools(MagicMock(), "default")
+    tools = stub_mcp_tools(MagicMock())
 
     result = await tools[tool](**_arguments(tool))
 

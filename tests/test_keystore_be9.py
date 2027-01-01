@@ -25,8 +25,6 @@ from archon_search.services.keys_command import (
 )
 from tests._fastmcp_stub import stub_mcp_tools
 
-_DEFAULT_COLLECTION = "default"
-
 
 class _InternalBoomError(Exception):
     """An unexpected key-store failure whose message must never reach the MCP response."""
@@ -51,7 +49,7 @@ def _get_tools(tmp_path: Path, monkeypatch):
 
     key_store = KeyStore(path=get_data_dir() / "keys.json")
 
-    return stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg, key_store=key_store), key_store, cfg
+    return stub_mcp_tools(pipeline, config=cfg, key_store=key_store), key_store, cfg
 
 
 # ---------------------------------------------------------------------------
@@ -175,7 +173,6 @@ def test_mcp_create_key_no_auth_401(tmp_path, monkeypatch):
 
     app = create_mcp_http_app(
         pipeline=pipeline,
-        default_collection="default",
         config=cfg,
         key_store=key_store,
     )
@@ -213,7 +210,6 @@ def test_mcp_revoke_key_invalid_auth_401(tmp_path, monkeypatch):
 
     app = create_mcp_http_app(
         pipeline=pipeline,
-        default_collection="default",
         config=cfg,
         key_store=key_store,
     )
@@ -243,7 +239,7 @@ def test_mcp_revoke_key_then_401(tmp_path, monkeypatch):
     pipeline.store = MagicMock()
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
 
-    tools = stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg, key_store=key_store)
+    tools = stub_mcp_tools(pipeline, config=cfg, key_store=key_store)
     assert "revoke_key" in tools
 
     with TestClient(http_app) as client:
@@ -293,7 +289,7 @@ def test_mcp_rotate_key_returns_new_token(tmp_path, monkeypatch):
     pipeline.store = MagicMock()
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
 
-    tools = stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg, key_store=key_store)
+    tools = stub_mcp_tools(pipeline, config=cfg, key_store=key_store)
     assert "rotate_key" in tools
 
     with TestClient(http_app):
@@ -375,7 +371,7 @@ def test_mcp_rotate_key_grace_sets_expires_at(tmp_path, monkeypatch):
     pipeline.store = MagicMock()
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
 
-    tools = stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg, key_store=key_store)
+    tools = stub_mcp_tools(pipeline, config=cfg, key_store=key_store)
 
     from fastapi.testclient import TestClient
 
@@ -571,7 +567,7 @@ def test_mcp_key_tools_not_registered_when_no_key_store(tmp_path, monkeypatch):
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
 
     # key_store=None → tools must not be registered.
-    tools = stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg)
+    tools = stub_mcp_tools(pipeline, config=cfg)
     assert "create_key" not in tools
     assert "list_keys" not in tools
     assert "revoke_key" not in tools
@@ -603,7 +599,7 @@ def test_mcp_rotate_key_env_var_set_returns_conflict(tmp_path, monkeypatch):
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
 
     key_store = KeyStore(path=get_data_dir() / "keys.json")
-    tools = stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg, key_store=key_store)
+    tools = stub_mcp_tools(pipeline, config=cfg, key_store=key_store)
 
     result = asyncio.run(tools["rotate_key"](grace_seconds=None))
     assert "error" in result
@@ -699,7 +695,7 @@ def test_mcp_rotate_key_grace_expires_at_timestamp(tmp_path, monkeypatch):
     pipeline.store = MagicMock()
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
 
-    tools = stub_mcp_tools(pipeline, _DEFAULT_COLLECTION, config=cfg, key_store=key_store)
+    tools = stub_mcp_tools(pipeline, config=cfg, key_store=key_store)
 
     from fastapi.testclient import TestClient
 

@@ -33,7 +33,7 @@ def _tool_args(tool_name: str, tmp_path: Path) -> dict[str, Any]:
 
 def _tool(tool_name: str, probe: _Probe) -> Any:
     state = ingest_app_state(probe.pipeline, search_store=probe.pipeline.store)
-    return stub_mcp_tool(tool_name, probe.pipeline, _COLLECTION, app_state=state)
+    return stub_mcp_tool(tool_name, probe.pipeline, app_state=state)
 
 
 class _Probe:

@@ -59,7 +59,7 @@ def _make_mcp_app(
 
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        app = mcp_module.create_app(pipeline, "default", config=config)
+        app = mcp_module.create_app(pipeline, config=config)
     return app  # type: ignore[return-value]
 
 
@@ -91,7 +91,7 @@ def test_mcp_search_graph_mode_param_accepted() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         pipeline = _make_pipeline()
-        app = mcp_module.create_app(pipeline, "default")
+        app = mcp_module.create_app(pipeline)
     search_fn = app.tools["search"]  # type: ignore[union-attr]
     sig = inspect.signature(search_fn)
     assert "graph_mode" in sig.parameters, (
@@ -106,7 +106,7 @@ def test_mcp_search_with_context_has_no_graph_mode_parameter() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         pipeline = _make_pipeline()
-        app = mcp_module.create_app(pipeline, "default")
+        app = mcp_module.create_app(pipeline)
     swc_fn = app.tools["search_with_context"]  # type: ignore[union-attr]
     assert "graph_mode" not in inspect.signature(swc_fn).parameters
     assert "graph_mode" not in input_properties(registered_tools(None)["search_with_context"])

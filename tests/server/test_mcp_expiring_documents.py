@@ -48,7 +48,7 @@ def _pipeline(*files: ExpiringDocumentInfo) -> MagicMock:
 async def test_mcpExpiring_schemaAndRegistration(key_store: KeyStore | None) -> None:
     pipeline = _pipeline()
 
-    async with Client(create_app(pipeline, "col", key_store=key_store)) as client:
+    async with Client(create_app(pipeline, key_store=key_store)) as client:
         published = {t.name: t for t in await client.list_tools()}[_TOOL]
         with pytest.raises(ToolError, match="collection"):
             await client.call_tool(_TOOL, {})
@@ -76,7 +76,7 @@ async def test_mcpExpiring_schemaAndRegistration(key_store: KeyStore | None) -> 
 async def test_mcpExpiring_codedErrors() -> None:
     pipeline = _pipeline(_file("a"), _file("b"))
     store = pipeline.store
-    tool = stub_mcp_tool(_TOOL, pipeline, "col")
+    tool = stub_mcp_tool(_TOOL, pipeline)
     marker = (await tool(collection="col", within_hours=72, limit=1))["next_cursor"]
     store.reset_mock()
 
@@ -97,7 +97,7 @@ async def test_mcpExpiring_codedErrors() -> None:
             "within_hours differs from the window of the cursor; omit it or restart the listing without a cursor",
         ),
     ):
-        async with Client(create_app(pipeline, "col")) as client:
+        async with Client(create_app(pipeline)) as client:
             answer = await client.call_tool(_TOOL, {"collection": "col", **arguments})
         assert answer.structured_content == {"error": error, "code": "validation_error"}, arguments
     assert store.method_calls == []
@@ -154,7 +154,7 @@ def test_mcpExpiring_matchesRestAndRefusesNoIdentity(tmp_path: Path, monkeypatch
 
     # A request without an identity: refused before anything is read.
     pipeline = _pipeline(_file("a"))
-    refused = stub_mcp_tool(_TOOL, pipeline, "col")
+    refused = stub_mcp_tool(_TOOL, pipeline)
     anonymous = patch("archon_search.server.mcp.get_http_request", return_value=SimpleNamespace(state=SimpleNamespace()))
     with anonymous, pytest.raises(ToolError, match=NO_AUTH_CONTEXT_DETAIL):
         asyncio.run(refused(collection="col"))

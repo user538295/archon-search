@@ -472,7 +472,7 @@ class _KeysServiceState:
 
 def create_app(
     pipeline: SearchPipeline,
-    default_collection: str,
+    *,
     writer: TelemetryWriter | None = None,
     config: SearchConfig | None = None,
     embedder_cache: EmbedderCache | None = None,
@@ -2127,7 +2127,7 @@ def create_app(
 
 def create_mcp_http_app(
     pipeline: SearchPipeline,
-    default_collection: str,
+    *,
     writer: TelemetryWriter | None = None,
     config: SearchConfig | None = None,
     request_id_header: str = "X-Request-ID",
@@ -2179,7 +2179,7 @@ def create_mcp_http_app(
 
     if app_state is None:
         app_state = State({"api_key": load_or_generate_key()[0]})
-    fastmcp_app = create_app(pipeline, default_collection, writer=writer, config=config, embedder_cache=embedder_cache, job_store=job_store, hyde_generator=hyde_generator, rag_fusion_generator=rag_fusion_generator, key_store=key_store, doc_id_hasher=doc_id_hasher, graph_store=graph_store, app_state=app_state, description_lifecycle=description_lifecycle, description_writer=description_writer, state_store=state_store)
+    fastmcp_app = create_app(pipeline, writer=writer, config=config, embedder_cache=embedder_cache, job_store=job_store, hyde_generator=hyde_generator, rag_fusion_generator=rag_fusion_generator, key_store=key_store, doc_id_hasher=doc_id_hasher, graph_store=graph_store, app_state=app_state, description_lifecycle=description_lifecycle, description_writer=description_writer, state_store=state_store)
     # FastMCP 3.4.x renamed ``streamable_http_app()`` to ``http_app()``; ``path='/'``
     # exposes the JSON-RPC endpoint at the sub-app root so it is reachable at the
     # ``/mcp`` mount point without an extra suffix (see ADR 09, K-1 spike).

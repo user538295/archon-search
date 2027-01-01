@@ -104,7 +104,7 @@ def _pipeline(*items: dict[str, Any]) -> Any:
 def _app(pipeline: Any, *, config: SearchConfig | None = None, **kwargs: Any) -> StubFastMCP:
     with stubbed_fastmcp():
         return mcp_module.create_app(
-            pipeline, "configured-default", config=config if config is not None else SearchConfig(), **kwargs
+            pipeline, config=config if config is not None else SearchConfig(), **kwargs
         )
 
 
@@ -115,7 +115,7 @@ async def _never_finishes(*_args: Any, **_kwargs: Any) -> Any:
 
 async def _published_tool(name: str) -> Any:
     """The real (unstubbed) app's published tool, so the listing reflects FastMCP's own schema and description."""
-    app = mcp_module.create_app(_pipeline(), "default", writer=None)
+    app = mcp_module.create_app(_pipeline(), writer=None)
     return {tool.name: tool for tool in await app.list_tools()}[name]
 
 
@@ -149,7 +149,7 @@ async def test_swc_tool_without_a_resolvable_identity_is_refused_before_the_serv
     writer = MagicMock()
     config = SearchConfig() if with_config else None
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "configured-default", config=config, writer=writer)
+        app = mcp_module.create_app(pipeline, config=config, writer=writer)
 
     with (
         patch.object(mcp_module, "build_search_service") as build,
@@ -168,7 +168,7 @@ async def test_swc_tool_without_config_answers_search_failed_internal_error_and_
 ) -> None:
     pipeline = _pipeline()
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "configured-default")
+        app = mcp_module.create_app(pipeline)
 
     with caplog.at_level(logging.ERROR, logger=mcp_module.logger.name):
         result = await app.tools["search_with_context"](query="q", collection=_COLLECTION)

@@ -32,7 +32,7 @@ _RANGE = {"error": "default_ttl_seconds must be between 1 and 2147483647", "code
 def _app(store: _UpdateStore, tmp_path: Path, job_store: JobStore | None = None) -> FastMCP:
     pipeline = MagicMock()
     pipeline.store = store
-    return create_app(pipeline, "default", config=_folders(tmp_path, "docs"), job_store=job_store)
+    return create_app(pipeline, config=_folders(tmp_path, "docs"), job_store=job_store)
 
 
 @asynccontextmanager
@@ -53,7 +53,7 @@ def test_mcp_tool_count_is_26_without_key_store() -> None:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        app = mcp_module.create_app(MagicMock(), "default", job_store=MagicMock())
+        app = mcp_module.create_app(MagicMock(), job_store=MagicMock())
 
     assert len(app.tools) == 26, f"Expected 26 tools, got {len(app.tools)}: {list(app.tools)}"
 

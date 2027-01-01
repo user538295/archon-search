@@ -201,7 +201,6 @@ def test_create_mcp_http_app_accepts_managed_key(tmp_path, monkeypatch):
         from archon_search.server import mcp as mcp_module
         starlette_app = mcp_module.create_mcp_http_app(
             pipeline,
-            "default",
             embedder_cache=EmbedderCache(max_size=3),
             key_store=key_store,
         )

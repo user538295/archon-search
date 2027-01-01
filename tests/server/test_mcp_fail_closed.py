@@ -42,7 +42,7 @@ def _pipeline() -> MagicMock:
 @pytest.mark.parametrize(("tool", "arguments"), _REFUSED_TOOLS)
 async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool: str, arguments: dict) -> None:
     pipeline = _pipeline()
-    app = mcp_module.create_app(pipeline, "docs")
+    app = mcp_module.create_app(pipeline)
 
     async with Client(app) as client:
         with pytest.raises(ToolError, match=mcp_module.NO_AUTH_CONTEXT_DETAIL):
@@ -58,7 +58,7 @@ async def test_a_real_fastmcp_tool_call_without_an_http_request_is_refused(tool:
 
 
 async def test_a_refused_call_logs_no_traceback(caplog: pytest.LogCaptureFixture) -> None:
-    app = mcp_module.create_app(_pipeline(), "docs")
+    app = mcp_module.create_app(_pipeline())
 
     async with Client(app) as client:
         with pytest.raises(ToolError):
@@ -72,7 +72,7 @@ async def test_a_call_with_an_authenticated_request_is_served_in_that_namespace(
     stub_collections_store(
         pipeline, CollectionMeta(name="mine", namespace="ns-a"), CollectionMeta(name="theirs", namespace="default")
     )
-    app = mcp_module.create_app(pipeline, "docs")
+    app = mcp_module.create_app(pipeline)
     request = types.SimpleNamespace(state=types.SimpleNamespace(namespace="ns-a", admin=False))
 
     with patch("archon_search.server.mcp.get_http_request", return_value=request):
@@ -86,7 +86,7 @@ async def test_key_tools_refuse_a_request_whose_state_has_a_namespace_but_no_adm
     """Absence of the admin flag never grants it."""
     key_store = MagicMock()
     key_store.rotation_lock = None
-    app = mcp_module.create_app(_pipeline(), "docs", key_store=key_store)
+    app = mcp_module.create_app(_pipeline(), key_store=key_store)
     request = types.SimpleNamespace(state=types.SimpleNamespace(namespace="default"))
 
     with patch("archon_search.server.mcp.get_http_request", return_value=request):
@@ -100,7 +100,7 @@ async def test_key_tools_refuse_a_request_whose_state_has_a_namespace_but_no_adm
 
 
 async def test_key_tools_refuse_a_call_with_no_request_at_all() -> None:
-    app = mcp_module.create_app(_pipeline(), "docs", key_store=MagicMock())
+    app = mcp_module.create_app(_pipeline(), key_store=MagicMock())
 
     async with Client(app) as client:
         for tool, arguments in (("create_key", {"namespace": "x"}), ("list_keys", {}), ("revoke_key", {"key_id": "k"}), ("rotate_key", {})):

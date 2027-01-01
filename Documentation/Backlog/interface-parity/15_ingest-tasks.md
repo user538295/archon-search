@@ -194,7 +194,7 @@ flowchart LR
         - #integration_test — `test_mcpIngest_sessionEndAndCancel_completeAndFreeSlot` — S33, S34
         - #integration_test — `test_mcpIngest_deleteBusy_foreignCollectionRefused` — all three kinds (S35, S36)
 
-- [ ] **BE-6** — Remove the MCP default collection #backend-role
+- [x] **BE-6** — Remove the MCP default collection #backend-role
     - Frameworks & Drivers · 4.0h
     - needs BE-5 · completes S18
     - Drop `default_collection` from `create_app` and `create_mcp_http_app` in [mcp.py](../../../archon_search/server/mcp.py) and [app.py](../../../archon_search/server/app.py); delete `first_listed_collection_name` of [sync.py](../../../archon_search/sync.py).

@@ -83,7 +83,7 @@ def _make_mcp_app(pipeline: Any) -> StubFastMCP:
     with stubbed_fastmcp():
         from archon_search.config import SearchConfig
         from archon_search.server import mcp as mcp_mod
-        app = mcp_mod.create_app(pipeline, "col1", config=SearchConfig())
+        app = mcp_mod.create_app(pipeline, config=SearchConfig())
     return app  # type: ignore[return-value]
 
 
@@ -369,7 +369,7 @@ def test_mcp_search_scope_filter_with_graph_mode_returns_error() -> None:
 
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_mod
-        app = mcp_mod.create_app(pipeline, "col1", config=config)
+        app = mcp_mod.create_app(pipeline, config=config)
 
     tool_fn = app.tools["search"]
     result = asyncio.run(
@@ -399,7 +399,7 @@ def test_mcp_explain_scope_filter_with_graph_mode_returns_error() -> None:
 
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_mod
-        app = mcp_mod.create_app(pipeline, "col1", config=config)
+        app = mcp_mod.create_app(pipeline, config=config)
 
     tool_fn = app.tools["explain"]
     result = asyncio.run(
@@ -538,7 +538,7 @@ def test_mcp_search_with_context_scope_filter_with_stale_graph_mode_is_refused_b
     from archon_search.server import mcp as mcp_module
 
     pipeline = _make_search_pipeline()
-    app = mcp_module.create_app(pipeline, "default", config=SearchConfig())
+    app = mcp_module.create_app(pipeline, config=SearchConfig())
 
     with pytest.raises(FastMcpValidationError, match="graph_mode"):
         asyncio.run(

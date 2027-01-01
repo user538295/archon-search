@@ -82,7 +82,7 @@ async def _call_tool(pipeline: MagicMock, config: SearchConfig | None = None, **
         from archon_search.server import mcp as mcp_module
 
         app = mcp_module.create_app(
-            pipeline, "default", writer=None, config=config if config is not None else SearchConfig()
+            pipeline, writer=None, config=config if config is not None else SearchConfig()
         )
         return await app.tools["search_with_context"](query="hello", **kwargs)
 
@@ -245,7 +245,7 @@ async def test_mcp_search_with_context_expansion_warning_on_hyde_failure() -> No
         from archon_search.server import mcp as mcp_module
 
         fake_app = mcp_module.create_app(
-            _make_pipeline(), "default", writer=None, config=hyde_enabled_config(),
+            _make_pipeline(), writer=None, config=hyde_enabled_config(),
             hyde_generator=generator,
         )
         result = await fake_app.tools["search_with_context"](query="hello", collection="col", hyde=True)
@@ -275,7 +275,7 @@ async def test_mcp_search_with_context_expansion_used_true_on_hyde_success() -> 
         from archon_search.server import mcp as mcp_module
 
         fake_app = mcp_module.create_app(
-            _make_pipeline(), "default", writer=None, config=hyde_enabled_config(),
+            _make_pipeline(), writer=None, config=hyde_enabled_config(),
             hyde_generator=stub_hyde_generator(return_value=fake_vector),
         )
         result = await fake_app.tools["search_with_context"](query="hello", collection="col", hyde=True)
@@ -303,7 +303,7 @@ async def test_mcp_search_with_context_expansion_warning_on_rag_fusion_timeout()
     )
 
     with stubbed_fastmcp():
-        fake_app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+        fake_app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
         fn = fake_app.tools["search_with_context"]
         result = await fn(query="hello", collection="col", rag_fusion=True)
 
@@ -339,7 +339,7 @@ async def test_search_with_context_rejects_out_of_range_context_window(context_w
         from archon_search.server import mcp as mcp_module
 
         fake_app = mcp_module.create_app(
-            pipeline, "default", writer=None, config=hyde_enabled_config(),
+            pipeline, writer=None, config=hyde_enabled_config(),
             hyde_generator=generator,
         )
         payload = await fake_app.tools["search_with_context"](
@@ -454,7 +454,7 @@ def test_search_with_context_docstring_states_the_bound() -> None:
     import archon_search.server.mcp as mcp_module
 
     with stubbed_fastmcp():
-        tool = mcp_module.create_app(_make_pipeline(), "default", writer=None).tools["search_with_context"]
+        tool = mcp_module.create_app(_make_pipeline(), writer=None).tools["search_with_context"]
 
     assert "[0, [search].context_window_max]" in (tool.__doc__ or "")
 
@@ -485,7 +485,7 @@ async def test_real_fastmcp_refuses_a_stale_graph_mode_and_does_not_serve_the_ca
     from archon_search.server import mcp as mcp_module
 
     pipeline = _make_pipeline()
-    app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())
+    app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())
 
     with pytest.raises(FastMcpValidationError, match="graph_mode"):
         await app.call_tool("search_with_context", {"query": "q", "collection": "col", "graph_mode": graph_mode})

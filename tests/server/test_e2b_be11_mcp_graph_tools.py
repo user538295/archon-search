@@ -34,7 +34,6 @@ def _make_app(
         from archon_search.server import mcp as mcp_module
         return mcp_module.create_app(
             pipeline,
-            "default",
             writer=None,
             config=config,
             graph_store=graph_store,

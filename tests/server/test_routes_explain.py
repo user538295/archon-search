@@ -1841,7 +1841,7 @@ async def test_mcp_explain_emits_stage_timings_log_record(
 
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        mcp_app = mcp_module.create_app(pipeline, "default", writer=None, config=config)
+        mcp_app = mcp_module.create_app(pipeline, writer=None, config=config)
 
     import logging
     with caplog.at_level(logging.INFO, logger="archon_search"):
@@ -1981,7 +1981,7 @@ async def test_rest_mcp_explain_key_parity(tmp_path: Path) -> None:
 
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        mcp_app = mcp_module.create_app(pipeline, "default", writer=None, config=config)
+        mcp_app = mcp_module.create_app(pipeline, writer=None, config=config)
 
     mcp_result = await mcp_app.tools["explain"](
         query="common alpha beta", collection="docs", top_k=3, rerank=True

@@ -27,7 +27,7 @@ def _make_app(pipeline: MagicMock, config: SearchConfig | None = None) -> StubFa
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         return mcp_module.create_app(  # type: ignore[call-arg]
-            pipeline, "default", writer=None, app_state=ingest_app_state(pipeline, config)
+            pipeline, writer=None, app_state=ingest_app_state(pipeline, config)
         )
 
 

@@ -54,7 +54,7 @@ async def test_mcp_search_multi_collection_language_filter_no_longer_rejected() 
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         result = await fn(query="hello", collections=["col1", "col2"], language="fr")
 
@@ -82,7 +82,7 @@ async def test_mcp_search_multi_collection_file_type_filter_passed_to_pipeline()
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         await fn(query="hello", collections=["col1", "col2"], file_type=".py")
 
@@ -114,7 +114,7 @@ async def test_mcp_search_multi_collection_no_filters_passes_none() -> None:
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         await fn(query="hello", collections=["col1", "col2"])
 
@@ -145,7 +145,7 @@ async def test_mcp_search_multi_collection_all_filter_params_forwarded() -> None
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         await fn(
             query="hello",
@@ -196,7 +196,7 @@ async def test_mcp_search_multi_collection_invalid_filter_returns_validation_err
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         # file_type="" is rejected by SearchFilters validator
         result = await fn(query="hello", collections=["col1", "col2"], file_type="")
@@ -228,7 +228,7 @@ async def test_mcp_search_multi_collection_explicit_none_filters_passes_none() -
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         await fn(
             query="hello",
@@ -269,7 +269,7 @@ async def test_mcp_search_multi_collection_include_metadata_not_in_filters() -> 
     pipeline = _make_pipeline()
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None, config=SearchConfig())  # type: ignore[call-arg]
+        app = mcp_module.create_app(pipeline, writer=None, config=SearchConfig())  # type: ignore[call-arg]
         fn = app.tools["search"]
         # Pass include_metadata=True alongside a real filter so a filters object is built
         await fn(

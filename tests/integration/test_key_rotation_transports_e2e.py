@@ -160,7 +160,6 @@ def test_a_standalone_mcp_rotation_retires_the_old_key_and_accepts_the_new_one(t
     pipeline.store.get_collection_meta = AsyncMock(return_value=None)
     mcp_app = create_mcp_http_app(
         pipeline=pipeline,
-        default_collection="default",
         key_store=KeyStore(get_data_dir() / "keys.json"),
     )
     assert get_key_file().parent == tmp_path
