@@ -67,6 +67,7 @@ _SUPPLIED_DETAIL_KINDS = frozenset(
         ServiceErrorKind.PATH_UNSAFE,
         ServiceErrorKind.INVALID_PARAMETER,
         ServiceErrorKind.FILE_TOO_LARGE,
+        ServiceErrorKind.PATH_NOT_FOUND,
     }
 )
 _FIXED_DETAIL_KINDS = frozenset(ServiceErrorKind) - _SUPPLIED_DETAIL_KINDS
@@ -118,9 +119,10 @@ def test_serviceErrorKinds_reindexInProgress() -> None:
         "add_failed",
         "invalid_parameter",
         "file_too_large",
+        "path_not_found",
         "collection_unavailable",
     }
-    assert len(ServiceErrorKind) == 44
+    assert len(ServiceErrorKind) == 45
 
 
 @pytest.mark.parametrize("kind", sorted(_FIXED_DETAIL_KINDS))
@@ -300,6 +302,7 @@ def test_fixed_kinds_keep_the_wire_code_and_text_the_interfaces_use_today(
         (ServiceErrorKind.PATH_UNSAFE, "path_unsafe"),
         (ServiceErrorKind.INVALID_PARAMETER, "invalid_parameter"),
         (ServiceErrorKind.FILE_TOO_LARGE, "file_too_large"),
+        (ServiceErrorKind.PATH_NOT_FOUND, "path_not_found"),
     ],
 )
 def test_supplied_detail_kinds_keep_the_wire_code_the_interfaces_use_today(
@@ -389,6 +392,7 @@ def test_service_error_telemetry_mapping_matches_the_plan_table(kind: ServiceErr
         ServiceErrorKind.ADD_FAILED,
         ServiceErrorKind.INVALID_PARAMETER,
         ServiceErrorKind.FILE_TOO_LARGE,
+        ServiceErrorKind.PATH_NOT_FOUND,
         ServiceErrorKind.COLLECTION_UNAVAILABLE,
     ],
 )

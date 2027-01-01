@@ -5,10 +5,13 @@ error and :class:`~archon_search.services.ingest_service.IngestService` as a ``S
 """
 from __future__ import annotations
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 
 from archon_search.constants import (
+    INGEST_ALL_FILES_GLOB,
     INGEST_SCOPE_MAX_LEN,
     INGEST_SCOPES_MAX_ITEMS,
     TTL_SECONDS_MAX,
@@ -19,6 +22,10 @@ if TYPE_CHECKING:
     from archon_search._types import IngestedBy, IngestErrorCode
 
 PathKind = Literal["any", "file", "directory"]
+#: ``(done, total)`` over the files of a folder.
+ProgressCallback = Callable[[int, int], Awaitable[None]]
+#: Called with each folder file the pipeline finished ``"ok"``, zero-chunk ones included.
+FileCallback = Callable[[Path], None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +48,11 @@ class IngestCommand:
     glob_pattern: str | None = None
     chunk_ttl_seconds: int | None = None
     chunk_scopes: list[str] | None = None
+
+    def __post_init__(self) -> None:
+        # Before any check: a tool's "every file" default is never a pattern to refuse.
+        if self.glob_pattern == INGEST_ALL_FILES_GLOB:
+            object.__setattr__(self, "glob_pattern", None)
 
 
 @dataclass(frozen=True, slots=True)

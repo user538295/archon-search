@@ -50,13 +50,13 @@ from archon_search.server.routes_graph import (
 )
 from archon_search.server.routes_jobs import (
     INGEST_FAILED_DETAIL,
-    INGEST_PATH_NOT_FOUND_PREFIX,
     REINDEX_FAILED_DETAIL,
     IngestRequest,
     _default_ingest_task,
     _default_ingest_task_with_lock,
     _reindex_task,
 )
+from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
 from archon_search.types import JobStatus, MigrationKind, MigrationSpec
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._internal_error_leak import (

@@ -18,6 +18,10 @@ TTL_SECONDS_MAX: Final[int] = 2**31 - 1
 # Limits of an ingest's ``chunk_scopes``: tags per request, characters per tag.
 INGEST_SCOPES_MAX_ITEMS: Final[int] = 100
 INGEST_SCOPE_MAX_LEN: Final[int] = 255
+# The folder pattern that selects every file, the same as no pattern.
+INGEST_ALL_FILES_GLOB: Final[str] = "**/*"
+# How long one progress report of a waiting ingest may take before no more are sent.
+INGEST_PROGRESS_TIMEOUT_S: Final[float] = 5.0
 
 # Lowest per-request ``top_k`` a search accepts.
 TOP_K_MIN: Final[int] = 1

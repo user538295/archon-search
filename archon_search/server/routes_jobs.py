@@ -83,6 +83,7 @@ from archon_search.services.jobs_command import (
 from archon_search.services.service_error import (
     COMMUNITY_REBUILD_JOB_NOT_CANCELLABLE_DETAIL,
     DESCRIPTION_JOB_NOT_CANCELLABLE_DETAIL,
+    INGEST_PATH_NOT_FOUND_PREFIX,
     METADATA_REINDEX_JOB_NOT_CANCELLABLE_DETAIL,
     MIGRATION_JOB_NOT_CANCELLABLE_DETAIL,
     REST_INTERNAL_ERROR_DETAIL,
@@ -109,10 +110,6 @@ REINDEX_FAILED_DETAIL = "reindex failed; see the server log for details"
 _INGEST_LOG_CONTEXT = "background ingest"
 _REINDEX_LOG_CONTEXT = "_reindex_task"
 _REINDEX_COLLECTION_LOG_CONTEXT = "reindex_collection"
-
-# Prefix of the not-found job ``error``; the full text is ``f"{prefix}: {path}"``.
-INGEST_PATH_NOT_FOUND_PREFIX = "path does not exist or is not a file/directory"
-
 
 class IngestPathNotFoundError(FileNotFoundError):
     """An ingest ``path`` names neither a file nor a directory on the server host.
@@ -976,6 +973,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.INVALID_PARAMETER
             | ServiceErrorKind.FILE_TOO_LARGE
             | ServiceErrorKind.COLLECTION_UNAVAILABLE
+            | ServiceErrorKind.PATH_NOT_FOUND
         ):
             # The jobs routes never raise these (only another endpoint does); the row keeps the table exhaustive.
             return JSONResponse({"detail": error.detail}, status_code=500)

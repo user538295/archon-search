@@ -188,6 +188,7 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.PATH_UNSAFE: "path is unsafe text",
     ServiceErrorKind.INVALID_PARAMETER: "invalid parameter text",
     ServiceErrorKind.FILE_TOO_LARGE: "file too large text",
+    ServiceErrorKind.PATH_NOT_FOUND: "path not found text",
 }
 
 _ERROR_TABLE = [
@@ -286,6 +287,7 @@ _ERROR_TABLE = [
     (ServiceErrorKind.ADD_FAILED, 500, {"detail": "internal error"}, None),
     (ServiceErrorKind.INVALID_PARAMETER, 500, {"detail": "invalid parameter text"}, None),
     (ServiceErrorKind.FILE_TOO_LARGE, 500, {"detail": "file too large text"}, None),
+    (ServiceErrorKind.PATH_NOT_FOUND, 500, {"detail": "path not found text"}, None),
     (ServiceErrorKind.COLLECTION_UNAVAILABLE, 500, {"detail": "collection name is not available to this namespace"}, None),
 ]
 

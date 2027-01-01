@@ -170,7 +170,7 @@ flowchart LR
 
 ### Phase 2 · An agent loads a server file or folder by REST's rules *(named collection, same refusals, slot limit, records say `mcp`)*
 
-- [ ] **BE-4** — Extend `IngestService` to server paths: path, pattern, kind and size checks, folder run, progress #backend-role
+- [x] **BE-4** — Extend `IngestService` to server paths: path, pattern, kind and size checks, folder run, progress #backend-role
     - Use Case · 8.0h
     - needs BE-2 · completes C1, S7, S10, S21, S22, S28, S37, S47
     - Order and texts from the `ingest` handler and `_dispatch_ingest` of [routes_jobs.py](../../../archon_search/server/routes_jobs.py); the glob refusal text sits beside `unsafe_path_detail` in [_path_safety.py](../../../archon_search/_path_safety.py). New path-not-found kind with its table rows.

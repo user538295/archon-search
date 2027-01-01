@@ -14,7 +14,7 @@ PathUnsafeError reason codes:
   - "denied_location": an ingest path is, or lies under, a location that is never ingested (see IngestPathPolicy)
   - "outside_allowed_roots": an ingest path is not under any ``[ingest].allowed_roots`` entry
   - "allowed_roots_required": a non-admin caller supplied an ingest path while ``[ingest].allowed_roots`` is empty
-  - "glob_empty" / "glob_too_long" / "glob_absolute" / "glob_too_recursive": an unsafe ``ingest_directory`` glob
+  - "glob_empty" / "glob_too_long" / "glob_absolute" / "glob_too_recursive": an unsafe folder-ingest glob
 """
 from __future__ import annotations
 
@@ -46,7 +46,7 @@ ALLOWED_ROOTS_REQUIRED_DETAIL: Final[str] = (
     "path is unsafe: path-based ingest by this API key needs the operator to set [ingest].allowed_roots; "
     "send the content as inline documents instead"
 )
-# The longest glob pattern the MCP ``ingest_directory`` tool accepts, and the most ``**`` segments in one: a glob is
+# The longest glob pattern a folder ingest accepts, and the most ``**`` segments in one: a glob is
 # a walk of the tree, and every ``**`` multiplies it. Chosen bounds, far above any real pattern.
 MAX_GLOB_PATTERN_LENGTH: Final[int] = 256
 MAX_GLOB_RECURSIVE_SEGMENTS: Final[int] = 4
@@ -333,6 +333,12 @@ def unsafe_path_detail(reason: str) -> str:
         return ALLOWED_ROOTS_REQUIRED_DETAIL
     return f"path is unsafe: {reason}"
 
+
+def unsafe_glob_detail(reason: str) -> str:
+    """The ``detail`` for a refused folder pattern (:func:`validate_glob_pattern`)."""
+    return f"glob_pattern is unsafe: {reason}"
+
+
 def validate_ingest_source(raw: str, policy: IngestPathPolicy, *, admin: bool) -> Path:
     """:func:`validate_ingest_path`, then *policy*'s :meth:`~IngestPathPolicy.check_client_path` on the resolved path.
 
@@ -347,12 +353,12 @@ def validate_ingest_source(raw: str, policy: IngestPathPolicy, *, admin: bool) -
     resolved = validate_ingest_path(raw)
     policy.check_client_path(resolved, admin=admin)
     # After the policy, so a link to a denied or out-of-roots file keeps its documented reason.
-    if _is_file_symlink(Path(raw).expanduser()):
+    if is_file_symlink(Path(raw).expanduser()):
         raise PathUnsafeError(SYMLINK_PATH)
     return resolved
 
 
-def _is_file_symlink(path: Path) -> bool:
+def is_file_symlink(path: Path) -> bool:
     """Whether *path*'s final component is a symlink to anything but a directory (a dangling link counts).
 
     A symlinked ancestor (``/var -> /private/var``) and a symlinked directory root (``/tmp``, ``~/notes``) are fine:

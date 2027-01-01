@@ -166,6 +166,7 @@ def _error_response(error: ServiceError) -> JSONResponse | PlainTextResponse:
             | ServiceErrorKind.INVALID_PARAMETER
             | ServiceErrorKind.FILE_TOO_LARGE
             | ServiceErrorKind.COLLECTION_UNAVAILABLE
+            | ServiceErrorKind.PATH_NOT_FOUND
         ):
             # Only ``/explain``, ``/route``, the jobs, keys, documents, collections, collection registry and ingest services raise these; the row exists so the table stays exhaustive (``assert_never``).
             return JSONResponse({"detail": error.detail}, status_code=500)

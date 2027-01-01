@@ -237,6 +237,7 @@ def _error_response(error: ServiceError) -> JSONResponse:
             | ServiceErrorKind.INVALID_PARAMETER
             | ServiceErrorKind.FILE_TOO_LARGE
             | ServiceErrorKind.COLLECTION_UNAVAILABLE
+            | ServiceErrorKind.PATH_NOT_FOUND
         ):
             return JSONResponse({"detail": error.detail}, status_code=500)
     assert_never(kind)

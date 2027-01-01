@@ -4061,9 +4061,9 @@ def test_add_collection_ingest_body_keeps_the_submitted_path(
     import asyncio as _asyncio
 
     from archon_search.server.routes_jobs import (
-        INGEST_PATH_NOT_FOUND_PREFIX,
         IngestPathNotFoundError,
     )
+    from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
 
     submitted, resolved = submitted_path(tmp_path, monkeypatch)
     cfg = SearchConfig()
@@ -7317,11 +7317,11 @@ async def test_dispatch_ingest_raises_for_nonexistent_path() -> None:
     verbatim (tests/test_no_internal_error_leak_jobs.py drives that end to end).
     """
     from archon_search.server.routes_jobs import (
-        INGEST_PATH_NOT_FOUND_PREFIX,
         IngestPathNotFoundError,
         IngestRequest,
         _dispatch_ingest,
     )
+    from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
 
     body = IngestRequest(
         collection="test-col",

@@ -93,6 +93,11 @@ COLLECTION_UNAVAILABLE_CODE: Final[str] = "collection_unavailable"
 INVALID_PARAMETER_CODE: Final[str] = "invalid_parameter"
 # A refused ingest path (``PATH_UNSAFE``; the detail is ``_path_safety.unsafe_path_detail``).
 PATH_UNSAFE_CODE: Final[str] = "path_unsafe"
+# An ingest path that names neither a file nor a directory (``PATH_NOT_FOUND``). The detail is
+# ``f"{INGEST_PATH_NOT_FOUND_PREFIX}: {path}"``, with the path as the caller sent it: never the server's ``~``
+# expansion or symlink resolution of it.
+PATH_NOT_FOUND_CODE: Final[str] = "path_not_found"
+INGEST_PATH_NOT_FOUND_PREFIX: Final[str] = "path does not exist or is not a file/directory"
 # A change of a collection's model state while its reindex job may still write (code: ``CONFLICT_CODE``).
 REINDEX_IN_PROGRESS_DETAIL: Final[str] = "reindex in progress; wait for job to complete before changing embedding model"
 # ``GET /jobs/{id}`` and the MCP job lookup answer this for an unknown id and another namespace's id alike.
@@ -211,6 +216,7 @@ class ServiceErrorKind(StrEnum):
     INVALID_PARAMETER = "invalid_parameter"
     FILE_TOO_LARGE = "file_too_large"
     COLLECTION_UNAVAILABLE = "collection_unavailable"
+    PATH_NOT_FOUND = "path_not_found"
 
 
 class TelemetryOutcome(NamedTuple):
@@ -269,6 +275,7 @@ _CODES: Final[dict[ServiceErrorKind, str]] = {
     ServiceErrorKind.INVALID_PARAMETER: INVALID_PARAMETER_CODE,
     ServiceErrorKind.FILE_TOO_LARGE: FILE_TOO_LARGE_CODE,
     ServiceErrorKind.COLLECTION_UNAVAILABLE: COLLECTION_UNAVAILABLE_CODE,
+    ServiceErrorKind.PATH_NOT_FOUND: PATH_NOT_FOUND_CODE,
 }
 
 # kind -> fixed detail. A kind absent here takes its text from the caller (built from typed data, never an exception).

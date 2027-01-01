@@ -1,6 +1,8 @@
-"""``IngestService.ingest`` for prepared text: refusal order, zero-chunk items, slot and writer release."""
+"""``IngestService``: refusal order, zero-chunk items, progress, slot and writer release."""
 from __future__ import annotations
 
+import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -8,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from archon_search._path_safety import ALLOWED_ROOTS_REQUIRED_DETAIL, IngestPathPolicy
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.embedder_cache import EmbedderNotReadyError
@@ -17,8 +20,9 @@ from archon_search.services.ingest_command import (
     IngestCommand,
     IngestDocument,
     ItemResult,
+    ResolvedIngest,
 )
-from archon_search.services.ingest_service import IngestService
+from archon_search.services.ingest_service import IngestService, _is_blank_file
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import STORE_SCHEMA_VERSION
 from tests.integration.conftest import make_real_pipeline
@@ -29,6 +33,7 @@ _NAME = (
     "collection name cannot be stored; it must be 1 to 64 letters, digits, '_' or '-', starting with a letter or "
     "digit; a new name has no '__' and no trailing '_'"
 )
+_SERVICE_LOGGER = "archon_search.services.ingest_service"
 _MAX_FILE_MB = 1
 _OVERSIZED = "x" * (_MAX_FILE_MB * 1024 * 1024 + 1)
 
@@ -66,7 +71,7 @@ async def _world(
     cache = _Cache(pipeline.global_embedder)
     config = SearchConfig()
     config.ingest.max_file_mb = _MAX_FILE_MB
-    service = IngestService(store, config, pipeline, cache, runtime)
+    service = IngestService(store, config, pipeline, cache, runtime, IngestPathPolicy())
     try:
         yield service, store, pipeline, runtime, cache
     finally:
@@ -259,3 +264,168 @@ async def test_textIngest_slotAndWriterReleasedOnEveryExit(
         with pytest.raises(RuntimeError, match="boom"):
             await service.ingest(command, _CALLER)
         assert released()
+
+
+def _path_command(path: object, kind: str = "any", collection: str = "docs", **fields: Any) -> IngestCommand:
+    return IngestCommand(collection=collection, ingested_by="mcp", path_kind=kind, path=str(path), **fields)
+
+
+def _folder(tmp_path: Path, files: dict[str, str]) -> Path:
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    for name, text in files.items():
+        (folder / name).write_text(text, encoding="utf-8")
+    return folder
+
+
+async def test_pathIngest_refusalOrderAndTexts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _world(tmp_path, monkeypatch) as (service, store, _pipeline, runtime, _cache):
+        folder = _folder(tmp_path, {"a.md": "alpha", ".env": "SECRET=1"})
+        file, big = folder / "a.md", folder / "big.md"
+        big.write_text(_OVERSIZED, encoding="utf-8")
+        missing = f"{tmp_path}//nope"  # answered as submitted, not as resolved
+        not_found = f"path does not exist or is not a file/directory: {missing}"
+        glob_kind = "glob_pattern applies to a directory path only"
+        kind = ServiceErrorKind
+        # Every case also has the later problems it can have; none may reach the slot.
+        runtime.limit = 0
+        cases: list[tuple[IngestCommand, ServiceErrorKind, str]] = [
+            (_path_command("rel", collection="", glob_pattern=".."), kind.VALIDATION, "collection must be non-empty"),
+            (_path_command("rel", collection="a__b", glob_pattern=".."), kind.VALIDATION, _NAME),
+            (_path_command("rel", glob_pattern=".."), kind.PATH_UNSAFE, "path is unsafe: not_absolute"),
+            (_path_command(folder / ".env", "file"), kind.PATH_UNSAFE, "path is unsafe: denied_location"),
+            (
+                _path_command(missing, "directory", glob_pattern="../*"),
+                kind.PATH_UNSAFE,
+                "glob_pattern is unsafe: contains_dotdot",
+            ),
+            (_path_command(file, glob_pattern=" "), kind.PATH_UNSAFE, "glob_pattern is unsafe: glob_empty"),
+            (_path_command(missing, "file"), kind.PATH_NOT_FOUND, not_found),
+            (_path_command(missing, "directory", glob_pattern="*.md"), kind.PATH_NOT_FOUND, not_found),
+            (_path_command(big, "directory", glob_pattern="*.md"), kind.VALIDATION, glob_kind),
+            (_path_command(big, glob_pattern="*.md"), kind.VALIDATION, glob_kind),
+            # The MCP folder tool's default pattern never turns a wrong kind of path into a pattern refusal.
+            (_path_command(big, "directory", glob_pattern="**/*"), kind.VALIDATION, "path is not a directory"),
+            (_path_command(folder, "file"), kind.VALIDATION, "path is not a file"),
+            (
+                _path_command(big, "file"),
+                kind.FILE_TOO_LARGE,
+                "File size 2 MB exceeds the configured limit of 1 MB (`[ingest].max_file_mb`). Raise the limit in `archon-search.toml` or split the file.",
+            ),
+        ]
+        for command, expected, detail in cases:
+            assert await _refusal(service, command) == (expected, detail), (command.path, command.glob_pattern)
+        for pattern, reason in (
+            ("/*.md", "glob_absolute"),
+            ("**/a/**/b/**/c/**/d/**", "glob_too_recursive"),
+            ("a" * 257, "glob_too_long"),
+            ("a\x00", "nul_byte"),
+        ):
+            command = _path_command(folder, "directory", glob_pattern=pattern)
+            assert await _refusal(service, command) == (kind.PATH_UNSAFE, f"glob_pattern is unsafe: {reason}")
+        with pytest.raises(ServiceError) as raised:
+            await service.ingest(_path_command(file), AuthIdentity(namespace="default", admin=False))
+        assert raised.value.detail == ALLOWED_ROOTS_REQUIRED_DETAIL
+
+        assert (await _refusal(service, _path_command(file)))[0] is kind.INGEST_BUSY
+        assert runtime.active == 0
+        assert await store.table_names() == []
+
+
+async def test_pathIngest_missingOrChangedPath_inRun(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _world(tmp_path, monkeypatch) as (service, store, *_):
+        missing = tmp_path / "gone"
+
+        async def refused(command: IngestCommand, path: Path) -> tuple[ServiceErrorKind, str]:
+            with pytest.raises(ServiceError) as raised:
+                await service.run(ResolvedIngest(command, str(path)), "default")
+            return raised.value.kind, raised.value.detail
+
+        # Vanished after the check of a tool that names a kind: nothing is written.
+        assert (await refused(_path_command(missing, "file"), missing))[0] is ServiceErrorKind.PATH_NOT_FOUND
+        assert await store.get_collection_meta("docs", "default") is None
+        # REST: the collection gets an empty row, and the pattern does not change the refusal.
+        assert (await refused(_path_command(missing, glob_pattern="*.md"), missing))[0] is (
+            ServiceErrorKind.PATH_NOT_FOUND
+        )
+        assert await store.get_collection_meta("docs", "default") is not None
+        file = tmp_path / "a.md"
+        file.write_text("alpha", encoding="utf-8")
+        assert await refused(_path_command(file, glob_pattern="*.md"), file) == (
+            ServiceErrorKind.VALIDATION,
+            "glob_pattern applies to a directory path only",
+        )
+
+
+async def test_zeroChunkFolderFile_blankStaysOk_nonBlankIsError(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _world(tmp_path, monkeypatch) as (service, *_):
+        # A no-break space is nothing to chunk, and still content: not ASCII whitespace.
+        folder = _folder(tmp_path, {"blank.md": " \n\t\r\n", "empty.md": "", "full.md": "alpha", "nbsp.md": "\u00a0\n"})
+        completed: list[str] = []
+        resolved = ResolvedIngest(_path_command(folder), str(folder.resolve()))
+        results = await service.run(resolved, "default", on_file_complete=lambda p: completed.append(p.name))
+        assert [(Path(r.source_path).name, r.status, r.error, r.chunks_created > 0) for r in results] == [
+            ("blank.md", "ok", None, False),
+            ("empty.md", "ok", None, False),
+            ("full.md", "ok", None, True),
+            ("nbsp.md", "error", "no text to index", False),
+        ]
+        assert completed == ["blank.md", "empty.md", "full.md", "nbsp.md"]
+        # Named directly, a blank file is what the caller asked to load.
+        (blank,) = await service.ingest(_path_command(folder / "blank.md", "file"), _CALLER)
+        assert (blank.status, blank.error) == ("error", "no text to index")
+
+
+@pytest.mark.parametrize("failure", ["raises", "stalls"])
+async def test_progress_raisingOrStalled_endsProgressNotIngest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    monkeypatch.setattr("archon_search.constants.INGEST_PROGRESS_TIMEOUT_S", 0.01)
+    async with _world(tmp_path, monkeypatch) as (service, *_):
+        folder = _folder(tmp_path, {"a.md": "alpha", "b.md": "beta", "c.md": "gamma"})
+        calls: list[tuple[int, int]] = []
+
+        async def broken(done: int, total: int) -> None:
+            calls.append((done, total))
+            if failure == "stalls":
+                await asyncio.Event().wait()
+            raise ConnectionError("client went away")
+
+        results = await service.ingest(_path_command(folder, "directory"), _CALLER, broken)
+        assert [r.status for r in results] == ["ok", "ok", "ok"]
+        assert calls == [(1, 3)]
+        assert [r.message for r in caplog.records if r.name == _SERVICE_LOGGER] == [
+            "ingest progress could not be reported; no more of it is sent for this call"
+        ]
+
+
+async def test_progress_reportsEveryFileOfTheFolder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _world(tmp_path, monkeypatch) as (service, *_):
+        folder = _folder(tmp_path, {"a.md": "alpha", "b.md": "beta", "c.md": "gamma"})
+        calls: list[tuple[int, int]] = []
+
+        async def progress(done: int, total: int) -> None:
+            calls.append((done, total))
+
+        await service.ingest(_path_command(folder, "directory"), _CALLER, progress)
+        assert calls == [(1, 3), (2, 3), (3, 3)]
+
+
+def test_blankProbe_onlyARegularFileItselfCanBeBlank(tmp_path: Path) -> None:
+    blank, link, fifo = tmp_path / "blank.md", tmp_path / "link.md", tmp_path / "fifo.md"
+    blank.write_text(" \n", encoding="utf-8")
+    link.symlink_to(blank)
+    os.mkfifo(fifo)  # a blocking open of it would hang: nobody writes
+    assert _is_blank_file(blank)
+    assert not any(map(_is_blank_file, (link, fifo, tmp_path, tmp_path / "gone")))
+
+
+async def test_pathIngest_fileAndPattern_loadWhatIsNamed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _world(tmp_path, monkeypatch) as (service, *_):
+        folder = _folder(tmp_path, {"a.md": "alpha", "b.txt": "beta"})
+        (one,) = await service.ingest(_path_command(folder / "b.txt", "file"), _CALLER)
+        assert (one.status, one.source_path) == ("ok", str((folder / "b.txt").resolve()))
+        matched = await service.ingest(_path_command(folder, glob_pattern="*.md"), _CALLER)
+        assert [Path(r.source_path).name for r in matched] == ["a.md"]

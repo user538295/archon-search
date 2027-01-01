@@ -234,10 +234,11 @@ class IngestTooManyFilesError(Exception):
     """
 
     def __init__(self, limit: int) -> None:
-        super().__init__(
+        self.detail = (
             f"the directory holds more than {limit} files (`[ingest].max_discovered_files`); "
             "ingest a subdirectory or raise the limit in `archon-search.toml`"
         )
+        super().__init__(self.detail)
 
 
 def _file_exceeds_limit(path: Path, max_file_mb: int) -> bool:

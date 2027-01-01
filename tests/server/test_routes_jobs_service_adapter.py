@@ -58,6 +58,7 @@ _DETAIL_FOR_KIND = {
     ServiceErrorKind.PATH_UNSAFE: "path is unsafe text",
     ServiceErrorKind.INVALID_PARAMETER: "invalid parameter text",
     ServiceErrorKind.FILE_TOO_LARGE: "file too large text",
+    ServiceErrorKind.PATH_NOT_FOUND: "path not found text",
 }
 
 # kind -> (status, JSON body).  ``VALIDATION``, ``JOB_NOT_FOUND`` and the five resume and cancel kinds are the rows the
@@ -131,6 +132,7 @@ _ERROR_TABLE = [
     (ServiceErrorKind.ADD_FAILED, 500, {"detail": "internal error"}),
     (ServiceErrorKind.INVALID_PARAMETER, 500, {"detail": "invalid parameter text"}),
     (ServiceErrorKind.FILE_TOO_LARGE, 500, {"detail": "file too large text"}),
+    (ServiceErrorKind.PATH_NOT_FOUND, 500, {"detail": "path not found text"}),
     (ServiceErrorKind.COLLECTION_UNAVAILABLE, 500, {"detail": "collection name is not available to this namespace"}),
 ]
 
