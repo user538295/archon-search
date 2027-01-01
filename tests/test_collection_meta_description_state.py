@@ -10,6 +10,7 @@ import dataclasses
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -190,6 +191,7 @@ class _RecordingStore:
         self.existing = existing
         self.vectors = vectors
         self.written: CollectionMeta | None = None
+        self.model_switch = SimpleNamespace(switch_sequence=lambda collection: 0)  # no switch ever runs
 
     async def get_collection_meta(self, name: str, namespace: str = DEFAULT_NAMESPACE) -> CollectionMeta | None:
         return self.existing

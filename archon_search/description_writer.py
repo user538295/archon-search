@@ -13,15 +13,16 @@ step, the embedder load and the first embedding, because the cache's own bound c
 caller's load, never the caller that is itself the loader.
 
 This module is the only writer of the description vector for a CHANGED description: the metadata recompute carries the
-stored vector and only fills in a legacy description that never had one (S88). Known limit (C11 guards the
-description, source, last-described and stored status, not the model): a reindex that promotes the collection to another model
-between the read of the model here and the guarded write leaves a vector of the old model until the text next changes.
+stored vector and only fills in a legacy description that never had one (S88). The guarded write also takes the model
+the vector was computed with: when a model switch moved the collection between the read of the model here and the
+write, the text is kept without a vector.
 """
 from __future__ import annotations
 
 import asyncio
 import dataclasses
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime
 from enum import StrEnum
 from typing import Protocol
@@ -55,7 +56,14 @@ class DescriptionWriteStore(Protocol):
     async def get_collection_meta(self, name: str, namespace: str = DEFAULT_NAMESPACE) -> CollectionMeta | None: ...
 
     async def write_description(
-        self, collection: str, namespace: str, fields: DescriptionFields, guard: WriteGuard
+        self,
+        collection: str,
+        namespace: str,
+        fields: DescriptionFields,
+        guard: WriteGuard,
+        *,
+        vector_model: str | None = None,
+        on_vector_dropped: Callable[[], None] | None = None,
     ) -> DescriptionWriteOutcome: ...
 
 
@@ -105,7 +113,8 @@ type DescriptionChange = GeneratedChange | ManualSetChange | ClearChange | Impor
 class VectorOutcome(StrEnum):
     REFRESHED = "refreshed"
     REMOVED = "removed"
-    #: Embedding failed or timed out: the description is kept without a vector and a WARNING was logged.
+    #: Embedding failed or timed out, or the collection moved to another model meanwhile: the description is kept
+    #: without a vector and a WARNING was logged.
     KEPT_WITHOUT_VECTOR = "keptWithoutVector"
     #: Nothing was written, so the vector is unchanged.
     UNTOUCHED = "untouched"
@@ -156,10 +165,16 @@ class DescriptionWriter:
         vector = await self._embed(collection, model, change.text)
         vector_change = FieldChange.clear() if vector is None else FieldChange.set_to(vector)
         guard = change.expected if isinstance(change, GeneratedChange) else UNCONDITIONAL
+        dropped: list[bool] = []
         outcome = await self._store.write_description(
-            collection, namespace, _text_fields(change, vector_change), guard
+            collection,
+            namespace,
+            _text_fields(change, vector_change),
+            guard,
+            vector_model=model,
+            on_vector_dropped=lambda: dropped.append(True),
         )
-        landed = VectorOutcome.KEPT_WITHOUT_VECTOR if vector is None else VectorOutcome.REFRESHED
+        landed = VectorOutcome.KEPT_WITHOUT_VECTOR if vector is None or dropped else VectorOutcome.REFRESHED
         return WriteResult(outcome, _vector_outcome(outcome, landed))
 
     async def record_failure(

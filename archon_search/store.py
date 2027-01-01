@@ -60,6 +60,8 @@ from archon_search.description_write import (
     DescriptionFields,
     DescriptionWriteOutcome,
     ExpectedState,
+    FieldChange,
+    FieldOp,
     WriteGuard,
 )
 from archon_search.file_memory_store import (
@@ -2434,6 +2436,9 @@ class SearchStore:
         namespace: str,
         fields: DescriptionFields,
         guard: WriteGuard,
+        *,
+        vector_model: str | None = None,
+        on_vector_dropped: Callable[[], None] | None = None,
     ) -> DescriptionWriteOutcome:
         """Change the description fields of (*collection*, *namespace*) in one atomic step under the collection lock (C3).
 
@@ -2444,13 +2449,18 @@ class SearchStore:
         (``refusedStale``); set, clear and import pass ``UNCONDITIONAL``. The text and the routing vector change
         together, because *fields* carries both.
 
+        *vector_model* names the model the vector in *fields* was computed with, and is required with one. When the row
+        has since moved to another model (a model switch), the vector is cleared instead of set, with one WARNING: the
+        other fields are written, the row is marked ``needs_recompute`` as a promotion marks it (the next recompute
+        makes the vector when its embedder has the row's model) and *on_vector_dropped* is called.
+
         Takes the collection lock itself and the lock is not reentrant: the caller must NOT hold it (a caller that
         does, as PATCH and DELETE do, waits out ``INGEST_LOCK_TIMEOUT_S`` and gets ``lockTimeout``). A lock timeout is
         reported as an outcome, never swallowed and never raised, so the caller can record a failed description.
 
         Raises:
             RuntimeError: if the store is not connected.
-            ValueError: if *collection* or *namespace* is invalid.
+            ValueError: if *collection* or *namespace* is invalid, or *fields* sets a vector without *vector_model*.
             TypeError: if *guard* is neither ``UNCONDITIONAL`` nor an ``ExpectedState`` (a bad guard must not fail open).
             Exception: a LanceDB or I/O error from the read or the write propagates (the lock is released); the
                 caller records it as a failed description.
@@ -2459,6 +2469,9 @@ class SearchStore:
         _validate_namespace(namespace)
         if guard != UNCONDITIONAL and not isinstance(guard, ExpectedState):
             raise TypeError(f"write_description guard must be UNCONDITIONAL or an ExpectedState, got {guard!r}")
+        sets_vector = fields.description_embedding.action is FieldOp.SET
+        if sets_vector and vector_model is None:
+            raise ValueError("write_description: a description vector needs the model it was computed with")
         db = self._require_connected()
         lock = self.lock_for(collection)
         try:
@@ -2475,8 +2488,22 @@ class SearchStore:
                 refusal = guard.refusal(row)
                 if refusal is not None:
                     return refusal
+            # A switch always pins its target on the row, so an unpinned row never moved to another model.
+            dropped = bool(sets_vector and row.active_embedding_model and row.active_embedding_model != vector_model)
+            if dropped:
+                logger.warning(
+                    "Description of collection %r written without a routing vector: computed with model %r, "
+                    "the collection now uses %r",
+                    collection, vector_model, row.active_embedding_model,
+                )
+                fields = replace(fields, description_embedding=FieldChange.clear())
+            written = fields.apply_to(row)
+            if dropped:
+                written = replace(written, needs_recompute=True)
+                if on_vector_dropped is not None:
+                    on_vector_dropped()
             await self._do_write_meta_unlocked(
-                db, collection, fields.apply_to(row), on_merged=lambda: self._bump_description_version(collection)
+                db, collection, written, on_merged=lambda: self._bump_description_version(collection)
             )
             return DescriptionWriteOutcome.WRITTEN
         finally:

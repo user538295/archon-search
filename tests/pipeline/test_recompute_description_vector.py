@@ -281,3 +281,23 @@ async def test_a_scan_that_missed_nothing_marks_the_row_fresh() -> None:
     saved = _saved(store)
     assert saved.needs_recompute is False
     assert saved.mutations_since_recompute == 0
+
+
+@pytest.mark.parametrize("sequence_at_scan_start", [0, 1], ids=["switch_ran_during_scan", "switch_running_at_scan_start"])
+async def test_recomputeScannedBeforeSwitch_writesNoCentroid(sequence_at_scan_start: int) -> None:
+    """A switch during the scan leaves the row's counter and flag as the recompute found them, so only the switch
+    sequence tells the scanned vectors may be the old model's: the whole result is dropped (S8)."""
+    row = _row(description=_TEXT)
+    store, pipeline = _setup(row, row)
+    sequence = [sequence_at_scan_start]
+    store.model_switch.switch_sequence = MagicMock(side_effect=lambda collection: sequence[0])
+
+    async def scan(collection: str) -> list[list[float]]:
+        sequence[0] = 2
+        return _VECTORS
+
+    store.get_all_vectors = scan
+
+    await _recompute(pipeline, force=True)
+
+    store.update_collection_meta.assert_not_awaited()

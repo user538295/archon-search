@@ -27,6 +27,7 @@ from tests._parked_lock import reaping, until_parked
 
 pytestmark = pytest.mark.integration
 
+_ROW_MODEL = "model-active"
 _NAME = "docs"
 _NAMESPACE = "default"
 _OLD_TEXT = "generated before the slow step"
@@ -52,7 +53,7 @@ async def store(tmp_path: Path) -> AsyncIterator[SearchStore]:
             name=_NAME,
             description=_OLD_TEXT,
             doc_count=2,
-            active_embedding_model="model-active",
+            active_embedding_model=_ROW_MODEL,
             last_described=_STAMP,
             described_at_doc_count=_SEEDED_BASELINE,
             description_source="generated",
@@ -105,7 +106,7 @@ async def test_manual_set_during_slow_step_survives_interleave(store: SearchStor
     tasks: set[asyncio.Task[DescriptionWriteOutcome]] = set()
 
     def start(write_fields: DescriptionFields, guard: WriteGuard) -> asyncio.Task[DescriptionWriteOutcome]:
-        task = asyncio.create_task(store.write_description(_NAME, _NAMESPACE, write_fields, guard))
+        task = asyncio.create_task(store.write_description(_NAME, _NAMESPACE, write_fields, guard, vector_model=_ROW_MODEL))
         tasks.add(task)
         return task
 
@@ -142,7 +143,7 @@ async def test_a_second_generation_that_finishes_first_makes_the_slower_one_stal
     lock = store.lock_for(_NAME)
     await lock.acquire()
     tasks = [
-        asyncio.create_task(store.write_description(_NAME, _NAMESPACE, _generated_fields(), expected))
+        asyncio.create_task(store.write_description(_NAME, _NAMESPACE, _generated_fields(), expected, vector_model=_ROW_MODEL))
         for _ in range(_PARKED_WRITERS)
     ]
     async with reaping(set(tasks)):
@@ -162,14 +163,14 @@ async def test_lock_timeout_is_reported_not_swallowed(store: SearchStore, monkey
     lock = store.lock_for(_NAME)
     await lock.acquire()
     try:
-        outcome = await store.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL)
+        outcome = await store.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL)
     finally:
         lock.release()
 
     assert outcome is DescriptionWriteOutcome.LOCK_TIMEOUT
     assert await _stored(store) == before
 
-    retry = await store.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL)
+    retry = await store.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL)
     assert retry is DescriptionWriteOutcome.WRITTEN, "the timed-out write must not leave the lock or the row broken"
 
 
@@ -189,23 +190,23 @@ async def test_the_description_version_moves_only_when_a_description_write_lands
     lock = store.lock_for(_NAME)
     await lock.acquire()
     try:
-        assert await store.write_description(_NAME, _NAMESPACE, _manual_fields(), UNCONDITIONAL) is (
+        assert await store.write_description(_NAME, _NAMESPACE, _manual_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL) is (
             DescriptionWriteOutcome.LOCK_TIMEOUT
         )
     finally:
         lock.release()
     assert store.description_version(_NAME) == 0
 
-    assert await store.write_description(_NAME, _NAMESPACE, _manual_fields(), UNCONDITIONAL) is (
+    assert await store.write_description(_NAME, _NAMESPACE, _manual_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL) is (
         DescriptionWriteOutcome.WRITTEN
     )
     assert store.description_version(_NAME) == 1
 
     stale = ExpectedState(description=_OLD_TEXT, source="generated", last_described=_STAMP, status="ok")
-    assert await store.write_description(_NAME, _NAMESPACE, _generated_fields(), stale) is (
+    assert await store.write_description(_NAME, _NAMESPACE, _generated_fields(), stale, vector_model=_ROW_MODEL) is (
         DescriptionWriteOutcome.REFUSED_MANUAL
     )
-    assert await store.write_description(_OTHER_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL) is (
+    assert await store.write_description(_OTHER_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL) is (
         DescriptionWriteOutcome.COLLECTION_MISSING
     )
     assert (store.description_version(_NAME), store.description_version(_OTHER_NAME)) == (1, 0)
@@ -253,7 +254,7 @@ async def test_a_write_whose_cleanup_raised_after_the_merge_is_still_counted(
     monkeypatch.setattr("archon_search.store._delete_legacy_null_namespace_meta", failing_cleanup)
 
     with pytest.raises(OSError, match="cleanup failed"):
-        await store.write_description(_NAME, _NAMESPACE, _manual_fields(), UNCONDITIONAL)
+        await store.write_description(_NAME, _NAMESPACE, _manual_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL)
 
     assert (await _stored(store)).description == _MANUAL_TEXT
     assert store.description_version(_NAME) == 1

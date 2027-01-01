@@ -232,7 +232,8 @@ async def test_recompute_does_not_clobber_a_description_written_during_its_scan(
 
         async def scan_then_manual_set(collection: str) -> list[list[float]]:
             vectors = await real_scan(collection)
-            await store.write_description(_NAME, _NAMESPACE, manual, UNCONDITIONAL)
+            model = pipeline._global_embedder.model_name
+            await store.write_description(_NAME, _NAMESPACE, manual, UNCONDITIONAL, vector_model=model)
             return vectors
 
         monkeypatch.setattr(store, "get_all_vectors", scan_then_manual_set)

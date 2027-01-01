@@ -55,6 +55,7 @@ class _RecordingStore:
         self.row = row
         self.outcome = outcome
         self.writes: list[tuple[str, str, DescriptionFields, WriteGuard]] = []
+        self.vector_models: list[str | None] = []
         self.events: list[str] = []
 
     async def get_collection_meta(self, name: str, namespace: str = DEFAULT_NAMESPACE) -> CollectionMeta | None:
@@ -62,8 +63,16 @@ class _RecordingStore:
         return self.row
 
     async def write_description(
-        self, collection: str, namespace: str, fields: DescriptionFields, guard: WriteGuard
+        self,
+        collection: str,
+        namespace: str,
+        fields: DescriptionFields,
+        guard: WriteGuard,
+        *,
+        vector_model: str | None = None,
+        on_vector_dropped: object = None,
     ) -> DescriptionWriteOutcome:
+        self.vector_models.append(vector_model)
         self.events.append("write")
         self.writes.append((collection, namespace, fields, guard))
         return self.outcome
@@ -132,6 +141,7 @@ async def test_generated_write_sets_every_field_with_the_collections_vector_unde
 
     assert result == WriteResult(DescriptionWriteOutcome.WRITTEN, VectorOutcome.REFRESHED)
     assert cache.requested == [_COLLECTION_MODEL], "the vector comes from the collection's own embedder"
+    assert store.vector_models == [_COLLECTION_MODEL], "the store is told which model the vector is of"
     assert embedder.texts == [_TEXT]
     fields, guard = _only_write(store)
     assert guard == _EXPECTED
@@ -281,9 +291,7 @@ async def test_a_store_error_from_the_guarded_write_propagates() -> None:
     """A LanceDB or I/O error is the caller's to record as a failed description; it is never turned into an outcome."""
 
     class _FailingStore(_RecordingStore):
-        async def write_description(
-            self, collection: str, namespace: str, fields: DescriptionFields, guard: WriteGuard
-        ) -> DescriptionWriteOutcome:
+        async def write_description(self, *args: object, **kwargs: object) -> DescriptionWriteOutcome:
             raise OSError("table unreadable")
 
     with pytest.raises(OSError, match="table unreadable"):

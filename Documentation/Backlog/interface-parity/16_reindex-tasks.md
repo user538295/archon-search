@@ -340,7 +340,7 @@ flowchart LR
         - #integration_test — `test_rebuild_folderMissingOrUnreadable_failedNothingChanged` — S13
         - #integration_test — `test_rebuild_graphAndMetadataKept_editedFilesNotPickedUp` — S5
 
-- [ ] **BE-11** — Keep no vector of the old model in routing after a switch #backend-role
+- [x] **BE-11** — Keep no vector of the old model in routing after a switch #backend-role
     - Use Case (with Frameworks & Drivers) · 6.0h
     - needs BE-9 · completes C3, S8, S25
     - [description_writer.py](../../../archon_search/description_writer.py) passes the model its vector was computed with to `write_description`, which writes no vector when the row's model differs; update the fakes in [_description_stubs.py](../../../tests/_description_stubs.py).

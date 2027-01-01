@@ -30,6 +30,7 @@ from archon_search.description_write import (
 )
 from archon_search.store import SearchStore
 
+_ROW_MODEL = "model-active"
 _NAME = "docs"
 _NAMESPACE = "ns-a"
 _OLD_TEXT = "old generated text"
@@ -78,7 +79,7 @@ def _generated_row(**overrides: Any) -> CollectionMeta:
         needs_recompute=True,
         doc_count=2,
         chunk_count=4,
-        active_embedding_model="model-active",
+        active_embedding_model=_ROW_MODEL,
         pending_embedding_model="model-pending",
         needs_reindex=True,
         reindex_job_id="reindex-job",
@@ -172,7 +173,7 @@ def _assert_only_description_fields_changed(before: CollectionMeta, after: Colle
 async def _write(
     store: SearchStore, fields: DescriptionFields, guard: WriteGuard = UNCONDITIONAL
 ) -> DescriptionWriteOutcome:
-    return await store.write_description(_NAME, _NAMESPACE, fields, guard)
+    return await store.write_description(_NAME, _NAMESPACE, fields, guard, vector_model=_ROW_MODEL)
 
 
 def _count_merge_inserts(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
@@ -567,7 +568,7 @@ async def test_invalid_collection_name_raises_without_creating_a_lock_entry(
     store: SearchStore, invalid_name: str
 ) -> None:
     with pytest.raises(ValueError, match="Invalid collection name"):
-        await store.write_description(invalid_name, _NAMESPACE, _generated_fields(), UNCONDITIONAL)
+        await store.write_description(invalid_name, _NAMESPACE, _generated_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL)
 
     assert invalid_name not in store._collection_locks
 
@@ -577,7 +578,7 @@ async def test_invalid_namespace_raises_before_any_lock_is_taken(
     store: SearchStore, invalid_namespace: str
 ) -> None:
     with pytest.raises(ValueError, match="(?i)namespace"):
-        await store.write_description(_NAME, invalid_namespace, _generated_fields(), UNCONDITIONAL)
+        await store.write_description(_NAME, invalid_namespace, _generated_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL)
 
     assert _NAME not in store._collection_locks
 
@@ -586,7 +587,7 @@ async def test_a_disconnected_store_raises(tmp_path: Path) -> None:
     never_connected = SearchStore(tmp_path / "db", config=SearchConfig())
 
     with pytest.raises(RuntimeError, match="not connected"):
-        await never_connected.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL)
+        await never_connected.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL, vector_model=_ROW_MODEL)
 
 
 @pytest.mark.parametrize("bad_guard", [None, "Unconditional", "refuseIfChanged", {"description": _OLD_TEXT}])
@@ -720,3 +721,37 @@ def test_outcome_values_are_the_contract_names() -> None:
         "refusedManual",
         "refusedStale",
     }
+
+
+@pytest.mark.parametrize(
+    ("row_model", "vector_model", "stored_vector"),
+    [
+        pytest.param(_ROW_MODEL, _ROW_MODEL, _NEW_VECTOR, id="same_model"),
+        pytest.param(_ROW_MODEL, "model-before-the-switch", None, id="row_moved_to_another_model"),
+        pytest.param("", "model-default", _NEW_VECTOR, id="unpinned_row"),
+    ],
+)
+async def test_the_vector_is_written_only_when_the_row_still_has_its_model(
+    store: SearchStore, row_model: str, vector_model: str, stored_vector: list[float] | None
+) -> None:
+    """A vector of another model than the row's is not written, and the old text's vector goes with the old text."""
+    await store.update_collection_meta(_generated_row(active_embedding_model=row_model))
+
+    outcome = await store.write_description(
+        _NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL, vector_model=vector_model
+    )
+
+    assert outcome is DescriptionWriteOutcome.WRITTEN
+    after = await _stored(store)
+    assert after.description == _NEW_TEXT
+    assert after.description_embedding == stored_vector
+
+
+async def test_a_vector_without_its_model_is_refused(store: SearchStore) -> None:
+    await store.update_collection_meta(_generated_row())
+    before = await _stored(store)
+
+    with pytest.raises(ValueError, match="model it was computed with"):
+        await store.write_description(_NAME, _NAMESPACE, _generated_fields(), UNCONDITIONAL)
+
+    assert await _stored(store) == before

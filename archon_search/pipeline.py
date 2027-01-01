@@ -4217,7 +4217,10 @@ class SearchPipeline:
         replaced, and a failure to embed the legacy description leaves it without one: it never blocks the
         centroid.
 
-        A collection dropped during the scan is left dropped. When an ingest or delete batch landed during the scan
+        A collection dropped during the scan is left dropped. A model switch (or the restore of one) that ran during the
+        scan drops the whole result, as the scanned vectors may be the old model's: the store's ``switch_sequence``
+        tells, because a promotion leaves the row's counter and flag at values the check below accepts. When an ingest
+        or delete batch landed during the scan
         (the row's ``mutations_since_recompute`` or ``needs_recompute`` moved) the scanned totals may predate it, so
         the row keeps the totals it maintained incrementally, its counter and its flag (the next trigger recomputes
         again) and only the description repair is applied.
@@ -4227,6 +4230,7 @@ class SearchPipeline:
 
         force=True bypasses the short-circuit entirely (crash-recovery / reindex path).
         """
+        switches_before_scan = self.store.model_switch.switch_sequence(collection)
         existing_meta = await self.store.get_collection_meta(collection, namespace=namespace)
 
         if not force and (
@@ -4253,6 +4257,9 @@ class SearchPipeline:
         async with self.store.locked_collection_meta(collection, namespace) as locked:
             if locked is None and existing_meta is not None:
                 return  # dropped during the scan: a write would re-insert it
+            # A switch holds this lock, so one that ran or was running since the read above has moved the number.
+            if self.store.model_switch.switch_sequence(collection) != switches_before_scan:
+                return
             # Start from the row under the lock (a new collection from the defaults), so every field the recompute
             # does not change survives by construction.
             base = locked or CollectionMeta(
