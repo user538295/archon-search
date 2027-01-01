@@ -134,7 +134,7 @@ flowchart LR
 
 ### Phase 1 · An agent refreshes a collection's file details *(walking skeleton: roadmap S18, one implementation behind REST and MCP)*
 
-- [ ] **BE-1** — Move the job status helpers to `services/job_status.py` #backend-role
+- [x] **BE-1** — Move the job status helpers to `services/job_status.py` #backend-role
     - Use Case · 3.0h
     - needs K1 · completes C2
     - `_persist_job_status`, `_finish_requested_cancel`, `_is_cancelling`, `_log_refused_claim`, `_complete_refused_claim` and `JOB_SUPERSEDED_DETAIL` leave [routes_jobs.py](../../../archon_search/server/routes_jobs.py); repoint [routes_collections.py](../../../archon_search/server/routes_collections.py), [routes_graph.py](../../../archon_search/server/routes_graph.py), [routes_sync.py](../../../archon_search/server/routes_sync.py), [_collection_job.py](../../../archon_search/server/_collection_job.py).
