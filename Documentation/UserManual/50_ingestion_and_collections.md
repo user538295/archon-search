@@ -9,7 +9,7 @@
 
 1. **A "collection" is a named index over one source path.** A configured folder is named after the folder (`archon_search.sync.path_to_collection_name`); folders that share a folder name take longer ones (`/a/docs` and `/b/docs` become `a_docs` and `b_docs`; `b/docs` added beside a configured `a/docs` becomes `b_docs` and `a/docs` stays `docs`). A folder keeps the name it first got while it stays in the config: a restart, a sync, `collection add` and removing another folder rename nothing. The names are recorded in `<db_path>/folder_names.json`. With watching on, an added folder is watched at once and a deleted one is no longer watched (see [Watcher behavior](#watcher-behavior)).
 2. **Two collection lists.** `[collections].collections` are normal collections; `[collections].pinned_collections` are always included in every search regardless of routing. Pinned-only collections cannot be removed without first unpinning: the server refuses the delete for every key.
-3. **Only `sync` is incremental.** `archon-search sync` consults the indexing-state store, skips already-indexed files, and resets stale `IN_PROGRESS` entries to `PENDING` for crash recovery (`sync.py:_reset_stale_in_progress`). By contrast, `archon-search ingest` submits an async `POST /ingest` job that re-processes every file under the path with no state-store consultation. Use `collection reindex` to force a full rebuild (clears state and drops the LanceDB table).
+3. **Only `sync` is incremental.** `archon-search sync` consults the indexing-state store, skips already-indexed files, and resets stale `IN_PROGRESS` entries to `PENDING` for crash recovery (`sync.py:_reset_stale_in_progress`). By contrast, `archon-search ingest` submits an async `POST /ingest` job that re-processes every file under the path with no state-store consultation. Use `collection reindex` to read every file of the collection's folder again. A reindex, sync or watcher read keeps each file's tags and expiry date (see [TTL and scoping](130_ttl_and_scoping.md#what-a-re-read-keeps)).
 4. **The watcher is opt-in.** Set `[collections].watch = true` to keep the index in sync with on-disk changes via watchdog (`archon_search/watcher.py`, `sync.py`).
 5. **Chunk-size changes trigger reindex.** If `chunk_size` differs from the value previously used for a collection and `auto_reindex_on_chunk_size_change = true` (default), affected collections rebuild on the next start.
 
@@ -277,7 +277,7 @@ archon-search collection describe --all
 
 ### `archon-search collection reindex <name>`
 
-Proxies `POST /collections/{name}/reindex` — a full asynchronous rebuild (clears indexing state, drops and rebuilds the LanceDB table and FTS index).
+Proxies `POST /collections/{name}/reindex` — an asynchronous rebuild that reads every file of the collection's folder again and replaces its chunks. Each file keeps its tags and expiry date, and a file that expiry cleanup removed is not added back until you edit or ingest it (see [TTL and scoping](130_ttl_and_scoping.md#what-a-re-read-keeps)).
 
 ```bash
 archon-search collection reindex docs --wait

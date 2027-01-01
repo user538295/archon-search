@@ -8,6 +8,26 @@
 
 ## Changelog
 
+### [next release] — Reindex, folder sync and the watcher keep a file's tags and expiry date, and a file that cleanup removed stays removed (2027-01-01)
+
+**Surface**: `POST /collections/{name}/reindex` and `archon-search collection reindex`; folder sync (`POST /sync`, `archon-search sync`, the startup sync, the rebuild after a chunk size or embedding model change) and the watcher; the maintenance loop's expired-chunk pruning; the LanceDB table `_archon_file_memory`; Python `SearchPipeline.ingest_file` / `ingest_directory` and `SearchStore`. No REST, MCP or CLI request or answer changes.
+
+**What changed:**
+
+- **A re-read keeps the file's tags and expiry date**, also when the file was edited. Before, the chunks were written without tags and with the collection's current `default_ttl_seconds`.
+- **A file without an expiry date stays without one**, also after the collection's default was set or changed. A re-read no longer applies the current default to a file whose chunks are still stored; only a pruned file that was edited gets a new default expiry.
+- **A file that expired-chunk pruning removed is not added back** by a reindex, sync or the watcher. It returns when it is edited (a new modification time counts), with its old tags and a new default expiry, or when a user ingests it.
+- **A user's ingest is unchanged** (REST, MCP, CLI, adding a folder, the retry of a failed ingest): its request decides tags and expiry, so no tags in the request removes the old ones.
+- **New internal table `_archon_file_memory`** keeps the tags and expiry date of files that have no chunks. It is created when first needed; there is no `STORE_SCHEMA_VERSION` bump. Exports and scheduled backups do not carry it. An older server ignores it and re-reads as before.
+- **Expired-chunk pruning takes the collection's write lock.** The lock is taken per batch: when the collection stays busy past the lock timeout, pruning stops at that batch (earlier batches stay pruned, and `last_error` of the collection in `GET /status` names `expired_chunk_pruning`); the next pass goes on.
+- **Python API**: `ingest_file` and `ingest_directory` take `reread: bool = False`; `SearchStore` gains `document_retention`, `remember_file`, `recall_file` and `forget_file`; `prune_expired_chunks` can raise `StoreBusyError` and must not be called while the collection's lock is held.
+
+**Migration**: to give a known file the collection's new default expiry, or to remove its tags, ingest it again yourself (`POST /ingest`, MCP `ingest_file`, `archon-search ingest`); a reindex no longer does it. Tags and dates that an earlier re-read dropped are not restored.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — The MCP tool `reindex_metadata`, and `collection reindex-metadata` prints the server's reason and takes `--json` (2027-01-01)
 
 **Surface**: the tool list of `/mcp`; CLI `archon-search collection reindex-metadata`.

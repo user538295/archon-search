@@ -402,8 +402,9 @@ curl -s http://localhost:8765/collections/<name>/migrations/pending \
 **Key behaviours**:
 - `PATCH /collections/{name}` `default_ttl_seconds` is **forward-only**: changing the collection default does NOT retroactively update existing chunks. Only newly ingested chunks pick up the new default.
 - `chunk_scopes=[]` (explicit empty list) at ingest time is normalized to `null` — no storage difference from passing `null`.
-- Watcher-triggered ingests always use `chunk_ttl_seconds=None` and `chunk_scopes=None`; the collection `default_ttl_seconds` still applies if set.
-- Pruned chunks disappear permanently. If watcher-managed files had their chunks pruned, they will NOT be automatically re-ingested — the watcher tracks by file mtime, not chunk presence. Files must be touched (or re-ingested via REST) to restore chunks.
+- A reindex, sync or watcher read keeps a file's scopes and expiry date; only a file the server has never read (no scopes), and a pruned file that was edited since (old scopes, new default expiry), gets the collection `default_ttl_seconds`.
+- Pruned chunks disappear permanently. Before deleting, pruning records each document's scopes, expiry date and file time in `_archon_file_memory`, so a reindex, sync or watcher read does not add a removed file back. The file must be edited (or touched) or ingested by a user to return.
+- Pruning holds the collection's write lock for each batch. When a collection stays busy past the lock timeout, the `expired_chunk_pruning` policy fails at that batch (`last_error`; earlier batches stay pruned), and the next pass goes on.
 
 **Monitoring expired chunks**:
 

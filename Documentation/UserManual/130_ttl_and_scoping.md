@@ -1,7 +1,7 @@
 **Purpose**: Guide for TTL (Time-To-Live) expiry and per-chunk scoping.
 **Audience**: Operators and developers running archon-search with session memory or multi-agent corpora.
 **Status**: Stable
-**Last reviewed**: 2026-11-08
+**Last reviewed**: 2027-01-01
 
 # TTL and Scoping
 
@@ -38,7 +38,7 @@ Until a collection is migrated, TTL data is silently omitted at ingest time (the
 
 The CLI sets both on any ingest, files and prepared text alike: `archon-search ingest --path ./docs --collection docs --ttl 86400 --scope team-a --scope team-b` (`--scope` is repeatable). The server checks the values and refuses with the same text on REST, MCP and CLI.
 
-TTL precedence: **per-request `chunk_ttl_seconds`** > **collection `default_ttl_seconds`** > **null (no expiry)**.
+TTL precedence: **per-request `chunk_ttl_seconds`** > **collection `default_ttl_seconds`** > **null (no expiry)**. This is for an ingest you ask for; a re-read keeps the file's values (see [What a re-read keeps](#what-a-re-read-keeps)).
 
 ### Per-request TTL (REST)
 
@@ -81,7 +81,7 @@ curl -s -X PATCH http://localhost:8765/collections/my-collection \
   -d '{"default_ttl_seconds": null}'
 ```
 
-**Forward-only**: changing `default_ttl_seconds` does not retroactively update existing chunks. Only chunks ingested after the change pick up the new default.
+**Forward-only**: changing `default_ttl_seconds` does not retroactively update existing chunks. Only chunks ingested after the change pick up the new default, and a reindex, sync or watcher read of a file the server already knows is not such a change (see below).
 
 ### Viewing upcoming expirations
 
@@ -107,6 +107,19 @@ Over MCP the tool is `list_expiring_documents(collection, within_hours, limit, c
 - **Not the same as `expired_chunk_count`**: that number in `GET /status` counts overdue *chunks* in all collections, without access rules, so it does not add up to this list.
 
 An overdue file stays listed, and its content still turns up in search, until cleanup removes it (see below). A collection that has not been migrated to expiry support answers with an empty list. A very large collection can take longer than the CLI's 5-second timeout.
+
+## What a re-read keeps
+
+A **re-read** is a read you did not ask to change anything: a reindex, a folder sync (also the rebuild after a chunk size or embedding model change) and the watcher. It keeps what you chose:
+
+- The file keeps its tags and expiry date, also when you edited it.
+- A file without an expiry date stays without one, whatever the collection's default is now.
+- A file that cleanup removed stays removed until you edit it or ingest it. An edited file comes back with its old tags and a new default expiry (none when the collection has no default). A new modification time counts as an edit, even with the same content.
+- A file the server has never read gets the collection's default expiry and no tags.
+
+An **ingest you ask for** (`POST /ingest`, the MCP ingest tools, `archon-search ingest`, adding a folder, the retry of a failed ingest) decides both from its request: without `chunk_scopes` the old tags are removed, and without `chunk_ttl_seconds` the collection's default applies. That is how you change or clear a file's tags or date.
+
+Limits: if the server crashes while a file is being rewritten, that file's tags and date can be lost. Deleting the document or the file, or removing the collection, also drops what was remembered. An export does not carry the values remembered for removed files, so an imported collection can read such a file again.
 
 ## Automatic pruning (maintenance loop)
 
@@ -212,11 +225,11 @@ All validation rules (TTL range, scope list size/length, `scope_filter` syntax, 
 
 ## Known limitations
 
-- **Watcher-managed files and TTL pruning**: if a collection is managed by the watcher (`archon-search sync`) and its chunks are pruned by the TTL policy, they are **not** automatically re-ingested — the watcher tracks files by modification time (`mtime`), not chunk presence. To restore pruned chunks, `touch` the source file (bumping its mtime) or re-ingest it via `POST /ingest`. If watcher-managed content must survive between watcher runs, set the TTL longer than the maintenance interval.
-- **Watcher ingests carry no per-request TTL/scopes**: background-watcher ingests use `chunk_ttl_seconds=None` and `chunk_scopes=None`. A collection `default_ttl_seconds` still applies, but per-request scopes cannot be set for watcher-triggered ingests.
+- **Removed files are not re-added**: a file that cleanup removed stays out of a reindex, sync and the watcher. To restore it, edit or `touch` it, or ingest it via `POST /ingest`. To keep folder content for longer, give it a longer TTL.
+- **Files first read by the watcher or sync have no tags**: a new file gets the collection's `default_ttl_seconds` and no scopes. To tag it, ingest it yourself with `chunk_scopes`; later re-reads keep the tags.
 - **`PATCH default_ttl_seconds` is forward-only**: it never retroactively updates existing chunks.
 - **`scope_filter` + `graph_mode` is unsupported** (422). Use scope filtering without graph modes.
-- **Pruned chunks are permanent**: TTL chunks are intentionally ephemeral. Once pruned they are gone unless the source file is re-ingested.
+- **Pruned chunks are permanent**: TTL chunks are intentionally ephemeral. Once pruned they are gone unless the source file is edited or ingested again.
 
 ## Related documents
 

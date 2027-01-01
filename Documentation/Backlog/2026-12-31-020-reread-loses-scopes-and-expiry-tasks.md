@@ -136,7 +136,7 @@ Rows of one document that disagree keep the earliest expiry date.
   - Checkpoint: `uv run pytest tests/integration/test_reread_retention_e2e.py --no-cov`
 
 #### Task 2.2 — Final verification & documentation update
-- [ ] **File**: N/A (agent task)
+- [x] **File**: N/A (agent task)
 - **Estimate** · 2.0h
 - **Depends on**: all prior tasks
 - **Description**:
