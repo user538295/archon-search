@@ -351,7 +351,7 @@ flowchart LR
         - #integration_test — `test_expiryEditDuringRebuild_kept_secondModelChangeRefused` — S25
         - #unit_test — `test_recomputeScannedBeforeSwitch_writesNoCentroid`
 
-- [ ] **T-6** — e2e: switch a collection's embedding model, and cancel a switch #tester-role
+- [x] **T-6** — e2e: switch a collection's embedding model, and cancel a switch #tester-role
     - — · 6.0h
     - needs BE-8, BE-10, BE-11, FE-4 · completes S3, S13, S27
     - "Search uses the new model" is read from single-collection explain's `embedding_model` plus the recorded query embeddings.
