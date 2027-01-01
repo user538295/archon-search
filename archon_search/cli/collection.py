@@ -755,47 +755,36 @@ def reindex_metadata_cmd(
     Routes through the archon-search server (POST /collections/{name}/reindex-metadata).
     Use --wait to poll until the job completes.
     """
-    key = _resolve_api_key(api_key)
-    headers = {"Authorization": f"Bearer {key}"}
+    segment = _collection_segment(collection_name)
+    headers = {"Authorization": f"Bearer {_resolve_api_key(api_key)}"}
     base_url = api_url.rstrip("/")
-    post_url = f"{base_url}/collections/{collection_name}/reindex-metadata"
-    body = {"dry_run": dry_run, "normalize_timestamps": normalize_timestamps}
-
-    try:
-        resp = httpx.post(post_url, json=body, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
-
-    if resp.status_code == 404:
-        click.echo(f"Error: collection '{collection_name}' not found.", err=True)
-        raise SystemExit(1)
-
-    if resp.status_code == 409:
-        try:
-            detail = _json_payload(resp).get("detail", "metadata reindex already in progress")
-        except (ValueError, AttributeError):
-            detail = "metadata reindex already in progress"
-        click.echo(f"Error: {detail}", err=True)
-        raise SystemExit(1)
-
+    resp = _send_or_exit(
+        base_url,
+        lambda: httpx.post(
+            f"{base_url}/collections/{segment}/reindex-metadata",
+            json={"dry_run": dry_run, "normalize_timestamps": normalize_timestamps},
+            headers=headers,
+            timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S,
+        ),
+    )
     if resp.status_code != 202:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    job_data = resp.json()
-    job_id: str = job_data["job_id"]
-    click.echo(f"Reindex-metadata job submitted: {job_id}. Track progress with: archon-search jobs show {job_id}")
+    job_id = _object_body_or_exit(resp).get("job_id")
+    if not isinstance(job_id, str):
+        _unexpected_shape_exit("a job_id")
+    click.echo(
+        f"Reindex-metadata job submitted: {_shown(job_id)}. "
+        f"Track progress with: archon-search jobs show {_shown(job_id)}"
+    )
 
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)
         if job:
             result = job.get("result") or {}
             click.echo(
-                f"Reindex-metadata complete for '{collection_name}'. "
+                f"Reindex-metadata complete for '{_clean(collection_name)}'. "
                 f"processed={result.get('processed', 0)}, "
                 f"updated={result.get('updated', 0)}, "
                 f"skipped={result.get('skipped', 0)}, "
@@ -805,7 +794,7 @@ def reindex_metadata_cmd(
             if warnings:
                 click.echo("warnings:")
                 for w in warnings:
-                    click.echo(f"  - {w}")
+                    click.echo(f"  - {_shown(w)}")
 
 
 @collection.command("migrate")

@@ -199,7 +199,7 @@ flowchart LR
 
 ### Phase 2 · A CLI operator reads the refresh result as JSON and sees why it was refused *(ends roadmap S18)*
 
-- [ ] **FE-1** — Move `collection reindex-metadata` to the shared CLI helpers, so a refusal prints the server's own text #frontend-role
+- [x] **FE-1** — Move `collection reindex-metadata` to the shared CLI helpers, so a refusal prints the server's own text #frontend-role
     - Presentation · 3.0h
     - needs K1 · completes C6, S45
     - In [collection.py](../../../archon_search/cli/collection.py): `_collection_segment`, `_send_or_exit`, `_error_message` and `_object_body_or_exit` of [_helpers.py](../../../archon_search/cli/_helpers.py); keep the `httpx.post` call with the lock-wait timeout (pinned by [test_cli_collection.py](../../../tests/test_cli_collection.py)) and the submitted, counts and warnings lines.

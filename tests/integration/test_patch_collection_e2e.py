@@ -394,7 +394,7 @@ def test_patchAndUpkeep_invisibleNames_notFound(tmp_path: Path, monkeypatch: pyt
                         (["update", name, "--default-ttl", "5"], f"Collection '{name}' not found."),
                         (["migrate", name], f"Error: collection '{name}' not found."),
                         (["migrate", name, "--apply"], f"Error: collection '{name}' not found."),
-                        (["reindex-metadata", name], f"Error: collection '{name}' not found."),
+                        (["reindex-metadata", name], f"Error: Collection {name!r} not found"),
                     )
                     for args, line in commands:
                         result = cli.invoke(collection, args, token=key)

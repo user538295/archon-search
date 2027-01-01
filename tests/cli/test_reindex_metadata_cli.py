@@ -8,9 +8,9 @@ Tests:
 - test_reindex_metadata_wait_polls_to_done: --wait mocked poll → completion marker + counts, exit 0
 - test_reindex_metadata_wait_keyboard_interrupt_no_false_complete: Ctrl-C → "Polling stopped", exit 0
 - test_reindex_metadata_server_not_running: ConnectError → "archon-search serve is not running", exit 1
-- test_reindex_metadata_404_collection_not_found: 404 → clean "not found" message, exit 1
-- test_reindex_metadata_409_already_in_progress: 409 → detail message extracted, exit 1
-- test_reindex_metadata_non202_generic_prints_status_and_body: 503 → status + body, exit 1
+- test_refreshCli_refusalsPrintServerText_exit1: 404 / 409 / 503 → the server's text (with retry-after), exit 1
+- test_refreshCli_nameEncoded_slashOrEmptySendsNothing: name sent as one segment; "a/b" and "" send nothing
+- test_reindex_metadata_202_without_job_id_exits_1: 202 without job_id → unexpected-response line, exit 1
 - test_reindex_metadata_generic_http_error_exits_1: non-ConnectError HTTPError → "Error contacting", exit 1
 - test_reindex_metadata_wait_exits_1_on_failed: FAILED job → exit 1, no completion marker
 """
@@ -19,6 +19,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import httpx
+import pytest
 from _cli_server_stub import server_reported_stopped
 from click.testing import CliRunner
 
@@ -28,6 +29,7 @@ from archon_search.cli.collection import collection
 def _mock_response(status_code: int, body: dict | None = None, text: str = "") -> MagicMock:
     resp = MagicMock()
     resp.status_code = status_code
+    resp.headers = {}
     resp.json.return_value = body or {}
     resp.text = text or str(body or "")
     return resp
@@ -235,73 +237,56 @@ def test_reindex_metadata_server_not_running() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_reindex_metadata_404_collection_not_found
+# test_refreshCli_refusalsPrintServerText_exit1
 # ---------------------------------------------------------------------------
 
 
-def test_reindex_metadata_404_collection_not_found() -> None:
-    """404 response → clean 'collection not found' message (not raw JSON), exit 1."""
-    runner = CliRunner()
-    post_resp = _mock_response(404, {"detail": "Collection 'my-col' not found"})
+@pytest.mark.parametrize(
+    ("status_code", "body", "headers", "line"),
+    [
+        (404, {"detail": "Collection 'my-col' not found"}, {}, "Error: Collection 'my-col' not found"),
+        (409, {"detail": "metadata reindex already in progress"}, {}, "Error: metadata reindex already in progress"),
+        (
+            503,
+            {"detail": "the collection is busy", "code": "store_busy"},
+            {"Retry-After": "5"},
+            "Error: the collection is busy (retry after 5s)",
+        ),
+    ],
+)
+def test_refreshCli_refusalsPrintServerText_exit1(status_code: int, body: dict, headers: dict, line: str) -> None:
+    """A refusal prints the server's own text on stderr, nothing on stdout, and exits 1."""
+    refusal = _mock_response(status_code, body)
+    refusal.headers = headers
 
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["reindex-metadata", "my-col", "--api-key", "test-key"],
-        )
+    with patch("archon_search.cli.collection.httpx.post", return_value=refusal):
+        result = CliRunner().invoke(collection, ["reindex-metadata", "my-col", "--api-key", "test-key"])
 
-    assert result.exit_code == 1
-    assert "my-col" in result.output
-    assert "not found" in result.output.lower()
-    # Must NOT dump raw JSON body
-    assert "{" not in result.output
-
-
-# ---------------------------------------------------------------------------
-# test_reindex_metadata_409_already_in_progress
-# ---------------------------------------------------------------------------
-
-
-def test_reindex_metadata_409_already_in_progress() -> None:
-    """409 response → detail extracted and printed cleanly (not raw JSON), exit 1."""
-    runner = CliRunner()
-    post_resp = _mock_response(
-        409,
-        {"detail": "metadata reindex already in progress for this collection"},
-    )
-
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["reindex-metadata", "my-col", "--api-key", "test-key"],
-        )
-
-    assert result.exit_code == 1
-    assert "already in progress" in result.output
-    # Must NOT dump raw JSON body
-    assert "{" not in result.output
+    assert (result.exit_code, result.stdout, result.stderr) == (1, "", f"{line}\n")
 
 
 # ---------------------------------------------------------------------------
-# test_reindex_metadata_non202_generic_prints_status_and_body
+# test_refreshCli_nameEncoded_slashOrEmptySendsNothing
 # ---------------------------------------------------------------------------
 
 
-def test_reindex_metadata_non202_generic_prints_status_and_body() -> None:
-    """503 (or other unexpected non-202) → status code + body on stderr, exit 1."""
-    runner = CliRunner()
-    post_resp = _mock_response(503, text="service unavailable")
-    post_resp.text = "service unavailable"
+def test_refreshCli_nameEncoded_slashOrEmptySendsNothing() -> None:
+    """The name is one URL path segment; one that cannot be is refused before any request."""
+    accepted = _mock_response(202, {"job_id": "job-rm-enc", "status": "RUNNING"})
 
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["reindex-metadata", "my-col", "--api-key", "test-key"],
-        )
+    with patch("archon_search.cli.collection.httpx.post", return_value=accepted) as mock_post:
+        result = CliRunner().invoke(collection, ["reindex-metadata", "..a#b?", "--api-key", "test-key"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args[0][0] == "http://localhost:8765/collections/%2E%2Ea%23b%3F/reindex-metadata"
+        mock_post.reset_mock()
 
-    assert result.exit_code == 1
-    assert "503" in result.output
-    assert "service unavailable" in result.output
+        for name, line in (
+            ("a/b", "Error: collection 'a/b' not found."),
+            ("", "Error: the collection name cannot be empty."),
+        ):
+            result = CliRunner().invoke(collection, ["reindex-metadata", name, "--api-key", "test-key"])
+            assert (result.exit_code, result.stderr) == (1, f"{line}\n"), name
+        mock_post.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -386,21 +371,14 @@ def test_reindex_metadata_wait_prints_warnings() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_reindex_metadata_409_fallback_when_json_parse_fails (C1-I-2: except branch)
+# a 202 that is not a job ticket
 # ---------------------------------------------------------------------------
 
 
-def test_reindex_metadata_409_fallback_when_json_parse_fails() -> None:
-    """409 where resp.json() raises → fallback 'metadata reindex already in progress', exit 1."""
-    runner = CliRunner()
-    post_resp = _mock_response(409)
-    post_resp.json.side_effect = ValueError("not json")
+def test_reindex_metadata_202_without_job_id_exits_1() -> None:
+    """A 202 body without a job id prints the unexpected-response line instead of a traceback."""
+    with patch("archon_search.cli.collection.httpx.post", return_value=_mock_response(202, {"status": "RUNNING"})):
+        result = CliRunner().invoke(collection, ["reindex-metadata", "my-col", "--api-key", "test-key"])
 
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["reindex-metadata", "my-col", "--api-key", "test-key"],
-        )
-
-    assert result.exit_code == 1
-    assert "already in progress" in result.output
+    assert (result.exit_code, result.stdout) == (1, "")
+    assert result.stderr == "Error: server returned unexpected response: expected a job_id\n"
