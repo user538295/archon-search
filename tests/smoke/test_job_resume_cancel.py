@@ -77,7 +77,7 @@ _ONE_TICK_AND_A_SECOND_S = 6.0
 _JOB_NOT_FOUND_TEXT = "Job not found"  # the wire text, spelled out so a change to it fails the test
 _UNKNOWN_JOB_ID = "00000000-0000-4000-8000-000000000000"
 _CORRUPT_LINE = b"NOT_JSON\n"
-_TOOL_COUNT_WITH_A_KEY_STORE = 31
+_TOOL_COUNT_WITH_A_KEY_STORE = 32
 _JOB_BODY_KEYS = 18  # ``job_to_dict`` returns the same 18 keys for every job
 #: What differs between two jobs of the same kind that were resumed the same way: their identity and their clock.
 _VOLATILE_KEYS = ("created_at", "updated_at")
@@ -732,8 +732,8 @@ async def test_e2e_cli_jobs_cancel_wait_on_a_just_resumed_job_exits_0(
     assert body == _rest_job_body(_rest_send(smoke_server, "GET", f"/jobs/{failed.job_id}"), HTTPStatus.OK)
 
 
-async def test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_31_tools(smoke_server: SmokeServer) -> None:
-    """On the real server (key store configured) both tools are listed with their ``job_id`` argument among exactly 31 tools; ``cancel_job`` is the destructive one (S27)."""
+async def test_e2e_mcp_tools_list_names_resume_job_and_cancel_job_with_32_tools(smoke_server: SmokeServer) -> None:
+    """On the real server (key store configured) both tools are listed with their ``job_id`` argument among exactly 32 tools; ``cancel_job`` is the destructive one (S27)."""
     async with _mcp_session(smoke_server) as mcp:
         tools = await mcp.list_tools()
 

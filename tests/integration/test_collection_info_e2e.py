@@ -310,7 +310,7 @@ def test_e2e_toolSurfaceAfterUpgrade(tmp_path: Path, monkeypatch: pytest.MonkeyP
     assert "get_collections_meta" not in tools
     assert removed["isError"] is True
     assert "Unknown tool" in removed["content"][0]["text"], removed
-    assert len(tools) == 31, sorted(tools)
+    assert len(tools) == 32, sorted(tools)
     for tool in (
         "get_collection_meta",
         "update_collection",

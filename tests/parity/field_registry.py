@@ -893,6 +893,14 @@ METADATA_REINDEX_REQUEST_FIELD_MAPPINGS = [
 METADATA_REINDEX_RESPONSE_FIELD_MAPPINGS = JOBS_GET_RESPONSE_FIELD_MAPPINGS
 
 
+# Reindex (roadmap S17): the same shape, with the collection as the only request field.
+REINDEX_TRANSPORT_EXEMPTIONS = METADATA_REINDEX_TRANSPORT_EXEMPTIONS
+REINDEX_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "name", "mcp_param": "collection", "cli_option": "collection_name"},
+]
+REINDEX_RESPONSE_FIELD_MAPPINGS = JOBS_GET_RESPONSE_FIELD_MAPPINGS
+
+
 # ---------------------------------------------------------------------------
 # Ingest (roadmap S16): one command behind POST /ingest, the CLI ``ingest`` and three MCP tools, whose fields are joined here;
 # ``INGEST_MCP_TOOL_OMISSIONS`` says what each tool alone does not take. The CLI's ``--documents`` names a file that holds the

@@ -64,6 +64,7 @@ from archon_search.pipeline import (
     SearchPipeline,
 )
 from archon_search.progress import IndexingState, IndexingStatus
+from archon_search.server._ingest_lock import SERVICE_NOT_READY_DETAIL
 from archon_search.server.authz import identity_of
 from archon_search.server.mcp_disconnect import CancelMcpToolOnDisconnectMiddleware
 from archon_search.server.mcp_schemas import (
@@ -140,7 +141,10 @@ from archon_search.services.keys_command import (
     KeysRotateCommand,
 )
 from archon_search.services.list_limits import LIST_DEFAULT_LIMIT
-from archon_search.services.reindex_service import MetadataReindexCommand
+from archon_search.services.reindex_service import (
+    MetadataReindexCommand,
+    ReindexCommand,
+)
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.search_command import (
     SearchCommand,
@@ -489,7 +493,7 @@ def create_app(
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 27 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 28 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -507,7 +511,7 @@ def create_app(
     ``app_state`` — the server's live state (the REST app's ``app.state`` when mounted). ``rotate_key``
     reads the default key to retire from its ``api_key`` and publishes the new one to it, exactly like
     ``POST /keys/rotate``; when omitted, ``rotate_key`` re-reads ``.search.env`` and publishes nothing.
-    ``add_collection``, ``delete_collection``, ``reindex_metadata`` and the three ingest tools build their service from it
+    ``add_collection``, ``delete_collection``, ``reindex_collection``, ``reindex_metadata`` and the three ingest tools build their service from it
     on every call; without the server's state they answer ``internal_error``.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The
@@ -1247,6 +1251,34 @@ def create_app(
             return _internal_error("delete_collection failed")
 
     @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+    )
+    async def reindex_collection(collection: str) -> dict[str, Any]:
+        """Rebuild a collection's search data, as a job.
+
+        With a pending model change every document is rebuilt from its saved text and the model switches only if all
+        succeed; otherwise the source folder is read again. The answer is the job: follow it with ``get_job`` until it
+        ends; ``cancel_job`` stops it. A collection you cannot see is ``not_found``; ``validation_error`` means there is
+        nothing to reindex, ``conflict`` that a reindex of it is already running, ``store_busy`` that you retry later.
+        """
+        identity = _get_request_identity()
+        try:
+            service = build_reindex_service_from_state(app_state)
+            if any(getattr(app_state, part, None) is None for part in ("search_store", "pipeline", "embedder_cache")):
+                return McpErrorResponse(error=SERVICE_NOT_READY_DETAIL, code=INTERNAL_ERROR_CODE)
+            job = await _run_to_completion(app_state, service.reindex(ReindexCommand(collection), identity))
+            if job is None:
+                return McpErrorResponse(error=collection_not_found_detail(collection), code="not_found")
+            try:
+                return render_job_outcome(job).model_dump(mode="json")
+            except ValidationError:
+                return _schema_error("reindex_collection")
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
+        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+            return _internal_error("reindex_collection failed")
+
+    @app.tool(
         annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
     )
     async def reindex_metadata(
@@ -1290,7 +1322,7 @@ def create_app(
 
         ``embedding_model``: omit it (or send null) to keep the model. A collection with stored chunks keeps its
         current model and reports the new one as ``pending_embedding_model`` until it is reindexed
-        (``archon-search collection reindex <name>``); one without chunks switches at once. Naming the current model
+        (``reindex_collection``, or ``archon-search collection reindex <name>``); one without chunks switches at once. Naming the current model
         cancels a pending switch.
 
         ``default_ttl_seconds``: the expiry of content added from now on, 1 to 2147483647 seconds; stored content

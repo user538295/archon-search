@@ -163,7 +163,10 @@ from archon_search.services.keys_command import (
     KeysRotateCommand,
     KeysRotateOutcome,
 )
-from archon_search.services.reindex_service import MetadataReindexCommand
+from archon_search.services.reindex_service import (
+    MetadataReindexCommand,
+    ReindexCommand,
+)
 from archon_search.services.route_command import RouteCommand
 from archon_search.services.route_service import RouteOutcome
 from archon_search.services.search_command import (
@@ -1040,51 +1043,66 @@ def collect_collection_add_response_fields(surfaces: CollectionAddSurfaces) -> L
 
 
 @dataclass(frozen=True)
-class MetadataReindexSurfaces:
-    """The live types and names of the metadata reindex: a body and a path parameter in, the job out."""
+class ReindexSurfaces:
+    """The live types and names of a reindex operation: a path parameter (and maybe a body) in, the job out."""
 
     command: type
     rest_path: str
-    rest_request: type
+    rest_request: type | None
     rest_response: type
     mcp_tool: str
+    service_method: str
     cli_command_path: tuple[str, ...]
 
 
-METADATA_REINDEX_SURFACES = MetadataReindexSurfaces(
+REINDEX_SURFACES = ReindexSurfaces(
+    command=ReindexCommand,
+    rest_path="/collections/{name}/reindex",
+    rest_request=None,
+    rest_response=JobResponse,
+    mcp_tool="reindex_collection",
+    service_method="reindex",
+    cli_command_path=("collection", "reindex"),
+)
+
+METADATA_REINDEX_SURFACES = ReindexSurfaces(
     command=MetadataReindexCommand,
     rest_path="/collections/{name}/reindex-metadata",
     rest_request=ReindexMetadataRequest,
     rest_response=JobResponse,
     mcp_tool="reindex_metadata",
+    service_method="reindex_metadata",
     cli_command_path=("collection", "reindex-metadata"),
 )
 
 
-def _mcp_metadata_reindex_fields(tool_name: str) -> frozenset[str]:
+def _mcp_reindex_job_fields(surfaces: ReindexSurfaces) -> frozenset[str]:
     """The leaf keys the real MCP tool answers, over a service that starts a job."""
     service = MagicMock()
     job = IngestJob(job_id="j", status=JobStatus.RUNNING, created_at="", updated_at="", namespace="default")
-    service.reindex_metadata = AsyncMock(return_value=job)
-    return frozenset(_mcp_answer("build_reindex_service_from_state", tool_name, service, {"collection": "c"}))
+    setattr(service, surfaces.service_method, AsyncMock(return_value=job))
+    return frozenset(
+        _mcp_answer("build_reindex_service_from_state", surfaces.mcp_tool, service, {"collection": "c"})
+    )
 
 
-def collect_metadata_reindex_request_fields(surfaces: MetadataReindexSurfaces) -> LiveFields:
+def collect_reindex_request_fields(surfaces: ReindexSurfaces) -> LiveFields:
     """The live request fields: the command, REST's path parameter and body, the MCP tool's inputs and the Click parameters."""
+    body = frozenset() if surfaces.rest_request is None else leaf_names(surfaces.rest_request)
     return {
         Surface.COMMAND: frozenset(field.name for field in fields(surfaces.command)),
-        Surface.REST: _rest_parameters(surfaces.rest_path, "post") | leaf_names(surfaces.rest_request),
+        Surface.REST: _rest_parameters(surfaces.rest_path, "post") | body,
         Surface.MCP: _mcp_tool_params(surfaces.mcp_tool),
         Surface.CLI: _cli_nested_command_fields(surfaces.cli_command_path),
     }
 
 
-def collect_metadata_reindex_response_fields(surfaces: MetadataReindexSurfaces) -> LiveFields:
+def collect_reindex_response_fields(surfaces: ReindexSurfaces) -> LiveFields:
     """The live response fields: the job render's keys, REST's response model and what the MCP tool answers."""
     return {
         Surface.COMMAND: _rendered_job_keys(),
         Surface.REST: leaf_names(surfaces.rest_response),
-        Surface.MCP: _mcp_metadata_reindex_fields(surfaces.mcp_tool),
+        Surface.MCP: _mcp_reindex_job_fields(surfaces),
     }
 
 

@@ -263,7 +263,7 @@ flowchart LR
         - #integration_test — `test_reread_emptyMissingTooManyAndFailingFiles` — S12 (a collection that already has a row), S13, S14, S15
         - #integration_test — `test_reread_cancelBeforeStartAndMidRun` — S29, S30
 
-- [ ] **BE-8** — Add the MCP `reindex_collection` tool and claim roadmap S17 in the parity registry #backend-role
+- [x] **BE-8** — Add the MCP `reindex_collection` tool and claim roadmap S17 in the parity registry #backend-role
     - Interface Adapter · 5.0h
     - needs BE-7 · completes C5, S1, S18, S19, S47
     - The MCP tool follows BE-5; the `update_collection` description in [mcp.py](../../../archon_search/server/mcp.py) names it.

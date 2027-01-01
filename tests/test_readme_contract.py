@@ -45,14 +45,14 @@ def test_readme_mcp_tool_count_matches_source() -> None:
     mcp_source = MCP_PATH.read_text(encoding="utf-8")
     unconditional, gated, tool_names = _scan_tool_registrations(mcp_source)
 
-    assert unconditional + gated == 31, f"expected 31 @app.tool( registrations, found {unconditional + gated}"
-    assert unconditional == 27
+    assert unconditional + gated == 32, f"expected 32 @app.tool( registrations, found {unconditional + gated}"
+    assert unconditional == 28
     assert gated == 4
-    assert len(tool_names) == 31
+    assert len(tool_names) == 32
 
     readme = README_PATH.read_text(encoding="utf-8")
-    assert re.search(r"27 tools always register", readme)
-    assert re.search(r"\b31 total\b", readme)
+    assert re.search(r"28 tools always register", readme)
+    assert re.search(r"\b32 total\b", readme)
 
     for name in tool_names:
         assert re.search(rf"`{name}`", readme), f"README MCP tools section must document `{name}`"

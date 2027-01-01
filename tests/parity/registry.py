@@ -447,7 +447,7 @@ REGISTRY = [
     },
     {
         "name": "S17 Reindex",
-        "service_method": None,
+        "service_method": "ReindexService.reindex",
         "claims": [
             {
                 "surface": "rest",
@@ -456,12 +456,8 @@ REGISTRY = [
             },
             {
                 "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": _NO_MCP_TOOL_YET,
-                    "pending_slice": "S17",
-                },
+                "identifier": "reindex_collection",
+                "waiver": None,
             },
             {
                 "surface": "cli",

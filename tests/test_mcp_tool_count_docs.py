@@ -70,8 +70,8 @@ def key_tools(base_tools: dict[str, Tool], all_tools: dict[str, Tool]) -> set[st
     return set(all_tools) - set(base_tools)
 
 
-def test_toolCount_31WithKeys_27Without(base_tools: dict[str, Tool], all_tools: dict[str, Tool]) -> None:
-    assert (len(all_tools), len(base_tools)) == (31, 27), sorted(all_tools)
+def test_toolCount_32WithKeys_28Without(base_tools: dict[str, Tool], all_tools: dict[str, Tool]) -> None:
+    assert (len(all_tools), len(base_tools)) == (32, 28), sorted(all_tools)
 
 
 def test_dev_guide_principle_states_the_total_and_base_counts(
