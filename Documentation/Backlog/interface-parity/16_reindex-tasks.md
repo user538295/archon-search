@@ -217,7 +217,7 @@ flowchart LR
         - #unit_test — `test_refreshCli_json_failedRefusedPollFailure_exitCodes`
         - #integration_test — `test_refreshCli_realApp_jsonWaitAndNotFound` — new file `test_cli_collection_reindex_real_app.py`, through the bridge of [_cli_testclient_bridge.py](../../../tests/_cli_testclient_bridge.py)
 
-- [ ] **T-2** — e2e: `--json` on the refresh command #tester-role
+- [x] **T-2** — e2e: `--json` on the refresh command #tester-role
     - — · 2.0h
     - needs BE-5, FE-2 · completes S44
     - The failed job needs an injected store failure (`SearchStore.reindex_metadata`).
