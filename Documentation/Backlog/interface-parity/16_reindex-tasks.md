@@ -429,7 +429,7 @@ flowchart LR
         - #integration_test — `test_startup_landedSwitch_jobDone_noFolderReread` — S36
         - #integration_test — `test_startup_restoreFails_quarantined_nextStartSettlesAndLifts` — S37
 
-- [ ] **T-8** — e2e: kill the server between the vector commit and the row write #tester-role
+- [x] **T-8** — e2e: kill the server between the vector commit and the row write #tester-role
     - — · 6.0h
     - needs BE-16 · completes S35
     - A child process exits at the seam of BE-9; it must apply the model stubs and the chunker stub itself. The parent then starts the real app on the same data dir.
