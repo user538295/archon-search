@@ -963,35 +963,30 @@ def _poll_migration_job(job_id: str, base_url: str, headers: dict) -> None:
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
-def reindex(collection_name: str, wait_flag: bool, api_url: str, api_key: str | None) -> None:
+@click.option(
+    "--json",
+    "as_json",
+    is_flag=True,
+    default=False,
+    help="Print the job as JSON (with --wait the finished job; progress goes to stderr).",
+)
+def reindex(collection_name: str, wait_flag: bool, api_url: str, api_key: str | None, as_json: bool) -> None:
     """Force full reindex of a collection."""
-    key = _resolve_api_key(api_key)
-    headers = {"Authorization": f"Bearer {key}"}
+    segment = _collection_segment(collection_name)
+    headers = {"Authorization": f"Bearer {_resolve_api_key(api_key)}"}
     base_url = api_url.rstrip("/")
-    post_url = f"{base_url}/collections/{collection_name}/reindex"
 
-    try:
-        resp = httpx.post(post_url, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
+    def submitted(ticket: dict) -> None:
+        click.echo(f"Reindex job submitted: {_shown(ticket['job_id'])}")
 
-    if resp.status_code == 404:
-        click.echo(f"Error: collection '{collection_name}' not found.", err=True)
-        raise SystemExit(1)
-
-    if resp.status_code != 202:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
-        raise SystemExit(1)
-
-    job_data = resp.json()
-    job_id: str = job_data["job_id"]
-    click.echo(f"Reindex job submitted: {job_id}")
-
-    if wait_flag:
-        job = _poll_job(job_id, base_url, headers)
-        if job:
-            click.echo(f"Reindex complete for '{collection_name}'.")
+    _, job = _submit_and_follow(
+        base_url,
+        f"/collections/{segment}/reindex",
+        None,
+        headers,
+        submitted=submitted,
+        wait_flag=wait_flag,
+        as_json=as_json,
+    )
+    if job and not as_json:
+        click.echo(f"Reindex complete for '{_clean(collection_name)}'.")

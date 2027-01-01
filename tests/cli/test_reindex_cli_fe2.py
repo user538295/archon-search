@@ -4,14 +4,16 @@ Tests:
 - test_reindex_submits_job_prints_id: mocked 202 → job_id printed, no polling, exit 0
 - test_reindex_wait_polls_to_done: --wait mocked poll sequence → completion marker, exit 0
 - test_reindex_server_not_running: ConnectError → "archon-search serve is not running. Start it first.", exit 1
-- test_reindex_non202_prints_status_and_body: 409/503 → status + body on stderr, exit 1
+- test_reindexCli_refusalsPrintServerText: 404/409/422/503 → the server's text on stderr, exit 1
+- test_reindexCli_nameEncoded_slashOrEmptySendsNothing: the name is one URL path segment
+- test_reindexCli_json_matrix_exitCodes: --json with and without --wait; only success exits 0
 - test_reindex_wait_exits_1_on_failed: --wait + FAILED → exit 1, no completion marker
 - test_reindex_wait_keyboard_interrupt_no_false_complete: Ctrl-C → "Polling stopped", no false completion
 - test_reindex_generic_http_error_exits_1: non-ConnectError HTTPError → "Error contacting server", exit 1
-- test_reindex_404_collection_not_found: 404 → "collection not found", exit 1
 """
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -25,6 +27,7 @@ from archon_search.cli.collection import collection
 def _mock_response(status_code: int, body: dict | None = None, text: str = "") -> MagicMock:
     resp = MagicMock()
     resp.status_code = status_code
+    resp.headers = {}
     resp.json.return_value = body or {}
     resp.text = text or str(body or "")
     return resp
@@ -159,27 +162,97 @@ def test_reindex_server_not_running() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_reindex_non202_prints_status_and_body
+# test_reindexCli_refusalsPrintServerText
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status_code", [409, 503])
-def test_reindex_non202_prints_status_and_body(status_code: int) -> None:
-    """Non-202 response (409/503) → status code + body on stderr, exit 1."""
-    runner = CliRunner()
-    post_resp = _mock_response(status_code, text="server busy")
-    post_resp.text = "server busy"
+@pytest.mark.parametrize(
+    ("status_code", "body", "headers", "line"),
+    [
+        (404, {"detail": "Collection 'mycol' not found"}, {}, "Error: Collection 'mycol' not found"),
+        (409, {"detail": "reindex already in progress"}, {}, "Error: reindex already in progress"),
+        (422, {"detail": "nothing to reindex"}, {}, "Error: nothing to reindex"),
+        (
+            503,
+            {"detail": "the collection is busy", "code": "store_busy"},
+            {"Retry-After": "5"},
+            "Error: the collection is busy (retry after 5s)",
+        ),
+    ],
+)
+def test_reindexCli_refusalsPrintServerText(status_code: int, body: dict, headers: dict, line: str) -> None:
+    """A refusal prints the server's own text on stderr, nothing on stdout, and exits 1."""
+    refusal = _mock_response(status_code, body)
+    refusal.headers = headers
 
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["reindex", "mycol", "--api-key", "test-key"],
-        )
+    with patch("archon_search.cli.collection.httpx.post", return_value=refusal):
+        result = CliRunner().invoke(collection, ["reindex", "mycol", "--wait", "--api-key", "test-key"])
 
-    assert result.exit_code == 1
-    combined = result.output
-    assert str(status_code) in combined
-    assert "server busy" in combined
+    assert (result.exit_code, result.stdout, result.stderr) == (1, "", f"{line}\n")
+
+
+# ---------------------------------------------------------------------------
+# test_reindexCli_nameEncoded_slashOrEmptySendsNothing
+# ---------------------------------------------------------------------------
+
+
+def test_reindexCli_nameEncoded_slashOrEmptySendsNothing() -> None:
+    """The name is one URL path segment; one that cannot be is refused before any request."""
+    accepted = _mock_response(202, {"job_id": "job-reindex-enc", "status": "RUNNING"})
+
+    with patch("archon_search.cli.collection.httpx.post", return_value=accepted) as mock_post:
+        result = CliRunner().invoke(collection, ["reindex", "..a#b?", "--api-key", "test-key"])
+        assert result.exit_code == 0, result.output
+        assert mock_post.call_args[0][0] == "http://localhost:8765/collections/%2E%2Ea%23b%3F/reindex"
+        mock_post.reset_mock()
+
+        for name, line in (
+            ("a/b", "Error: collection 'a/b' not found."),
+            ("", "Error: the collection name cannot be empty."),
+        ):
+            result = CliRunner().invoke(collection, ["reindex", name, "--api-key", "test-key"])
+            assert (result.exit_code, result.stderr) == (1, f"{line}\n"), name
+        mock_post.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# test_reindexCli_json_matrix_exitCodes
+# ---------------------------------------------------------------------------
+
+_TICKET = {"job_id": "job-abc-123", "status": "RUNNING"}
+
+
+def _invoke_json(*flags: str, post: MagicMock, polls: list | None = None):
+    with (
+        patch("archon_search.cli.collection.httpx.post", return_value=post),
+        patch("archon_search.cli._helpers.httpx.get", side_effect=polls or []),
+        patch("archon_search.cli._helpers.time.sleep"),
+    ):
+        return CliRunner().invoke(collection, ["reindex", "mycol", "--json", *flags, "--api-key", "test-key"])
+
+
+def test_reindexCli_json_matrix_exitCodes() -> None:
+    """stdout holds only the ticket or the finished job; only success exits 0."""
+    submitted = _invoke_json(post=_mock_response(202, _TICKET))
+    assert (submitted.exit_code, json.loads(submitted.stdout), submitted.stderr) == (0, _TICKET, "")
+
+    done = _job_response("DONE")
+    running = _job_response("RUNNING", progress={"phase": "ingest", "processed": 5, "total": 10})
+    waited = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[running, done])
+    assert (waited.exit_code, json.loads(waited.stdout), waited.stderr) == (0, done.json(), "ingest: 5/10\n")
+
+    for status in ("FAILED", "CANCELLED"):
+        job = _mock_response(200, {"job_id": "job-abc-123", "status": status, "error": "internal error"})
+        ended = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[job])
+        assert (ended.exit_code, json.loads(ended.stdout)) == (1, job.json()), status
+        assert ended.stderr == f"Job {status}: internal error\n"
+
+    refused = _invoke_json("--wait", post=_mock_response(422, {"detail": "nothing to reindex"}))
+    assert (refused.exit_code, refused.stdout, refused.stderr) == (1, "", "Error: nothing to reindex\n")
+
+    unpolled = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[httpx.ReadTimeout("timed out")])
+    assert (unpolled.exit_code, json.loads(unpolled.stdout)) == (1, _TICKET)
+    assert unpolled.stderr == "Error polling job: timed out\n"
 
 
 # ---------------------------------------------------------------------------
@@ -253,24 +326,3 @@ def test_reindex_generic_http_error_exits_1() -> None:
         )
     assert result.exit_code == 1
     assert "Error contacting server" in result.output
-
-
-# ---------------------------------------------------------------------------
-# test_reindex_404_collection_not_found
-# ---------------------------------------------------------------------------
-
-
-def test_reindex_404_collection_not_found() -> None:
-    """404 response → 'collection not found' message, exit 1."""
-    runner = CliRunner()
-    post_resp = _mock_response(404, {"detail": "Collection 'mycol' not found"})
-
-    with patch("archon_search.cli.collection.httpx.post", return_value=post_resp):
-        result = runner.invoke(
-            collection,
-            ["reindex", "mycol", "--api-key", "test-key"],
-        )
-
-    assert result.exit_code == 1
-    assert "mycol" in result.output
-    assert "not found" in result.output.lower()

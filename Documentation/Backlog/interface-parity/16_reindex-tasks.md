@@ -284,7 +284,7 @@ flowchart LR
 
 ### Phase 4 · A CLI operator sees reindex counts, JSON and the server's reason
 
-- [ ] **FE-3** — Move `collection reindex` to the shared helpers and add `--json` #frontend-role
+- [x] **FE-3** — Move `collection reindex` to the shared helpers and add `--json` #frontend-role
     - Presentation · 3.0h
     - needs FE-2 · completes C6, S44, S45
     - Reuse FE-2's submit-and-follow helper in [collection.py](../../../archon_search/cli/collection.py), keeping the lock-wait timeout that [test_cli_collection.py](../../../tests/test_cli_collection.py) pins; update [test_reindex_cli_fe2.py](../../../tests/cli/test_reindex_cli_fe2.py).
