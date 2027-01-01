@@ -16,7 +16,7 @@ import httpx
 import pytest
 
 from archon_search.pipeline import SearchPipeline
-from tests.integration._collection_helpers import make_folder, persisting
+from tests.integration._collection_helpers import make_folder, persisting, stored_rows
 from tests.integration.conftest import (
     make_real_app,
     mcp_headers,
@@ -34,18 +34,6 @@ _CALL_ID = 7
 _ONE_SLOT = "[ingest]\nmax_concurrent_tasks = 1\n"
 _CLOCK_SLACK = timedelta(seconds=5)
 _TOOLS = ("ingest_file", "ingest_directory", "ingest_documents")
-
-
-def _stored(client: Any, table_name: str) -> list[dict[str, Any]]:
-    store = client.app.state.search_store
-
-    async def rows() -> list[dict[str, Any]]:
-        if table_name not in await store.table_names():
-            return []
-        table = await store._require_connected().open_table(table_name)
-        return await table.query().to_list()
-
-    return client.portal.call(rows)
 
 
 def _tables(client: Any) -> Any:
@@ -144,7 +132,7 @@ def test_mcpPathIngest_ttlScopesAndMcpRecorded(tmp_path: Path, monkeypatch: pyte
         assert [r["status"] for r in json.loads(answer["result"]["content"][0]["text"])] == ["ok", "ok"]
         hour = timedelta(seconds=3600)
         for collection, count in (("one", 1), ("many", 2)):
-            rows = _stored(client, collection)
+            rows = stored_rows(client, collection)
             assert len(rows) == count
             for row in rows:
                 assert (row["ingested_by"], row["scopes"]) == ("mcp", ["team-a"])
@@ -153,7 +141,7 @@ def test_mcpPathIngest_ttlScopesAndMcpRecorded(tmp_path: Path, monkeypatch: pyte
 
         job = mcp_tool_call(client, key, session, "add_collection", {"path": added})
         wait_for_job_done(client, job["job_id"], what="collection add")
-        assert {row["ingested_by"] for row in _stored(client, job["collection"])} == {"mcp"}
+        assert {row["ingested_by"] for row in stored_rows(client, job["collection"])} == {"mcp"}
 
 
 def _hold_writes(monkeypatch: pytest.MonkeyPatch, method: str) -> tuple[threading.Event, threading.Event]:

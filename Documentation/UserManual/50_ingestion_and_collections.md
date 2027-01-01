@@ -131,6 +131,9 @@ archon-search ingest --path /Users/me/report.pdf     # → collection "report_pd
 # Ingest and block until the job completes
 archon-search ingest --path /Users/me/docs --collection docs --wait
 
+# Only the Markdown files, subfolders included (quote the pattern); they expire in a day and carry a tag
+archon-search ingest --path /Users/me/docs --collection docs --glob-pattern '**/*.md' --ttl 86400 --scope team-a
+
 # Send text the server has no file for (for example a server in a container without a mount)
 archon-search ingest --documents ./documents.json --collection docs --wait
 ```
@@ -139,9 +142,12 @@ The `--documents` file is on your machine and holds a JSON list such as `[{"text
 
 | Flag | Default | Effect |
 | --- | --- | --- |
-| `--path PATH` | — | File or directory to ingest (resolved to an absolute path; a symlink is resolved by the CLI before it is sent, so `ingest` follows it, unlike a raw `POST /ingest` whose `path` is a symlink to a file, which is refused). With neither `--path` nor `--documents` the command prints `Error: give path or documents` and exits `1`. |
+| `--path PATH` | — | File or directory to ingest (resolved to an absolute path; a symlink to a directory is followed, while a symlink to a file, or a dangling one, is sent as the link and refused with `path is unsafe: symlink_path`). With neither `--path` nor `--documents` the command prints `Error: give path or documents` and exits `1`. |
 | `--documents FILE` | — | JSON file with a list of `{text, source_path}` objects. With `--path`, or without `--collection`, it is a usage error (exit `2`). A file that cannot be read, is not JSON or is not a list of objects exits `1`. Neither case sends a request. |
 | `--collection NAME` | `path_to_collection_name(path)` | Override the derived collection name; required with `--documents`. An empty name is sent as given and refused by the server. |
+| `--glob-pattern GLOB` | every file | Load only the matching files of a directory (sent as `glob_pattern`). `*.md` matches the top level only, `**/*.md` reaches subfolders; quote it so the shell does not expand it. Refused with `--documents` or a file. |
+| `--ttl SECONDS` | collection default | Sent as `chunk_ttl_seconds`; the server checks the range. |
+| `--scope TAG` | — | Repeatable; the tags are sent as `chunk_scopes`. |
 | `--wait` | off | Poll `GET /jobs/{id}` until terminal and print progress. Exits `1` on a non-DONE terminal state, and `3` when the job is done but not everything was added: each such item and its reason is printed on stderr. |
 | `--api-url URL` | `http://localhost:8765` | Base URL of the server. |
 | `--api-key KEY` | env `ARCHON_SEARCH_API_KEY` or key file | Bearer token for server auth. |

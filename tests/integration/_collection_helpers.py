@@ -140,3 +140,16 @@ def indexed_at(client: TestClient, name: str) -> dict[str, str]:
     response = client.get(f"/collections/{name}/documents")
     assert response.status_code == 200, response.text
     return {item["source_path"]: item["indexed_at"] for item in response.json()["items"]}
+
+
+def stored_rows(client: Any, table_name: str) -> list[dict[str, Any]]:
+    """Every row of the table of collection *table_name*; none when there is no such table."""
+    store = client.app.state.search_store
+
+    async def rows() -> list[dict[str, Any]]:
+        if table_name not in await store.table_names():
+            return []
+        table = await store._require_connected().open_table(table_name)
+        return await table.query().to_list()
+
+    return client.portal.call(rows)

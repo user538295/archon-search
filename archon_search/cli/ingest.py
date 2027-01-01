@@ -8,11 +8,13 @@ from typing import NoReturn
 import click
 import httpx
 
+from archon_search._path_safety import is_file_symlink
 from archon_search.cli._helpers import (
     _DEFAULT_API_URL,
     _LOCK_WAITING_REQUEST_TIMEOUT_S,
     _clean,
     _error_message,
+    _given,
     _is_list_of_objects,
     _object_body_or_exit,
     _poll_job,
@@ -42,6 +44,14 @@ _EXIT_NOT_EVERYTHING_ADDED = 3
     default=None,
     help="Collection name (required with --documents; with --path it defaults to the file or directory name)",
 )
+@click.option(
+    "--glob-pattern",
+    default=None,
+    help="Load only the files of a directory that match, e.g. '*.md' for the top level or '**/*.md' to reach "
+    "subfolders too. Quote it, so the shell does not expand it.",
+)
+@click.option("--ttl", type=int, default=None, metavar="SECONDS", help="Expire what is added after this many seconds")
+@click.option("--scope", "scopes", multiple=True, metavar="TAG", help="Tag what is added; repeat for more tags")
 @click.option("--wait", "wait_flag", is_flag=True, default=False, help="Poll until the ingest job completes")
 @click.option(
     "--api-url",
@@ -58,26 +68,16 @@ def ingest(
     ingest_path: Path | None,
     documents_path: Path | None,
     collection: str | None,
+    glob_pattern: str | None,
+    ttl: int | None,
+    scopes: tuple[str, ...],
     wait_flag: bool,
     api_url: str,
     api_key: str | None,
 ) -> None:
     """Ingest a file or directory, or prepared documents, into a collection."""
-    body: dict
-    if documents_path is not None:
-        if ingest_path is not None:
-            raise click.UsageError("give either path or documents, not both")
-        if collection is None:
-            raise click.UsageError("--documents needs --collection")
-        body = {"collection": collection, "documents": _documents_or_exit(documents_path)}
-    elif ingest_path is not None:
-        if collection is None:
-            collection = path_to_collection_name(str(ingest_path))
-        body = {"collection": collection, "path": str(ingest_path.expanduser().resolve())}
-    else:
-        click.echo("Error: give path or documents", err=True)
-        raise SystemExit(1)
-    _require_sendable(body, "the documents file" if documents_path is not None else "the path or collection name")
+    body = _request_body(ingest_path, documents_path, collection, glob_pattern, ttl, scopes)
+    collection = body["collection"]
 
     key = _resolve_api_key(api_key)
     headers = {"Authorization": f"Bearer {key}", "X-Ingested-By": "cli"}
@@ -105,6 +105,50 @@ def ingest(
             if not_added:
                 _exit_not_everything_added(collection, not_added)
             click.echo(f"Ingest complete for '{_clean(collection)}'.")
+
+
+def _request_body(
+    ingest_path: Path | None,
+    documents_path: Path | None,
+    collection: str | None,
+    glob_pattern: str | None,
+    ttl: int | None,
+    scopes: tuple[str, ...],
+) -> dict:
+    """The body of ``POST /ingest``; input that cannot make one exits before any request."""
+    body: dict
+    if documents_path is not None:
+        if ingest_path is not None:
+            raise click.UsageError("give either path or documents, not both")
+        if collection is None:
+            raise click.UsageError("--documents needs --collection")
+        body = {"collection": collection, "documents": _documents_or_exit(documents_path)}
+        source = "the documents file"
+    elif ingest_path is not None:
+        if collection is None:
+            collection = path_to_collection_name(str(ingest_path))
+        body = {"collection": collection, "path": _path_to_send(ingest_path)}
+        source = "the path or collection name"
+    else:
+        click.echo("Error: give path or documents", err=True)
+        raise SystemExit(1)
+    _require_sendable(body, source)
+    chunk_scopes = list(scopes) or None
+    _require_sendable(_given(glob_pattern=glob_pattern), "--glob-pattern")
+    _require_sendable(_given(chunk_scopes=chunk_scopes), "--scope")
+    body.update(_given(glob_pattern=glob_pattern, chunk_ttl_seconds=ttl, chunk_scopes=chunk_scopes))
+    return body
+
+
+def _path_to_send(path: Path) -> str:
+    """*path* resolved on this machine, except that a final symlink to a file (or a dangling one) stays a link.
+
+    Resolving it here would hide it from the server, which refuses such a link.
+    """
+    expanded = path.expanduser()
+    if is_file_symlink(expanded):
+        return str(expanded.parent.resolve() / expanded.name)
+    return str(expanded.resolve())
 
 
 def _documents_or_exit(documents_path: Path) -> list[dict]:

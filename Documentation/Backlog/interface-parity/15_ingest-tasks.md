@@ -327,7 +327,7 @@ flowchart LR
         - #unit_test — `test_documents_listSentAsIs_emptyIncluded` — S13
         - #integration_test — `test_cliDocuments_againstApp_storedAsCli` — `source_path` naming no file (S2, S44)
 
-- [ ] **FE-4** — Add `--glob-pattern`, `--ttl` and `--scope`, and send a symlinked file as the link #frontend-role
+- [x] **FE-4** — Add `--glob-pattern`, `--ttl` and `--scope`, and send a symlinked file as the link #frontend-role
     - Presentation · 4.0h
     - needs FE-1, FE-3, BE-11 · completes C5, S6, S8, S9, S10, S11, S12, S20
     - In [ingest.py](../../../archon_search/cli/ingest.py): send only given options; for a file or dangling symlink resolve the parent only, with the server's own predicate from [_path_safety.py](../../../archon_search/_path_safety.py) (made public in BE-4). The `--glob-pattern` help says to quote it, and that `**/*.md` reaches subfolders.

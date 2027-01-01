@@ -8,6 +8,21 @@
 
 ## Changelog
 
+### [next release] — `archon-search ingest` refuses a symlinked file, and gains `--glob-pattern`, `--ttl` and `--scope` (2027-01-01)
+
+**Surface**: CLI `archon-search ingest`.
+
+**What changed:**
+
+- **A symlink to a file as `--path` is sent as the link** and the server refuses it (`path is unsafe: symlink_path`, exit `1`), as it does for `POST /ingest`; the CLI resolved it and loaded the target before. A dangling link is refused the same way. A symlinked directory, or a symlinked parent folder, is followed as before.
+- **New options** `--glob-pattern`, `--ttl` and `--scope` are sent as `glob_pattern`, `chunk_ttl_seconds` and `chunk_scopes`, only when given.
+
+**Migration**: give `--path` the real file, for example `--path "$(realpath link.md)"`.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `POST /ingest` takes `glob_pattern` for a folder, and a retry repeats it (2027-01-01)
 
 **Surface**: REST `POST /ingest` and its OpenAPI operation; maintenance retries and the jobs file.

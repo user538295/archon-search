@@ -480,3 +480,76 @@ def test_wait_full_failed_ctrlC(
     assert ("Ingest complete for 'mycol'." in result.stdout) is completed
     assert ("Polling stopped" in result.stdout) is (poll is KeyboardInterrupt)
     assert result.stderr == stderr
+
+
+# ---------------------------------------------------------------------------
+# --glob-pattern, --ttl, --scope and symlinked paths
+# ---------------------------------------------------------------------------
+
+
+def _posted_body(args: list[str]) -> dict:
+    """The request body ``ingest`` sends for *args*."""
+    post_resp = _mock_response(202, {"job_id": "job-ingest-001", "status": "RUNNING"})
+    with patch("archon_search.cli.ingest.httpx.post", return_value=post_resp) as post:
+        result = CliRunner().invoke(ingest, [*args, "--api-key", "test-key"])
+    assert result.exit_code == 0, result.output
+    return post.call_args.kwargs["json"]
+
+
+def test_options_sentOnlyWhenGiven(tmp_path: Path) -> None:
+    folder = tmp_path.resolve()
+    base = ["--path", str(folder), "--collection", "c"]
+
+    assert _posted_body(base) == {"collection": "c", "path": str(folder)}
+    assert _posted_body([*base, "--glob-pattern", "**/*.md", "--ttl", "0", "--scope", "a", "--scope", "b"]) == {
+        "collection": "c",
+        "path": str(folder),
+        "glob_pattern": "**/*.md",
+        "chunk_ttl_seconds": 0,
+        "chunk_scopes": ["a", "b"],
+    }
+    documents = folder / "documents.json"
+    documents.write_text("[]")
+    assert _posted_body(["--documents", str(documents), "--collection", "c", "--ttl", "60", "--scope", "a"]) == {
+        "collection": "c",
+        "documents": [],
+        "chunk_ttl_seconds": 60,
+        "chunk_scopes": ["a"],
+    }
+
+
+@pytest.mark.parametrize("flag", ["--scope", "--glob-pattern"])
+def test_unsendableOption_namesIt_sendsNothing(tmp_path: Path, flag: str) -> None:
+    documents = tmp_path / "documents.json"
+    documents.write_text("[]")
+    with patch("archon_search.cli.ingest.httpx.post") as post:
+        result = CliRunner().invoke(
+            ingest, ["--documents", str(documents), "--collection", "c", flag, "s\udce9", "--api-key", "k"]
+        )
+
+    assert result.exit_code == 1, result.output
+    assert result.stderr == f"Error: {flag} holds a value that cannot be sent\n"
+    post.assert_not_called()
+
+
+def test_symlinkedFileSentAsLink_symlinkedFolderFollowed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    real = tmp_path.resolve() / "real"
+    real.mkdir()
+    (real / "a.md").write_text("alpha")
+    (real / "file-link.md").symlink_to(real / "a.md")
+    (real / "dangling.md").symlink_to(real / "absent.md")
+    folder_link = tmp_path.resolve() / "folder-link"
+    folder_link.symlink_to(real, target_is_directory=True)
+
+    def sent(path: Path) -> str:
+        return _posted_body(["--path", str(path), "--collection", "c"])["path"]
+
+    # Only the parents of a file link, dangling or not, are resolved.
+    assert sent(folder_link / "file-link.md") == str(real / "file-link.md")
+    assert sent(folder_link / "dangling.md") == str(real / "dangling.md")
+    assert sent(folder_link) == str(real)
+    assert sent(folder_link / "a.md") == str(real / "a.md")
+    monkeypatch.chdir(folder_link)
+    assert sent(Path("file-link.md")) == str(real / "file-link.md")
+    monkeypatch.setenv("HOME", str(folder_link))
+    assert sent(Path("~/file-link.md")) == str(real / "file-link.md")
