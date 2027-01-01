@@ -1,4 +1,4 @@
-"""Smoke test: the file-details refresh through REST, MCP and the CLI on a real server (S39).
+"""Smoke tests: the file-details refresh (S39) and the reindex (S1, S2) through REST, MCP and the CLI on a real server.
 
 Real ``archon-search serve`` subprocess with real models (``smoke_server``). The collection has its own unique name and
 is deleted again, so the shared ``smoke`` collection is left as it was.
@@ -99,9 +99,14 @@ def _rest_refresh(server: SmokeServer, collection: str, body: dict[str, Any]) ->
 
 def _cli_refresh(server: SmokeServer, collection: str, *options: str) -> dict[str, Any]:
     """``archon-search collection reindex-metadata ... --wait --json``: the finished job on stdout and exit 0."""
+    return json.loads(_cli(server, "reindex-metadata", collection, *options, "--wait", "--json").stdout)
+
+
+def _cli(server: SmokeServer, *arguments: str) -> subprocess.CompletedProcess[str]:
+    """``archon-search collection ...`` against *server*; it must exit 0."""
     completed = subprocess.run(
         [
-            "uv", "run", "archon-search", "collection", "reindex-metadata", collection, *options, "--wait", "--json",
+            "uv", "run", "archon-search", "collection", *arguments,
             "--api-url", server.base_url, "--api-key", server.api_key,
         ],
         capture_output=True,
@@ -110,7 +115,7 @@ def _cli_refresh(server: SmokeServer, collection: str, *options: str) -> dict[st
         check=False,
     )
     assert completed.returncode == 0, f"stdout={completed.stdout!r} stderr={completed.stderr!r}"
-    return json.loads(completed.stdout)
+    return completed
 
 
 @contextmanager
@@ -132,6 +137,69 @@ def _tagged_collection(server: SmokeServer, collection: str, folder: Path) -> It
             f"{server.base_url}/collections/{collection}", headers=_headers(server), timeout=_HTTP_TIMEOUT_S
         )
         assert deleted.status_code in (200, 204, 404), deleted.text
+
+
+async def _mcp_reindex(server: SmokeServer, collection: str) -> dict[str, Any]:
+    """``reindex_collection`` answers a job ticket; waits over REST, then reads the ended job with ``get_job``."""
+    transport = StreamableHttpTransport(f"{server.base_url}/mcp/", headers=_headers(server))
+    async with Client(transport, timeout=_MCP_CALL_TIMEOUT_S, init_timeout=_MCP_CALL_TIMEOUT_S) as mcp:
+        ticket = (await mcp.call_tool("reindex_collection", {"collection": collection})).structured_content
+        assert ticket and "job_id" in ticket, ticket  # a refusal is one ``{error, code}`` dict
+        _wait_for_job(server, ticket["job_id"])
+        job = (await mcp.call_tool("get_job", {"job_id": ticket["job_id"]})).structured_content
+    gc.collect()
+    assert job is not None
+    return job
+
+
+def _add_collection(server: SmokeServer, folder: Path) -> None:
+    """*folder* added as a collection named after it, so it is the collection's configured source folder."""
+    response = httpx.post(
+        f"{server.base_url}/collections/", json={"path": str(folder)}, headers=_headers(server), timeout=_HTTP_TIMEOUT_S
+    )
+    assert response.status_code == 202, response.text
+    job = _wait_for_job(server, response.json()["job_id"])
+    assert job["status"] == "DONE", job
+
+
+def _rest_reindex(server: SmokeServer, collection: str) -> dict[str, Any]:
+    response = httpx.post(
+        f"{server.base_url}/collections/{collection}/reindex", headers=_headers(server), timeout=_HTTP_TIMEOUT_S
+    )
+    assert response.status_code == 202, response.text
+    return _wait_for_job(server, response.json()["job_id"])
+
+
+async def test_smoke_reindex_onARunningServer_realModels(smoke_server, tmp_path) -> None:
+    """S1, S2: an agent, a REST client and a CLI operator reindex the same folder with the real model and read the same
+    job; tags and expiry dates survive the re-read."""
+    collection = f"smoke_reindex_{uuid.uuid4().hex[:8]}"  # the name the server derives from the folder
+    folder = tmp_path.resolve() / collection
+    folder.mkdir()
+    for name, text in _TEXTS.items():
+        (folder / name).write_text(text)
+    paths = [str(folder / name) for name in _TEXTS]
+    counts = {"unit": "files", "succeeded": len(paths), "failed": 0}
+    line = f"Reindex complete for '{collection}': {len(paths)} files succeeded, 0 failed."
+    _add_collection(smoke_server, folder)
+
+    with _tagged_collection(smoke_server, collection, folder):
+        before = _details(smoke_server, collection, paths)
+        expiries = _expiries(smoke_server, collection)
+
+        jobs = [await _mcp_reindex(smoke_server, collection), _rest_reindex(smoke_server, collection)]
+        jobs.append(json.loads(_cli(smoke_server, "reindex", collection, "--wait", "--json").stdout))
+        for job in jobs:
+            assert (job["status"], job["result"], job["error"]) == ("DONE", counts, None), job
+        assert line in _cli(smoke_server, "reindex", collection, "--wait").stdout.splitlines()
+
+        # Every file was read again (``_details`` finds each by a real-model search), with its tags and expiry date.
+        after = _details(smoke_server, collection, paths)
+        for path in paths:
+            assert after[path]["indexed_at"] > before[path]["indexed_at"], path
+            assert after[path]["ingested_by"] == "reindex", path
+            assert after[path]["scopes"] == before[path]["scopes"] == sorted(_SCOPES), path
+        assert _expiries(smoke_server, collection) == expiries
 
 
 async def test_smoke_refreshMetadata_onARunningServer(smoke_server, tmp_path) -> None:

@@ -436,7 +436,7 @@ flowchart LR
     - Tests
         - #e2e_test — `test_e2e_killedMidSwitch_startRestoresOldVectors_searchWorks` — S35
 
-- [ ] **T-9** — Record the roadmap S17 smoke pass and the manual checklist #tester-role
+- [x] **T-9** — Record the roadmap S17 smoke pass and the manual checklist #tester-role
     - — · 6.0h
     - needs T-4, T-5, T-6, T-7, T-8 · completes S1, S2, S3, S39
     - Extend the smoke `test_reindex.py` of T-3; results go into a new `test_reindex_manual_checklist.md` in [tests/integration](../../../tests/integration).
