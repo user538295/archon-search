@@ -259,7 +259,7 @@ flowchart LR
         - #integration_test — `test_restIngest_pathAndSizeRefusals_likeMcp` — S12, S20, S23; missing path still leaves a failed job (S21)
         - #integration_test — `test_oversizedBody_refusedOnRestAndMcp` — S29
 
-- [ ] **BE-11** — Take `glob_pattern` on REST, store it, replay it on retry and key maintenance by it #backend-role
+- [x] **BE-11** — Take `glob_pattern` on REST, store it, replay it on retry and key maintenance by it #backend-role
     - Interface Adapter (with Entity and Frameworks & Drivers) · 6.0h
     - needs BE-10 · completes C2, C3, S6, S8, S9, S40, S41, S42, S45
     - `IngestOptions` in [types.py](../../../archon_search/types.py); [store.py](../../../archon_search/jobs/store.py) of the job store loads it and leaves the key out when empty; `_retry_key` and `latest` in [maintenance_loop.py](../../../archon_search/jobs/maintenance_loop.py); the dispatcher in [routes_jobs.py](../../../archon_search/server/routes_jobs.py). Regenerate the [REST C3 OpenAPI file](../../../tsp_contract/15_ingest-c3-rest-ingest.openapi.yaml) only if the contract changed.

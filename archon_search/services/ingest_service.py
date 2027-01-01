@@ -417,6 +417,7 @@ def _ingest_options(command: IngestCommand) -> IngestOptions | None:
         ingested_by=command.ingested_by,
         chunk_ttl_seconds=command.chunk_ttl_seconds,
         chunk_scopes=None if command.chunk_scopes is None else tuple(command.chunk_scopes),
+        glob_pattern=command.glob_pattern,
     )
 
 

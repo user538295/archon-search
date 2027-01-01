@@ -27,13 +27,15 @@ class IngestOptions:
 
     ``submitted_path`` is the caller's raw ``path`` (the job's ``source_path`` holds its resolution), so a retry's
     not-found error echoes what the caller sent; the rest are the request's ``ingested_by`` (``X-Ingested-By``),
-    ``chunk_ttl_seconds`` and ``chunk_scopes``.
+    ``chunk_ttl_seconds``, ``chunk_scopes`` and folder ``glob_pattern`` (``None``: every file; the jobs file then has
+    no key for it).
     """
 
     submitted_path: str
     ingested_by: str
     chunk_ttl_seconds: int | None = None
     chunk_scopes: tuple[str, ...] | None = None
+    glob_pattern: str | None = None
 
 
 @dataclass

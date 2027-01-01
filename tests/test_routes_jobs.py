@@ -20,6 +20,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.datastructures import State
 
+from archon_search._path_safety import PathUnsafeError
 from archon_search._types import IngestResult
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import MaintenanceConfig, SearchConfig
@@ -3448,17 +3449,42 @@ def test_delete_job_records_the_cancel_request_off_the_wire(
     assert (rows[job.job_id]["status"], rows[job.job_id]["cancel_requested"]) == (JobStatus.CANCELLING.value, True)
 
 
-def test_retry_dispatcher_rejects_invalid_persisted_options(tmp_path: Path) -> None:
-    """Options that no longer validate as an ``IngestRequest`` raise from the dispatcher (MaintenanceLoop then
-    writes the job FAILED) and spawn no task."""
+@pytest.mark.parametrize(
+    ("changes", "refusal"),
+    [
+        ({"chunk_ttl_seconds": 0}, ValidationError),
+        ({"glob_pattern": "../*.md"}, PathUnsafeError),
+        ({"glob_pattern": ""}, PathUnsafeError),
+    ],
+    ids=["ttl-out-of-range", "unsafe-pattern", "empty-pattern"],
+)
+def test_retry_dispatcher_rejects_invalid_persisted_options(
+    tmp_path: Path, changes: dict[str, Any], refusal: type[Exception]
+) -> None:
+    """Options POST /ingest would refuse raise from the dispatcher (MaintenanceLoop then writes the job FAILED) and
+    spawn no task."""
     store = JobStore(path=tmp_path / "jobs.json")
-    job = _create_retry_job(store, options=replace(_RETRY_OPTIONS, chunk_ttl_seconds=0))
+    job = _create_retry_job(store, options=replace(_RETRY_OPTIONS, **changes))
     state = _retry_app_state(store, ingest_pipeline=AsyncMock())
 
-    with pytest.raises(ValidationError):
+    with pytest.raises(refusal):
         make_retry_dispatcher(state)(job)
 
     assert state._background_tasks == set()
+
+
+@pytest.mark.anyio
+async def test_retry_dispatcher_reads_a_stored_every_file_pattern_as_none(tmp_path: Path) -> None:
+    """``**/*`` is no pattern, so a retry of it never refuses a path that is not a folder."""
+    store = JobStore(path=tmp_path / "jobs.json")
+    job = _create_retry_job(store, options=replace(_RETRY_OPTIONS, glob_pattern="**/*"))
+    state = _retry_app_state(store)
+    state.collection_runtime = MagicMock(run_ingest=AsyncMock())
+
+    await _run_dispatched(state, job)
+
+    ((ingest, _lock), _) = state.collection_runtime.run_ingest.call_args
+    assert ingest.ingest.command.glob_pattern is None
 
 
 def test_retry_dispatcher_rejects_a_job_without_ingest_options(tmp_path: Path) -> None:

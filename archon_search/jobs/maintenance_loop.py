@@ -29,7 +29,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from archon_search._durable_io import atomic_write_json, ensure_private_dir
 from archon_search.constants import (
@@ -50,7 +50,7 @@ from archon_search.types import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable
+    from collections.abc import Awaitable, Callable, Mapping
 
     from archon_search.config import GraphConfig, MaintenanceConfig
     from archon_search.graph_store import GraphStore
@@ -112,9 +112,19 @@ _EMPTY_STATE: dict[str, Any] = {
 }
 
 
-def _retry_key(job: IngestJob) -> str:
-    """The failed-ingest retry key, ``{namespace}/{collection}/{source_path}``."""
-    return f"{job.namespace}/{job.collection}/{job.source_path}"
+class _RetryKey(NamedTuple):
+    """What the failed-ingest retry groups jobs by; ``glob_pattern`` is ``None`` for an ingest without one."""
+
+    namespace: str
+    collection: str
+    source_path: str
+    glob_pattern: str | None
+
+
+def _retry_key(job: IngestJob) -> _RetryKey:
+    """The failed-ingest retry key; the folder pattern the ingest was made with is part of it."""
+    pattern = None if job.ingest_options is None else job.ingest_options.glob_pattern
+    return _RetryKey(job.namespace, job.collection, job.source_path, pattern)
 
 
 def _unretriable_reason(job: IngestJob) -> str | None:
@@ -155,6 +165,17 @@ def _created_at(job: IngestJob) -> datetime | None:
     return created if created.tzinfo is not None else None
 
 
+def _lineage(jobs: list[IngestJob], *, count_expired: bool = False) -> list[tuple[datetime, IngestJob]]:
+    """The jobs of *jobs* that settle a retry key (``_supersedes``; with *count_expired* also the FAILED_EXPIRED ones)
+    and have a usable ``created_at``, each with it."""
+    return [
+        (created, job)
+        for job in jobs
+        if (_supersedes(job) or (count_expired and job.status == JobStatus.FAILED_EXPIRED))
+        and (created := _created_at(job)) is not None
+    ]
+
+
 @dataclass(frozen=True)
 class _RetryKeyHistory:
     """What the jobs of one retry key say about retrying it.
@@ -162,14 +183,16 @@ class _RetryKeyHistory:
     The key's lineage is its jobs that settle it (``_supersedes``): an outcome of the work, an outstanding try, or a
     client's cancel; other CANCELLED, CANCELLING and FAILED_EXPIRED jobs settle nothing and are left out.
     ``latest``: the newest lineage job — on equal ``created_at`` a non-FAILED job wins, then the greater ``job_id``, so
-    the choice is deterministic. ``origin_created``: when the retry chain began — the newest lineage job a client or
-    backup submitted (``source`` other than ``"maintenance"``; the retries descend from it), else the oldest lineage
-    job — so ``retry_max_age_hours`` bounds the whole chain, not each retry. Jobs whose ``created_at`` is unusable
-    (``_created_at``) are ignored; ``None`` when none is left. ``failed``: every FAILED base ``IngestJob`` of the key,
-    which ending the chain expires together. ``attempts_used``: the highest ``retry_count`` among the key's
-    maintenance retries created since ``origin_created``, whatever their status — every retry of the current
-    submission uses its attempt, even one a shutdown cancelled — so ``retry_max_attempts`` is a hard bound; 0 when
-    there is none.
+    the choice is deterministic. For a key with a folder pattern, ``latest`` also counts the jobs of the same path
+    without one, which cover every pattern: their lineage, and their FAILED_EXPIRED jobs, so that a newer one still
+    settles the pattern after its own chain ended. Nothing else crosses keys. ``origin_created``: when the retry chain
+    began — the newest lineage job a client or backup submitted (``source`` other than ``"maintenance"``; the retries
+    descend from it), else the oldest lineage job — so ``retry_max_age_hours`` bounds the whole chain, not each retry.
+    Jobs whose ``created_at`` is unusable (``_created_at``) are ignored; ``None`` when none is left. ``failed``: every
+    FAILED base ``IngestJob`` of the key, which ending the chain expires together. ``attempts_used``: the highest
+    ``retry_count`` among the key's maintenance retries created since ``origin_created``, whatever their status — every
+    retry of the current submission uses its attempt, even one a shutdown cancelled — so ``retry_max_attempts`` is a
+    hard bound; 0 when there is none.
     """
 
     latest: IngestJob | None
@@ -178,14 +201,17 @@ class _RetryKeyHistory:
     attempts_used: int
 
     @classmethod
-    def of(cls, key_jobs: list[IngestJob]) -> _RetryKeyHistory:
-        lineage = [
-            (created, job)
-            for job in key_jobs
-            if _supersedes(job) and (created := _created_at(job)) is not None
-        ]
+    def of(cls, key: _RetryKey, jobs_by_key: Mapping[_RetryKey, list[IngestJob]]) -> _RetryKeyHistory:
+        """The history of *key*, one of the keys of *jobs_by_key*."""
+        key_jobs = jobs_by_key[key]
+        lineage = _lineage(key_jobs)
+        covering = []
+        if key.glob_pattern is not None:
+            covering = _lineage(jobs_by_key.get(key._replace(glob_pattern=None), []), count_expired=True)
         latest = max(
-            lineage, key=lambda pair: (pair[0], pair[1].status != JobStatus.FAILED, pair[1].job_id), default=None
+            lineage + covering,
+            key=lambda pair: (pair[0], pair[1].status != JobStatus.FAILED, pair[1].job_id),
+            default=None,
         )
         requested = [created for created, job in lineage if job.source != "maintenance"]
         origin = max(requested) if requested else min((created for created, _ in lineage), default=None)
@@ -1177,7 +1203,7 @@ class MaintenanceLoop:
         (``_RetryKeyHistory.attempts_used``), so a new submission starts a new chain with the full
         ``retry_max_attempts``.
 
-        Algorithm, per retry key ``{namespace}/{collection}/{source_path}``
+        Algorithm, per retry key ``(namespace, collection, source_path, glob_pattern)``
         (``_RetryKeyHistory`` summarises the key's jobs):
         1. Consider only FAILED base IngestJobs (``is_base_ingest``: not subclasses like ExportJob/MigrationJob);
            skip jobs where source_path == '' (pre-D5, inline and POST /collections/ ingests — log DEBUG) and
@@ -1186,7 +1212,9 @@ class MaintenanceLoop:
            newer retry is outstanding (PENDING/RUNNING) or settled (DONE/FAILED), or a client
            cancelled a newer job (``cancel_requested``). It is not marked seen, so the key's latest
            FAILED job is handled in the same pass; it stays FAILED until that chain ends (step 3)
-           or the job store evicts it.
+           or the job store evicts it. A job with a folder pattern is also superseded by a newer job
+           of the path without one, even after that job's chain ended (FAILED_EXPIRED): it stays
+           FAILED until the job store evicts it.
         3. The key's latest FAILED job is retried or its chain ends (``_retry_or_end_chain``).
         4. Deduplicate: only ONE transition/re-enqueue per unique retry_key per pass.
         """
@@ -1195,18 +1223,18 @@ class MaintenanceLoop:
 
         all_jobs: list[Any] = self._job_store.list()
 
-        jobs_by_key: dict[str, list[Any]] = defaultdict(list)
+        jobs_by_key: dict[_RetryKey, list[Any]] = defaultdict(list)
         for job in all_jobs:
             if job.source_path:
                 jobs_by_key[_retry_key(job)].append(job)
-        histories = {key: _RetryKeyHistory.of(key_jobs) for key, key_jobs in jobs_by_key.items()}
+        histories = {key: _RetryKeyHistory.of(key, jobs_by_key) for key in jobs_by_key}
 
         now = datetime.now(UTC)
         # retry_max_age_hours=0 puts the cutoff at now, so every job is aged out: retry is disabled.
         cutoff = now - timedelta(hours=self._config.retry_max_age_hours)
 
         retried_collections: set[str] = set()
-        seen_keys: set[str] = set()
+        seen_keys: set[_RetryKey] = set()
 
         for job in all_jobs:
             if not is_base_ingest(job) or job.status != JobStatus.FAILED:
@@ -1290,7 +1318,7 @@ class MaintenanceLoop:
         the job stays FAILED for the next pass; a rejected transition (already handled or evicted) is logged at
         DEBUG."""
         logger.warning(
-            "MaintenanceLoop: FAILED job %s for %s in %s/%s %s; transitioning the path's %d FAILED job(s) to "
+            "MaintenanceLoop: FAILED job %s for %s in %s/%s %s; transitioning its retry key's %d FAILED job(s) to "
             "FAILED_EXPIRED",
             job.job_id, job.source_path, job.namespace, job.collection, reason, len(history.failed),
         )

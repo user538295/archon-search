@@ -20,6 +20,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 from fastapi.testclient import TestClient
@@ -196,3 +197,40 @@ def test_failed_ingest_retry_keeps_the_requests_chunk_scopes(
         items = docs.json()["items"]
         assert items, f"retry wrote no document: {docs.json()}"
         assert [item["scopes"] for item in items] == [["team-a"]]
+
+
+def test_maintenanceRetry_replaysPattern_neverRetriesText(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A failed folder ingest is retried with its pattern (S40); a failed prepared-text ingest has nothing stored to
+    retry and stays as it is (S42)."""
+    col = "patterned-retry-col"
+    folder = tmp_path / "folder"
+    with make_real_app(tmp_path, monkeypatch, maintenance_enabled=True) as (client, _cfg, api_key):
+        headers = _auth(api_key)
+        job_store = client.app.state.job_store
+
+        def fail(**request: Any) -> IngestJob:
+            resp = client.post("/ingest", json={"collection": col, **request}, headers=headers)
+            assert resp.status_code == 202, f"ingest POST failed: {resp.status_code} {resp.text}"
+            failed = _wait_until(lambda: _job_with_status(job_store, resp.json()["job_id"], JobStatus.FAILED))
+            assert failed is not None, f"precondition: the ingest must fail, got {job_store.get(resp.json()['job_id'])}"
+            return failed
+
+        with monkeypatch.context() as broken:
+            broken.setattr(client.app.state.pipeline, "ingest_documents", AsyncMock(side_effect=RuntimeError("boom")))
+            text_job = fail(documents=[{"text": "sent text", "source_path": "/virtual/a.md"}])
+        folder_job = fail(path=str(folder), glob_pattern="*.md")
+        folder.mkdir()
+        (folder / "wanted.md").write_text("The retry must ingest this quokka document.\n")
+        (folder / "other.txt").write_text("The retry must leave this one out.\n")
+
+        _run_maintenance_pass(client, headers)
+        retry = _wait_for_done_retry(job_store)
+
+        assert retry.ingest_options == folder_job.ingest_options
+        assert retry.ingest_options.glob_pattern == "*.md"
+        docs = client.get(f"/collections/{col}/documents", headers=headers).json()
+        assert [Path(item["source_path"]).name for item in docs["items"]] == ["wanted.md"]
+        assert job_store.get(text_job.job_id).status == JobStatus.FAILED

@@ -843,6 +843,32 @@ def test_jobs_without_ingest_options_are_written_without_the_key(tmp_path: Path)
     assert all("ingest_options" not in row for row in rows)
 
 
+def test_storedOptions_oldRowLoads_noKeyWithoutPattern(tmp_path: Path) -> None:
+    """A row saved before ``glob_pattern`` loads with its options; only a job with a pattern stores the key, so an
+    older server still reads every other row (S41)."""
+    jobs_path = tmp_path / "jobs.json"
+    now = datetime.now(UTC).isoformat()
+    old_row = {"job_id": "old", "status": "FAILED", "created_at": now, "updated_at": now, "result": None,
+               "error": None, "ingest_options": {"submitted_path": "~/docs", "ingested_by": "cli"}}
+    jobs_path.write_text(json.dumps([old_row]))
+
+    store = JobStore(path=jobs_path)
+    old = store.get("old")
+    assert old is not None and old.ingest_options == IngestOptions(submitted_path="~/docs", ingested_by="cli")
+    assert old.ingest_options.glob_pattern is None
+
+    plain = store.create(path="/data/docs", collection="docs", ingest_options=old.ingest_options)
+    patterned_options = IngestOptions(submitted_path="~/docs", ingested_by="cli", glob_pattern="*.md")
+    patterned = store.create(path="/data/docs", collection="docs", ingest_options=patterned_options)
+
+    rows = {row["job_id"]: row["ingest_options"] for row in json.loads(jobs_path.read_text())}
+    assert "glob_pattern" not in rows["old"]
+    assert "glob_pattern" not in rows[plain.job_id]
+    assert rows[patterned.job_id]["glob_pattern"] == "*.md"
+    reloaded = JobStore(path=jobs_path).get(patterned.job_id)
+    assert reloaded is not None and reloaded.ingest_options == patterned_options
+
+
 @pytest.mark.parametrize("job_type", [None, "reindex"], ids=["ingest", "reindex"])
 def test_load_recovers_pending_job_as_failed_not_started(tmp_path: Path, job_type: str | None) -> None:
     """A base ingest or reindex job still PENDING at load never started, and no task of this process runs it (only
@@ -1226,6 +1252,7 @@ def test_find_active_collection_job_never_returns_the_excluded_job(tmp_path: Pat
         {"submitted_path": "~/a.md", "ingested_by": "cli", "chunk_scopes": "team-a"},
         {"submitted_path": "~/a.md", "ingested_by": "cli", "chunk_scopes": ["team-a", 7]},
         {"submitted_path": "~/a.md", "ingested_by": "cli", "chunk_scopes": [["team-a"]]},
+        {"submitted_path": "~/a.md", "ingested_by": "cli", "glob_pattern": ["*.md"]},
         {"submitted_path": "~/a.md", "ingested_by": "cli", "chunk_ttl_seconds": "3600"},
         {"submitted_path": "~/a.md", "ingested_by": "cli", "chunk_ttl_seconds": True},
         {"submitted_path": 7, "ingested_by": "cli"},
@@ -1233,7 +1260,8 @@ def test_find_active_collection_job_never_returns_the_excluded_job(tmp_path: Pat
     ],
     ids=[
         "not-an-object", "unknown-key", "missing-key", "scopes-a-string", "scopes-non-string-item",
-        "scopes-nested-list", "ttl-a-string", "ttl-a-bool", "submitted-path-not-a-string", "ingested-by-not-a-string",
+        "scopes-nested-list", "glob-not-a-string", "ttl-a-string", "ttl-a-bool", "submitted-path-not-a-string",
+        "ingested-by-not-a-string",
     ],
 )
 def test_load_drops_one_rows_unusable_ingest_options_and_keeps_the_file(

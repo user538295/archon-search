@@ -8,6 +8,22 @@
 
 ## Changelog
 
+### [next release] — `POST /ingest` takes `glob_pattern` for a folder, and a retry repeats it (2027-01-01)
+
+**Surface**: REST `POST /ingest` and its OpenAPI operation; maintenance retries and the jobs file.
+
+**What changed:**
+
+- **New optional `glob_pattern`** narrows a folder `path` (`null`, absent and `**/*` mean every file). A server that predates it ignores the field and loads the whole folder. With `documents` or a file `path` it is `422` (`glob_pattern applies to a directory path only`); an unsafe one is `400` (`glob_pattern is unsafe: <reason>`). A refused request creates no job.
+- **Maintenance retries** of a failed folder ingest use the pattern of the original request. A later success with another pattern no longer settles the failure; one without a pattern still does.
+- **Downgrade**: the jobs file stores the pattern only when there is one. An older server drops the stored options of a job that has one, so it never retries that job.
+
+**Migration**: none for existing requests. Regenerate clients built from the OpenAPI document to send `glob_pattern`.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `POST /ingest` refuses requests it used to accept: no `path` or `documents`, both, an empty list, and collection names that cannot be stored (2027-01-01)
 
 **Surface**: REST `POST /ingest` and its OpenAPI operation.

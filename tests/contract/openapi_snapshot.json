@@ -2397,6 +2397,17 @@
             ],
             "title": "Documents"
           },
+          "glob_pattern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Glob Pattern"
+          },
           "ingested_by": {
             "default": "http",
             "title": "Ingested By",
@@ -7062,7 +7073,7 @@
                 }
               }
             },
-            "description": "Ingest path failed safety validation"
+            "description": "Ingest path or glob_pattern failed safety validation"
           },
           "401": {
             "content": {

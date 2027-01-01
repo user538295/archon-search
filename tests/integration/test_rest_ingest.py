@@ -154,6 +154,43 @@ def test_restIngest_newRefusals_422StringDetail_noJob(tmp_path: Path, monkeypatc
         assert _jobs(client) == []
 
 
+def test_restPattern_folderOnly_refusedWithFileOrDocuments(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    folder = tmp_path / "folder"
+    (folder / "sub").mkdir(parents=True)
+    (folder / "a.md").write_text("alpha text\n")
+    (folder / "sub" / "b.md").write_text("beta text\n")
+    (folder / "c.txt").write_text("gamma text\n")
+    file = folder / "a.md"
+    with make_real_app(tmp_path, monkeypatch) as (client, _, key):
+
+        def post(body: dict[str, Any]) -> Any:
+            return client.post("/ingest", json=body, headers=_auth(key))
+
+        response = post({"collection": "narrowed", "path": str(folder), "glob_pattern": "**/*.md"})
+        assert response.status_code == 202, response.text
+        job = _wait_terminal(client, key, response.json()["job_id"])
+        assert "file_results" not in job["result"], job
+        listed = client.get("/collections/narrowed/documents", headers=_auth(key)).json()["items"]
+        assert sorted(Path(item["source_path"]).name for item in listed) == ["a.md", "b.md"]
+        assert client.app.state.job_store.get(job["job_id"]).ingest_options.glob_pattern == "**/*.md"
+
+        # "every file" is no pattern, so a single file takes it.
+        response = post({"collection": "single", "path": str(file), "glob_pattern": "**/*"})
+        assert response.status_code == 202, response.text
+        job = _wait_terminal(client, key, response.json()["job_id"])
+        assert job["status"] == "DONE" and "file_results" not in job["result"], job
+        assert _documents(client, key, "single") == 1
+
+        jobs = len(_jobs(client))
+        needs_folder = (422, {"detail": "glob_pattern applies to a directory path only"})
+        for content in ({"path": str(file)}, {"documents": [{"text": "x", "source_path": "/virtual/a.md"}]}):
+            refused = post({"collection": "docs", "glob_pattern": "*.md", **content})
+            assert (refused.status_code, refused.json()) == needs_folder, content
+        unsafe = post({"collection": "docs", "path": str(folder), "glob_pattern": "../*.md"})
+        assert (unsafe.status_code, unsafe.json()) == (400, {"detail": "glob_pattern is unsafe: contains_dotdot"})
+        assert len(_jobs(client)) == jobs
+
+
 def test_restIngest_storedDunderName_stillLoads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with make_real_app(tmp_path, monkeypatch) as (client, cfg, key):
         store = client.app.state.search_store

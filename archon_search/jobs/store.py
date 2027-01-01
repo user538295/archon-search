@@ -180,6 +180,8 @@ def _ingest_options_from_json(job_id: object, raw: object) -> IngestOptions | No
         options = IngestOptions(**{**raw, "chunk_scopes": tuple(scopes) if scopes is not None else None})
         if not isinstance(options.submitted_path, str) or not isinstance(options.ingested_by, str):
             raise TypeError("submitted_path or ingested_by is not a string")
+        if options.glob_pattern is not None and not isinstance(options.glob_pattern, str):
+            raise TypeError("glob_pattern is not a string")
         ttl = options.chunk_ttl_seconds
         if ttl is not None and (isinstance(ttl, bool) or not isinstance(ttl, int)):
             raise TypeError("chunk_ttl_seconds is not an integer")
@@ -711,9 +713,12 @@ class JobStore:
             for job in self._jobs.values():
                 item = dataclasses.asdict(job)
                 item["status"] = item["status"].value if hasattr(item["status"], "value") else item["status"]
-                # A row without options / a cancel request keeps the shape it had before those fields existed.
+                # A row without options / a pattern / a cancel request keeps the shape it had before those fields
+                # existed, so an older server still reads it.
                 if item["ingest_options"] is None:
                     del item["ingest_options"]
+                elif item["ingest_options"]["glob_pattern"] is None:
+                    del item["ingest_options"]["glob_pattern"]
                 for flag in ("cancel_requested", "cancelled_before_start"):
                     if not item[flag]:
                         del item[flag]

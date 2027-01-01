@@ -16,6 +16,7 @@ from pydantic import (
 )
 from starlette.datastructures import State
 
+from archon_search._path_safety import validate_glob_pattern
 from archon_search.config import SearchConfig, resolve_active_model
 from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
@@ -115,6 +116,7 @@ class IngestRequest(BaseModel):
     collection: str
     path: str | None = None
     documents: list[IngestDocument] | None = None
+    glob_pattern: str | None = None
     ingested_by: str = "http"
     # E2a BE-4: optional per-request TTL and scope tags forwarded to the pipeline.
     chunk_ttl_seconds: int | None = None
@@ -377,7 +379,7 @@ _ERROR_400_401 = {
     401: {"model": ErrorDetail},
 }
 _INGEST_ERRORS: dict[int | str, dict[str, Any]] = {
-    400: {"model": ErrorDetail, "description": "Ingest path failed safety validation"},
+    400: {"model": ErrorDetail, "description": "Ingest path or glob_pattern failed safety validation"},
     401: {"model": ErrorDetail},
     413: {
         "model": CodedErrorDetail | ErrorDetail,
@@ -444,6 +446,7 @@ def _ingest_command(body: IngestRequest) -> IngestCommand:
         path_kind="any",
         path=body.path,
         documents=documents,
+        glob_pattern=body.glob_pattern,
         chunk_ttl_seconds=body.chunk_ttl_seconds,
         chunk_scopes=body.chunk_scopes,
     )
@@ -494,12 +497,13 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
     """Build ``MaintenanceLoop``'s ``dispatch_retry``: it runs an already-created PENDING path ``IngestJob`` (a retry).
 
     The job runs through POST /ingest's own task, through ``CollectionRuntime.run_ingest``, on the request the original ingest made — its ``ingest_options``:
-    ``path`` as submitted (resolved: the job's ``source_path``), ``ingested_by``, ``chunk_ttl_seconds`` and
-    ``chunk_scopes`` — with the same collection lock, PENDING -> RUNNING claim and sanitized terminal status
+    ``path`` as submitted (resolved: the job's ``source_path``), ``glob_pattern``, ``ingested_by``,
+    ``chunk_ttl_seconds`` and ``chunk_scopes`` — with the same collection lock, PENDING -> RUNNING claim and
+    sanitized terminal status
     (``_run_maintenance_retry``). *app_state* is read when a job is dispatched, so the dispatcher may be built before
     the lifespan wires its dependencies. Raises ``ValueError`` for a job without ``ingest_options`` (it is never run
-    with request defaults, which would drop its scopes) and ``pydantic.ValidationError`` when the options no longer
-    validate as an ``IngestRequest``.
+    with request defaults, which would drop its scopes), ``pydantic.ValidationError`` when the options no longer
+    validate as an ``IngestRequest`` and ``PathUnsafeError`` when the stored ``glob_pattern`` is unsafe.
     """
 
     def dispatch_retry(job: IngestJob) -> None:
@@ -509,11 +513,15 @@ def make_retry_dispatcher(app_state: State) -> Callable[[IngestJob], None]:
         body = IngestRequest(
             collection=job.collection,
             path=options.submitted_path,
+            glob_pattern=options.glob_pattern,
             ingested_by=options.ingested_by,
             chunk_ttl_seconds=options.chunk_ttl_seconds,
             chunk_scopes=list(options.chunk_scopes) if options.chunk_scopes is not None else None,
         )
-        resolved = ResolvedIngest(_ingest_command(body), job.source_path)
+        command = _ingest_command(body)  # reads "**/*" as no pattern
+        if command.glob_pattern is not None:
+            validate_glob_pattern(command.glob_pattern)
+        resolved = ResolvedIngest(command, job.source_path)
         ingest = JobIngest(job.job_id, job.namespace, resolved, cancel_if_unstarted=False)
         _track_background_task(app_state, _run_maintenance_retry(app_state, ingest))
 

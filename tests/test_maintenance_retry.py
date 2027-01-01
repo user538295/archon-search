@@ -820,6 +820,91 @@ async def test_retry_crashed_row_is_expired_and_never_started_row_is_retried(tmp
 
 
 # ---------------------------------------------------------------------------
+# The folder pattern is part of the retry key
+# ---------------------------------------------------------------------------
+
+
+def _folder_job(
+    job_id: str, pattern: str | None, *, age_hours: float, status: JobStatus = JobStatus.FAILED, **fields: Any
+) -> IngestJob:
+    """A job of the folder ``/data/docs``, ingested with *pattern* (``None``: the whole folder)."""
+    options = IngestOptions(submitted_path="/data/docs", ingested_by="cli", glob_pattern=pattern)
+    return _make_failed_ingest_job(
+        "/data/docs", job_id=job_id, age_hours=age_hours, status=status, ingest_options=options, **fields
+    )
+
+
+#: Case: the folder's jobs, the patterns of the retries one pass makes, and the jobs it expires.
+_PATTERN_CASES = {
+    "another-pattern-succeeded": (
+        [_folder_job("pdf", "*.pdf", age_hours=2), _folder_job("md", "*.md", age_hours=1, status=JobStatus.DONE)],
+        ["*.pdf"], [],
+    ),
+    "unpatterned-success-settles-all": (
+        [
+            _folder_job("pdf", "*.pdf", age_hours=3),
+            _folder_job("md", "*.md", age_hours=2),
+            _folder_job("all", None, age_hours=1, status=JobStatus.DONE),
+        ],
+        [], [],
+    ),
+    "older-unpatterned-success-settles-nothing": (
+        [_folder_job("all", None, age_hours=2, status=JobStatus.DONE), _folder_job("pdf", "*.pdf", age_hours=1)],
+        ["*.pdf"], [],
+    ),
+    "patterned-success-leaves-unpatterned": (
+        [_folder_job("all", None, age_hours=2), _folder_job("md", "*.md", age_hours=1, status=JobStatus.DONE)],
+        [None], [],
+    ),
+    "attempts-stay-with-their-pattern": (
+        [
+            _folder_job("pdf", "*.pdf", age_hours=2),
+            _folder_job("md", "*.md", age_hours=1, source="maintenance", retry_count=3),
+        ],
+        ["*.pdf"], ["md"],
+    ),
+    "expired-unpatterned-still-settles-older": (
+        [
+            _folder_job("pdf", "*.pdf", age_hours=2),
+            _folder_job("all", None, age_hours=1, status=JobStatus.FAILED_EXPIRED),
+        ],
+        [], [],
+    ),
+    "failure-after-expired-unpatterned-is-retried": (
+        [
+            _folder_job("all", None, age_hours=2, status=JobStatus.FAILED_EXPIRED),
+            _folder_job("pdf", "*.pdf", age_hours=1),
+        ],
+        ["*.pdf"], [],
+    ),
+    "unpatterned-chain-end-expires-no-pattern": (
+        [
+            _folder_job("pdf", "*.pdf", age_hours=2),
+            _folder_job("all", None, age_hours=1, source="maintenance", retry_count=3),
+        ],
+        [], ["all"],
+    ),
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("jobs", "retried", "expired"), _PATTERN_CASES.values(), ids=_PATTERN_CASES.keys())
+async def test_retryKey_patternsSeparate_unpatternedSuccessSettlesAll(
+    tmp_path: Path, jobs: list[IngestJob], retried: list[str | None], expired: list[str]
+) -> None:
+    """A success with one pattern does not settle a failure with another; a newer job without a pattern settles every
+    pattern of the path, also once its own chain has expired, and no chain end reaches across patterns (S45)."""
+    js = MagicMock()
+    js.list.return_value = jobs
+
+    loop = _make_loop(tmp_path, job_store=js)
+    await loop._run_failed_ingest_retry({})
+
+    assert [c.kwargs["ingest_options"].glob_pattern for c in js.create.call_args_list] == retried
+    assert _expired_ids(js) == expired
+
+
+# ---------------------------------------------------------------------------
 # [maintenance].exclude, chain expiry, age window
 # ---------------------------------------------------------------------------
 
