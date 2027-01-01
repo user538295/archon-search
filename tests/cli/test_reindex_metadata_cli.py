@@ -11,11 +11,14 @@ Tests:
 - test_refreshCli_refusalsPrintServerText_exit1: 404 / 409 / 503 → the server's text (with retry-after), exit 1
 - test_refreshCli_nameEncoded_slashOrEmptySendsNothing: name sent as one segment; "a/b" and "" send nothing
 - test_reindex_metadata_202_without_job_id_exits_1: 202 without job_id → unexpected-response line, exit 1
+- test_refreshCli_json_ticketAndFinishedJob_stdoutOnlyJson: --json → ticket, with --wait the finished job; progress on stderr
+- test_refreshCli_json_failedRefusedPollFailure_exitCodes: FAILED/CANCELLED job, refusal, failed poll, Ctrl-C under --json
 - test_reindex_metadata_generic_http_error_exits_1: non-ConnectError HTTPError → "Error contacting", exit 1
 - test_reindex_metadata_wait_exits_1_on_failed: FAILED job → exit 1, no completion marker
 """
 from __future__ import annotations
 
+import json
 from unittest.mock import MagicMock, patch
 
 import httpx
@@ -382,3 +385,52 @@ def test_reindex_metadata_202_without_job_id_exits_1() -> None:
 
     assert (result.exit_code, result.stdout) == (1, "")
     assert result.stderr == "Error: server returned unexpected response: expected a job_id\n"
+
+
+# ---------------------------------------------------------------------------
+# --json
+# ---------------------------------------------------------------------------
+
+_TICKET = {"job_id": "job-rm-json", "status": "RUNNING"}
+
+
+def _invoke_json(*flags: str, post: MagicMock, polls: list | None = None):
+    with (
+        patch("archon_search.cli.collection.httpx.post", return_value=post),
+        patch("archon_search.cli._helpers.httpx.get", side_effect=polls or []),
+        patch("archon_search.cli._helpers.time.sleep"),
+    ):
+        return CliRunner().invoke(collection, ["reindex-metadata", "my-col", "--json", *flags, "--api-key", "test-key"])
+
+
+def test_refreshCli_json_ticketAndFinishedJob_stdoutOnlyJson() -> None:
+    """stdout is one JSON document: the ticket without --wait, the finished job with it."""
+    submitted = _invoke_json(post=_mock_response(202, _TICKET))
+    assert (submitted.exit_code, json.loads(submitted.stdout), submitted.stderr) == (0, _TICKET, "")
+
+    running = _job_response("RUNNING", progress={"phase": "reindex", "processed": 3, "total": 10})
+    done = _job_response("DONE", result={"processed": 10, "warnings": ["file X missing"]})
+    waited = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[running, done])
+    assert (waited.exit_code, json.loads(waited.stdout)) == (0, done.json())
+    assert waited.stderr == "reindex: 3/10\n"
+
+
+def test_refreshCli_json_failedRefusedPollFailure_exitCodes() -> None:
+    """Only success exits 0; the finished job or, when polling fails or stops, the ticket is still on stdout."""
+    for status in ("FAILED", "CANCELLED"):
+        job = _mock_response(200, {"job_id": "job-rm-json", "status": status, "error": "internal error"})
+        result = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[job])
+        assert (result.exit_code, json.loads(result.stdout)) == (1, job.json()), status
+        assert result.stderr == f"Job {status}: internal error\n"
+
+    refused = _invoke_json("--wait", post=_mock_response(409, {"detail": "metadata reindex already in progress"}))
+    assert (refused.exit_code, refused.stdout) == (1, "")
+    assert refused.stderr == "Error: metadata reindex already in progress\n"
+
+    unpolled = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[httpx.ReadTimeout("timed out")])
+    assert (unpolled.exit_code, json.loads(unpolled.stdout)) == (1, _TICKET)
+    assert unpolled.stderr == "Error polling job: timed out\n"
+
+    interrupted = _invoke_json("--wait", post=_mock_response(202, _TICKET), polls=[KeyboardInterrupt()])
+    assert (interrupted.exit_code, json.loads(interrupted.stdout)) == (0, _TICKET)
+    assert "Polling stopped" in interrupted.stderr

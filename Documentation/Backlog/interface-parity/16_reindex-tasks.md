@@ -208,7 +208,7 @@ flowchart LR
         - #unit_test — `test_refreshCli_refusalsPrintServerText_exit1` — `404`, `409`, `503` with `Retry-After`
         - #unit_test — `test_refreshCli_nameEncoded_slashOrEmptySendsNothing`
 
-- [ ] **FE-2** — Add `--json` to `collection reindex-metadata` through one submit-and-follow helper #frontend-role
+- [x] **FE-2** — Add `--json` to `collection reindex-metadata` through one submit-and-follow helper #frontend-role
     - Presentation · 4.0h
     - needs FE-1 · completes C6, S44, S45
     - Follow `collection add` in [collection.py](../../../archon_search/cli/collection.py): `_poll_job_to_end` then `_exit_unless_done` in place of `_poll_job`; progress on stderr; ticket printed when polling fails or is interrupted.

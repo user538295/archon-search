@@ -127,6 +127,53 @@ def list_cmd(api_url: str, api_key: str | None, as_json: bool) -> None:
             )
 
 
+def _submit_and_follow(
+    base_url: str,
+    path: str,
+    body: dict | None,
+    headers: dict[str, str],
+    *,
+    ticket_keys: tuple[str, ...] = ("job_id",),
+    submitted: Callable[[dict], None],
+    wait_flag: bool,
+    as_json: bool,
+) -> tuple[dict, dict]:
+    """POST a job-starting request and, with *wait_flag*, follow the job; return ``(ticket, finished job)``.
+
+    The job is ``{}`` when not waiting and when polling stopped before the job ended. A refusal and a ticket without
+    the string *ticket_keys* exit 1. ``submitted`` prints the ticket's lines without ``as_json``. With ``as_json``
+    stdout holds only the finished job, or the ticket when there is none (also when polling fails); progress goes to
+    stderr. A job that ended other than DONE exits 1, after the JSON.
+    """
+    resp = _send_or_exit(
+        base_url,
+        lambda: httpx.post(f"{base_url}{path}", json=body, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S),
+    )
+    if resp.status_code != 202:
+        click.echo(_error_message(resp), err=True)
+        raise SystemExit(1)
+
+    ticket = _object_body_or_exit(resp)
+    if not all(isinstance(ticket.get(key), str) for key in ticket_keys):
+        _unexpected_shape_exit(" and ".join(f"a {key}" for key in ticket_keys))
+    if not as_json:
+        submitted(ticket)
+
+    job: dict = {}
+    if wait_flag:
+        progress = (lambda line: click.echo(line, err=True)) if as_json else None
+        try:
+            job = _poll_job_to_end(ticket["job_id"], base_url, headers, echo=progress)
+        except SystemExit:  # polling failed: the caller still gets the ticket of the job that goes on
+            if as_json:
+                _echo_json(ticket)
+            raise
+    if as_json:
+        _echo_json(job or ticket)
+    _exit_unless_done(job)
+    return ticket, job
+
+
 @collection.command("add")
 @click.argument("path")
 @click.option("--model", default=None, help="Embedding model of the new collection (default: the server's).")
@@ -155,43 +202,23 @@ def add(path: str, model: str | None, wait_flag: bool, api_url: str, api_key: st
     headers = {"Authorization": f"Bearer {key}", "X-Ingested-By": "cli"}
     base_url = api_url.rstrip("/")
 
-    resp = _send_or_exit(
+    def submitted(ticket: dict) -> None:
+        job_id = _shown(ticket["job_id"])
+        click.echo(f"Add collection job submitted: {job_id}. Collection: '{_shown(ticket['collection'])}'")
+        click.echo(f"Track progress with: archon-search jobs show {job_id}")
+
+    ticket, job = _submit_and_follow(
         base_url,
-        lambda: httpx.post(
-            f"{base_url}/collections/",
-            json={"path": path, **_given(embedding_model=model)},
-            headers=headers,
-            timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S,
-        ),
+        "/collections/",
+        {"path": path, **_given(embedding_model=model)},
+        headers,
+        ticket_keys=("job_id", "collection"),
+        submitted=submitted,
+        wait_flag=wait_flag,
+        as_json=as_json,
     )
-    if resp.status_code != 202:
-        click.echo(_error_message(resp), err=True)
-        raise SystemExit(1)
-
-    ticket = _object_body_or_exit(resp)
-    job_id = ticket.get("job_id")
-    collection_name = ticket.get("collection")
-    if not isinstance(job_id, str) or not isinstance(collection_name, str):
-        _unexpected_shape_exit("a job_id and a collection")
-    if not as_json:
-        click.echo(f"Add collection job submitted: {_shown(job_id)}. Collection: '{_shown(collection_name)}'")
-        click.echo(f"Track progress with: archon-search jobs show {_shown(job_id)}")
-
-    # Empty when not waiting, and when polling stopped before the job ended.
-    job: dict = {}
-    if wait_flag:
-        progress = (lambda line: click.echo(line, err=True)) if as_json else None
-        try:
-            job = _poll_job_to_end(job_id, base_url, headers, echo=progress)
-        except SystemExit:  # polling failed: the caller still gets the ticket of the job that goes on
-            if as_json:
-                _echo_json(ticket)
-            raise
-    if as_json:
-        _echo_json(job or ticket)
-    _exit_unless_done(job)
     if job and not as_json:
-        click.echo(f"Collection '{_shown(collection_name)}' ingested successfully.")
+        click.echo(f"Collection '{_shown(ticket['collection'])}' ingested successfully.")
 
 
 @collection.command("remove")
@@ -742,6 +769,7 @@ def describe(name: str | None, all_flag: bool, wait_flag: bool, api_url: str, ap
     default=None,
     help="API key (falls back to ARCHON_SEARCH_API_KEY env var or the key file).",
 )
+@click.option("--json", "as_json", is_flag=True, default=False, help="Print the REST body as JSON.")
 def reindex_metadata_cmd(
     collection_name: str,
     dry_run: bool,
@@ -749,6 +777,7 @@ def reindex_metadata_cmd(
     wait_flag: bool,
     api_url: str,
     api_key: str | None,
+    as_json: bool,
 ) -> None:
     """Backfill metadata fields (file_type, updated_at, ingested_by) on an existing collection.
 
@@ -758,43 +787,34 @@ def reindex_metadata_cmd(
     segment = _collection_segment(collection_name)
     headers = {"Authorization": f"Bearer {_resolve_api_key(api_key)}"}
     base_url = api_url.rstrip("/")
-    resp = _send_or_exit(
+
+    def submitted(ticket: dict) -> None:
+        job_id = _shown(ticket["job_id"])
+        click.echo(f"Reindex-metadata job submitted: {job_id}. Track progress with: archon-search jobs show {job_id}")
+
+    _, job = _submit_and_follow(
         base_url,
-        lambda: httpx.post(
-            f"{base_url}/collections/{segment}/reindex-metadata",
-            json={"dry_run": dry_run, "normalize_timestamps": normalize_timestamps},
-            headers=headers,
-            timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S,
-        ),
+        f"/collections/{segment}/reindex-metadata",
+        {"dry_run": dry_run, "normalize_timestamps": normalize_timestamps},
+        headers,
+        submitted=submitted,
+        wait_flag=wait_flag,
+        as_json=as_json,
     )
-    if resp.status_code != 202:
-        click.echo(_error_message(resp), err=True)
-        raise SystemExit(1)
-
-    job_id = _object_body_or_exit(resp).get("job_id")
-    if not isinstance(job_id, str):
-        _unexpected_shape_exit("a job_id")
-    click.echo(
-        f"Reindex-metadata job submitted: {_shown(job_id)}. "
-        f"Track progress with: archon-search jobs show {_shown(job_id)}"
-    )
-
-    if wait_flag:
-        job = _poll_job(job_id, base_url, headers)
-        if job:
-            result = job.get("result") or {}
-            click.echo(
-                f"Reindex-metadata complete for '{_clean(collection_name)}'. "
-                f"processed={result.get('processed', 0)}, "
-                f"updated={result.get('updated', 0)}, "
-                f"skipped={result.get('skipped', 0)}, "
-                f"ts_normalized={result.get('ts_normalized', 0)}"
-            )
-            warnings = result.get("warnings") or []
-            if warnings:
-                click.echo("warnings:")
-                for w in warnings:
-                    click.echo(f"  - {_shown(w)}")
+    if job and not as_json:
+        result = job.get("result") or {}
+        click.echo(
+            f"Reindex-metadata complete for '{_clean(collection_name)}'. "
+            f"processed={result.get('processed', 0)}, "
+            f"updated={result.get('updated', 0)}, "
+            f"skipped={result.get('skipped', 0)}, "
+            f"ts_normalized={result.get('ts_normalized', 0)}"
+        )
+        warnings = result.get("warnings") or []
+        if warnings:
+            click.echo("warnings:")
+            for w in warnings:
+                click.echo(f"  - {_shown(w)}")
 
 
 @collection.command("migrate")
