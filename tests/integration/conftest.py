@@ -22,8 +22,11 @@ call async pipeline/store methods directly without going through TestClient.
 """
 from __future__ import annotations
 
+import asyncio
+import itertools
 import json
 import sys
+import threading
 import time
 import types
 from collections.abc import Iterator
@@ -689,3 +692,70 @@ def install_k8s_synonym_graph_stub(monkeypatch: pytest.MonkeyPatch) -> None:
         entities=[("K8s", "system"), ("Kubernetes", "system")],
         content_aware=True,
     )
+
+
+# ---------------------------------------------------------------------------
+# Holding a write, and an MCP caller that goes away mid-call (real-socket e2e tests).
+# ---------------------------------------------------------------------------
+
+_HELD_POLL_SECONDS = 0.05
+#: The MCP protocol that has no sessions: each request carries its version, and a disconnect cancels the tool.
+MCP_SESSIONLESS_PROTOCOL = "2026-07-28"
+
+
+def hold_pipeline_write(
+    monkeypatch: pytest.MonkeyPatch, method: str, number: int = 1
+) -> tuple[threading.Event, threading.Event]:
+    """Stop the *number*-th ``SearchPipeline.<method>`` call from now until the second event is set; the first event says
+    the call is held."""
+    from archon_search.pipeline import SearchPipeline
+
+    entered, release = threading.Event(), threading.Event()
+    write = getattr(SearchPipeline, method)
+    calls = itertools.count(1)
+
+    async def held_write(self: SearchPipeline, *args: Any, **kwargs: Any) -> Any:
+        if next(calls) == number:
+            entered.set()
+            while not release.is_set():
+                await asyncio.sleep(_HELD_POLL_SECONDS)
+        return await write(self, *args, **kwargs)
+
+    monkeypatch.setattr(SearchPipeline, method, held_write)
+    return entered, release
+
+
+def signal_sessionless_call_end(monkeypatch: pytest.MonkeyPatch) -> threading.Event:
+    """Set when the server is through with a sessionless ``tools/call``, any cancel of its tool delivered.
+
+    Only those requests carry ``Mcp-Name``.
+    """
+    from archon_search.server.mcp_disconnect import CancelMcpToolOnDisconnectMiddleware
+
+    ended = threading.Event()
+    handle = CancelMcpToolOnDisconnectMiddleware.__call__
+
+    async def spy(self: Any, scope: Any, receive: Any, send: Any) -> None:
+        await handle(self, scope, receive, send)
+        if any(name == b"mcp-name" for name, _ in scope.get("headers", ())):
+            ended.set()
+
+    monkeypatch.setattr(CancelMcpToolOnDisconnectMiddleware, "__call__", spy)
+    return ended
+
+
+def mcp_sessionless_request(token: str, params: dict[str, Any], request_id: int) -> tuple[dict, dict]:
+    """``(body, headers)`` of one sessionless ``tools/call`` with *params* (``name``, ``arguments``, ``_meta``)."""
+    meta = {
+        **params.get("_meta", {}),
+        "io.modelcontextprotocol/protocolVersion": MCP_SESSIONLESS_PROTOCOL,
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    body = {"jsonrpc": "2.0", "id": request_id, "method": "tools/call", "params": {**params, "_meta": meta}}
+    headers = {
+        **mcp_headers(token),
+        "MCP-Protocol-Version": MCP_SESSIONLESS_PROTOCOL,
+        "Mcp-Method": "tools/call",
+        "Mcp-Name": params["name"],
+    }
+    return body, headers

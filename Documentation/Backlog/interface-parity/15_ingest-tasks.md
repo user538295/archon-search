@@ -202,7 +202,7 @@ flowchart LR
     - Tests
         - #unit_test — `test_mcpFactories_takeNoDefaultCollection`
 
-- [ ] **T-2** — e2e: MCP refusals, slot limit, disconnect and recorded interface #tester-role
+- [x] **T-2** — e2e: MCP refusals, slot limit, disconnect and recorded interface #tester-role
     - — · 6.0h
     - needs BE-5 · completes S18, S30, S33, S38
     - New files `test_ingest_refusals_e2e.py` and `test_ingest_disconnect_e2e.py` in [tests/integration](../../../tests/integration); the socket server of [_uvicorn_server.py](../../../tests/_uvicorn_server.py).
