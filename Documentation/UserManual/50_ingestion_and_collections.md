@@ -296,6 +296,8 @@ archon-search collection reindex-metadata docs --wait
 
 - `--dry-run` — report processed/updated/skipped counts without writing.
 - `--normalize-timestamps` / `--no-normalize-timestamps` (default on) — rewrite `indexed_at`/`updated_at` to fixed-width UTC.
+- `--json` — print the REST body on stdout: the finished job with `--wait`, otherwise the job ticket. Progress and errors go to stderr.
+- A refusal prints `Error: <the server's reason>` and exits `1`; a job that did not end `DONE` also exits `1`. MCP clients use the `reindex_metadata` tool.
 - A rebuild already in progress returns **409**. See [`55_chunk_metadata_and_enrichment.md`](./55_chunk_metadata_and_enrichment.md) for what these fields drive.
 
 ### `archon-search collection migrate <name>`

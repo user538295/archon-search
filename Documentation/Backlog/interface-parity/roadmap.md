@@ -84,7 +84,7 @@ S5 comes before every slice that returns a job (S16-S24): MCP clients need a way
 
 - [x] **S16 Ingest**: converge (D1, D6). REST, MCP and `ingest` load server files and prepared text through one `IngestService` by the same rules; MCP gains `ingest_documents` and requires a collection, the CLI gains `--documents`, `--glob-pattern`, `--ttl` and `--scope`, REST gains `glob_pattern`, every item not added is listed, and the MCP ingest tools and `add_collection` record `ingested_by` `"mcp"`. [Brief](./15_ingest-brief.md), [Plan](./15_ingest-team-plan.md), [Tasks](./15_ingest-tasks.md)
 - [ ] **S17 Reindex**: MCP new.
-- [ ] **S18 Reindex metadata**: MCP new.
+- [x] **S18 Reindex metadata**: MCP new. The file-details refresh runs on `ReindexService` for REST, the MCP tool `reindex_metadata` and `collection reindex-metadata`, which gains `--json` and prints the server's refusal texts. [Brief](./16_reindex-brief.md), [Plan](./16_reindex-team-plan.md), [Tasks](./16_reindex-tasks.md)
 - [ ] **S19 Migrate (with pending)**: MCP new.
 - [ ] **S20 Export**: converge.
 - [ ] **S21 Import**: converge.

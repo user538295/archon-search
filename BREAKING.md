@@ -8,6 +8,23 @@
 
 ## Changelog
 
+### [next release] — The MCP tool `reindex_metadata`, and `collection reindex-metadata` prints the server's reason and takes `--json` (2027-01-01)
+
+**Surface**: the tool list of `/mcp`; CLI `archon-search collection reindex-metadata`.
+
+**What changed:**
+
+- **New MCP tool `reindex_metadata`** (`collection`, `dry_run`, `normalize_timestamps`) refreshes a collection's file details with the rules of `POST /collections/{name}/reindex-metadata` and returns the job. The server's tool count goes from 30 to 31 (26 to 27 without a key store). REST requests and answers are unchanged.
+- **A refused CLI request prints the server's reason**, `Error: <detail>`, and exits `1` as before. A `404` printed `Error: collection '<name>' not found.`; a status other than `404` and `409` printed `Error: server returned <status>: <body>`.
+- **The collection name is sent as one URL path segment**: a name with `/` is reported as not found and an empty one refused, both without a request. Control characters in what the command prints are replaced by spaces. A `202` answer without a job id now exits `1` with `Error: server returned unexpected response: expected a job_id`.
+- **New `--json`** prints the REST body on stdout: the finished job with `--wait`, otherwise the ticket; progress goes to stderr.
+
+**Migration**: let MCP clients that pin the tool list accept the new tool, and change scripts that match the old error lines.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — An ingest job lists every item that was not added, with its path and reason (2027-01-01)
 
 **Surface**: the `result` of an ingest job on REST `GET /jobs` and `GET /jobs/{job_id}` and on the MCP tools `list_jobs`, `get_job`, `resume_job` and `cancel_job`, for jobs of `POST /ingest`, of an added folder and of a maintenance retry.

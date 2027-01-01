@@ -148,7 +148,10 @@ Flags (`archon_search/cli/collection.py`):
 - `--dry-run` — report counts, write nothing.
 - `--normalize-timestamps / --no-normalize-timestamps` — rewrite `indexed_at` / `updated_at` to fixed-width UTC (default on).
 - `--wait` — poll until the job finishes.
+- `--json` — print the REST body on stdout: the finished job with `--wait`, otherwise the job ticket. Progress and errors go to stderr.
 - `--api-url` / `--api-key` — target server and credentials.
+
+A refused request prints `Error: <the server's reason>` and exits `1`; with `--wait`, a job that did not end `DONE` also exits `1`.
 
 Or drive the endpoint directly:
 
@@ -161,6 +164,8 @@ curl -s -X POST \
 ```
 
 The route runs asynchronously as a `MetadataReindexJob` and returns `202` with a job ID; track it via [Jobs and async operations](100_jobs_and_async_operations.md). A `409` means a metadata reindex is already in progress for that collection.
+
+An MCP client uses the `reindex_metadata` tool (`collection`, `dry_run`, `normalize_timestamps`), with the same rules: it returns the job, which `get_job` follows and which cannot be cancelled. A preview and a real run count in chunks.
 
 Note: `reindex-metadata` backfills the **core** fields only. The structural / page / code enrichment fields (`_heading`, `_page_start`, `_symbol_type`, …) are computed at chunk time — the only way to add them to an already-ingested collection is to re-ingest.
 

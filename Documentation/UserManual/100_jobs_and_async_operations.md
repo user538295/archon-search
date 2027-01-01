@@ -23,7 +23,7 @@ Operations that run as jobs:
 | Ingest a file or directory | `archon-search ingest` | `POST /ingest` |
 | Add a collection | `archon-search collection add` | `POST /collections/` |
 | Reindex (re-embed) a collection | `archon-search collection reindex` | `POST /collections/{name}/reindex` |
-| Reindex metadata only | `archon-search collection reindex-metadata` | `POST /collections/{name}/reindex-metadata` |
+| Reindex metadata only | `archon-search collection reindex-metadata` (MCP tool `reindex_metadata`) | `POST /collections/{name}/reindex-metadata` |
 | Apply a schema migration | `archon-search collection migrate` | `POST /collections/{name}/migrate` |
 | Sync pinned collections | `archon-search sync` | `POST /sync` (admin key only) |
 | Export a collection | `archon-search export` | `POST /collections/{name}/export` |

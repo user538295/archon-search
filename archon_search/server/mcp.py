@@ -1255,9 +1255,10 @@ def create_app(
         """Refresh the file details (file type, update time, ingester) stored for a collection, as a job.
 
         The answer is the job: follow it with ``get_job`` until it ends, then read ``result`` (counted in chunks).
-        ``dry_run`` previews without writing; ``normalize_timestamps`` rewrites stored dates into one fixed format.
-        The job cannot be cancelled. A collection you cannot see is ``not_found``; ``conflict`` means a refresh of it is
-        already running, ``store_busy`` that you retry later.
+        ``dry_run`` previews without writing and always reports ``updated`` 0, so it does not say what would change;
+        ``normalize_timestamps`` rewrites stored dates into one fixed format. The job cannot be cancelled.
+        A collection you cannot see is ``not_found``; ``conflict`` means a refresh of it is already running,
+        ``store_busy`` that you retry later.
         """
         identity = _get_request_identity()
         try:

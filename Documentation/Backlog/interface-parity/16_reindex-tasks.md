@@ -224,7 +224,7 @@ flowchart LR
     - Tests
         - #e2e_test — `test_e2e_cliRefreshJson_successRefusalFailedJob` — with and without `--wait`
 
-- [ ] **T-3** — Record the roadmap S18 smoke pass, write its documents and tick the roadmap #tester-role
+- [x] **T-3** — Record the roadmap S18 smoke pass, write its documents and tick the roadmap #tester-role
     - — · 4.0h
     - needs T-1, T-2 · completes S39
     - Release gate of roadmap S18.
