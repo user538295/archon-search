@@ -6185,7 +6185,7 @@
     },
     "/collections/{name}/reindex": {
       "post": {
-        "description": "Start a reindex job for an existing collection. 404 if not found.",
+        "description": "Start a reindex job for a collection: its source folder is read again, in the pending model if a model change\nwaits. The finished job's ``result`` is ``{unit, succeeded, failed}``.",
         "operationId": "reindex_collection_collections__name__reindex_post",
         "parameters": [
           {
@@ -6243,11 +6243,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
+                  "$ref": "#/components/schemas/ErrorDetail"
                 }
               }
             },
-            "description": "Validation Error"
+            "description": "Nothing to reindex: the folder has never been indexed, or the collection has no source folder and no pending model change"
           },
           "500": {
             "content": {
@@ -6257,7 +6257,7 @@
                 }
               }
             },
-            "description": "Creating the reindex job or recording it on the collection meta failed (body {\"detail\": \"internal error\"})"
+            "description": "Saving the reindex job, recording it on the collection meta or starting its task failed (body {\"detail\": \"internal error\"})"
           },
           "503": {
             "content": {
@@ -6267,7 +6267,7 @@
                 }
               }
             },
-            "description": "Service not ready \u2014 the embedder cache, pipeline or search store is not initialised (body {\"detail\": \"service not ready\"}). Store busy (code store_busy): the collection lock was not acquired in time"
+            "description": "Service not ready \u2014 the embedder cache, pipeline or search store is not initialised (body {\"detail\": \"service not ready\"}). Store busy (code store_busy): the collection lock was not acquired in time, or a metadata reindex that writes is running"
           }
         },
         "security": [

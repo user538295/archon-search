@@ -224,9 +224,17 @@ def build_ingest_service_from_state(state: Any) -> IngestService:
 def build_reindex_service_from_state(state: Any) -> ReindexService:
     """Build a :class:`ReindexService` from an application state object (``request.app.state``), read afresh on every call.
 
-    ``search_store``, ``config``, ``job_store`` and ``collection_runtime`` are required.
+    ``search_store``, ``config``, ``job_store`` and ``collection_runtime`` are required. ``pipeline`` and
+    ``embedder_cache``, ``None`` until the server is ready, are needed by a reindex only.
     """
-    return ReindexService(state.search_store, state.config, state.job_store, state.collection_runtime)
+    return ReindexService(
+        state.search_store,
+        state.config,
+        state.job_store,
+        state.collection_runtime,
+        pipeline=getattr(state, "pipeline", None),
+        embedder_cache=getattr(state, "embedder_cache", None),
+    )
 
 
 def build_documents_service(

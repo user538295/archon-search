@@ -98,7 +98,7 @@ _RUNNING_OR_CANCELLING = frozenset({JobStatus.RUNNING, JobStatus.CANCELLING})
 #: write that lands after a drop and is not made on a row read under the lock re-inserts the dropped collection:
 #: - ``IngestJob`` (base ingest only): its dispatch path releases the lock right after marking the job RUNNING and
 #:   keeps writing. PENDING is excluded — the lock covers it (see ``JobStore.find_active_collection_job``).
-#: - ``ReindexJob``: ``_reindex_task`` writes through ``pipeline.ingest_directory`` (lock per ``ingest_chunks``
+#: - ``ReindexJob``: ``ReindexService`` writes through ``pipeline.ingest_directory`` (lock per ``ingest_chunks``
 #:   call; ``ensure_collection`` re-creates a dropped table and meta row). PENDING too: the task holds no lock
 #:   while it loads the embedder before its PENDING -> RUNNING claim. POST /collections/{name}/reindex creates it
 #:   PENDING under the lock; one left PENDING by a restart is failed at load (``JobStore._load``).

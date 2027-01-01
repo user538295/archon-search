@@ -17,7 +17,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-import archon_search.server.routes_collections as _routes_collections
+from archon_search.services.reindex_service import ReindexService
 from archon_search.sync import path_to_collection_name
 from archon_search.types import JobStatus
 from tests.integration.conftest import ingest_file_via_path, make_real_app, search
@@ -160,9 +160,8 @@ def test_reindex_task_vectors_intact_after_failure(
 ) -> None:
     """When pipeline.ingest_directory raises, active_embedding_model stays at model-A.
 
-    Uses the REAL _reindex_task so its failure-handling code (lines 269-288 in
-    routes_jobs.py) actually runs: catches the exception, marks job FAILED, and
-    does NOT touch active_embedding_model.
+    Uses the real reindex job so its failure handling actually runs: it catches the
+    exception, marks the job FAILED, and does NOT touch active_embedding_model.
 
     Flow:
     1. Ingest with the default model (model-A).
@@ -200,7 +199,7 @@ def test_reindex_task_vectors_intact_after_failure(
         assert patch_resp.status_code == 200
         assert patch_resp.json()["needs_reindex"] is True
 
-        # Patch pipeline.ingest_directory to raise — the REAL _reindex_task runs and
+        # Patch pipeline.ingest_directory to raise — the real reindex job runs and
         # its exception handler marks the job FAILED without touching active_embedding_model.
         # monkeypatch.setattr is used instead of a `with` context so the mock persists
         # until test teardown, guaranteeing it is in effect when the background asyncio
@@ -215,7 +214,7 @@ def test_reindex_task_vectors_intact_after_failure(
         assert reindex_resp.status_code == 202
         job_id = reindex_resp.json()["job_id"]
 
-        # Poll until terminal — expect FAILED (real _reindex_task marks FAILED on exception).
+        # Poll until terminal — expect FAILED (the real job marks FAILED on exception).
         final = _poll_job_until_terminal(client, job_id, api_key)
         assert final["status"] == "FAILED", (
             f"expected job status FAILED after ingest_directory raised, got: {final['status']}"
@@ -276,7 +275,7 @@ def test_search_remains_available_during_reindex_and_model_updates_after_done(
     Flow:
     1. Ingest documents.  Assert 200 search.
     2. PATCH to set model-B as pending.
-    3. Replace _reindex_task with a slow version that signals started_event and
+    3. Replace the job's body with a slow version that signals started_event and
        then waits for release_event inside a thread (non-blocking for event loop).
     4. POST reindex.
     5. Wait for started_event (task has begun).
@@ -298,13 +297,10 @@ def test_search_remains_available_during_reindex_and_model_updates_after_done(
     started_event = threading.Event()
     release_event = threading.Event()
 
-    async def _slow_reindex_task(**kwargs):
+    async def _slow_reindex_task(service: ReindexService, job, folder):
         """Slow reindex: signals started, waits for release (in thread pool), marks DONE."""
-        job_id = kwargs["job_id"]
-        job_store = kwargs["job_store"]
-        store = kwargs["store"]
-        collection = kwargs["collection"]
-        namespace = kwargs.get("namespace", "default")
+        job_id, job_store, store = job.job_id, service._job_store, service._search_store
+        collection, namespace = job.collection, job.namespace
 
         job_store.update(job_id, status=JobStatus.RUNNING)
         started_event.set()
@@ -343,12 +339,8 @@ def test_search_remains_available_during_reindex_and_model_updates_after_done(
         assert patch_resp.status_code == 200
         assert patch_resp.json()["needs_reindex"] is True
 
-        # Install slow _reindex_task and POST reindex.
-        with patch.object(
-            _routes_collections,
-            "_reindex_task",
-            side_effect=_slow_reindex_task,
-        ):
+        # Install the slow job body and POST reindex.
+        with patch.object(ReindexService, "_run_reindex", new=_slow_reindex_task):
             reindex_resp = client.post(
                 f"/collections/{col_name}/reindex",
                 headers=_auth(api_key),
@@ -407,7 +399,7 @@ def test_reindex_409_when_already_in_progress(
 ) -> None:
     """POST /reindex returns 409 while a reindex job is already RUNNING.
 
-    Uses a slow _reindex_task (same pattern as Test 3) to hold the job in
+    Uses a slow job body (same pattern as Test 3) to hold the job in
     RUNNING state, then issues a second POST and asserts 409.
     """
     col_dir = tmp_path / "col-409"
@@ -420,12 +412,9 @@ def test_reindex_409_when_already_in_progress(
     started_event = threading.Event()
     release_event = threading.Event()
 
-    async def _blocking_reindex_task(**kwargs):
-        job_id = kwargs["job_id"]
-        job_store = kwargs["job_store"]
-        store = kwargs["store"]
-        collection = kwargs["collection"]
-        namespace = kwargs.get("namespace", "default")
+    async def _blocking_reindex_task(service: ReindexService, job, folder):
+        job_id, job_store, store = job.job_id, service._job_store, service._search_store
+        collection, namespace = job.collection, job.namespace
 
         job_store.update(job_id, status=JobStatus.RUNNING)
         started_event.set()
@@ -452,11 +441,7 @@ def test_reindex_409_when_already_in_progress(
         )
 
         # Start first reindex (slow).
-        with patch.object(
-            _routes_collections,
-            "_reindex_task",
-            side_effect=_blocking_reindex_task,
-        ):
+        with patch.object(ReindexService, "_run_reindex", new=_blocking_reindex_task):
             first_resp = client.post(
                 f"/collections/{col_name}/reindex",
                 headers=_auth(api_key),

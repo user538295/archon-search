@@ -6,12 +6,8 @@ Third assertion of the S22 reindex scenario (see backlog
 appear in ``archon-search collection list``. Reindex re-embeds the corpus; it
 must never drop the collection's table or ``CollectionMeta`` row.
 
-Pins the invariant end-to-end: real app + real single-file ingest, drive the
+Pins the invariant end-to-end: real app + a configured folder, drive the
 reindex job to a terminal state, then assert the collection is STILL listed.
-The reindex is run against an empty working directory so the meta-only
-collection's ``Path("")`` glob root resolves to a directory with no files —
-the job completes as a no-op re-embed (which is the path that must preserve
-the collection), rather than re-globbing the pytest CWD.
 """
 from __future__ import annotations
 
@@ -19,6 +15,7 @@ import time
 
 import pytest
 
+from archon_search.sync import path_to_collection_name
 from tests.integration.conftest import ingest_file_via_path, make_real_app
 
 
@@ -30,23 +27,21 @@ def _collection_names(client, api_key: str) -> list[str]:
 
 @pytest.mark.integration
 def test_reindex_does_not_remove_collection(tmp_path, monkeypatch) -> None:
-    doc = tmp_path / "single.md"
+    folder = tmp_path / "single-docs"
+    folder.mkdir()
+    doc = folder / "single.md"
     doc.write_text("# Single\nThis is a standalone document about semantic search.\n")
 
-    # Meta-only collections resolve their reindex glob root to Path("") == CWD;
-    # point CWD at an empty dir so the reindex is a clean no-op re-embed.
-    workdir = tmp_path / "work"
-    workdir.mkdir()
-    monkeypatch.chdir(workdir)
-
-    with make_real_app(tmp_path, monkeypatch) as (client, _cfg, api_key):
+    with make_real_app(tmp_path, monkeypatch) as (client, cfg, api_key):
+        cfg.collections.append(str(folder))
+        name = path_to_collection_name(str(folder))
         headers = {"Authorization": f"Bearer {api_key}"}
-        ingest_file_via_path(client, "single-docs", str(doc), api_key=api_key)
+        ingest_file_via_path(client, name, str(doc), api_key=api_key)
 
         # Guard against vacuity: the collection is listed BEFORE reindex.
-        assert "single-docs" in _collection_names(client, api_key)
+        assert name in _collection_names(client, api_key)
 
-        resp = client.post("/collections/single-docs/reindex", headers=headers)
+        resp = client.post(f"/collections/{name}/reindex", headers=headers)
         assert resp.status_code == 202, resp.text
         job_id = resp.json()["job_id"]
 
@@ -63,4 +58,4 @@ def test_reindex_does_not_remove_collection(tmp_path, monkeypatch) -> None:
         assert status == "DONE", f"reindex did not complete: {status}"
 
         # The invariant: reindex did NOT remove the collection — still listed.
-        assert "single-docs" in _collection_names(client, api_key)
+        assert name in _collection_names(client, api_key)

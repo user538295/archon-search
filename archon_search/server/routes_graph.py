@@ -138,8 +138,8 @@ async def _community_rebuild_task(
          ``CommunityDependencyError``, else ``COMMUNITY_REBUILD_FAILED_DETAIL``.
 
     BE-5: on every terminal exit (DONE and FAILED), actively clears
-    ``CollectionMeta.community_rebuild_job_id`` (mirrors ``_reindex_task``'s
-    pattern, ``routes_jobs.py``). The clear is wrapped in its own
+    ``CollectionMeta.community_rebuild_job_id`` (mirrors the reindex job of
+    ``ReindexService``). The clear is wrapped in its own
     ``try/except Exception`` so a clear failure logs and is swallowed, never
     crashing the task -- the lazy clear in the route's guard is the fallback
     that unwedges the collection if this active clear never runs (S16).

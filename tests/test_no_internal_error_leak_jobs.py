@@ -46,18 +46,20 @@ from archon_search.server.routes_graph import (
     COMMUNITY_REBUILD_FAILED_DETAIL,
     _community_rebuild_task,
 )
-from archon_search.server.routes_jobs import (
-    REINDEX_FAILED_DETAIL,
-    IngestRequest,
-    _reindex_task,
-)
+from archon_search.server.routes_jobs import IngestRequest
 from archon_search.services.ingest_job import INGEST_FAILED_DETAIL
 from archon_search.services.reindex_service import (
     METADATA_REINDEX_FAILED_DETAIL,
+    REINDEX_FAILED_DETAIL,
     ReindexService,
 )
 from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
-from archon_search.types import JobStatus, MigrationKind, MigrationSpec
+from archon_search.types import (
+    JobStatus,
+    MigrationKind,
+    MigrationSpec,
+    ReindexJob,
+)
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._ingest_job import run_ingest_job_of
 from tests._internal_error_leak import (
@@ -102,6 +104,14 @@ def _search_store() -> MagicMock:
     return with_locked_collection_meta(store)
 
 
+async def _run_reindex(
+    job: ReindexJob, store: MagicMock, job_store: JobStore, cache: MagicMock, pipeline: MagicMock, folder: Path
+) -> None:
+    """Run the body of reindex job *job* over *folder*."""
+    service = ReindexService(store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=cache)
+    await service._run_reindex(job, str(folder))
+
+
 # ---------------------------------------------------------------------------
 # F — routes_collections background tasks
 # ---------------------------------------------------------------------------
@@ -136,7 +146,7 @@ async def test_reindex_metadata_task_failure_does_not_echo_store_error(
     store = _search_store()
     store.reindex_metadata = AsyncMock(side_effect=OSError(LANCE_MSG))
 
-    service = ReindexService(store, SearchConfig(), job_store, MagicMock())
+    service = ReindexService(store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None)
     with caplog.at_level(logging.ERROR):
         await service._run_metadata_reindex(running, normalize_timestamps=False)
 
@@ -283,9 +293,7 @@ async def test_reindex_task_meta_lookup_failure_still_marks_job_failed(
     store.get_collection_meta = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
 
     with caplog.at_level(logging.ERROR):
-        await _reindex_task(
-            job.job_id, store, job_store, _embedder_cache(), MagicMock(), _COLLECTION, _NAMESPACE, tmp_path, SearchConfig(),
-        )
+        await _run_reindex(job, store, job_store, _embedder_cache(), MagicMock(), tmp_path)
 
     assert store.get_collection_meta.await_count == 2, "resolution lookup and cleanup lookup must both run"
     _assert_failed_without_leak(job_store, job.job_id, REINDEX_FAILED_DETAIL)
@@ -300,11 +308,8 @@ async def test_reindex_task_embedder_not_ready_meta_cleanup_failure_still_marks_
     store = _search_store()
     store.get_collection_meta = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
 
-    with caplog.at_level(logging.ERROR):
-        await _reindex_task(
-            job.job_id, store, job_store, _embedder_cache(EmbedderNotReadyError("still loading")), MagicMock(),
-            _COLLECTION, _NAMESPACE, tmp_path, SearchConfig(),
-        )
+    with caplog.at_level(logging.WARNING):
+        await _run_reindex(job, store, job_store, _embedder_cache(EmbedderNotReadyError("still loading")), MagicMock(), tmp_path)
 
     store.get_collection_meta.assert_awaited_once_with(_COLLECTION, _NAMESPACE)
     _assert_failed_without_leak(job_store, job.job_id, EMBEDDER_NOT_READY_DETAIL)
@@ -319,10 +324,7 @@ async def test_reindex_task_embedder_failure_does_not_echo_embedder_error(
     cache = _embedder_cache(RuntimeError(ONNX_MSG))
 
     with caplog.at_level(logging.ERROR):
-        await _reindex_task(
-            job.job_id, _search_store(), job_store, cache, MagicMock(),
-            _COLLECTION, _NAMESPACE, tmp_path, SearchConfig(),
-        )
+        await _run_reindex(job, _search_store(), job_store, cache, MagicMock(), tmp_path)
 
     cache.get_or_load.assert_awaited_once_with(_TARGET_MODEL)
     _assert_failed_without_leak(job_store, job.job_id, REINDEX_FAILED_DETAIL)
@@ -339,10 +341,7 @@ async def test_reindex_task_ingest_failure_does_not_echo_pipeline_error(
     pipeline.ingest_directory = AsyncMock(side_effect=RuntimeError(LANCE_MSG))
 
     with caplog.at_level(logging.ERROR):
-        await _reindex_task(
-            job.job_id, _search_store(), job_store, _embedder_cache(), pipeline,
-            _COLLECTION, _NAMESPACE, tmp_path, SearchConfig(),
-        )
+        await _run_reindex(job, _search_store(), job_store, _embedder_cache(), pipeline, tmp_path)
 
     pipeline.ingest_directory.assert_awaited_once()
     _assert_failed_without_leak(job_store, job.job_id, REINDEX_FAILED_DETAIL)

@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from pathlib import Path
 from typing import assert_never
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
@@ -46,11 +45,6 @@ from archon_search.server.authz import (
     caller_identity,
     require_admin_dependency,
 )
-from archon_search.server.routes_jobs import (
-    _REINDEX_COLLECTION_LOG_CONTEXT,
-    REINDEX_FAILED_DETAIL,
-    _reindex_task,
-)
 from archon_search.server.schemas import (
     CollectionDetail,
     CollectionSummary,
@@ -74,7 +68,6 @@ from archon_search.server.schemas import (
     render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
-from archon_search.services.collection_job import create_collection_job
 from archon_search.services.collection_registry_service import (
     CollectionAddCommand,
     CollectionDeleteCommand,
@@ -95,7 +88,10 @@ from archon_search.services.documents_service import (
     DocumentsListCommand,
 )
 from archon_search.services.job_status import persist_job_status
-from archon_search.services.reindex_service import MetadataReindexCommand
+from archon_search.services.reindex_service import (
+    MetadataReindexCommand,
+    ReindexCommand,
+)
 from archon_search.services.service_error import (
     COLLECTION_DROP_FAILED_CODE,
     DOCUMENT_NOT_FOUND_DETAIL,
@@ -116,7 +112,6 @@ from archon_search.types import (
     MigrationJob,
     MigrationKind,
     MigrationSpec,
-    ReindexJob,
 )
 
 logger = logging.getLogger(__name__)
@@ -176,8 +171,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
     ``ADMIN_REQUIRED`` (``403``), ``COLLECTION_CONFLICT`` (``409``), ``COLLECTION_IN_USE`` (``503`` with
     ``Retry-After``) and ``CONFIG_PERSIST_FAILED`` and ``COLLECTION_DROP_FAILED`` (``500`` with their code); its
     ``add`` also ``INGEST_BUSY`` (``503`` ``ingest_busy``), ``PATH_UNSAFE`` (``400``) and ``ADD_FAILED`` (``500``).
-    The job creation of a reindex (``create_collection_job``) and the reindex service's metadata refresh raise
-    ``STORE_BUSY``, ``COLLECTION_CONFLICT`` (``409``) and ``JOB_STORE_WRITE_FAILED`` (``500``).
+    The reindex service's reindex and metadata refresh raise ``STORE_BUSY``, ``COLLECTION_CONFLICT`` (``409``) and
+    ``JOB_STORE_WRITE_FAILED`` (``500``), the reindex also ``VALIDATION`` (``422``).
     Every other kind is an unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
@@ -746,10 +741,17 @@ async def describe_collection(name: str, request: Request) -> JobResponse | JSON
 _ERROR_REINDEX = {
     **_ERROR_401_404,
     409: {"model": ErrorDetail, "description": "A reindex of this collection is already in progress"},
+    422: {
+        "model": ErrorDetail,
+        "description": (
+            "Nothing to reindex: the folder has never been indexed, or the collection has no source folder and no "
+            "pending model change"
+        ),
+    },
     500: {
         "model": ErrorDetail,
         "description": (
-            "Creating the reindex job or recording it on the collection meta failed "
+            "Saving the reindex job, recording it on the collection meta or starting its task failed "
             f'(body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'
         ),
     },
@@ -757,85 +759,33 @@ _ERROR_REINDEX = {
         "model": ErrorDetail,
         "description": (
             "Service not ready — the embedder cache, pipeline or search store is not initialised "
-            f'(body {{"detail": "{SERVICE_NOT_READY_DETAIL}"}}). {STORE_BUSY_503_DESCRIPTION}'
+            f'(body {{"detail": "{SERVICE_NOT_READY_DETAIL}"}}). Store busy (code store_busy): the collection lock was '
+            "not acquired in time, or a metadata reindex that writes is running"
         ),
     },
 }
 
 
-def _refuse_reindex_in_progress(job_store: JobStore, meta: CollectionMeta) -> None:
-    """Refuse a reindex while ``meta.reindex_job_id`` names a PENDING/RUNNING job (a stale pointer — job missing or
-    terminal — is overwritten by the new job's id)."""
-    if meta.reindex_job_id is None:
-        return
-    existing_job = job_store.get(meta.reindex_job_id)
-    if existing_job is not None and existing_job.status in {JobStatus.RUNNING, JobStatus.PENDING}:
-        raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, "reindex already in progress")
-
-
-def _fail_unrecorded_reindex(job_store: JobStore, job: ReindexJob, name: str, error: Exception) -> None:
-    """After the ``reindex_job_id`` write failed with *error*: log it and end *job* FAILED (best-effort, it never
-    runs)."""
-    logger.error("Failed to record the reindex job %s on collection %s", job.job_id, name, exc_info=error)
-    persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=_REINDEX_COLLECTION_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
-
-
 @router.post("/{name}/reindex", status_code=202, response_model=JobResponse, responses=_ERROR_REINDEX)
 async def reindex_collection(name: str, request: Request) -> JobResponse | JSONResponse:
-    """Start a reindex job for an existing collection. 404 if not found."""
-    config: SearchConfig = request.app.state.config
-    store: JobStore = request.app.state.job_store
-    search_store = request.app.state.search_store
-    ns: str = request.state.namespace
-
-    # Readiness is checked first, before anything is read or written: no job, no meta pointer on a 503, and no 404
-    # or 409 for a request that cannot run until the service is ready.
-    embedder_cache = getattr(request.app.state, "embedder_cache", None)
-    pipeline_obj = getattr(request.app.state, "pipeline", None)
-    service_ready = embedder_cache is not None and pipeline_obj is not None and search_store is not None
-    if not service_ready:
+    """Start a reindex job for a collection: its source folder is read again, in the pending model if a model change
+    waits. The finished job's ``result`` is ``{unit, succeeded, failed}``."""
+    # ``ReindexService.reindex`` holds the rules.
+    # Readiness is checked first: no 404 or refusal for a request that cannot run until the service is ready.
+    state = request.app.state
+    if (
+        getattr(state, "embedder_cache", None) is None
+        or getattr(state, "pipeline", None) is None
+        or state.search_store is None
+    ):
         return JSONResponse({"detail": SERVICE_NOT_READY_DETAIL}, status_code=503)
 
-    # A collection is visible (and reindexable) if it has a meta row in this namespace — which a single-file
-    # POST /ingest writes even without adding a config path (create_collection_job returns None without one: 404).
     try:
-        job = await create_collection_job(
-            search_store,
-            name,
-            ns,
-            job_store=store,
-            log_context=_REINDEX_COLLECTION_LOG_CONTEXT,
-            refuse_duplicate=lambda meta: _refuse_reindex_in_progress(store, meta),
-            create_job=lambda meta: store.create_reindex(
-                name, namespace=ns, target_embedding_model=meta.pending_embedding_model
-            ),
-            pointer_field="reindex_job_id",
-            on_pointer_write_failure=lambda job, error: _fail_unrecorded_reindex(store, job, name, error),
-        )
+        job = await build_reindex_service_from_state(state).reindex(ReindexCommand(name), caller_identity(request))
     except ServiceError as error:
         return _write_error_response(error)
     if job is None:
         raise _collection_not_found(name)
-
-    resolved = configured_collection_paths(config).get(name, "")
-    task = asyncio.create_task(
-        _reindex_task(
-            job_id=job.job_id,
-            store=search_store,
-            job_store=store,
-            embedder_cache=embedder_cache,
-            pipeline=pipeline_obj,
-            collection=name,
-            namespace=ns,
-            # None for a meta-only collection (single-file POST /ingest) with no
-            # configured source directory — the task must not re-scan the CWD.
-            collection_path=Path(resolved) if resolved else None,
-            config=config,
-        )
-    )
-    request.app.state._background_tasks.add(task)
-    task.add_done_callback(request.app.state._background_tasks.discard)
-
     return JobResponse(**job_to_dict(job))
 
 

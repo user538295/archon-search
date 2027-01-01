@@ -32,6 +32,7 @@ from archon_search.services.collection_registry_service import (
 )
 from archon_search.services.reindex_service import (
     METADATA_REINDEX_FAILED_DETAIL,
+    REINDEX_FAILED_DETAIL,
     ReindexService,
 )
 from archon_search.services.service_error import (
@@ -2362,9 +2363,9 @@ async def _never_finishing_job_task(*_args: Any, **_kwargs: Any) -> None:
 
 def _park_job_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
     """Replace the background task of every ``_LOCKED_JOB_ROUTES`` route by ``_never_finishing_job_task``."""
-    from archon_search.server import routes_collections, routes_graph
+    from archon_search.server import routes_graph
 
-    monkeypatch.setattr(routes_collections, "_reindex_task", _never_finishing_job_task)
+    monkeypatch.setattr(ReindexService, "_run_reindex", _never_finishing_job_task)
     monkeypatch.setattr(ReindexService, "_run_metadata_reindex", _never_finishing_job_task)
     monkeypatch.setattr(routes_graph, "_community_rebuild_task", _never_finishing_job_task)
 
@@ -3865,13 +3866,11 @@ def test_reindex_meta_write_failure_marks_job_failed(
 ) -> None:
     """A failing meta write after the reindex job was created → logged, 500, and the job ends FAILED
     (not PENDING) with the sanitized REINDEX_FAILED_DETAIL, no error text leaked."""
-    from archon_search.server.routes_jobs import REINDEX_FAILED_DETAIL
-
     app, search_store, name = _reindex_app(tmp_path, tmp_store)
     meta_error = RuntimeError(_SECRET_EXC_TEXT)
     search_store.update_collection_meta.side_effect = meta_error
 
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_collections"):
+    with caplog.at_level("ERROR", logger="archon_search.services.reindex_service"):
         response = _authed_client(app).post(f"/collections/{name}/reindex")
 
     assert response.status_code == 500
@@ -3879,7 +3878,7 @@ def test_reindex_meta_write_failure_marks_job_failed(
     [job] = tmp_store.list()
     assert job.status == JobStatus.FAILED
     assert job.error == REINDEX_FAILED_DETAIL
-    [record] = [r for r in caplog.records if r.getMessage().startswith("Failed to record the reindex job")]
+    [record] = [r for r in caplog.records if r.getMessage().startswith("reindex_collection: failed to record job")]
     assert record.exc_info is not None and record.exc_info[1] is meta_error
     # The pointer is written under the collection lock (not reentrant: the caller says it holds it), then released.
     assert search_store.update_collection_meta.await_args.kwargs == {"_locked_by_caller": True}
@@ -6920,7 +6919,9 @@ def _poll_reindex_job_until_terminal(
 
 def _run_refresh(job: MetadataReindexJob, job_store: JobStore, search_store: MagicMock) -> Coroutine[Any, Any, None]:
     """The body of a metadata-reindex job, as the task of ``ReindexService`` runs it."""
-    service = ReindexService(search_store, SearchConfig(), job_store, MagicMock())
+    service = ReindexService(
+        search_store, SearchConfig(), job_store, MagicMock(), pipeline=None, embedder_cache=None
+    )
     return service._run_metadata_reindex(job, normalize_timestamps=False)
 
 

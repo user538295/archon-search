@@ -13,8 +13,8 @@ from unittest.mock import AsyncMock
 import pytest
 
 from archon_search import constants
-from archon_search.server import routes_collections
 from archon_search.server._ingest_lock import STORE_BUSY_DETAIL
+from archon_search.services.reindex_service import ReindexService
 from archon_search.services.service_error import ServiceError, ServiceErrorKind
 from archon_search.store import STORE_SCHEMA_VERSION
 from tests.integration.conftest import ingest_doc, make_real_app, wait_for_job_done
@@ -71,7 +71,7 @@ def test_restPatch_refusals(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         while not release.is_set():
             await asyncio.sleep(0.01)
 
-    monkeypatch.setattr(routes_collections, "_reindex_task", held_reindex)
+    monkeypatch.setattr(ReindexService, "_run_reindex", held_reindex)
     with _added_folder(tmp_path, monkeypatch, files=1) as (client, headers):
 
         def patched(body: dict, name: str = "docs", auth: dict = headers) -> Any:

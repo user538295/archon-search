@@ -5,6 +5,7 @@ import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -18,7 +19,7 @@ from archon_search.progress import (
     IndexingStateStore,
     IndexingStatus,
 )
-from archon_search.server.routes_jobs import _reindex_task
+from archon_search.services.reindex_service import ReindexService
 from archon_search.store import SearchStore, doc_id_for_source_path
 from archon_search.sync import SearchCollectionSync
 from tests.integration.conftest import make_real_pipeline
@@ -129,9 +130,10 @@ async def test_reindexJob_keepsTagsAndDate_removedFileStaysRemoved(
             async def get_or_load(self, _model: str) -> Any:
                 return pipeline._global_embedder
 
-        await _reindex_task(
-            job.job_id, store, job_store, _Embedders(), pipeline, _COL, "default", folder, SearchConfig()
+        service = ReindexService(
+            store, SearchConfig(), job_store, MagicMock(), pipeline=pipeline, embedder_cache=_Embedders()
         )
+        await service._run_reindex(job, str(folder))
 
         assert job_store.get(job.job_id).status == JobStatus.DONE
         assert await _by_file(store) == before

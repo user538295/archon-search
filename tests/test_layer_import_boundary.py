@@ -341,7 +341,6 @@ _SERVER = f"{_PKG}/server"
 _ROUTES = f"{_PKG}.server.routes_"
 _ALLOWLIST: dict[Edge, str] = {
     Edge(f"{_SERVER}/mcp.py", f"{_ROUTES}export", Scope.MODULE_LEVEL): "takes `is_ingesting_cancel_leftover` from the export route",
-    Edge(f"{_SERVER}/routes_collections.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes job helpers from the jobs route",
 }  # the rule 2 violations left in the tree (plan C1); the list only shrinks, each slice deletes what it resolves
 
 

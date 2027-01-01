@@ -17,7 +17,7 @@ inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is
 A second check (:func:`store_call_violations`) scans only the ``resume_job`` and ``delete_job`` handler bodies of
 ``routes_jobs.py`` and the ``resume_job`` and ``cancel_job`` tool bodies of ``mcp.py`` for a job-store use: the service owns
 every ``JobStore`` call of resume and cancel. It cannot be module-wide, since both modules keep other store writes (the ingest
-and reindex tasks, the export and import tools). It matches names, not types, so a store reached under another name or inside
+retry, the export and import tools). It matches names, not types, so a store reached under another name or inside
 a helper the body calls is a blind spot.
 
 A third check (:func:`keys_name_violations`, S43; it joins the two above) scans the four handlers of ``routes_keys.py`` and the four key tool bodies of
@@ -122,7 +122,7 @@ _MCP_SCANNED_TOOLS = (
     "search", "search_with_context", "explain", "route", "list_jobs", "get_job", "resume_job", "cancel_job",
     "ingest_file", "ingest_directory", "ingest_documents",
 )
-# Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps ``_reindex_task``,
+# Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps the maintenance retry,
 # and the MCP module keeps the export and import tools, which write the store).
 _STORE_CALL_MCP_TOOLS = ("resume_job", "cancel_job")
 _STORE_CALL_ROUTE_HANDLERS = ("resume_job", "delete_job")
@@ -1338,7 +1338,7 @@ def test_scan_flags_a_store_call_in_a_new_mcp_tool_body(tmp_path: Path, tool: st
 
 
 def test_scan_ignores_store_writes_outside_the_four_bodies(tmp_path: Path) -> None:
-    # The route module keeps `_reindex_task`, the MCP module keeps `ingest_file`: all write the store.
+    # The route module keeps the maintenance retry, the MCP module keeps `ingest_file`: all write the store.
     tree = _make_tree(tmp_path, {_MCP: _MCP_WITH_OTHER_TOOLS_USING_FORBIDDEN})
     assert "job_store.update" in (tree / _ROUTES_JOBS).read_text(encoding="utf-8")
     assert "job_store.create_import" in (tree / _MCP).read_text(encoding="utf-8")

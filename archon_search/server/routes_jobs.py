@@ -4,7 +4,6 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Callable, Coroutine
-from pathlib import Path
 from typing import Any, Final, assert_never
 
 from fastapi import APIRouter, Header, Query, Request, Response
@@ -17,14 +16,7 @@ from pydantic import (
 from starlette.datastructures import State
 
 from archon_search._path_safety import validate_glob_pattern
-from archon_search.config import SearchConfig, resolve_active_model
-from archon_search.embedder_cache import (
-    EMBEDDER_NOT_READY_DETAIL,
-    EmbedderCache,
-    EmbedderNotReadyError,
-)
 from archon_search.jobs.model import IngestJob, JobStatus, job_to_dict
-from archon_search.jobs.store import JobStore
 from archon_search.server._ingest_admission import (
     INGEST_BUSY_503_DESCRIPTION,
     ingest_busy_503,
@@ -65,9 +57,6 @@ from archon_search.services.ingest_command import IngestDocument as CommandDocum
 from archon_search.services.ingest_job import INGEST_LOG_CONTEXT
 from archon_search.services.job_status import (
     finish_requested_cancel,
-    is_cancelling,
-    log_refused_claim,
-    persist_job_status,
 )
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
@@ -85,20 +74,11 @@ from archon_search.services.service_error import (
     ServiceError,
     ServiceErrorKind,
 )
-from archon_search.store import SearchStore
-from archon_search.types import ReindexJob
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-
-#: Wire-facing job ``error`` (served by GET /jobs) for an unexpected reindex failure; the
-#: exception text can embed server paths and library internals, so it is logged only.
-REINDEX_FAILED_DETAIL = "reindex failed; see the server log for details"
-#: Log-line prefixes naming the writer of a best-effort job status write (see ``persist_job_status``).
-_REINDEX_LOG_CONTEXT = "_reindex_task"
-_REINDEX_COLLECTION_LOG_CONTEXT = "reindex_collection"
 
 class IngestDocument(BaseModel):
     """One document whose text is sent inline rather than read from the server host.
@@ -146,232 +126,6 @@ def _refuse_field(problem: str | None) -> None:
     """Raise a shared check's refusal as the field error pydantic answers 422 with."""
     if problem is not None:
         raise ValueError(problem)
-
-
-async def _clear_reindex_job_id(search_store: SearchStore, collection: str, namespace: str, job_id: str) -> None:
-    """Best-effort: clear the collection's ``reindex_job_id`` if it still names *job_id*; a failure is logged, never raised.
-
-    A pointer to another job is left alone: once this job is CANCELLING, the reindex route's 409 guard treats it as
-    stale, so a newer reindex may already own the collection.
-    """
-    try:
-        async with search_store.locked_collection_meta(collection, namespace) as meta:
-            if meta is not None and meta.reindex_job_id == job_id:
-                meta.reindex_job_id = None
-                await search_store.update_collection_meta(meta, _locked_by_caller=True)
-    except Exception:
-        logger.exception("_reindex_task: failed to clear reindex_job_id for job %s", job_id)
-
-
-async def _end_reindex_cancelled_or_failed(
-    search_store: SearchStore, job_store: JobStore, collection: str, namespace: str, job_id: str, *,
-    error: str | None = None,
-) -> None:
-    """End a reindex that runs nothing more: clear the collection's ``reindex_job_id``, THEN write the job CANCELLED
-    when a DELETE requested a cancel (CANCELLING), else FAILED with *error*.
-
-    ``error=None`` never writes FAILED: only a requested cancel is completed (the job is already terminal, or the
-    caller has checked that a cancel is pending). The clear comes first so that a client that waits for the terminal
-    status and then starts a new reindex or PATCH finds the pointer already cleared. The clear reads the row under the
-    collection lock and writes it as read. Both steps are best-effort (failures are logged, never raised).
-    """
-    await _clear_reindex_job_id(search_store, collection, namespace, job_id)
-    if finish_requested_cancel(job_store, job_id, context=_REINDEX_LOG_CONTEXT) or error is None:
-        return
-    persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=error)
-
-
-async def _claim_reindex(
-    search_store: SearchStore, job_store: JobStore, collection: str, namespace: str, job_id: str
-) -> bool:
-    """Claim a reindex job RUNNING by compare-and-set from PENDING; on False the caller runs nothing more.
-
-    Unlike the ingest job's claim, a failed persist of the claim is handled here and never raised: it leaves the job
-    PENDING, which nothing would ever run, so the job is ended FAILED — or CANCELLED, when a DELETE landed meanwhile
-    (``_end_reindex_cancelled_or_failed``). A refused claim ends the same way with no FAILED write: a requested
-    cancel is completed, any other status is logged (``log_refused_claim``). A RUNNING job is the exception — owned
-    by another task, so its pointer names a live job and still drives the reindex/PATCH 409 guards: it is only logged.
-    """
-    try:
-        if job_store.transition(job_id, {JobStatus.PENDING}, JobStatus.RUNNING) is not None:
-            return True
-    except Exception:
-        logger.exception("_reindex_task: failed to persist job %s as RUNNING", job_id)
-        await _end_reindex_cancelled_or_failed(
-            search_store, job_store, collection, namespace, job_id, error=REINDEX_FAILED_DETAIL
-        )
-        return False
-    job = job_store.get(job_id)
-    if job is None or job.status != JobStatus.CANCELLING:
-        log_refused_claim(job_id, job, context=_REINDEX_LOG_CONTEXT)
-    if job is None or job.status != JobStatus.RUNNING:
-        await _end_reindex_cancelled_or_failed(search_store, job_store, collection, namespace, job_id)
-    return False
-
-
-async def _reindex_task(
-    job_id: str,
-    store: Any,
-    job_store: JobStore,
-    embedder_cache: EmbedderCache,
-    pipeline: Any,
-    collection: str,
-    namespace: str,
-    collection_path: Path | None,
-    config: SearchConfig,
-) -> None:
-    """Lifecycle wrapper for reindex: resolves embedder, ingests, promotes model on success.
-
-    Embedder-resolution and ingest failures (a cancelled ingest included), collection-meta read/write
-    failures, and job-status write failures (see ``persist_job_status``) are logged, never raised. Not
-    caught: ``asyncio.CancelledError`` outside the ingest step (e.g. while the embedder loads).
-
-    RUNNING is claimed by compare-and-set from PENDING after the embedder loads: a job cancelled before
-    the claim ends CANCELLED without any ingest or model promotion (also when the embedder load then fails);
-    a failed persist of the claim → FAILED, or CANCELLED when a DELETE landed meanwhile. A cancel landing
-    during the model promotion ends CANCELLED with the model promoted (the vectors were re-embedded).
-
-    On every non-success exit the collection's ``reindex_job_id`` is cleared (only while it names this job)
-    BEFORE the terminal status is written (``_end_reindex_cancelled_or_failed`` has why); a non-cancel failure
-    before any work ran (embedder load, "not a ReindexJob", claim persist) ends CANCELLED instead of FAILED when a
-    DELETE requested a cancel meanwhile; a failed ingest ends FAILED regardless (the work's outcome wins).
-    """
-    # --- Guards ---
-    job = job_store.get(job_id)
-    if job is None:
-        await _clear_reindex_job_id(store, collection, namespace, job_id)
-        logger.error("_reindex_task: job %s not found", job_id)
-        return
-
-    if not isinstance(job, ReindexJob):
-        logger.error("_reindex_task: job %s is not a ReindexJob (got %s)", job_id, type(job))
-        await _end_reindex_cancelled_or_failed(store, job_store, collection, namespace, job_id, error="not a ReindexJob")
-        return
-
-    if job.status in (JobStatus.CANCELLING, JobStatus.CANCELLED):
-        await _end_reindex_cancelled_or_failed(store, job_store, collection, namespace, job_id)
-        return
-
-    # --- Step 1 & 2: resolve embedder ---
-    target_model = job.target_embedding_model
-    try:
-        if target_model is not None:
-            embedder = await embedder_cache.get_or_load(target_model)
-        else:
-            meta = await store.get_collection_meta(collection, namespace)
-            embedder = await embedder_cache.get_or_load(resolve_active_model(meta, config))
-    except EmbedderNotReadyError as exc:
-        # Unlike an IngestJob, a FAILED ReindexJob is not
-        # auto-retried by MaintenanceLoop._run_failed_ingest_retry (base ingest
-        # jobs only, ``is_base_ingest``) — an operator must manually re-run
-        # `collection reindex`. That gap predates this fix and is out of scope
-        # here; this only sanitizes the error message (never str(exc) on the wire).
-        logger.warning("_reindex_task: embedder not ready for job %s — %s", job_id, exc)
-        await _end_reindex_cancelled_or_failed(
-            store, job_store, collection, namespace, job_id, error=EMBEDDER_NOT_READY_DETAIL
-        )
-        return
-    except Exception:
-        logger.exception("_reindex_task: embedder resolution failed for job %s", job_id)
-        await _end_reindex_cancelled_or_failed(store, job_store, collection, namespace, job_id, error=REINDEX_FAILED_DETAIL)
-        return
-
-    # --- Step 3: claim RUNNING (a DELETE may have landed during the embedder load) ---
-    if not await _claim_reindex(store, job_store, collection, namespace, job_id):
-        return
-
-    # --- Step 4: ingest ---
-    ingest_error: Exception | None = None
-    cancelled: bool = False
-    # A meta-only collection (e.g. created by a single-file POST /ingest) has no
-    # configured source directory to re-scan; the route passes collection_path=None.
-    # Skip the directory scan entirely — otherwise Path("") would coerce to "." and
-    # walk the entire server CWD. The reindex becomes a data-only no-op that still
-    # completes DONE, so `collection reindex --wait` exits 0 with a message.
-    if collection_path is None:
-        logger.info(
-            "_reindex_task: collection %r has no configured source directory; "
-            "skipping directory re-scan (no-op reindex) for job %s",
-            collection, job_id,
-        )
-    else:
-        try:
-            await pipeline.ingest_directory(
-                collection_path,
-                collection,
-                embedder=embedder,
-                namespace=namespace,
-                ingested_by="reindex",
-                collection_root=collection_path,
-                reread=True,
-            )
-        except asyncio.CancelledError:
-            cancelled = True
-        except Exception as exc:  # noqa: BLE001 — any reindex ingest failure is captured and recorded on the job as FAILED
-            ingest_error = exc
-
-    if cancelled or ingest_error is not None:
-        if ingest_error is not None:
-            # Outside the ``except`` block, so the exception is passed explicitly for the traceback.
-            logger.error("_reindex_task: ingest failed for job %s", job_id, exc_info=ingest_error)
-        # Step 6: failure path — do NOT touch active_embedding_model
-        # The work itself ended, so its outcome wins over a pending cancel (as in the ingest tasks): CANCELLED
-        # when the task was cancelled (a DELETE, or shutdown while still RUNNING), FAILED when the ingest failed —
-        # so this exit cannot use _end_reindex_cancelled_or_failed; same clear-first order.
-        await _clear_reindex_job_id(store, collection, namespace, job_id)
-        if cancelled:
-            persist_job_status(job_store, job_id, JobStatus.CANCELLED, context=_REINDEX_LOG_CONTEXT)
-        else:
-            persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
-        return
-
-    # Check for cancellation between ingest and DONE (mirrors _persist_final_ingest_status): skip the promotion
-    if is_cancelling(job_store, job_id):
-        await _end_reindex_cancelled_or_failed(store, job_store, collection, namespace, job_id)
-        return
-
-    # --- Step 5: success path — promote model ---
-    try:
-        # Read under the collection lock and written back as read (``update_collection_meta`` upserts), so a
-        # description write or a drop that landed during the reindex is carried, not overwritten or re-inserted.
-        async with store.locked_collection_meta(collection, namespace) as meta:
-            if meta is not None:
-                if meta.reindex_job_id == job_id:  # another job's pointer is left alone (see _clear_reindex_job_id)
-                    meta.reindex_job_id = None
-                # Only promote the model when the chunks were actually re-embedded.
-                # A source-less no-op reindex (collection_path is None) skipped the
-                # scan, so promoting active_embedding_model would advertise a model the
-                # stored vectors were never produced with — silent search corruption.
-                # Leave pending_embedding_model/needs_reindex intact in that case.
-                if target_model is not None and collection_path is not None:
-                    # Model-change path
-                    if meta.active_embedding_model != target_model and meta.description_embedding is not None:
-                        # The description vector belongs to the model it was computed with: a vector of the old
-                        # model must not route against the new one. The shared write refreshes it with the text; the
-                        # flag lets the next recompute repair it when its embedder has the new model.
-                        meta.description_embedding = None
-                        meta.needs_recompute = True
-                    meta.active_embedding_model = target_model
-                    pending = meta.pending_embedding_model
-                    if pending == target_model:
-                        meta.pending_embedding_model = None
-                        meta.needs_reindex = False
-                    elif pending is not None:
-                        # Different pending set concurrently — leave pending and needs_reindex as-is
-                        pass
-                    else:
-                        # pending is None
-                        meta.needs_reindex = False
-                await store.update_collection_meta(meta, _locked_by_caller=True)
-            else:
-                logger.warning("_reindex_task: collection meta not found at success for job %s", job_id)
-    except Exception:
-        logger.exception("_reindex_task: failed to update collection meta for job %s", job_id)
-
-    # A DELETE may have landed during the promotion awaits: the model is promoted (the vectors were re-embedded with
-    # it), so CANCELLED is truthful. No await between this check and the write, so no DELETE can slip in between.
-    if not finish_requested_cancel(job_store, job_id, context=_REINDEX_LOG_CONTEXT):
-        persist_job_status(job_store, job_id, JobStatus.DONE, context=_REINDEX_LOG_CONTEXT)
 
 
 _ERROR_401 = {401: {"model": ErrorDetail}}

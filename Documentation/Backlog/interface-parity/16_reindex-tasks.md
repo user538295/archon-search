@@ -247,7 +247,7 @@ flowchart LR
         - #unit_test — `test_isolatedFolderIngest_stopsBeforeNextFile_finalizesRewritten`
         - #unit_test — `test_folderIngest_withoutOptIn_unchanged`
 
-- [ ] **BE-7** — Add `ReindexService.reindex` (refusals, job creation, re-read job with honest counts) and cut the REST reindex route over to it #backend-role
+- [x] **BE-7** — Add `ReindexService.reindex` (refusals, job creation, re-read job with honest counts) and cut the REST reindex route over to it #backend-role
     - Use Case (with Interface Adapter) · 16.0h
     - needs BE-4, BE-6 · completes C1, C2, C4, S12, S13, S14, S15, S16, S17, S20, S29, S30, S46, S48, S49
     - `_reindex_task`, `_claim_reindex`, `_end_reindex_cancelled_or_failed`, `_clear_reindex_job_id`, `REINDEX_FAILED_DETAIL` and their log context move from [routes_jobs.py](../../../archon_search/server/routes_jobs.py). A pending model keeps today's re-read with the target model here; BE-10 replaces it.

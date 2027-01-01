@@ -50,7 +50,9 @@ class _Env:
         self.store = store
         self.job_store = JobStore(tmp_path / "jobs.json")
         self.runtime = _Runtime()
-        self.service = ReindexService(store, SearchConfig(), self.job_store, self.runtime)
+        self.service = ReindexService(
+            store, SearchConfig(), self.job_store, self.runtime, pipeline=None, embedder_cache=None
+        )
 
     async def row(self) -> CollectionMeta:
         meta = await self.store.get_collection_meta(_NAME, namespace="default")
