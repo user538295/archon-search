@@ -398,11 +398,14 @@ def _poll_job(
 def _exit_unless_done(job: dict, note: Callable[[dict], str | None] | None = None) -> None:
     """Exit 1 with ``Job <status>: <error>`` for a terminal *job* that is not DONE; ``{}`` (polling stopped) passes.
 
+    A cancelled job carries no error, so its line is ``Job CANCELLED``.
     What *note* says about such a job is printed after that line, also on stderr.
     """
     if job and job.get("status") != JobStatus.DONE:
-        error = job.get("error") or "unknown error"
-        click.echo(f"Job {_clean(str(job.get('status')))}: {_clean(str(error))}", err=True)
+        status = job.get("status")
+        error = job.get("error") or (None if status == JobStatus.CANCELLED else "unknown error")
+        line = f"Job {_clean(str(status))}"
+        click.echo(f"{line}: {_clean(str(error))}" if error else line, err=True)
         text = note(job) if note else None
         if text:
             click.echo(text, err=True)

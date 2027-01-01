@@ -285,7 +285,7 @@ With the old release: `scoped` folder `upfolder` (100 documents and two notes, t
 
 | Finding | Observed | Severity |
 | --- | --- | --- |
-| A cancelled job prints `Job CANCELLED: unknown error` | `collection reindex --wait` on a cancelled job has no server reason to show, so the shared job follower prints its fallback | minor |
+| A cancelled job prints `Job CANCELLED: unknown error` | `collection reindex --wait` on a cancelled job has no server reason to show, so the shared job follower printed its fallback. Fixed after this run: the line is `Job CANCELLED` | minor, fixed |
 | A writing `reindex-metadata` is accepted while a re-read runs | on 24,000 chunks it holds the collection lock for minutes: files of the running re-read then fail with `the collection was busy with another write` (`CANCELLED` with 36 succeeded, 2 failed), its pointer cleanup times out and a new reindex answers `store_busy`. S49 covers only the opposite order; the refresh's one table version per chunk (S18 finding) is the cause of the long hold | moderate |
 | The first restart after `collection add` reads the whole folder again | 24,000 chunks: the startup sync took 9 minutes, `/ready` false meanwhile. The old release does the same (and there it also dropped tags and expiry dates), so S17 did not add it | moderate, pre-existing |
 | Argument names differ between collection tools | `reindex_collection` takes `collection`, `update_collection` takes `collection_name`, `get_collection_meta` takes `name`; an agent that switches a model uses two of them | minor, pre-existing |

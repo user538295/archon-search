@@ -265,7 +265,8 @@ def test_reindexCli_json_matrix_exitCodes() -> None:
 @pytest.mark.parametrize("has_result", [True, False], ids=["result", "noResult"])
 def test_reindexCli_countsPerStatusAndUnit_andWithoutResult(unit: str, status: str, has_result: bool) -> None:
     """A finished job prints its counts in its unit; one without ``result`` prints none."""
-    body: dict = {"job_id": "job-abc-123", "status": status, "error": None if status == "DONE" else "boom"}
+    # Only a failed job carries a reason; a cancelled one has none.
+    body: dict = {"job_id": "job-abc-123", "status": status, "error": "boom" if status == "FAILED" else None}
     if has_result:
         body["result"] = {"unit": unit, "succeeded": 12, "failed": 2}
 
@@ -282,7 +283,8 @@ def test_reindexCli_countsPerStatusAndUnit_andWithoutResult(unit: str, status: s
         assert (result.exit_code, result.stdout, result.stderr) == (0, f"{submitted}{done}\n", "")
     else:
         note = f"{counts}\n" if has_result else ""
-        assert (result.exit_code, result.stdout, result.stderr) == (1, submitted, f"Job {status}: boom\n{note}")
+        ended = "Job FAILED: boom" if status == "FAILED" else "Job CANCELLED"
+        assert (result.exit_code, result.stdout, result.stderr) == (1, submitted, f"{ended}\n{note}")
 
 
 # ---------------------------------------------------------------------------

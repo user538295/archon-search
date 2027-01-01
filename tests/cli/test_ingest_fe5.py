@@ -465,7 +465,7 @@ def test_wait_partial_printsEveryItem_exit3(tmp_path: Path) -> None:
         ([_mock_response(200, {"status": "DONE", "result": {"documents": 1}})], 0, True, ""),
         ([_mock_response(200, {"status": "DONE", "result": None})], 0, True, ""),
         ([_mock_response(200, {"status": "FAILED", "error": "disk full"})], 1, False, "Job FAILED: disk full\n"),
-        ([_mock_response(200, {"status": "CANCELLED"})], 1, False, "Job CANCELLED: unknown error\n"),
+        ([_mock_response(200, {"status": "CANCELLED"})], 1, False, "Job CANCELLED\n"),
         (KeyboardInterrupt, 0, False, ""),
     ],
     ids=["full", "no-result", "failed", "cancelled", "ctrl-c"],

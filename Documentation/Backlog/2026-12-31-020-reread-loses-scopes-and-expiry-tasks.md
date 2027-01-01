@@ -2,7 +2,7 @@
 
 **Purpose**: Task breakdown of the [brief](2026-12-31-020-reread-loses-scopes-and-expiry-brief.md); prerequisite of roadmap S17.
 **Audience**: Maintainers of archon-search and the coding agents that build it.
-**Status**: To Do
+**Status**: Complete
 
 ---
 
