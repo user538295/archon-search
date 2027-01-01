@@ -447,7 +447,7 @@ flowchart LR
         - #manual_test — CLI output at 80 and 120 columns (non-automatable: layout readability is judged by eye)
         - #manual_test — Upgrade over an existing data dir, then reindex and switch a model (non-automatable: needs the previous release installed and run over the same data dir)
 
-- [ ] **T-10** — Write the roadmap S17 documents, ADR 22 included, and tick the roadmap #tester-role
+- [x] **T-10** — Write the roadmap S17 documents, ADR 22 included, and tick the roadmap #tester-role
     - — · 10.0h
     - needs T-9 · completes C4, C5, C6
     - Every entry of the plan's Documentation update section not written by T-3: new ADR 22 (restore point, settle rule, quarantine), the dated S17 amendment of [ADR 20](../../ADRs/20_application_service_layer_with_enforced_boundaries_and_interface_parity.md), [BREAKING.md](../../../BREAKING.md) and its [index](../../MigrationGuide/03_breaking_changes_index.md), user, operator, developer and architecture documents, [roadmap.md](./roadmap.md).

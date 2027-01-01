@@ -76,7 +76,7 @@ archon-search collection list
 archon-search collection reindex <collection-name>
 ```
 
-`reindex` **clears** the `IndexingStateStore` entry for the collection and **drops** the LanceDB collection before re-walking its source path. Unlike a normal `sync`, an interrupted `reindex` does not resume incrementally — the next `reindex` run starts from scratch because state was deliberately wiped. (Normal `sync` operations, by contrast, do resume incrementally.)
+`reindex` reads every file of the collection's source folder again and replaces its chunks in place; it drops no table and clears no indexing state, and it does not remove documents whose files were deleted (`sync` does). With a pending per-collection model change it reads no file: it rebuilds from the saved text and switches all or nothing. An interrupted reindex does not resume; run it again. Follow the job (`--wait`): it ends `FAILED` when any file failed.
 
 There is no global "reindex all" subcommand; loop in the shell if you need it. Note that `archon-search collection list` does **not** print a header row — it prints either `No collections found.`, or one row per collection of the form `{name}  docs={N}  chunks={M}  status={S}` (a row that cannot be searched adds `not searchable  path={P}`), and after the rows a hint when a row shows `docs=0`. Use `--json` to loop over the searchable names only (the loop needs `jq`):
 

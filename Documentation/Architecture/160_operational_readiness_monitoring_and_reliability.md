@@ -148,7 +148,7 @@ GPU detection (`platform/runtime.py::SearchRuntime.detect_gpu_type`) is **not ga
 
 The Docker image bypasses the platform service lifecycle entirely: there is no `launchd` plist and no systemd unit. `tini` runs as PID 1 and execs `archon-search serve`, which calls `load_config(path, serve=True)` (host defaults to `0.0.0.0` because the image sets `ARCHON_SEARCH_CONTAINER=1`; native `serve` stays on `127.0.0.1`) and then `run_server(config, config_path)` in the foreground. Lifecycle is the orchestrator's responsibility: `docker stop` sends `SIGTERM`, uvicorn drains in-flight HTTP requests for at most `[server].graceful_shutdown_seconds` (default 25, passed as `timeout_graceful_shutdown`), the FastAPI lifespan disconnects the store and drains telemetry, and the process exits; `docker-compose.yml` ships a 30-second `stop_grace_period` to give the lifespan room to finish.
 
-**Shutdown behaviour (measured 2026-10-25, Apple M4 Pro host and the arm64 image).** `SIGTERM` on an idle server exits in 0.14–0.27 s with return code −15 (143 as the container's exit status); under search, ingest or mixed load it takes 0.2–0.8 s. In-flight requests complete (clients only see `ConnectError` after the socket closes, no 5xx), running ingest, reindex and sync jobs end `CANCELLED` (and stay so after the next start), an export or import still running at exit stays `RUNNING` and is rewritten `FAILED` `process_restart` on the next start (one that finishes during the shutdown ends `DONE`), and `docker stop` took 0.40 s with exit 143 and no traceback. `SIGINT` (Ctrl-C) exits with return code 0 in about 0.8 s idle and at most 1.1 s under load — except **during warm-up**, where it waits for the in-flight model load to finish (1.8–3.4 s measured; about 3 s for bge-large), because `from_pretrained` cannot be interrupted and the load runs in a non-daemon thread that is joined at exit; `SIGTERM` during warm-up does not wait. Nothing is corrupted either way. A shutdown during the model-validation window logs no traceback.
+**Shutdown behaviour (measured 2026-10-25, Apple M4 Pro host and the arm64 image).** `SIGTERM` on an idle server exits in 0.14–0.27 s with return code −15 (143 as the container's exit status); under search, ingest or mixed load it takes 0.2–0.8 s. In-flight requests complete (clients only see `ConnectError` after the socket closes, no 5xx), running ingest, reindex and sync jobs end `CANCELLED` (and stay so after the next start; a model-change reindex writing its switch is waited for and ends `DONE`), an export or import still running at exit stays `RUNNING` and is rewritten `FAILED` `process_restart` on the next start (one that finishes during the shutdown ends `DONE`), and `docker stop` took 0.40 s with exit 143 and no traceback. `SIGINT` (Ctrl-C) exits with return code 0 in about 0.8 s idle and at most 1.1 s under load — except **during warm-up**, where it waits for the in-flight model load to finish (1.8–3.4 s measured; about 3 s for bge-large), because `from_pretrained` cannot be interrupted and the load runs in a non-daemon thread that is joined at exit; `SIGTERM` during warm-up does not wait. Nothing is corrupted either way. A shutdown during the model-validation window logs no traceback.
 
 Two image variants are published to GHCR on every tag push by `.github/workflows/archon-search-release.yml`: `:latest` / `:<version>` (CPU, base `python:3.13-slim`) and `:gpu` / `:<version>-gpu` (NVIDIA CUDA base image with PyPI's CUDA build of PyTorch). Both bake the source commit into the `org.opencontainers.image.revision` label; `docker inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}'` resolves which commit produced a given pulled tag, which matters because the `:gpu` floating tag is not deleted on a failed GPU build — operators may pull a stale `:gpu` and need to verify the SHA.
 
@@ -215,7 +215,7 @@ In order:
 ```bash
 archon-search collection reindex <collection-name>
 ```
-This triggers a full re-ingest (re-parse, re-embed, `rebuild_fts_index`). The FTS index will be fully consistent with the vector store after completion. Monitor with `GET /status` or `GET /indexing-state`.
+This reads every file of the collection's folder again (re-parse, re-embed, FTS index refresh; with a pending model change it rebuilds from saved text instead). Follow the job with `GET /jobs/{job_id}`.
 
 **Note on double-failure**: if both `optimize_fts` AND its `rebuild_fts_index` fallback fail (e.g., disk full, LanceDB corruption), the ingest data is persisted in the vector store but FTS is inconsistent. The ingest API will report `status: "ok"` for the persist step. Run `archon-search collection reindex` to repair.
 
@@ -246,11 +246,10 @@ The key is auto-generated on first start at `~/.archon-search/.search.env` with 
 # Trigger a full centroid recompute for the affected collection:
 archon-search collection reindex <collection-name>
 
-# Or via the MCP reindex tool (requires a live server and valid API key):
-# mcp call reindex collection=<collection-name>
+# Or via the MCP tool reindex_collection (argument: collection), then get_job.
 ```
 
-Calling `recompute_collection_meta` with `force=True` from the pipeline (internal API) also clears the flag. The reindex job runs asynchronously; monitor progress with `GET /status` or `GET /indexing-state`.
+Calling `recompute_collection_meta` with `force=True` from the pipeline (internal API) also clears the flag. The reindex job runs asynchronously and reports no progress; follow it with `GET /jobs/{job_id}`.
 
 **Monitoring**:
 

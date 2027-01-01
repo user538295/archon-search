@@ -63,9 +63,15 @@ In order of likelihood:
 Symptoms: `archon-search collection list` shows no growth in `chunks=`, `GET /status` shows `IN_PROGRESS` indefinitely.
 
 1. `GET /jobs/{job_id}` — for a REST-triggered reindex, this shows current status and any error.
-2. `GET /indexing-state` — per-collection `processed_files`, `total_files`, `error_count`, and the last `error` message. A failed sync reads `sync of collection '<name>' failed; see the server log for details`; the cause is in the server log under `Sync of collection '<name>' failed`. A sync that skipped a collection because another write held its lock reads `sync of collection '<name>' skipped: the collection is busy with another write; the next sync retries it` in the `POST /sync` job's `result["errors"]` (nothing was written; `POST /sync` again), and one that did not remove a collection gone from the config because a job or an MCP ingest may still write it reads `collection '<name>' is no longer configured but was not removed: it is busy; the next sync retries` (the server log, at WARNING, names the job or writer; the next sync removes it once that has ended).
+2. For a sync (a reindex job reports no progress and never updates the indexing state; follow it only through `GET /jobs/{job_id}`): `GET /indexing-state` — per-collection `processed_files`, `total_files`, `error_count`, and the last `error` message. A failed sync reads `sync of collection '<name>' failed; see the server log for details`; the cause is in the server log under `Sync of collection '<name>' failed`. A sync that skipped a collection because another write held its lock reads `sync of collection '<name>' skipped: the collection is busy with another write; the next sync retries it` in the `POST /sync` job's `result["errors"]` (nothing was written; `POST /sync` again), and one that did not remove a collection gone from the config because a job or an MCP ingest may still write it reads `collection '<name>' is no longer configured but was not removed: it is busy; the next sync retries` (the server log, at WARNING, names the job or writer; the next sync removes it once that has ended).
 3. A stale `IN_PROGRESS` on startup is treated as a crash on the next restart and will trigger a reindex. If you suspect a wedged run, restart the server.
-4. Last resort: `archon-search collection reindex <name>` clears the state and rebuilds from scratch. See [`50_ingestion_and_collections.md`](./50_ingestion_and_collections.md).
+4. Last resort: `archon-search collection reindex <name>` reads every file of the folder again and replaces its chunks; it drops no table and clears no indexing state. `archon-search jobs cancel <job_id>` stops a running reindex before its next file. See [`50_ingestion_and_collections.md`](./50_ingestion_and_collections.md).
+
+## Symptom: `store_busy` after a model change failed
+
+A message that starts `store busy: a collection is unavailable because its embedding model change could not be undone` means the collection is quarantined: a switch to another embedding model was interrupted and the old vectors could not be put back. The log names the collection. Restart the server (the restore is tried again only at start; check disk space first), or delete the collection and add it again. Other collections keep working.
+
+A plain `store_busy` on ingest, document delete or a metadata refresh while a model change runs is expected: retry once the reindex job has ended.
 
 ## Symptom: 503 from `/search`
 

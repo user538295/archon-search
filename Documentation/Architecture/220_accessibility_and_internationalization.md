@@ -27,7 +27,7 @@ Verified against `archon_search/cli/*.py`:
 - All CLI output goes through `click.echo(...)`. Searching the CLI tree shows zero uses of `click.style`, `click.secho`, `fg=`, `bold=`, or `tqdm`. The CLI is not styled and emits no ANSI escape sequences.
 - Errors are routed to stderr via `click.echo(..., err=True)` (see e.g. `cli/ingest.py`, `cli/config_cmd.py`, `cli/sync.py`, `cli/install_cmd.py`). stdout carries success/result output only, which keeps output pipeable and parseable.
 - Because no styling is applied, output is identical on a TTY and when redirected — there is no TTY-only rendering path to disable.
-- There is no terminal progress bar. Long-running ingest/reindex jobs report progress via the indexing state file managed by `archon_search/progress.py` (`IndexingStateStore` writes `~/.archon-search/.indexing_state.json`) and via the HTTP `/indexing-state` and `/jobs/{job_id}` endpoints. Clients — including screen readers driving a shell — can poll those endpoints without parsing animated terminal output.
+- There is no terminal progress bar. Long-running ingest and sync work reports progress (a reindex job reports none: only its status and, once ended, its counts) via the indexing state file managed by `archon_search/progress.py` (`IndexingStateStore` writes `~/.archon-search/.indexing_state.json`) and via the HTTP `/indexing-state` and `/jobs/{job_id}` endpoints. Clients — including screen readers driving a shell — can poll those endpoints without parsing animated terminal output.
 
 The consequence for assistive technology: any screen reader or accessibility tool that can read plain stdout/stderr can consume the CLI without special handling.
 

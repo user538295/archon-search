@@ -8,6 +8,28 @@
 
 ## Changelog
 
+### [next release] — Reindex gets the MCP tool `reindex_collection`, reports honest counts, and a model change is all or nothing (2027-01-01)
+
+**Surface**: `POST /collections/{name}/reindex`, `archon-search collection reindex`, the tool list of `/mcp`, reindex jobs on `GET /jobs` and the MCP job tools; every write to, and read of, a collection that is changing its model or is quarantined.
+
+**What changed:**
+
+- **New MCP tool `reindex_collection`** (`collection`) starts a reindex with REST's rules and returns the job. The server's tool count goes from 31 to 32 (27 to 28 without a key store).
+- **A model change rebuilds from saved text.** With a pending model the reindex no longer reads the source folder: it embeds the stored chunk text and switches every vector, the model and the centroid together. Edited and new files are not picked up (a sync of a watched folder runs after the job), and documents without a file are rebuilt too. After any failed document, cancel or restart before the switch, the old model and data stay and the change stays pending.
+- **Refusals.** A listed folder that was never indexed answers `422` `nothing to reindex: this folder has never been indexed` (was `404`). A collection with no source folder and no pending model answers `422` `nothing to reindex: the collection has no source folder and no pending model change` (was a job that ended `DONE` with no work). `409` `reindex already in progress` is also answered while a cancelled reindex is still `CANCELLING`.
+- **`DONE` means all of the work happened.** A reindex of a missing or unreadable source folder ends `FAILED` `source folder not found or not readable`, and one in which any file failed ends `FAILED` `reindex failed for some files; see the server log for details`; both ended `DONE` before. One failing file no longer stops the others.
+- **Job result.** A reindex job has `result` `{"unit", "succeeded", "failed"}`: `files` for a re-read, `documents` for a model change. A job that a restart cut off has none, unless its model switch had landed (then it is `DONE` with its counts).
+- **Cancel** stops a re-read before the next file (counts so far; files already read stay). A cancel or shutdown during a model switch comes too late: the job ends `DONE` (this replaces the 2026-10-21 entry's `CANCELLED` with the model already promoted).
+- **New `503` `store_busy`**: a model change beside another write on the collection (ingest, sync, import, migration, metadata refresh, a waiting maintenance retry, an in-place migration); a reindex beside a writing metadata refresh; and, while a model change runs, ingest (REST, CLI, MCP), document delete, a writing metadata refresh of that collection, and an in-place migration of any collection. Ingest and document delete were not refused by a running reindex before.
+- **Quarantine.** A collection whose interrupted model switch cannot be undone answers `503` `store_busy` (`store busy: a collection is unavailable because its embedding model change could not be undone; restart the server, or delete the collection and add it again`) on search, explain, document reads, export, every write, a metadata refresh preview, a rewrite migration, describe and a community rebuild; an in-place migration of any collection is refused too. Other collections work, and the collection can be deleted.
+- **CLI `collection reindex`**: a finished job prints `<n> files|documents succeeded, <m> failed.`; a refusal prints `Error: <the server's reason>` (a `404` printed the CLI's own line); new `--json` prints the ticket, or with `--wait` the finished job, on stdout.
+
+**Migration**: accept the new tool; treat a `FAILED` reindex job as work not done and read `result`; retry `store_busy` after the model change ends; to pick up edited files after a model change, sync or reindex again; change scripts that match the old CLI lines.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — Reindex, folder sync and the watcher keep a file's tags and expiry date, and a file that cleanup removed stays removed (2027-01-01)
 
 **Surface**: `POST /collections/{name}/reindex` and `archon-search collection reindex`; folder sync (`POST /sync`, `archon-search sync`, the startup sync, the rebuild after a chunk size or embedding model change) and the watcher; the maintenance loop's expired-chunk pruning; the LanceDB table `_archon_file_memory`; Python `SearchPipeline.ingest_file` / `ingest_directory` and `SearchStore`. No REST, MCP or CLI request or answer changes.
