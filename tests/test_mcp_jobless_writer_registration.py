@@ -16,17 +16,24 @@ import pytest
 from archon_search._types import IngestResult
 from archon_search.store import SearchStore
 from tests._fastmcp_stub import stub_mcp_tool
+from tests._mcp_ingest_state import ingest_app_state
 
-_DEFAULT_COLLECTION = "default_col"
-_EXPLICIT_COLLECTION = "explicit_col"
+_COLLECTION = "explicit_col"
 _SHORT_LOCK_TIMEOUT_S = 0.05
 _BOOM = "pipeline blew up"
 
-_TOOL_ARGS: dict[str, dict[str, Any]] = {
-    "ingest_file": {"path": "/tmp/archon-con12/doc.md"},
-    "ingest_directory": {"path": "/tmp/archon-con12/"},
-}
-_TOOLS = pytest.mark.parametrize("tool_name", sorted(_TOOL_ARGS))
+_TOOLS = pytest.mark.parametrize("tool_name", ["ingest_directory", "ingest_file"])
+
+
+def _tool_args(tool_name: str, tmp_path: Path) -> dict[str, Any]:
+    document = tmp_path / "doc.md"
+    document.write_text("text")
+    return {"collection": _COLLECTION, "path": str(document if tool_name == "ingest_file" else tmp_path)}
+
+
+def _tool(tool_name: str, probe: _Probe) -> Any:
+    state = ingest_app_state(probe.pipeline, search_store=probe.pipeline.store)
+    return stub_mcp_tool(tool_name, probe.pipeline, _COLLECTION, app_state=state)
 
 
 class _Probe:
@@ -38,8 +45,6 @@ class _Probe:
         self._error = error
         self.pipeline = MagicMock()
         self.pipeline.store = store
-        self.pipeline._global_embedder = MagicMock()
-        self.pipeline.get_collection_meta = AsyncMock(return_value=None)
         self.pipeline.ingest_file = AsyncMock(side_effect=self._ingest_file)
         self.pipeline.ingest_directory = AsyncMock(side_effect=self._ingest_directory)
 
@@ -67,50 +72,44 @@ async def store(tmp_path: Path) -> AsyncIterator[SearchStore]:
 
 
 @_TOOLS
-@pytest.mark.parametrize(
-    ("collection_arg", "expected_collection"),
-    [(None, _DEFAULT_COLLECTION), (_EXPLICIT_COLLECTION, _EXPLICIT_COLLECTION)],
-    ids=["default-collection", "named-collection"],
-)
 async def test_tool_is_a_registered_writer_of_its_collection_during_the_pipeline_call_only(
-    store: SearchStore, tool_name: str, collection_arg: str | None, expected_collection: str
+    store: SearchStore, tool_name: str, tmp_path: Path
 ) -> None:
     probe = _Probe(store)
-    tool = stub_mcp_tool(tool_name, probe.pipeline, _DEFAULT_COLLECTION)
 
-    await tool(collection=collection_arg, **_TOOL_ARGS[tool_name])
+    await _tool(tool_name, probe)(**_tool_args(tool_name, tmp_path))
 
     assert probe.active_during_call == [True]
-    assert not store.has_active_writer(expected_collection)
-    assert not store.lock_for(expected_collection).locked()
+    assert not store.has_active_writer(_COLLECTION)
+    assert not store.lock_for(_COLLECTION).locked()
 
 
 @_TOOLS
-async def test_tool_releases_its_registration_when_the_pipeline_raises(store: SearchStore, tool_name: str) -> None:
+async def test_tool_releases_its_registration_when_the_pipeline_raises(
+    store: SearchStore, tool_name: str, tmp_path: Path
+) -> None:
     probe = _Probe(store, error=RuntimeError(_BOOM))
-    tool = stub_mcp_tool(tool_name, probe.pipeline, _DEFAULT_COLLECTION)
 
-    result = await tool(**_TOOL_ARGS[tool_name])
+    result = await _tool(tool_name, probe)(**_tool_args(tool_name, tmp_path))
 
     assert result["code"] == "internal_error"
     assert probe.active_during_call == [True]
-    assert not store.has_active_writer(_DEFAULT_COLLECTION)
+    assert not store.has_active_writer(_COLLECTION)
 
 
 @_TOOLS
 async def test_tool_answers_store_busy_without_calling_the_pipeline_when_the_lock_is_not_acquired(
-    store: SearchStore, tool_name: str, monkeypatch: pytest.MonkeyPatch
+    store: SearchStore, tool_name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("archon_search.store.INGEST_LOCK_TIMEOUT_S", _SHORT_LOCK_TIMEOUT_S)
     probe = _Probe(store)
-    tool = stub_mcp_tool(tool_name, probe.pipeline, _DEFAULT_COLLECTION)
-    lock = store.lock_for(_DEFAULT_COLLECTION)
+    lock = store.lock_for(_COLLECTION)
     await lock.acquire()
     try:
-        result = await tool(**_TOOL_ARGS[tool_name])
+        result = await _tool(tool_name, probe)(**_tool_args(tool_name, tmp_path))
     finally:
         lock.release()
 
     assert result["code"] == "store_busy"
     assert probe.active_during_call == []
-    assert not store.has_active_writer(_DEFAULT_COLLECTION)
+    assert not store.has_active_writer(_COLLECTION)

@@ -6,24 +6,29 @@ Tests:
 - test_mcp_ingest_result_schema_code_field_set
     IngestResultSchema.from_result() maps code="file_too_large" from IngestResult.
 - test_mcp_ingest_file_too_large_code
-    MCP ingest_file with oversized path and max_file_mb set → result dict has
-    status="error", code="file_too_large", actionable message.
+    MCP ingest_file with an oversized file → the ``file_too_large`` refusal, not a result.
 
-Scenario S4 (unit half): MCP ingest_file result carries code="file_too_large".
+Scenario S4 (unit half): MCP answers code="file_too_large" for an oversized file.
 """
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from archon_search._types import IngestError
+from archon_search.config import SearchConfig
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 
 
-def _make_app(pipeline: MagicMock) -> StubFastMCP:
+def _make_app(pipeline: MagicMock, config: SearchConfig | None = None) -> StubFastMCP:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        return mcp_module.create_app(pipeline, "default", writer=None)  # type: ignore[call-arg]
+        return mcp_module.create_app(  # type: ignore[call-arg]
+            pipeline, "default", writer=None, app_state=ingest_app_state(pipeline, config)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -92,49 +97,29 @@ def test_mcp_ingest_result_schema_rejects_invalid_code() -> None:
 
 
 # ---------------------------------------------------------------------------
-# MCP ingest_file tool — file_too_large result
+# MCP ingest_file tool — an oversized file is refused
 # ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_file_too_large_code() -> None:
-    """MCP ingest_file with oversized path → result has status="error", code="file_too_large".
-
-    The pipeline.ingest_file() returns an error IngestResult (not raises).
-    IngestResultSchema.from_result() maps the code field to the response dict.
-    """
-    from archon_search._types import IngestResult
-
-    error_msg = (
-        "File size 150 MB exceeds the configured limit of 100 MB "
-        "(`[ingest].max_file_mb`). Raise the limit in `archon-search.toml` or split the file."
-    )
-    oversized_result = IngestResult(
-        doc_id="oversized-file",
-        chunks_created=0,
-        status="error",
-        error=error_msg,
-        code="file_too_large",
-    )
-
+async def test_mcp_ingest_file_too_large_code(tmp_path: Path) -> None:
+    """MCP ingest_file with a file over ``[ingest].max_file_mb`` → ``{error, code}``, the pipeline never called."""
+    config = SearchConfig()
+    config.ingest.max_file_mb = 1
+    oversized = tmp_path / "big.pdf"
+    oversized.write_bytes(b"x" * (1024 * 1024 + 1))
     pipeline = MagicMock()
-    pipeline.ingest_file = AsyncMock(return_value=oversized_result)
+    pipeline.ingest_file = AsyncMock()
 
-    app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="/tmp/big.pdf", collection=None)
+    app = _make_app(pipeline, config)
+    result = await app.tools["ingest_file"](path=str(oversized), collection="col")
 
-    assert isinstance(result, dict), f"Expected dict, got {type(result)}: {result!r}"
-    assert result.get("status") == "error", f"Expected status='error': {result!r}"
-    assert result.get("code") == "file_too_large", f"Expected code='file_too_large': {result!r}"
-    assert "error" in result, f"'error' key missing: {result!r}"
-    assert "[ingest].max_file_mb" in result["error"], (
-        f"Actionable message not in error: {result['error']!r}"
-    )
-    assert result.get("chunks_created") == 0, f"Expected chunks_created=0: {result!r}"
+    assert result == {"error": IngestError(file_size_mb=2, limit_mb=1).message, "code": "file_too_large"}
+    pipeline.ingest_file.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_directory_code_propagates_in_list() -> None:
+async def test_mcp_ingest_directory_code_propagates_in_list(tmp_path: Path) -> None:
     """ingest_directory returns list where per-file code='file_too_large' propagates correctly.
 
     Verifies the list comprehension path in mcp.py serializes each IngestResult
@@ -156,7 +141,7 @@ async def test_mcp_ingest_directory_code_propagates_in_list() -> None:
     pipeline.ingest_directory = AsyncMock(return_value=[ok_result, error_result])
 
     app = _make_app(pipeline)
-    result = await app.tools["ingest_directory"](path="/tmp/somedir", collection=None)
+    result = await app.tools["ingest_directory"](path=str(tmp_path), collection="col")
 
     assert isinstance(result, list), f"Expected list, got {type(result)}: {result!r}"
     assert len(result) == 2, f"Expected 2 results, got {len(result)}: {result!r}"

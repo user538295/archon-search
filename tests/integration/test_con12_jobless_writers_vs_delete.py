@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 import pytest
 
+from archon_search._path_safety import IngestPathPolicy
 from archon_search.config import SearchConfig
 from archon_search.constants import INGEST_LOCK_TIMEOUT_S
 from archon_search.jobs.store import JobStore
@@ -30,6 +31,7 @@ from archon_search.services.service_error import STORE_BUSY_CODE
 from archon_search.store import SearchStore
 from archon_search.sync import path_to_collection_name
 from tests._fastmcp_stub import stub_mcp_tool
+from tests._mcp_ingest_state import ingest_app_state
 from tests.integration.conftest import make_real_pipeline
 
 pytestmark = pytest.mark.integration
@@ -116,7 +118,11 @@ async def _within_timeout(awaitable: Awaitable[Any]) -> Any:
 async def test_delete_is_refused_while_an_mcp_ingest_is_writing_the_collection_and_works_once_it_ends(
     world: _World, tool_name: str
 ) -> None:
-    tool = stub_mcp_tool(tool_name, world.pipeline, world.name)
+    # The name-based deny list only: ``make_real_pipeline`` puts the data directory over the corpus.
+    state = ingest_app_state(
+        world.pipeline, world.app.state.config, search_store=world.store, ingest_path_policy=IngestPathPolicy()
+    )
+    tool = stub_mcp_tool(tool_name, world.pipeline, world.name, app_state=state)
     ingest = asyncio.create_task(tool(collection=world.name, **_TOOL_ARGUMENTS[tool_name](world.corpus)))
     try:
         await _within_timeout(world.first_write_started.wait())
@@ -139,25 +145,6 @@ async def test_delete_is_refused_while_an_mcp_ingest_is_writing_the_collection_a
             assert deleted.status_code == 200, deleted.text
             assert deleted.json() == {"name": world.name, "deleted": True}
             assert not await world.exists(), "the idle DELETE left the collection behind"
-    finally:
-        world.release_writer.set()
-        ingest.cancel()
-        await asyncio.gather(ingest, return_exceptions=True)
-
-
-async def test_a_cancelled_mcp_ingest_stops_blocking_delete(world: _World) -> None:
-    tool = stub_mcp_tool("ingest_directory", world.pipeline, world.name)
-    ingest = asyncio.create_task(tool(collection=world.name, path=str(world.corpus)))
-    try:
-        await _within_timeout(world.first_write_started.wait())
-        ingest.cancel()
-        await asyncio.gather(ingest, return_exceptions=True)
-
-        async with world.client() as client:
-            deleted = await _within_timeout(client.delete(f"/collections/{world.name}"))
-
-        assert deleted.status_code == 200, deleted.text
-        assert not await world.exists()
     finally:
         world.release_writer.set()
         ingest.cancel()

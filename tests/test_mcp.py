@@ -19,6 +19,7 @@ from archon_search.progress import (
 from archon_search.server.mcp import _needs_install_trigger
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._fastmcp_stub import stub_collections_store, stub_mcp_tool, stub_mcp_tools
+from tests._mcp_ingest_state import ingest_app_state
 
 # ---------------------------------------------------------------------------
 # M12.13 — no state file → fresh install, must trigger
@@ -1447,16 +1448,22 @@ def _make_ingest_pipeline_with_result(needs_recompute=True):
 
 def _get_ingest_tool_fn(tool_name: str, pipeline, config=None):
     """Build a stub-backed MCP app and return the ingest tool function."""
-    return stub_mcp_tool(tool_name, pipeline, "col1", config=config)
+    return stub_mcp_tool(tool_name, pipeline, "col1", app_state=ingest_app_state(pipeline, config))
 
 
-def test_ingest_file_result_excludes_needs_recompute() -> None:
+def _ingest_document(folder: Path) -> Path:
+    path = folder / "test.md"
+    path.write_text("text")
+    return path
+
+
+def test_ingest_file_result_excludes_needs_recompute(tmp_path: Path) -> None:
     """ingest_file must not include needs_recompute in the return dict."""
     import asyncio
 
     pipeline = _make_ingest_pipeline_with_result(needs_recompute=True)
     tool_fn = _get_ingest_tool_fn("ingest_file", pipeline)
-    result = asyncio.run(tool_fn(path="/tmp/test.md", collection="col1"))
+    result = asyncio.run(tool_fn(path=str(_ingest_document(tmp_path)), collection="col1"))
 
     assert isinstance(result, dict)
     assert "needs_recompute" not in result
@@ -1465,13 +1472,13 @@ def test_ingest_file_result_excludes_needs_recompute() -> None:
     assert result.get("status") == "ok"
 
 
-def test_ingest_directory_result_excludes_needs_recompute() -> None:
+def test_ingest_directory_result_excludes_needs_recompute(tmp_path: Path) -> None:
     """ingest_directory must not include needs_recompute in the return list items."""
     import asyncio
 
     pipeline = _make_ingest_pipeline_with_result(needs_recompute=True)
     tool_fn = _get_ingest_tool_fn("ingest_directory", pipeline)
-    result = asyncio.run(tool_fn(path="/tmp/", collection="col1"))
+    result = asyncio.run(tool_fn(path=str(tmp_path), collection="col1"))
 
     assert isinstance(result, list)
     assert len(result) == 1
@@ -1481,7 +1488,7 @@ def test_ingest_directory_result_excludes_needs_recompute() -> None:
     assert item.get("chunks_created") == 5
 
 
-def test_ingest_file_schema_drift_returns_schema_validation_error() -> None:
+def test_ingest_file_schema_drift_returns_schema_validation_error(tmp_path: Path) -> None:
     """ingest_file returns schema_validation_error code when schema construction raises ValidationError."""
     import asyncio
     from unittest.mock import patch
@@ -1504,13 +1511,13 @@ def test_ingest_file_schema_drift_returns_schema_validation_error() -> None:
         "archon_search.server.mcp.IngestResultSchema.from_result",
         side_effect=_fake_err,
     ):
-        result = asyncio.run(tool_fn(path="/tmp/test.md", collection="col1"))
+        result = asyncio.run(tool_fn(path=str(_ingest_document(tmp_path)), collection="col1"))
 
     assert isinstance(result, dict)
     assert result.get("code") == _ERR_SCHEMA
 
 
-def test_ingest_directory_schema_drift_returns_schema_validation_error() -> None:
+def test_ingest_directory_schema_drift_returns_schema_validation_error(tmp_path: Path) -> None:
     """ingest_directory returns schema_validation_error code when schema construction raises ValidationError."""
     import asyncio
     from unittest.mock import patch
@@ -1533,7 +1540,7 @@ def test_ingest_directory_schema_drift_returns_schema_validation_error() -> None
         "archon_search.server.mcp.IngestResultSchema.from_result",
         side_effect=_fake_err,
     ):
-        result = asyncio.run(tool_fn(path="/tmp/", collection="col1"))
+        result = asyncio.run(tool_fn(path=str(tmp_path), collection="col1"))
 
     assert isinstance(result, dict)
     assert result.get("code") == _ERR_SCHEMA

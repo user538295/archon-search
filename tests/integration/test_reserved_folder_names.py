@@ -148,8 +148,7 @@ def test_allowedWritersUnchanged_exportStays404(tmp_path: Path, monkeypatch: pyt
 
 
 def test_ingestPaths_reservedName_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    # "default" is what an MCP ingest without ``collection`` writes when no folder is listed.
-    names = ("docs", "default", "shelf")
+    names = ("docs", "shelf")
     folders = [make_folder(tmp_path, name, create=False) for name in names]
     source = Path(make_folder(tmp_path, "source"))
     with _tenant_admin_app(tmp_path, monkeypatch, folders, mcp_enabled=True) as (client, key, tenant):
@@ -170,8 +169,6 @@ def test_ingestPaths_reservedName_refused(tmp_path: Path, monkeypatch: pytest.Mo
         for tool, arguments in (
             ("ingest_file", {"path": str(source / "doc.txt"), "collection": "docs"}),
             ("ingest_directory", {"path": str(source), "collection": "docs"}),
-            ("ingest_file", {"path": str(source / "doc.txt")}),
-            ("ingest_directory", {"path": str(source)}),
         ):
             answer = mcp_tool_call(client, tenant, session, tool, arguments)
             assert answer == {"error": COLLECTION_UNAVAILABLE_DETAIL, "code": "collection_unavailable"}, tool

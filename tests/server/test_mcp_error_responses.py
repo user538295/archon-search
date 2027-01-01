@@ -8,6 +8,7 @@ import pytest
 
 from archon_search.config import SearchConfig
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -17,7 +18,9 @@ from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
 def _make_app(pipeline: MagicMock, config: SearchConfig | None = None) -> StubFastMCP:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        return mcp_module.create_app(pipeline, "default", writer=None, config=config)  # type: ignore[call-arg]
+        return mcp_module.create_app(  # type: ignore[call-arg]
+            pipeline, "default", writer=None, config=config, app_state=ingest_app_state(pipeline, config)
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -55,24 +58,25 @@ async def test_search_with_context_error_returns_structured_error() -> None:
 
 
 @pytest.mark.asyncio
-async def test_ingest_file_error_has_internal_error_code() -> None:
+async def test_ingest_file_error_has_internal_error_code(tmp_path: Path) -> None:
     """When pipeline.ingest_file() raises, tool returns code='internal_error'."""
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(side_effect=OSError("no file"))
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="/no/such/file.txt", collection=None)
+    (tmp_path / "file.txt").write_text("text")
+    result = await app.tools["ingest_file"](path=str(tmp_path / "file.txt"), collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "internal_error"
     assert "error" in result
 
 
 @pytest.mark.asyncio
-async def test_ingest_directory_error_returns_structured_error() -> None:
+async def test_ingest_directory_error_returns_structured_error(tmp_path: Path) -> None:
     """When pipeline.ingest_directory() raises, tool returns structured error dict."""
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(side_effect=RuntimeError("dir error"))
     app = _make_app(pipeline)
-    result = await app.tools["ingest_directory"](path="/no/dir", collection=None)
+    result = await app.tools["ingest_directory"](path=str(tmp_path), collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "internal_error"
 
@@ -169,10 +173,10 @@ async def test_mcp_ingest_file_rejects_dotdot() -> None:
     """ingest_file rejects a path with '..' and returns code='path_unsafe'."""
     pipeline = MagicMock()
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="/foo/../bar", collection=None)
+    result = await app.tools["ingest_file"](path="/foo/../bar", collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "path_unsafe"
-    assert "contains a '..' segment" in result.get("error", "")
+    assert result.get("error") == "path is unsafe: contains_dotdot"
 
 
 @pytest.mark.asyncio
@@ -180,10 +184,10 @@ async def test_mcp_ingest_file_rejects_relative() -> None:
     """ingest_file rejects a relative path and returns code='path_unsafe' with not-absolute phrasing."""
     pipeline = MagicMock()
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="rel/path", collection=None)
+    result = await app.tools["ingest_file"](path="rel/path", collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "path_unsafe"
-    assert "not absolute" in result.get("error", "").lower()
+    assert result.get("error") == "path is unsafe: not_absolute"
 
 
 @pytest.mark.asyncio
@@ -191,10 +195,10 @@ async def test_mcp_ingest_file_rejects_empty() -> None:
     """ingest_file rejects an empty path and returns code='path_unsafe' with 'empty' phrasing."""
     pipeline = MagicMock()
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="", collection=None)
+    result = await app.tools["ingest_file"](path="", collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "path_unsafe"
-    assert "empty" in result.get("error", "")
+    assert result.get("error") == "path is unsafe: empty"
 
 
 @pytest.mark.asyncio
@@ -202,7 +206,7 @@ async def test_mcp_ingest_file_rejects_whitespace_only() -> None:
     """ingest_file rejects a whitespace-only path and returns code='path_unsafe'."""
     pipeline = MagicMock()
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="   ", collection=None)
+    result = await app.tools["ingest_file"](path="   ", collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "path_unsafe"
     assert "whitespace" in result.get("error", "")
@@ -213,39 +217,26 @@ async def test_mcp_ingest_file_rejects_nul_byte() -> None:
     """ingest_file rejects a path with a NUL byte and returns code='path_unsafe'."""
     pipeline = MagicMock()
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="/tmp/x\x00.md", collection=None)
+    result = await app.tools["ingest_file"](path="/tmp/x\x00.md", collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "path_unsafe"
-    assert "NUL" in result.get("error", "")
+    assert result.get("error") == "path is unsafe: nul_byte"
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_file_uses_validator_returned_path() -> None:
-    """ingest_file passes the Path object returned by validate_ingest_source directly to pipeline."""
-    from archon_search._types import IngestResult
-
-    pipeline = MagicMock()
-    pipeline.ingest_file = AsyncMock(return_value=IngestResult(doc_id="d", chunks_created=1, status="ok"))
-    app = _make_app(pipeline)
-    sentinel = Path("/sentinel/value")
-    with patch("archon_search.server.mcp.validate_ingest_source", return_value=sentinel):
-        await app.tools["ingest_file"](path="/any/path.md", collection=None)
-    # The Path OBJECT must be passed directly — no str() conversion, no re-resolution.
-    assert pipeline.ingest_file.call_args.args[0] == sentinel
-
-
-@pytest.mark.asyncio
-async def test_mcp_ingest_file_accepts_legitimate_absolute_path() -> None:
+async def test_mcp_ingest_file_accepts_legitimate_absolute_path(tmp_path: Path) -> None:
     """ingest_file returns success shape (no 'code' error key) for a valid absolute path."""
     from archon_search._types import IngestResult
 
-    expected = IngestResult(doc_id="doc1", source_path="/tmp/legit.md", chunks_created=3, status="ok")
+    legit = tmp_path / "legit.md"
+    legit.write_text("text")
+    expected = IngestResult(doc_id="doc1", source_path=str(legit), chunks_created=3, status="ok")
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(return_value=expected)
     app = _make_app(pipeline)
-    result = await app.tools["ingest_file"](path="/tmp/legit.md", collection=None)
+    result = await app.tools["ingest_file"](path=str(legit), collection="col")
     assert isinstance(result, dict)
-    assert result == {"doc_id": "doc1", "source_path": "/tmp/legit.md", "chunks_created": 3, "status": "ok", "error": None, "warnings": [], "code": None}
+    assert result == {"doc_id": "doc1", "source_path": str(legit), "chunks_created": 3, "status": "ok", "error": None, "warnings": [], "code": None}
 
 
 # ---------------------------------------------------------------------------
@@ -258,46 +249,21 @@ async def test_mcp_ingest_directory_rejects_dotdot() -> None:
     """ingest_directory rejects a path with '..' and returns code='path_unsafe'."""
     pipeline = MagicMock()
     app = _make_app(pipeline)
-    result = await app.tools["ingest_directory"](path="/foo/../bar", collection=None)
+    result = await app.tools["ingest_directory"](path="/foo/../bar", collection="col")
     assert isinstance(result, dict)
     assert result.get("code") == "path_unsafe"
-    assert "contains a '..' segment" in result.get("error", "")
+    assert result.get("error") == "path is unsafe: contains_dotdot"
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_directory_reuses_path_unsafe_message() -> None:
-    """ingest_directory uses _path_unsafe_message helper (not a hardcoded copy) for nul_byte reason."""
-    from archon_search.server.mcp import _path_unsafe_message
-
-    pipeline = MagicMock()
-    app = _make_app(pipeline)
-    result = await app.tools["ingest_directory"](path="/tmp/x\x00.md", collection=None)
-    assert isinstance(result, dict)
-    assert result.get("code") == "path_unsafe"
-    assert result.get("error") == _path_unsafe_message("nul_byte")
-
-
-@pytest.mark.asyncio
-async def test_mcp_ingest_directory_uses_validator_returned_path() -> None:
-    """ingest_directory passes the Path object returned by validate_ingest_source directly to pipeline."""
-    pipeline = MagicMock()
-    pipeline.ingest_directory = AsyncMock(return_value=[])
-    app = _make_app(pipeline)
-    sentinel = Path("/sentinel/value")
-    with patch("archon_search.server.mcp.validate_ingest_source", return_value=sentinel):
-        await app.tools["ingest_directory"](path="/any/dir", collection=None)
-    assert pipeline.ingest_directory.call_args.args[0] == Path("/sentinel/value")
-
-
-@pytest.mark.asyncio
-async def test_mcp_ingest_directory_accepts_legitimate_absolute_path() -> None:
+async def test_mcp_ingest_directory_accepts_legitimate_absolute_path(tmp_path: Path) -> None:
     """ingest_directory returns success list (not an error envelope) for a valid absolute path."""
     from archon_search._types import IngestResult
 
-    expected = IngestResult(doc_id="d", source_path="/tmp/legitdir/a.md", chunks_created=1, status="ok")
+    expected = IngestResult(doc_id="d", source_path="/corpus/a.md", chunks_created=1, status="ok")
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(return_value=[expected])
     app = _make_app(pipeline)
-    result = await app.tools["ingest_directory"](path="/tmp/legitdir", collection=None)
+    result = await app.tools["ingest_directory"](path=str(tmp_path), collection="col")
     assert isinstance(result, list)
-    assert result == [{"doc_id": "d", "source_path": "/tmp/legitdir/a.md", "chunks_created": 1, "status": "ok", "error": None, "warnings": [], "code": None}]
+    assert result == [{"doc_id": "d", "source_path": "/corpus/a.md", "chunks_created": 1, "status": "ok", "error": None, "warnings": [], "code": None}]

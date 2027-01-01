@@ -291,17 +291,20 @@ def serve_real_app(
     *,
     toml_content: str | None = None,
     mcp_enabled: bool = False,
+    namespaces: dict[str, str] | None = None,
 ) -> Iterator[tuple[str, Any, str]]:
     """Context manager yielding ``(base_url, config, api_key)`` of the real app on a real uvicorn socket.
 
     The same real store+pipeline as ``make_real_app``, but behind ``tests/_uvicorn_server.py``: a test can close a real
     connection mid-request, which an in-process ``TestClient`` cannot. Talk to it with ``httpx`` (loopback only; the
-    session guard refuses anything else) or a raw socket. ``toml_content`` and ``mcp_enabled`` mean what they do for
-    ``make_real_app``.
+    session guard refuses anything else) or a raw socket. ``toml_content``, ``mcp_enabled`` and ``namespaces`` mean what
+    they do for ``make_real_app``.
     """
     from tests._uvicorn_server import LOOPBACK, serving
 
-    app, cfg, api_key = _assemble_real_app(tmp_path, monkeypatch, mcp_enabled=mcp_enabled, toml_content=toml_content)
+    app, cfg, api_key = _assemble_real_app(
+        tmp_path, monkeypatch, mcp_enabled=mcp_enabled, toml_content=toml_content, namespaces=namespaces
+    )
     with serving(app) as port:
         _await_startup_sync(app)
         yield f"http://{LOOPBACK}:{port}", cfg, api_key

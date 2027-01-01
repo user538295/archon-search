@@ -18,6 +18,23 @@
 
 **Migration**: treat exit `3` of `ingest --wait` as "done, but some items were not added" and read them from stderr.
 
+### [next release] — MCP `ingest_file` and `ingest_directory` require `collection`, refuse by REST's rules, record `mcp` and are no longer cancelled (2027-01-01)
+
+**Surface**: the MCP tools `ingest_file`, `ingest_directory` and `add_collection` on `/mcp`; the Python functions `mcp.create_app` and `create_mcp_http_app`.
+
+**What changed:**
+
+- **`collection` is required** on `ingest_file` and `ingest_directory`. A call without it is refused by the tool's argument schema and writes nothing; it wrote a default collection before.
+- **Refusals carry REST's texts.** `path_unsafe` reads `path is unsafe: <reason>` (a refused pattern: `glob_pattern is unsafe: <reason>`), and `invalid_parameter` reads the expiry and tag texts of `POST /ingest`. A boolean `chunk_ttl_seconds` is refused (`true` was read as `1`).
+- **New refusals.** A path that does not exist is `path_not_found` for both tools (`ingest_directory` answered an empty list). `ingest_file` on a folder and `ingest_directory` on a file are `validation_error`. A single file over `[ingest].max_file_mb` is `{"error", "code": "file_too_large"}` (it was a result with `status` `error`); inside a folder it is still a per-file result.
+- **Ingest slots apply.** Both tools take one of `[ingest].max_concurrent_tasks` slots, shared with REST, and answer `ingest_busy` when none is free. `store_busy` reads `collection is busy with another write; retry later`.
+- **A file no text came out of** is a result with `status` `error` and `no text to index` (it was `ok` with 0 chunks). A blank file found in a folder stays `ok`.
+- **Records say `mcp`.** `ingest_file`, `ingest_directory` and `add_collection` store `ingested_by` `mcp` (it was `http`).
+- **A started ingest is no longer cancelled** by a disconnect, a session `DELETE` or idle timeout, or `notifications/cancelled`; only server shutdown stops it.
+- **Python API**: `mcp.create_app` and `create_mcp_http_app` lose the `ingest_policy` argument; the ingest tools read the policy from `app_state`, and without `app_state` they answer `internal_error`.
+
+**Migration**: send `collection`. Handle `path_not_found`, `validation_error`, `file_too_large` and `ingest_busy` as errors rather than results, match on `code`, and do not rely on cancelling an ingest.
+
 **Announced in**: this release.
 
 ---
@@ -62,7 +79,7 @@
 - **A parse failure** (`code` `parse_error`) reads `Failed to parse: the document could not be parsed; see the server log for details`; it named the absolute path between `parse` and the colon. A lost parse worker and a missing markitdown keep their own text after the colon.
 - **A file whose size cannot be read** for the `[ingest].max_file_mb` check reads `Cannot determine the file size`; it ended in the path.
 - **A document whose write finds the collection busy** now carries `the collection was busy with another write; retry later` in `error` (it was `null`).
-- **`ingested_by` may be `mcp`.** `X-Ingested-By: mcp` is recorded as `mcp` (it was coerced to `http`). No interface records `mcp` on its own yet.
+- **`ingested_by` may be `mcp`.** `X-Ingested-By: mcp` is recorded as `mcp` (it was coerced to `http`). The MCP ingest tools and `add_collection` record it themselves (see the entry above for the path tools).
 - **Downgrade**: an older server reads a stored `mcp` as `cli`, and an archive it imports is stored that way.
 
 **Migration**: read the file of a failed result from `source_path`, not from `error`, and match on `code`, not on the reason text. Clients that validate `ingested_by` or the result shape against a closed schema must accept `mcp` and `source_path`.

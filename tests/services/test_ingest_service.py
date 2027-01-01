@@ -7,14 +7,17 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import pytest
 
 from archon_search._path_safety import ALLOWED_ROOTS_REQUIRED_DETAIL, IngestPathPolicy
+from archon_search._types import IngestResult
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
 from archon_search.embedder_cache import EmbedderNotReadyError
 from archon_search.server._ingest_admission import IngestAdmission
+from archon_search.services import ingest_service
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.ingest_command import (
     IngestCommand,
@@ -429,3 +432,26 @@ async def test_pathIngest_fileAndPattern_loadWhatIsNamed(tmp_path: Path, monkeyp
         assert (one.status, one.source_path) == ("ok", str((folder / "b.txt").resolve()))
         matched = await service.ingest(_path_command(folder, glob_pattern="*.md"), _CALLER)
         assert [Path(r.source_path).name for r in matched] == ["a.md"]
+
+
+@pytest.mark.parametrize(("kind", "method"), [("file", "ingest_file"), ("directory", "ingest_directory")])
+async def test_pathIngest_pipelineReadsTheValidatedPath(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, method: str
+) -> None:
+    """The pipeline is handed what ``validate_ingest_source`` resolved, not the path as the caller gave it."""
+    validated = tmp_path / "validated"
+    if kind == "file":
+        validated.write_text("text")
+    else:
+        validated.mkdir()
+    async with _world(tmp_path, monkeypatch) as (service, _, pipeline, _, _):
+        write = AsyncMock(return_value=IngestResult(doc_id="d", chunks_created=1, status="ok") if kind == "file" else [])
+        monkeypatch.setattr(pipeline, method, write)
+        monkeypatch.setattr(ingest_service, "validate_ingest_source", lambda *args, **kwargs: validated)
+
+        await service.ingest(
+            IngestCommand(collection="docs", ingested_by="mcp", path_kind=kind, path=str(tmp_path / "asked")), _CALLER
+        )
+
+        assert write.await_args.args[0] == validated
+

@@ -22,8 +22,6 @@ from tests.integration._collection_helpers import (
 from tests.integration.conftest import (
     ingest_doc,
     make_real_app,
-    mcp_initialize,
-    mcp_tool_call,
     search,
     wait_for_job_done,
 )
@@ -194,21 +192,3 @@ def test_add_folderNamedLikeAnotherSpelling_refused(
         assert config.collections == []
         assert not (tmp_path / "archon-search.toml").exists()
         assert _name_record_text(tmp_path) == record
-
-
-def test_mcpIngestWithoutCollection_writesTheFirstListedFoldersCollection(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    first = make_folder(tmp_path, "first")
-    second = make_folder(tmp_path, "second")
-    source = Path(make_folder(tmp_path, "source"))
-    with make_real_app(
-        tmp_path, monkeypatch, mcp_enabled=True, toml_content=collections_toml([first, second])
-    ) as (client, _, key):
-        session = mcp_initialize(client, key)
-
-        answer = mcp_tool_call(client, key, session, "ingest_file", {"path": str(source / "doc.txt")})
-
-        assert answer["status"] == "ok", answer
-        hits = search(client, "first", "source document text", api_key=key)
-        assert str(source / "doc.txt") in [hit["source_path"] for hit in hits]

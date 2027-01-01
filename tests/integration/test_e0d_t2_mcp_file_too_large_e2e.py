@@ -4,7 +4,7 @@ Plan: Documentation/Backlog/e0d-pdf-large-file-support-team-plan.md Task T-2.
 
 Tests:
 - test_e2e_mcp_ingest_file_too_large
-    MCP TestClient ingest_file with oversized path → status="error",
+    MCP TestClient ingest_file with oversized path → an error with
     code="file_too_large"; message is actionable.
 
 Scenario S4 (e2e).
@@ -118,21 +118,18 @@ def _extract_tool_text(result: dict, tool_name: str):
 
 
 def test_e2e_mcp_ingest_file_too_large(tmp_path, monkeypatch) -> None:
-    """MCP TestClient ingest_file with oversized path → status="error",
+    """MCP TestClient ingest_file with oversized path → an error with
     code="file_too_large"; message is actionable.
 
     Completes: S4
 
     Uses a real file (1 MB + 1 byte) with max_file_mb=1 configured.
-    The pipeline guard in pipeline.ingest_file() catches the oversize before
-    any parsing, returning an error IngestResult that the MCP ingest_file tool
-    serializes with the code field.
+    The ingest service refuses the file before the pipeline is reached, and the
+    MCP ingest_file tool answers the error.
 
     Verifies:
-    - status == "error"
     - code == "file_too_large"
     - error message contains file size, limit, and "[ingest].max_file_mb"
-    - chunks_created == 0
     - No envelope-level exception (isError not set or False)
     """
     oversized_file = tmp_path / "large.pdf"
@@ -169,12 +166,10 @@ def test_e2e_mcp_ingest_file_too_large(tmp_path, monkeypatch) -> None:
         assert isinstance(parsed, dict), (
             f"Expected dict result from ingest_file, got {type(parsed)}: {parsed!r}"
         )
-        assert parsed.get("status") == "error", (
-            f"Expected status='error' for oversized file, got: {parsed!r}"
-        )
         assert parsed.get("code") == "file_too_large", (
             f"Expected code='file_too_large' for oversized file, got: {parsed!r}"
         )
+        assert set(parsed) == {"error", "code"}, f"an oversized single file is an error, not a result: {parsed!r}"
         assert "error" in parsed, f"'error' key missing from result: {parsed!r}"
 
         error_msg = parsed["error"]
@@ -189,7 +184,4 @@ def test_e2e_mcp_ingest_file_too_large(tmp_path, monkeypatch) -> None:
         )
         assert "1 MB" in error_msg, (
             f"Limit '1 MB' not mentioned in error message: {error_msg!r}"
-        )
-        assert parsed.get("chunks_created") == 0, (
-            f"Expected chunks_created=0 for rejected file, got: {parsed!r}"
         )

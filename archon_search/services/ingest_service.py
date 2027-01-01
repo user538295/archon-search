@@ -10,7 +10,7 @@ import logging
 import math
 import os
 import stat
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
@@ -98,13 +98,18 @@ class IngestService:
         self._path_policy = path_policy
 
     async def ingest(
-        self, command: IngestCommand, caller: AuthIdentity, progress: ProgressCallback | None = None
+        self,
+        command: IngestCommand,
+        caller: AuthIdentity,
+        progress: ProgressCallback | None = None,
+        on_writing: Callable[[], None] | None = None,
     ) -> list[ItemResult]:
         """Check, take an ingest slot, register as a writer of the collection and :meth:`run`; return once written.
 
         The slot and the registration are released however the call ends.  Results of a folder are sorted by path,
         those of documents are in list order.  The first *progress* call that raises or does not return in time ends
-        progress for this call, never the ingest.
+        progress for this call, never the ingest.  *on_writing* is called once the slot and the registration are held,
+        so a caller can time the write without the wait for them.
         """
         resolved = await self._check(command, caller)
         slot = self._runtime.reserve_ingest_slot()
@@ -115,6 +120,8 @@ class IngestService:
                 async with self._store.collection_writer(command.collection, caller.namespace):
                     # Again: a delete may have removed the collection an old-style name was stored under.
                     await self._require_usable_name(command.collection)
+                    if on_writing is not None:
+                        on_writing()
                     return await self._write(resolved, caller.namespace, progress)
         finally:
             slot.release()

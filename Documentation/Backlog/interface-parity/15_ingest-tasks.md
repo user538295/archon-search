@@ -182,7 +182,7 @@ flowchart LR
         - #unit_test — `test_progress_raisingOrStalled_endsProgressNotIngest` — S37
         - #integration_test — `test_folderRun_emptyAndTooManyFiles` — nothing loaded (S7, S28)
 
-- [ ] **BE-5** — Make `ingest_file` and `ingest_directory` thin adapters, and record `"mcp"` on `add_collection` #backend-role
+- [x] **BE-5** — Make `ingest_file` and `ingest_directory` thin adapters, and record `"mcp"` on `add_collection` #backend-role
     - Interface Adapter · 8.0h
     - needs BE-3, BE-4 · completes C4, S11, S18, S21, S22, S33, S34, S35, S36, S37, S38
     - In [mcp.py](../../../archon_search/server/mcp.py): required `collection`, shielded on every protocol era, stage timing keys kept, `_validate_ttl_and_scopes` deleted (the archive import tool still uses `_path_unsafe_message`). Correct the module docstring of [mcp_disconnect.py](../../../archon_search/server/mcp_disconnect.py), which says `ingest_*` can be cancelled explicitly.

@@ -16,6 +16,7 @@ from archon_search.jobs.store import JobStore
 from archon_search.server.app import create_app
 from tests._collection_access_stub import allow_collection_access
 from tests._fastmcp_stub import stub_mcp_tool
+from tests._mcp_ingest_state import ingest_app_state
 
 _DEFAULT_KEY = "0" * 64  # tests/conftest.py ARCHON_SEARCH_API_KEY
 _AUTH = {"Authorization": f"Bearer {_DEFAULT_KEY}"}
@@ -179,12 +180,12 @@ def test_mcp_ingest_tools_refuse_a_secret_path(tool_name: str, data_dir: Path) -
 
     secret = _write(data_dir / ".search.env", "ARCHON_SEARCH_API_KEY=" + "f" * 64)
     pipeline = _mcp_pipeline()
-    tool = stub_mcp_tool(tool_name, pipeline, "col", config=SearchConfig())
+    tool = stub_mcp_tool(tool_name, pipeline, "col", app_state=ingest_app_state(pipeline, SearchConfig()))
 
-    result = asyncio.run(tool(path=str(secret)))
+    result = asyncio.run(tool(path=str(secret), collection="col"))
 
     assert result["code"] == "path_unsafe"
-    assert "never ingested" in result["error"]
+    assert "denied_location" in result["error"]
     pipeline.ingest_file.assert_not_awaited()
     pipeline.ingest_directory.assert_not_awaited()
 
@@ -195,9 +196,9 @@ def test_mcp_ingest_file_refuses_a_path_outside_allowed_roots(tmp_path: Path, da
     config = SearchConfig()
     config.ingest.allowed_roots = [str(tmp_path / "corpus")]
     pipeline = _mcp_pipeline()
-    tool = stub_mcp_tool("ingest_file", pipeline, "col", config=config)
+    tool = stub_mcp_tool("ingest_file", pipeline, "col", app_state=ingest_app_state(pipeline, config))
 
-    result = asyncio.run(tool(path=str(_write(tmp_path / "elsewhere" / "a.md"))))
+    result = asyncio.run(tool(path=str(_write(tmp_path / "elsewhere" / "a.md")), collection="col"))
 
     assert result["code"] == "path_unsafe"
     assert "allowed" in result["error"]
@@ -210,9 +211,9 @@ def test_mcp_ingest_directory_refuses_an_unsafe_glob(pattern: str, tmp_path: Pat
     docs = tmp_path / "docs"
     docs.mkdir()
     pipeline = _mcp_pipeline()
-    tool = stub_mcp_tool("ingest_directory", pipeline, "col", config=SearchConfig())
+    tool = stub_mcp_tool("ingest_directory", pipeline, "col", app_state=ingest_app_state(pipeline, SearchConfig()))
 
-    result = asyncio.run(tool(path=str(docs), glob_pattern=pattern))
+    result = asyncio.run(tool(path=str(docs), collection="col", glob_pattern=pattern))
 
     assert result["code"] == "path_unsafe"
     pipeline.ingest_directory.assert_not_awaited()

@@ -70,7 +70,7 @@ def test_an_error_result_from_a_list_tool_serializes_without_a_pydantic_warning(
             key,
             session_id,
             "ingest_directory",
-            {"path": str(tmp_path), "chunk_ttl_seconds": _NON_POSITIVE_TTL_SECONDS},
+            {"path": str(tmp_path), "collection": "docs", "chunk_ttl_seconds": _NON_POSITIVE_TTL_SECONDS},
         )
 
     assert set(result) == _ERROR_KEYS

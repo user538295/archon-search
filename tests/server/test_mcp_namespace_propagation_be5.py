@@ -27,6 +27,7 @@ from archon_search.collection_meta import CollectionMeta
 from archon_search.services.authz import AuthIdentity
 from tests._collection_lock_stub import with_locked_collection_meta
 from tests._fastmcp_stub import stub_collections_store, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 
 # ---------------------------------------------------------------------------
 # Helpers: a fake Request for get_http_request(), and a patch of
@@ -277,16 +278,15 @@ async def test_ingest_file_uses_resolved_namespace(tmp_path) -> None:
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(return_value=IngestResult(doc_id="d" * 64, chunks_created=1, status="ok"))
     pipeline._global_embedder = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(return_value=None)
 
     test_file = tmp_path / "doc.txt"
     test_file.write_text("hello world")
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, "default", writer=None, app_state=ingest_app_state(pipeline))
         fn = app.tools["ingest_file"]
 
-    with _patch_namespace("ns-ingest"):
+    with _patch_identity("ns-ingest"):
         await fn(path=str(test_file), collection="col1")
 
     pipeline.ingest_file.assert_called_once()
@@ -310,13 +310,12 @@ async def test_ingest_directory_uses_resolved_namespace(tmp_path) -> None:
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(return_value=[])
     pipeline._global_embedder = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(return_value=None)
 
     with stubbed_fastmcp():
-        app = mcp_module.create_app(pipeline, "default", writer=None)
+        app = mcp_module.create_app(pipeline, "default", writer=None, app_state=ingest_app_state(pipeline))
         fn = app.tools["ingest_directory"]
 
-    with _patch_namespace("ns-dir"):
+    with _patch_identity("ns-dir"):
         await fn(path=str(tmp_path), collection="col1")
 
     pipeline.ingest_directory.assert_called_once()
@@ -562,94 +561,6 @@ async def test_update_collection_uses_resolved_namespace() -> None:
         assert ns_passed == "ns-update", (
             f"update_collection must use the authenticated namespace 'ns-update', got {call_args}"
         )
-
-
-# ---------------------------------------------------------------------------
-# test_resolve_embedder_uses_resolved_namespace
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_resolve_embedder_uses_resolved_namespace() -> None:
-    """_resolve_embedder passes namespace to pipeline.get_collection_meta."""
-    import archon_search.server.mcp as mcp_module
-    from archon_search.embedder_cache import EmbedderCache
-
-    pipeline = MagicMock()
-    pipeline.get_collection_meta = AsyncMock(return_value=None)  # no meta → fallback to global embedder
-    pipeline._global_embedder = MagicMock()
-
-    embedder_cache = MagicMock(spec=EmbedderCache)
-
-    from archon_search.config import SearchConfig
-    cfg = SearchConfig()
-
-    # Call _resolve_embedder directly with a namespace argument.
-    # This tests the helper signature change introduced by BE-5.
-    await mcp_module._resolve_embedder(
-        pipeline, embedder_cache, "my-collection", cfg, namespace="ns-emb"
-    )
-
-    pipeline.get_collection_meta.assert_called_once()
-    call_args = pipeline.get_collection_meta.call_args
-    ns_passed = call_args.kwargs.get("namespace") or (
-        call_args.args[1] if len(call_args.args) > 1 else None
-    )
-    assert ns_passed == "ns-emb", (
-        f"_resolve_embedder must pass namespace='ns-emb' to get_collection_meta, got {call_args}"
-    )
-
-
-# ---------------------------------------------------------------------------
-# test_resolve_embedder_skips_meta_fetch_when_meta_provided
-# ---------------------------------------------------------------------------
-
-
-@pytest.mark.asyncio
-async def test_resolve_embedder_skips_meta_fetch_when_meta_provided() -> None:
-    """_resolve_embedder does NOT call pipeline.get_collection_meta when meta= is provided.
-
-    The BE-7 namespace gate pre-fetches CollectionMeta before calling _resolve_embedder
-    to avoid a redundant get_collection_meta call. This test verifies that when meta=
-    is passed with a truthy value, the internal pipeline.get_collection_meta call is
-    NOT made.
-
-    Regression guard: if the `meta` shortcut is removed, pipeline.get_collection_meta
-    would be called and the assertion would fail.
-    """
-    from unittest.mock import AsyncMock, MagicMock
-
-    import archon_search.server.mcp as mcp_module
-    from archon_search.collection_meta import CollectionMeta
-    from archon_search.embedder_cache import EmbedderCache
-
-    pipeline = MagicMock()
-    pipeline.get_collection_meta = AsyncMock()  # must NOT be called
-    pipeline._global_embedder = MagicMock()
-
-    embedder_cache = MagicMock(spec=EmbedderCache)
-    embedder_cache.get_or_load = AsyncMock(return_value=MagicMock())
-
-    from archon_search.config import SearchConfig
-    cfg = SearchConfig()
-
-    pre_fetched_meta = CollectionMeta(
-        name="my-collection",
-        active_embedding_model="BAAI/bge-small-en-v1.5",
-        doc_count=1,
-        chunk_count=1,
-        namespace="ns-a",
-    )
-
-    # Call with meta= provided — pipeline.get_collection_meta must NOT be called
-    await mcp_module._resolve_embedder(
-        pipeline, embedder_cache, "my-collection", cfg, namespace="ns-a", meta=pre_fetched_meta
-    )
-
-    pipeline.get_collection_meta.assert_not_called(), (
-        "When meta= is provided to _resolve_embedder, it must NOT call "
-        "pipeline.get_collection_meta again (double-fetch eliminated by BE-7 fix)."
-    )
 
 
 # ---------------------------------------------------------------------------

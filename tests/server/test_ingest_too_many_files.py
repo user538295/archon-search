@@ -13,6 +13,7 @@ from archon_search.jobs.store import JobStore
 from archon_search.server.routes_jobs import IngestRequest
 from tests._fastmcp_stub import stub_mcp_tool
 from tests._ingest_job import run_ingest_job_of
+from tests._mcp_ingest_state import ingest_app_state
 
 _LIMIT = 7
 
@@ -45,10 +46,9 @@ async def test_rest_job_fails_with_the_curated_text(tmp_path: Path) -> None:
 async def test_mcp_ingest_directory_reports_the_limit(tmp_path: Path) -> None:
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(side_effect=IngestTooManyFilesError(_LIMIT))
-    pipeline.store.collection_writer = MagicMock()
-    tool = stub_mcp_tool("ingest_directory", pipeline, "col", config=SearchConfig())
+    tool = stub_mcp_tool("ingest_directory", pipeline, "col", app_state=ingest_app_state(pipeline))
 
-    result = await tool(path=str(tmp_path))
+    result = await tool(path=str(tmp_path), collection="col")
 
     assert result["code"] == "validation_error"
     assert result["error"] == str(IngestTooManyFilesError(_LIMIT))

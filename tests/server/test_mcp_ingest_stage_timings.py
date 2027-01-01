@@ -2,6 +2,9 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,6 +14,7 @@ from archon_search._types import IngestResult
 from archon_search.config import SearchConfig
 from archon_search.observability import _stage_recorder, record_stage
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -25,7 +29,15 @@ def _make_app(pipeline: MagicMock, config: SearchConfig | None = None) -> StubFa
         cfg = config
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
-        return mcp_module.create_app(pipeline, "default", writer=None, config=cfg)  # type: ignore[call-arg]
+        return mcp_module.create_app(  # type: ignore[call-arg]
+            pipeline, "default", writer=None, config=cfg, app_state=ingest_app_state(pipeline, cfg)
+        )
+
+
+def _document(tmp_path: Path) -> Path:
+    path = tmp_path / "x.md"
+    path.write_text("text")
+    return path
 
 
 def _stage_recording_ingest_file(doc_id: str = "doc1") -> Any:
@@ -67,7 +79,7 @@ def _get_stage_timing_records(caplog: pytest.LogCaptureFixture) -> list:
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_file_emits_stage_timings(caplog: pytest.LogCaptureFixture) -> None:
+async def test_mcp_ingest_file_emits_stage_timings(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """MCP ingest_file tool emits one stage_timings log record with parse/embed/persist/total keys."""
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(side_effect=_stage_recording_ingest_file())
@@ -75,7 +87,7 @@ async def test_mcp_ingest_file_emits_stage_timings(caplog: pytest.LogCaptureFixt
     app = _make_app(pipeline)
 
     with caplog.at_level(logging.INFO, logger="archon_search"):
-        result = await app.tools["ingest_file"](path="/tmp/x.md", collection=None)
+        result = await app.tools["ingest_file"](path=str(_document(tmp_path)), collection="col")
 
     assert isinstance(result, dict), f"Expected dict result, got {type(result)}"
     assert result.get("status") == "ok", f"Expected ok status, got {result}"
@@ -91,7 +103,7 @@ async def test_mcp_ingest_file_emits_stage_timings(caplog: pytest.LogCaptureFixt
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_file_stage_timings_values_non_negative(caplog: pytest.LogCaptureFixture) -> None:
+async def test_mcp_ingest_file_stage_timings_values_non_negative(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """All stage timing values in ingest_file log record are non-negative floats."""
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(side_effect=_stage_recording_ingest_file())
@@ -99,7 +111,7 @@ async def test_mcp_ingest_file_stage_timings_values_non_negative(caplog: pytest.
     app = _make_app(pipeline)
 
     with caplog.at_level(logging.INFO, logger="archon_search"):
-        await app.tools["ingest_file"](path="/tmp/x.md", collection=None)
+        await app.tools["ingest_file"](path=str(_document(tmp_path)), collection="col")
 
     records = _get_stage_timing_records(caplog)
     assert len(records) == 1
@@ -108,7 +120,7 @@ async def test_mcp_ingest_file_stage_timings_values_non_negative(caplog: pytest.
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_file_stage_timings_disabled_no_log(caplog: pytest.LogCaptureFixture) -> None:
+async def test_mcp_ingest_file_stage_timings_disabled_no_log(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """stage_timings_enabled=False → no stage_timings log record from ingest_file."""
     pipeline = MagicMock()
     pipeline.ingest_file = AsyncMock(side_effect=_stage_recording_ingest_file())
@@ -118,7 +130,7 @@ async def test_mcp_ingest_file_stage_timings_disabled_no_log(caplog: pytest.LogC
     app = _make_app(pipeline, config=cfg)
 
     with caplog.at_level(logging.DEBUG, logger="archon_search"):
-        await app.tools["ingest_file"](path="/tmp/x.md", collection=None)
+        await app.tools["ingest_file"](path=str(_document(tmp_path)), collection="col")
 
     records = _get_stage_timing_records(caplog)
     assert len(records) == 0, f"Expected 0 stage_timings records when disabled, got {len(records)}"
@@ -130,7 +142,7 @@ async def test_mcp_ingest_file_stage_timings_disabled_no_log(caplog: pytest.LogC
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_directory_emits_aggregated_stage_sums(caplog: pytest.LogCaptureFixture) -> None:
+async def test_mcp_ingest_directory_emits_aggregated_stage_sums(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """MCP ingest_directory uses stage_sums_ms (not stage_timings_ms) for log record.
 
     Three files are ingested with known fixed per-file durations; the log record's
@@ -154,7 +166,7 @@ async def test_mcp_ingest_directory_emits_aggregated_stage_sums(caplog: pytest.L
     app = _make_app(pipeline)
 
     with caplog.at_level(logging.INFO, logger="archon_search"):
-        result = await app.tools["ingest_directory"](path="/tmp/dir", collection=None)
+        result = await app.tools["ingest_directory"](path=str(tmp_path), collection="col")
 
     assert isinstance(result, list), f"Expected list result, got {type(result)}"
 
@@ -179,7 +191,7 @@ async def test_mcp_ingest_directory_emits_aggregated_stage_sums(caplog: pytest.L
 
 
 @pytest.mark.asyncio
-async def test_mcp_ingest_directory_stage_timings_disabled_no_log(caplog: pytest.LogCaptureFixture) -> None:
+async def test_mcp_ingest_directory_stage_timings_disabled_no_log(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
     """stage_timings_enabled=False → no stage_timings log record from ingest_directory."""
     pipeline = MagicMock()
     pipeline.ingest_directory = AsyncMock(side_effect=_stage_recording_ingest_directory())
@@ -189,7 +201,39 @@ async def test_mcp_ingest_directory_stage_timings_disabled_no_log(caplog: pytest
     app = _make_app(pipeline, config=cfg)
 
     with caplog.at_level(logging.DEBUG, logger="archon_search"):
-        await app.tools["ingest_directory"](path="/tmp/dir", collection=None)
+        await app.tools["ingest_directory"](path=str(tmp_path), collection="col")
 
     records = _get_stage_timing_records(caplog)
     assert len(records) == 0, f"Expected 0 stage_timings records when disabled, got {len(records)}"
+
+
+@pytest.mark.asyncio
+async def test_mcp_ingest_total_excludes_the_wait_for_the_writer_lock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The clock moves 1000 s while the lock is waited for; ``total`` starts after it."""
+    now = 0.0
+    monkeypatch.setattr("time.perf_counter", lambda: now)
+
+    @asynccontextmanager
+    async def _slow_writer(*_args: Any) -> AsyncIterator[None]:
+        nonlocal now
+        now += 1000.0
+        yield
+
+    pipeline = MagicMock()
+    pipeline.ingest_file = AsyncMock(side_effect=_stage_recording_ingest_file())
+    cfg = SearchConfig()
+    cfg.observability.stage_timings_enabled = True
+    state = ingest_app_state(pipeline, cfg)
+    state.search_store.collection_writer = _slow_writer
+    with stubbed_fastmcp():
+        from archon_search.server import mcp as mcp_module
+        app = mcp_module.create_app(pipeline, "default", config=cfg, app_state=state)  # type: ignore[call-arg]
+
+    with caplog.at_level(logging.INFO, logger="archon_search"):
+        await app.tools["ingest_file"](path=str(_document(tmp_path)), collection="col")
+
+    [record] = _get_stage_timing_records(caplog)
+    assert record.stage_timings_ms["total"] == 0.0
+

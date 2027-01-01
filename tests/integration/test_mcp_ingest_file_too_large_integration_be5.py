@@ -1,9 +1,9 @@
-"""BE-5 integration — real MCP app + oversized file → error result with code field.
+"""BE-5 integration — real MCP app + oversized file → error with a code field.
 
 Test:
 - test_mcp_ingest_file_too_large_integration
-    Real MCP app with max_file_mb=1, a file > 1 MB → MCP tool result has
-    status="error", code="file_too_large", actionable message (S4 integration half).
+    Real MCP app with max_file_mb=1, a file > 1 MB → MCP tool answers an
+    error with code="file_too_large" and an actionable message (S4 integration half).
 """
 from __future__ import annotations
 
@@ -102,7 +102,7 @@ def _extract_tool_text(result: dict, tool_name: str):
 
 
 def test_mcp_ingest_file_too_large_integration(tmp_path, monkeypatch) -> None:
-    """Real MCP app: ingest_file with a file > max_file_mb → result has code='file_too_large'.
+    """Real MCP app: ingest_file with a file > max_file_mb → error with code='file_too_large'.
 
     Scenario S4 (integration half).
     """
@@ -127,14 +127,11 @@ def test_mcp_ingest_file_too_large_integration(tmp_path, monkeypatch) -> None:
         parsed = _extract_tool_text(ingest_result, "ingest_file")
 
         assert isinstance(parsed, dict), f"Expected dict, got {type(parsed)}: {parsed!r}"
-        assert parsed.get("status") == "error", f"Expected status='error': {parsed!r}"
         assert parsed.get("code") == "file_too_large", (
-            f"Expected code='file_too_large': {parsed!r}"
+            f"Expected code='file_too_large' for oversized file, got: {parsed!r}"
         )
+        assert set(parsed) == {"error", "code"}, f"an oversized single file is an error, not a result: {parsed!r}"
         assert "error" in parsed, f"'error' key missing: {parsed!r}"
         assert "[ingest].max_file_mb" in parsed["error"], (
             f"Actionable message not in error field: {parsed['error']!r}"
-        )
-        assert parsed.get("chunks_created") == 0, (
-            f"Expected chunks_created=0 for oversized file: {parsed!r}"
         )

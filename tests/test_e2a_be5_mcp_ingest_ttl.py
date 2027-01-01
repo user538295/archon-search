@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
@@ -23,6 +24,7 @@ import pytest
 
 from archon_search._types import IngestResult
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 
 pytestmark = pytest.mark.integration
 
@@ -40,6 +42,12 @@ OVERLONG_SCOPE: str = "x" * (MAX_SCOPE_ITEM_LEN + 1)  # 256 chars
 # ---------------------------------------------------------------------------
 # Helpers for unit tests
 # ---------------------------------------------------------------------------
+
+
+def _document(folder: Path) -> Path:
+    path = folder / "test.md"
+    path.write_text("text")
+    return path
 
 
 def _make_pipeline_with_ingest_result() -> Any:
@@ -63,7 +71,7 @@ def _make_mcp_app(pipeline: Any) -> StubFastMCP:
     """
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_mod
-        app = mcp_mod.create_app(pipeline, "col1")
+        app = mcp_mod.create_app(pipeline, "col1", app_state=ingest_app_state(pipeline))
     return app  # type: ignore[return-value]
 
 
@@ -72,13 +80,13 @@ def _make_mcp_app(pipeline: Any) -> StubFastMCP:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_file_accepts_chunk_ttl_seconds() -> None:
+def test_mcp_ingest_file_accepts_chunk_ttl_seconds(tmp_path: Path) -> None:
     """MCP ingest_file tool accepts chunk_ttl_seconds and passes it to pipeline.ingest_file."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_file"]
 
-    result = asyncio.run(tool_fn(path="/tmp/test.md", collection="col1", chunk_ttl_seconds=3600))
+    result = asyncio.run(tool_fn(path=str(_document(tmp_path)), collection="col1", chunk_ttl_seconds=3600))
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
     assert result.get("code") != "invalid_parameter", f"Unexpected validation error: {result!r}"
@@ -96,7 +104,7 @@ def test_mcp_ingest_file_accepts_chunk_ttl_seconds() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_file_result_has_all_documented_fields() -> None:
+def test_mcp_ingest_file_result_has_all_documented_fields(tmp_path: Path) -> None:
     """S469: ingest_file result must carry all fields documented at
     UserManual/50_ingestion_and_collections.md §"MCP tools" (IngestResultSchema dict):
     doc_id, source_path, chunks_created, status, error, warnings, code.
@@ -105,7 +113,7 @@ def test_mcp_ingest_file_result_has_all_documented_fields() -> None:
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_file"]
 
-    result = asyncio.run(tool_fn(path="/tmp/test.md", collection="col1"))
+    result = asyncio.run(tool_fn(path=str(_document(tmp_path)), collection="col1"))
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
     assert "doc_id" in result and isinstance(result["doc_id"], str) and result["doc_id"], (
@@ -138,7 +146,7 @@ def test_mcp_ingest_file_result_has_all_documented_fields() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_directory_accepts_chunk_scopes() -> None:
+def test_mcp_ingest_directory_accepts_chunk_scopes(tmp_path: Path) -> None:
     """MCP ingest_directory tool accepts chunk_scopes and passes it to pipeline.ingest_directory."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
@@ -146,7 +154,7 @@ def test_mcp_ingest_directory_accepts_chunk_scopes() -> None:
 
     scopes = ["user:alice", "project:xyz"]
     result = asyncio.run(
-        tool_fn(path="/tmp/", collection="col1", chunk_scopes=scopes)
+        tool_fn(path=str(tmp_path), collection="col1", chunk_scopes=scopes)
     )
 
     assert isinstance(result, list), f"Expected list, got: {type(result)!r}: {result!r}"
@@ -167,13 +175,13 @@ def test_mcp_ingest_directory_accepts_chunk_scopes() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_file_invalid_ttl_zero_returns_error() -> None:
+def test_mcp_ingest_file_invalid_ttl_zero_returns_error(tmp_path: Path) -> None:
     """MCP ingest_file with chunk_ttl_seconds=0 returns code='invalid_parameter'."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_file"]
 
-    result = asyncio.run(tool_fn(path="/tmp/test.md", collection="col1", chunk_ttl_seconds=0))
+    result = asyncio.run(tool_fn(path=str(_document(tmp_path)), collection="col1", chunk_ttl_seconds=0))
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
     assert result.get("code") == "invalid_parameter", (
@@ -189,14 +197,14 @@ def test_mcp_ingest_file_invalid_ttl_zero_returns_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_file_invalid_scopes_overlong_returns_error() -> None:
+def test_mcp_ingest_file_invalid_scopes_overlong_returns_error(tmp_path: Path) -> None:
     """MCP ingest_file with a 256-char scope string returns code='invalid_parameter'."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_file"]
 
     result = asyncio.run(
-        tool_fn(path="/tmp/test.md", collection="col1", chunk_scopes=[OVERLONG_SCOPE])
+        tool_fn(path=str(_document(tmp_path)), collection="col1", chunk_scopes=[OVERLONG_SCOPE])
     )
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
@@ -213,13 +221,13 @@ def test_mcp_ingest_file_invalid_scopes_overlong_returns_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_file_invalid_ttl_negative_returns_error() -> None:
+def test_mcp_ingest_file_invalid_ttl_negative_returns_error(tmp_path: Path) -> None:
     """MCP ingest_file with chunk_ttl_seconds=-1 returns code='invalid_parameter'."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_file"]
 
-    result = asyncio.run(tool_fn(path="/tmp/test.md", collection="col1", chunk_ttl_seconds=-1))
+    result = asyncio.run(tool_fn(path=str(_document(tmp_path)), collection="col1", chunk_ttl_seconds=-1))
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
     assert result.get("code") == "invalid_parameter", (
@@ -233,7 +241,7 @@ def test_mcp_ingest_file_invalid_ttl_negative_returns_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_file_invalid_scopes_too_many_returns_error() -> None:
+def test_mcp_ingest_file_invalid_scopes_too_many_returns_error(tmp_path: Path) -> None:
     """MCP ingest_file with 101 scopes returns code='invalid_parameter'."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
@@ -241,7 +249,7 @@ def test_mcp_ingest_file_invalid_scopes_too_many_returns_error() -> None:
 
     too_many_scopes = [f"scope:{i}" for i in range(MAX_SCOPE_LIST_ITEMS + 1)]  # 101 items
     result = asyncio.run(
-        tool_fn(path="/tmp/test.md", collection="col1", chunk_scopes=too_many_scopes)
+        tool_fn(path=str(_document(tmp_path)), collection="col1", chunk_scopes=too_many_scopes)
     )
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
@@ -256,13 +264,13 @@ def test_mcp_ingest_file_invalid_scopes_too_many_returns_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_directory_invalid_ttl_zero_returns_error() -> None:
+def test_mcp_ingest_directory_invalid_ttl_zero_returns_error(tmp_path: Path) -> None:
     """MCP ingest_directory with chunk_ttl_seconds=0 returns code='invalid_parameter'."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_directory"]
 
-    result = asyncio.run(tool_fn(path="/tmp/", collection="col1", chunk_ttl_seconds=0))
+    result = asyncio.run(tool_fn(path=str(tmp_path), collection="col1", chunk_ttl_seconds=0))
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"
     assert result.get("code") == "invalid_parameter", (
@@ -276,14 +284,14 @@ def test_mcp_ingest_directory_invalid_ttl_zero_returns_error() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_ingest_directory_invalid_scopes_overlong_returns_error() -> None:
+def test_mcp_ingest_directory_invalid_scopes_overlong_returns_error(tmp_path: Path) -> None:
     """MCP ingest_directory with a 256-char scope string returns code='invalid_parameter'."""
     pipeline = _make_pipeline_with_ingest_result()
     app = _make_mcp_app(pipeline)
     tool_fn = app.tools["ingest_directory"]
 
     result = asyncio.run(
-        tool_fn(path="/tmp/", collection="col1", chunk_scopes=[OVERLONG_SCOPE])
+        tool_fn(path=str(tmp_path), collection="col1", chunk_scopes=[OVERLONG_SCOPE])
     )
 
     assert isinstance(result, dict), f"Expected dict, got: {type(result)!r}: {result!r}"

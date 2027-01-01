@@ -183,14 +183,6 @@ _SERVER = "archon_search/server"
 _ALLOWLIST: frozenset[tuple[str, str, str, int]] = frozenset({
     # ForbiddenError carries one of the fixed authz details in ``archon_search.services.authz``; it never embeds caller data.
     (f"{_SERVER}/authz.py", "require_admin_dependency", "policy.ForbiddenError", 1),
-    # Retryable store-lock timeout; the message carries only the timeout.
-    (f"{_SERVER}/mcp.py", "ingest_file", "StoreBusyError", 1),
-    (f"{_SERVER}/mcp.py", "ingest_directory", "StoreBusyError", 1),
-    # The MCP ingest tools' fixed text: COLLECTION_UNAVAILABLE_DETAIL (another namespace owns the collection) and
-    # the max_discovered_files message, which names no path.
-    (f"{_SERVER}/mcp.py", "ingest_file", "CollectionOwnershipError", 1),
-    (f"{_SERVER}/mcp.py", "ingest_directory", "CollectionOwnershipError", 1),
-    (f"{_SERVER}/mcp.py", "ingest_directory", "IngestTooManyFilesError", 1),
     # check_description_text's rule text (blank, over the limit, not one line): it names the rule and the length, never the text.
     (f"{_SERVER}/mcp.py", "set_collection_description", "ValueError", 1),
     # `unsupported model '<name>'; supported: ...` — the registry's own text (model_specs.UnsupportedModelError).

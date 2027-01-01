@@ -31,6 +31,7 @@ from pydantic import BaseModel, ValidationError
 
 from archon_search import defref_extractor, key_manager
 from archon_search import parser as archon_parser
+from archon_search._path_safety import IngestPathPolicy
 from archon_search._types import PARSE_ERROR_CODE, SearchResult
 from archon_search.collection_meta import CollectionMeta
 from archon_search.config import SearchConfig
@@ -75,6 +76,7 @@ from archon_search.services.keys_service import (
     ROTATE_KEY_FAILED_DETAIL,
 )
 from archon_search.services.service_error import (
+    COLLECTION_BUSY_DETAIL,
     EXPLAIN_FAILED_DETAIL,
     INVALID_SEARCH_FILTERS_DETAIL,
     SEARCH_FAILED_DETAIL,
@@ -97,10 +99,14 @@ from tests._internal_error_leak import (
     permission_error,
     write_defref_source,
 )
+from tests._mcp_ingest_state import ingest_app_state
 
 _SCHEMA_ERROR_CODE = "schema_validation_error"
 _INTERNAL_ERROR_CODE = "internal_error"
 _STORE_BUSY_TIMEOUT_S = 30.0
+# The ingest tools refuse a path that is not there before the (mocked) pipeline is reached.
+_EXISTING_FILE = str(Path(__file__))
+_EXISTING_DIR = str(Path(__file__).parent)
 
 
 class _ResponseProbe(BaseModel):
@@ -126,6 +132,7 @@ def _mcp_module() -> Any:
 
 def _tools(pipeline: MagicMock, *, tool: str | None = None, **kwargs: Any) -> dict[str, Any]:
     kwargs.setdefault("writer", None)
+    kwargs.setdefault("app_state", ingest_app_state(pipeline, kwargs.get("config"), ingest_path_policy=IngestPathPolicy()))
     if tool in ("search", "search_with_context", "explain"):
         # These tools are unavailable (``internal_error``) on an app built without a configuration.
         kwargs.setdefault("config", SearchConfig())
@@ -208,9 +215,9 @@ _CATCH_ALL_CASES: list[_CatchAllCase] = [
     _CatchAllCase("explain-multi", "explain", {"query": "q", "collections": ["a", "b"]}, "explain", False,
                   EXPLAIN_FAILED_DETAIL),
     _CatchAllCase("explain", "explain", {"query": "q", "collection": "col"}, "explain", False, EXPLAIN_FAILED_DETAIL),
-    _CatchAllCase("ingest_file", "ingest_file", {"path": "/data/doc.md", "collection": "col"}, "ingest_file", False,
+    _CatchAllCase("ingest_file", "ingest_file", {"path": _EXISTING_FILE, "collection": "col"}, "ingest_file", False,
                   INTERNAL_ERROR_DETAIL),
-    _CatchAllCase("ingest_directory", "ingest_directory", {"path": "/data", "collection": "col"}, "ingest_directory",
+    _CatchAllCase("ingest_directory", "ingest_directory", {"path": _EXISTING_DIR, "collection": "col"}, "ingest_directory",
                   False, INTERNAL_ERROR_DETAIL),
     _CatchAllCase("list_documents", "list_documents", {"collection": "col"}, "store.list_documents", True,
                   INTERNAL_ERROR_DETAIL),
@@ -472,9 +479,9 @@ _SCHEMA_CASES: list[_SchemaCase] = [
                 _patch_explain_response, _INVALID_EXPLAIN_RESPONSE_DETAIL),
     _SchemaCase("explain", "explain", {"query": "q", "collection": "col"}, _setup_explain, _patch_explain_response,
                 _INVALID_EXPLAIN_RESPONSE_DETAIL),
-    _SchemaCase("ingest_file", "ingest_file", {"path": "/data/doc.md", "collection": "col"}, _setup_ingest_file,
+    _SchemaCase("ingest_file", "ingest_file", {"path": _EXISTING_FILE, "collection": "col"}, _setup_ingest_file,
                 _patch_from_result(IngestResultSchema)),
-    _SchemaCase("ingest_directory", "ingest_directory", {"path": "/data", "collection": "col"},
+    _SchemaCase("ingest_directory", "ingest_directory", {"path": _EXISTING_DIR, "collection": "col"},
                 _setup_ingest_directory, _patch_from_result(IngestResultSchema)),
     _SchemaCase("list_collections", "list_collections", {}, _setup_collections_store,
                 lambda: patch.object(_mcp_module(), "render_collection_summary",
@@ -968,10 +975,10 @@ async def test_keep_store_busy_message_reaches_store_busy() -> None:
     pipeline = mock_pipeline()
     pipeline.ingest_file = AsyncMock(side_effect=StoreBusyError(_STORE_BUSY_TIMEOUT_S))
 
-    result, wire = await _wire(_tools(pipeline), "ingest_file", path="/data/doc.md", collection="col")
+    result, wire = await _wire(_tools(pipeline), "ingest_file", path=_EXISTING_FILE, collection="col")
 
     assert isinstance(result, dict) and result.get("code") == "store_busy", wire
-    assert result["error"] == str(StoreBusyError(_STORE_BUSY_TIMEOUT_S))
+    assert result["error"] == COLLECTION_BUSY_DETAIL
 
 
 # ---------------------------------------------------------------------------
@@ -1102,11 +1109,11 @@ async def test_ingest_file_defref_parse_failure_warning_does_not_echo_parser_exc
     """``DefRefExtractor``'s tree-sitter failure reaches ``warnings``, the ingest still succeeds."""
     source = write_defref_source(tmp_path)
     walk = MagicMock(side_effect=RuntimeError(DEFREF_PARSE_MSG))
+    pipeline = defref_pipeline(connected_store)
+    tools = _tools(pipeline, app_state=ingest_app_state(pipeline, search_store=connected_store))
 
     with patch.object(defref_extractor, "_parse_and_walk", walk), caplog.at_level(logging.WARNING):
-        result, wire = await _wire(
-            _tools(defref_pipeline(connected_store)), "ingest_file", path=str(source), collection=col_name
-        )
+        result, wire = await _wire(tools, "ingest_file", path=str(source), collection=col_name)
 
     walk.assert_called_once()
     assert isinstance(result, dict) and result.get("status") == "ok", wire

@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import logging
 import time
 from collections.abc import Callable, Coroutine
-from contextlib import AsyncExitStack
 from datetime import UTC
 from itertools import chain
 from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypedDict
@@ -26,27 +26,14 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from archon_search._path_safety import (
-    ALLOWED_ROOTS_REQUIRED,
-    ALLOWED_ROOTS_REQUIRED_DETAIL,
-    DENIED_LOCATION,
-    OUTSIDE_ALLOWED_ROOTS,
-    SYMLINK_PATH,
-    IngestPathPolicy,
     PathUnsafeError,
     validate_archive_file,
-    validate_glob_pattern,
-    validate_ingest_source,
 )
-from archon_search._types import IngestTooManyFilesError
-from archon_search.config import resolve_active_model
 from archon_search.constants import (
     DEFAULT_CONTEXT_WINDOW,
     DEFAULT_CONTEXT_WINDOW_MAX,
     DEFAULT_MAX_CROSS_COLLECTION_COLLECTIONS,
-    DEFAULT_NAMESPACE,
     INGEST_LOCK_TIMEOUT_S,
-    TTL_SECONDS_MAX,
-    TTL_SECONDS_MIN,
 )
 from archon_search.description_change import (
     DescriptionChangeStatus,
@@ -55,12 +42,8 @@ from archon_search.description_change import (
 from archon_search.description_write import check_description_text
 from archon_search.description_writer import ClearChange, ManualSetChange
 from archon_search.embedder_cache import (
-    EMBEDDER_NOT_READY_CODE,
-    EMBEDDER_NOT_READY_DETAIL,
     EmbedderCache,
-    EmbedderNotReadyError,
 )
-from archon_search.ingest_path_policy import ingest_path_policy
 from archon_search.jobs.export_archive import (
     ARCHIVE_NAMESPACE_MISMATCH_DETAIL,
     EXPORT_SCHEMA_VERSION,
@@ -74,7 +57,7 @@ from archon_search.jobs.export_archive import (
 )
 from archon_search.jobs.model import job_to_dict
 from archon_search.key_manager import KeyStore, load_or_generate_key
-from archon_search.observability import bind_stage_recorder
+from archon_search.observability import StageRecorder, bind_stage_recorder
 from archon_search.observability import correlation_id as _correlation_id
 from archon_search.paths import get_data_dir
 from archon_search.pipeline import (
@@ -138,7 +121,11 @@ from archon_search.services.documents_service import (
     DocumentsListCommand,
 )
 from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
-from archon_search.services.ingest_command import IngestCommand, IngestDocument
+from archon_search.services.ingest_command import (
+    IngestCommand,
+    IngestDocument,
+    ProgressCallback,
+)
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
     JobsGetCommand,
@@ -190,6 +177,7 @@ if TYPE_CHECKING:
     )
     from archon_search.services.documents_service import DocumentsService
     from archon_search.services.explain_service import ExplainService
+    from archon_search.services.ingest_command import ItemResult
     from archon_search.services.jobs_service import JobsService
     from archon_search.services.keys_service import KeysService
     from archon_search.services.route_service import RouteService
@@ -276,11 +264,6 @@ _INVALID_CREATE_KEY_RESPONSE_DETAIL = "create_key response failed schema validat
 _INVALID_LIST_KEYS_RESPONSE_DETAIL = "list_keys response failed schema validation"
 _INVALID_REVOKE_KEY_RESPONSE_DETAIL = "revoke_key response failed schema validation"
 _INVALID_ROTATE_KEY_RESPONSE_DETAIL = "rotate_key response failed schema validation"
-# E2a — ingest TTL and scope validation limits (same constraints as routes_jobs.py IngestRequest validators)
-_MAX_SCOPE_LIST_ITEMS: int = 100
-_MAX_SCOPE_ITEM_LEN: int = 255
-
-
 _ERR_VALIDATION = "validation_error"
 # Sanitized wire text for the other tools' caught exceptions whose message may embed
 # internals (store paths, model paths, pydantic ``input_value`` of server-built data).
@@ -300,8 +283,9 @@ def _log_abandoned_write(task: asyncio.Task[Any]) -> None:
 async def _run_to_completion[T](app_state: Any, write: Coroutine[Any, Any, T]) -> T:
     """Await *write* as a task that a cancelled tool call does not stop: a started write runs to its end.
 
-    The MCP library cancels the tool of a sessionless request (protocol 2026-07-28) when its client disconnects,
-    whatever ``SEARCH_TOOL_NAMES`` says. The task is tracked in ``app_state._background_tasks``, so shutdown
+    The MCP library cancels a tool on ``notifications/cancelled``, on a session ``DELETE`` or idle timeout, and, for
+    a sessionless request (protocol 2026-07-28), when its client disconnects, whatever ``SEARCH_TOOL_NAMES`` says.
+    The task is tracked in ``app_state._background_tasks``, so shutdown
     cancels and awaits it like every other background task.
     """
     task = asyncio.create_task(write)
@@ -388,53 +372,12 @@ def _render_search_with_context_outcome(outcome: SearchWithContextOutcome) -> di
     return response.model_dump(mode="json")
 
 
-def _validate_ttl_and_scopes(
-    chunk_ttl_seconds: int | None,
-    chunk_scopes: list[str] | None,
-) -> McpErrorResponse | None:
-    """Validate chunk_ttl_seconds and chunk_scopes for MCP ingest tools.
-
-    Returns a McpErrorResponse dict if validation fails, None if valid.
-    Mirrors the validation in routes_jobs.py IngestRequest validators.
-    """
-    if chunk_ttl_seconds is not None and not TTL_SECONDS_MIN <= chunk_ttl_seconds <= TTL_SECONDS_MAX:
-        return McpErrorResponse(
-            error=f"chunk_ttl_seconds must be in [{TTL_SECONDS_MIN}, {TTL_SECONDS_MAX}]; got {chunk_ttl_seconds}",
-            code="invalid_parameter",
-        )
-    if chunk_scopes is not None:
-        if len(chunk_scopes) > _MAX_SCOPE_LIST_ITEMS:
-            return McpErrorResponse(
-                error=f"chunk_scopes must not exceed {_MAX_SCOPE_LIST_ITEMS} items; got {len(chunk_scopes)}",
-                code="invalid_parameter",
-            )
-        for scope in chunk_scopes:
-            scope_chars = len(scope)
-            if scope_chars < 1 or scope_chars > _MAX_SCOPE_ITEM_LEN:
-                return McpErrorResponse(
-                    error=(
-                        f"each scope must be 1-{_MAX_SCOPE_ITEM_LEN} characters; "
-                        f"got {scope_chars} for {scope!r}"
-                    ),
-                    code="invalid_parameter",
-                )
-    return None
-
-
 _PATH_UNSAFE_MESSAGES: dict[str, str] = {
     "empty": "path is unsafe: the path is empty — provide an absolute filesystem path",
     "whitespace_only": "path is unsafe: the path is only whitespace — provide an absolute filesystem path",
     "nul_byte": "path is unsafe: the path contains a NUL byte — provide a valid absolute path",
     "contains_dotdot": "path is unsafe: the path contains a '..' segment — use an absolute path without traversal",
     "not_absolute": "path is unsafe: the path is not absolute — use an absolute path (no relative or '..' segments)",
-    DENIED_LOCATION: "path is unsafe: this location is never ingested (server state, credentials, system files)",
-    OUTSIDE_ALLOWED_ROOTS: "path is unsafe: the path is outside the directories this server is allowed to ingest from",
-    SYMLINK_PATH: "path is unsafe: the path is a symlink — give the real file or directory path",
-    ALLOWED_ROOTS_REQUIRED: ALLOWED_ROOTS_REQUIRED_DETAIL,
-    "glob_empty": "glob_pattern is unsafe: the pattern is empty — use a relative glob such as '**/*'",
-    "glob_too_long": "glob_pattern is unsafe: the pattern is too long",
-    "glob_absolute": "glob_pattern is unsafe: the pattern is absolute — use a pattern relative to the directory",
-    "glob_too_recursive": "glob_pattern is unsafe: the pattern has too many '**' segments",
 }
 
 
@@ -527,35 +470,6 @@ class _KeysServiceState:
         self._app_state.api_key = new_token
 
 
-async def _resolve_embedder(
-    pipeline: Any,
-    embedder_cache: Any,
-    collection: str,
-    config: Any,
-    namespace: str = DEFAULT_NAMESPACE,
-    meta: Any = None,  # pre-fetched CollectionMeta; skips the get_collection_meta call
-) -> Any:
-    """Resolve the Embedder for *collection* by looking up its active_embedding_model.
-
-    Falls back to pipeline._global_embedder when no cache is configured or when
-    the resolved model name is empty (no config and no meta record).
-
-    ``namespace`` is passed to ``pipeline.get_collection_meta()`` so the lookup
-    is scoped to the authenticated namespace (asymmetry fix #2, BE-5).
-
-    ``meta`` may be passed when the caller has already fetched the CollectionMeta,
-    avoiding a redundant round-trip to the store.
-    """
-    if embedder_cache is None:
-        return pipeline._global_embedder
-    if meta is None:
-        meta = await pipeline.get_collection_meta(collection, namespace=namespace)
-    active_model = resolve_active_model(meta, config)
-    if not active_model:
-        return pipeline._global_embedder
-    return await embedder_cache.get_or_load(active_model)
-
-
 def create_app(
     pipeline: SearchPipeline,
     default_collection: str,
@@ -569,7 +483,6 @@ def create_app(
     doc_id_hasher: Callable[[str], str] | None = None,
     graph_store: GraphStore | None = None,
     app_state: State | None = None,
-    ingest_policy: IngestPathPolicy | None = None,
     description_lifecycle: DescriptionLifecycle | None = None,
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
@@ -592,8 +505,8 @@ def create_app(
     ``app_state`` — the server's live state (the REST app's ``app.state`` when mounted). ``rotate_key``
     reads the default key to retire from its ``api_key`` and publishes the new one to it, exactly like
     ``POST /keys/rotate``; when omitted, ``rotate_key`` re-reads ``.search.env`` and publishes nothing.
-    ``add_collection`` and ``delete_collection`` build their service from it on every call; without the server's
-    state they answer ``internal_error``.
+    ``add_collection``, ``delete_collection`` and the three ingest tools build their service from it on every call;
+    without the server's state they answer ``internal_error``.
 
     ``description_lifecycle`` — the server's description lifecycle (``None`` while ``[description]`` is off). The
     collection tools read the status overlay from it (``pending`` while a generation is in flight, ``failed`` for a failed
@@ -611,14 +524,6 @@ def create_app(
     # and the MCP server then sends str(exc) — so the tools' own handlers still catch
     # their response-schema ValidationErrors and return the coded McpErrorResponse.
     app = FastMCP("archon-search", mask_error_details=True)
-    # What the ingest tools may read: the deny list is always on, ``[ingest].allowed_roots`` scopes the paths a client
-    # names. Without a config (a bare test harness) only the name-based deny list applies.
-    path_policy = (
-        ingest_policy
-        if ingest_policy is not None
-        else ingest_path_policy(config) if config is not None else IngestPathPolicy()
-    )
-
     # Built on the first ``search`` or ``search_with_context`` call from this factory's arguments (not at app creation),
     # so an app without a configuration still serves every other tool.
     search_service: SearchService | None = None
@@ -969,140 +874,129 @@ def create_app(
             logger.exception("route: response schema validation failed")
             return McpErrorResponse(error=_INVALID_ROUTE_RESPONSE_DETAIL, code=_ERR_SCHEMA)
 
+    async def _timed_ingest(
+        ingest: Callable[[Callable[[], None] | None], Coroutine[Any, Any, list[ItemResult]]],
+        collection: str,
+        stage_totals: Callable[[StageRecorder], dict[str, float]],
+    ) -> list[ItemResult]:
+        """Run *ingest*, with its ``stage_timings`` record when ``[observability].stage_timings_enabled`` is on.
+
+        ``total`` starts when *ingest* calls back that it writes: the checks and the wait for the lock are not in it.
+        """
+        if not getattr(getattr(config, "observability", None), "stage_timings_enabled", False):
+            return await ingest(None)
+        started = 0.0
+
+        def start_clock() -> None:
+            nonlocal started
+            started = time.perf_counter()
+
+        with bind_stage_recorder() as recorder:
+            results = await ingest(start_clock)
+            recorder.record_total(started)
+        logger.info(
+            "stage timings",
+            extra={
+                "event_type": "stage_timings",
+                "correlation_id": _correlation_id.get(),
+                "endpoint": "ingest",
+                "collection": collection,
+                "stage_timings_ms": stage_totals(recorder),
+            },
+        )
+        return results
+
+    async def _ingest(
+        tool: str,
+        command: IngestCommand,
+        identity: AuthIdentity,
+        progress: ProgressCallback | None = None,
+        stage_totals: Callable[[StageRecorder], dict[str, float]] | None = None,
+    ) -> list[dict[str, Any]] | McpErrorResponse:
+        """Run *command* to its end, whatever becomes of the call, and render one result per file or document.
+
+        *stage_totals* picks what the ``stage_timings`` record reports; without it none is written.
+        """
+        try:
+            service = build_ingest_service_from_state(app_state)
+            ingest = functools.partial(service.ingest, command, identity, progress)
+            write = ingest() if stage_totals is None else _timed_ingest(ingest, command.collection, stage_totals)
+            results = await _run_to_completion(app_state, write)
+            try:
+                return [IngestResultSchema.from_result(r).model_dump(mode="json") for r in results]
+            except ValidationError:
+                return _schema_error(tool)
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
+        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+            return _internal_error(f"{tool} failed")
+
     @app.tool()
     async def ingest_file(
         path: str,
-        collection: str | None = None,
-        chunk_ttl_seconds: int | None = None,
+        collection: str,
+        chunk_ttl_seconds: _ChunkTtlArg = None,
         chunk_scopes: list[str] | None = None,
     ) -> dict[str, Any]:
-        """Ingest a single file into the RAG store."""
-        _err = _validate_ttl_and_scopes(chunk_ttl_seconds, chunk_scopes)
-        if _err is not None:
-            return _err
-        _ingest_ns = _get_request_namespace()
-        timings_enabled: bool = getattr(getattr(config, "observability", None), "stage_timings_enabled", False)
-        try:
-            validated = await asyncio.to_thread(
-                validate_ingest_source, path, path_policy, admin=_get_request_identity().admin
-            )
-        except PathUnsafeError as e:
-            return McpErrorResponse(error=_path_unsafe_message(e.reason), code="path_unsafe")
-        try:
-            _ingest_col = collection or default_collection
-            _ingest_embedder = await _resolve_embedder(pipeline, embedder_cache, _ingest_col, config, namespace=_ingest_ns)
-            async with AsyncExitStack() as stack:
-                await stack.enter_async_context(pipeline.store.collection_writer(_ingest_col, _ingest_ns))
-                recorder = stack.enter_context(bind_stage_recorder()) if timings_enabled else None
-                t0 = time.perf_counter()
-                result = await pipeline.ingest_file(
-                    validated, _ingest_col, embedder=_ingest_embedder, ingested_by="http",
-                    namespace=_ingest_ns,
-                    chunk_ttl_seconds=chunk_ttl_seconds,
-                    chunk_scopes=chunk_scopes,
-                )
-                if recorder is not None:
-                    recorder.record_total(t0)
-                    logger.info(
-                        "stage timings",
-                        extra={
-                            "event_type": "stage_timings",
-                            "correlation_id": _correlation_id.get(),
-                            "endpoint": "ingest",
-                            "collection": _ingest_col,
-                            "stage_timings_ms": recorder.stage_timings_ms,
-                        },
-                    )
-            try:
-                schema = IngestResultSchema.from_result(result)
-                return schema.model_dump(mode="json")
-            except ValidationError:
-                return _schema_error("ingest_file")
-        except CollectionOwnershipError as exc:
-            return McpErrorResponse(error=str(exc), code=COLLECTION_UNAVAILABLE_CODE)
-        except StoreBusyError as exc:
-            return McpErrorResponse(error=str(exc), code="store_busy")
-        except EmbedderNotReadyError as exc:
-            # The model is still loading (or its load is wedged) — retryable.
-            logger.warning("ingest_file: embedder not ready — %s", exc)
-            return McpErrorResponse(error=EMBEDDER_NOT_READY_DETAIL, code=EMBEDDER_NOT_READY_CODE)
-        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
-            return _internal_error("ingest_file failed")
+        """Ingest one file on the server (``path``) into a collection. Waits for the ingest to end; check ``status``.
+
+        ``chunk_ttl_seconds`` (1 to 2147483647) expires the stored chunks; ``chunk_scopes`` (at most 100, each 1 to
+        255 characters) tags them.
+
+        A refused call stores nothing and answers ``error`` with a ``code``: ``validation_error``,
+        ``invalid_parameter``, ``path_unsafe``, ``path_not_found``, ``file_too_large``, ``collection_unavailable``,
+        ``embedder_not_ready``, or ``ingest_busy`` and ``store_busy``, which you retry later.
+        """
+        identity = _get_request_identity()
+        command = IngestCommand(
+            collection=collection,
+            ingested_by="mcp",
+            path_kind="file",
+            path=path,
+            chunk_ttl_seconds=chunk_ttl_seconds,
+            chunk_scopes=chunk_scopes,
+        )
+        answer = await _ingest("ingest_file", command, identity, stage_totals=lambda r: r.stage_timings_ms)
+        return answer[0] if isinstance(answer, list) else answer
 
     @app.tool()
     async def ingest_directory(
         path: str,
+        collection: str,
         glob_pattern: str = "**/*",
-        collection: str | None = None,
         ctx: Context | None = None,
-        chunk_ttl_seconds: int | None = None,
+        chunk_ttl_seconds: _ChunkTtlArg = None,
         chunk_scopes: list[str] | None = None,
     ) -> list[dict[str, Any]] | McpErrorResponse:
-        """Ingest all files in a directory into the RAG store."""
-        _err = _validate_ttl_and_scopes(chunk_ttl_seconds, chunk_scopes)
-        if _err is not None:
-            return _err
-        _dir_ns = _get_request_namespace()
-        timings_enabled: bool = getattr(getattr(config, "observability", None), "stage_timings_enabled", False)
-        try:
-            validated = await asyncio.to_thread(
-                validate_ingest_source, path, path_policy, admin=_get_request_identity().admin
-            )
-            validate_glob_pattern(glob_pattern)
-        except PathUnsafeError as e:
-            return McpErrorResponse(error=_path_unsafe_message(e.reason), code="path_unsafe")
-        try:
-            _dir_col = collection or default_collection
-            _dir_embedder = await _resolve_embedder(pipeline, embedder_cache, _dir_col, config, namespace=_dir_ns)
+        """Ingest the files of a folder on the server (``path``) into a collection; ``glob_pattern`` picks among them.
 
-            async def progress_cb(done: int, total: int) -> None:
-                if ctx is not None:
-                    await ctx.report_progress(done, total)
+        Waits for the ingest to end, reports progress per file and answers one result per file; check each ``status``.
 
-            async with AsyncExitStack() as stack:
-                await stack.enter_async_context(pipeline.store.collection_writer(_dir_col, _dir_ns))
-                recorder = stack.enter_context(bind_stage_recorder()) if timings_enabled else None
-                t0 = time.perf_counter()
-                results = await pipeline.ingest_directory(
-                    validated,
-                    _dir_col,
-                    glob_pattern=glob_pattern,
-                    progress_cb=progress_cb,
-                    embedder=_dir_embedder,
-                    ingested_by="http",
-                    namespace=_dir_ns,
-                    chunk_ttl_seconds=chunk_ttl_seconds,
-                    chunk_scopes=chunk_scopes,
-                )
-                if recorder is not None:
-                    recorder.record_total(t0)
-                    aggregated = recorder.stage_sums_ms
-                    logger.info(
-                        "stage timings",
-                        extra={
-                            "event_type": "stage_timings",
-                            "correlation_id": _correlation_id.get(),
-                            "endpoint": "ingest",
-                            "collection": _dir_col,
-                            "stage_timings_ms": aggregated,
-                        },
-                    )
-            try:
-                return [IngestResultSchema.from_result(r).model_dump(mode="json") for r in results]
-            except ValidationError:
-                return _schema_error("ingest_directory")
-        except IngestTooManyFilesError as exc:
-            return McpErrorResponse(error=str(exc), code=_ERR_VALIDATION)
-        except CollectionOwnershipError as exc:
-            return McpErrorResponse(error=str(exc), code=COLLECTION_UNAVAILABLE_CODE)
-        except StoreBusyError as exc:
-            return McpErrorResponse(error=str(exc), code="store_busy")
-        except EmbedderNotReadyError as exc:
-            # The model is still loading (or its load is wedged) — retryable.
-            logger.warning("ingest_directory: embedder not ready — %s", exc)
-            return McpErrorResponse(error=EMBEDDER_NOT_READY_DETAIL, code=EMBEDDER_NOT_READY_CODE)
-        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
-            return _internal_error("ingest_directory failed")
+        ``chunk_ttl_seconds`` (1 to 2147483647) expires the stored chunks; ``chunk_scopes`` (at most 100, each 1 to
+        255 characters) tags them.
+
+        A refused call stores nothing and answers ``error`` with a ``code``: ``validation_error``,
+        ``invalid_parameter``, ``path_unsafe``, ``path_not_found``, ``collection_unavailable``,
+        ``embedder_not_ready``, or ``ingest_busy`` and ``store_busy``, which you retry later. A file over the size
+        limit is a result with ``code`` ``file_too_large``.
+        """
+        identity = _get_request_identity()
+        command = IngestCommand(
+            collection=collection,
+            ingested_by="mcp",
+            path_kind="directory",
+            path=path,
+            glob_pattern=glob_pattern,
+            chunk_ttl_seconds=chunk_ttl_seconds,
+            chunk_scopes=chunk_scopes,
+        )
+        return await _ingest(
+            "ingest_directory",
+            command,
+            identity,
+            progress=None if ctx is None else ctx.report_progress,
+            stage_totals=lambda r: r.stage_sums_ms,
+        )
 
     @app.tool(
         annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
@@ -1120,25 +1014,15 @@ def create_app(
         result per document, in list order; check each ``status``. On ``ingest_busy`` or ``store_busy``, retry later.
         """
         identity = _get_request_identity()
-        try:
-            service = build_ingest_service_from_state(app_state)
-            command = IngestCommand(
-                collection=collection,
-                ingested_by="mcp",
-                path_kind="any",
-                documents=documents,
-                chunk_ttl_seconds=chunk_ttl_seconds,
-                chunk_scopes=chunk_scopes,
-            )
-            results = await _run_to_completion(app_state, service.ingest(command, identity))
-            try:
-                return [IngestResultSchema.from_result(r).model_dump(mode="json") for r in results]
-            except ValidationError:
-                return _schema_error("ingest_documents")
-        except ServiceError as error:
-            return McpErrorResponse(error=error.detail, code=error.code)
-        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
-            return _internal_error("ingest_documents failed")
+        command = IngestCommand(
+            collection=collection,
+            ingested_by="mcp",
+            path_kind="any",
+            documents=documents,
+            chunk_ttl_seconds=chunk_ttl_seconds,
+            chunk_scopes=chunk_scopes,
+        )
+        return await _ingest("ingest_documents", command, identity)
 
     @app.tool()
     async def list_collections() -> list[dict[str, Any]] | McpErrorResponse:
@@ -1300,8 +1184,7 @@ def create_app(
         identity = _get_request_identity()
         try:
             service = build_collection_registry_service_from_state(app_state)
-            # ``http``, as the other MCP ingest tools record.
-            command = CollectionAddCommand(path=path, embedding_model=embedding_model, ingested_by="http")
+            command = CollectionAddCommand(path=path, embedding_model=embedding_model, ingested_by="mcp")
             job = await _run_to_completion(app_state, service.add(command, identity))
             try:
                 return render_job_outcome(job).model_dump(mode="json")
@@ -2256,7 +2139,6 @@ def create_mcp_http_app(
     doc_id_hasher: Callable[[str], str] | None = None,
     graph_store: GraphStore | None = None,
     app_state: State | None = None,
-    ingest_policy: IngestPathPolicy | None = None,
     description_lifecycle: DescriptionLifecycle | None = None,
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
@@ -2297,7 +2179,7 @@ def create_mcp_http_app(
 
     if app_state is None:
         app_state = State({"api_key": load_or_generate_key()[0]})
-    fastmcp_app = create_app(pipeline, default_collection, writer=writer, config=config, embedder_cache=embedder_cache, job_store=job_store, hyde_generator=hyde_generator, rag_fusion_generator=rag_fusion_generator, key_store=key_store, doc_id_hasher=doc_id_hasher, graph_store=graph_store, app_state=app_state, ingest_policy=ingest_policy, description_lifecycle=description_lifecycle, description_writer=description_writer, state_store=state_store)
+    fastmcp_app = create_app(pipeline, default_collection, writer=writer, config=config, embedder_cache=embedder_cache, job_store=job_store, hyde_generator=hyde_generator, rag_fusion_generator=rag_fusion_generator, key_store=key_store, doc_id_hasher=doc_id_hasher, graph_store=graph_store, app_state=app_state, description_lifecycle=description_lifecycle, description_writer=description_writer, state_store=state_store)
     # FastMCP 3.4.x renamed ``streamable_http_app()`` to ``http_app()``; ``path='/'``
     # exposes the JSON-RPC endpoint at the sub-app root so it is reachable at the
     # ``/mcp`` mount point without an extra suffix (see ADR 09, K-1 spike).

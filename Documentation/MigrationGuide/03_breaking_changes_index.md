@@ -14,7 +14,7 @@
 2. **One row per published entry.** Releases with no contract change have no row.
 3. **`[next release]` entries are included.** They describe behavior already on `main`; consumers building against the development head are already affected.
 
-> **This index is incomplete, and knowingly so.** Principle 2 is the target state, not the current state. `BREAKING.md` carries **190** `### ` headings — every one of them a `[next release]` entry, since no tagged release has shipped a breaking change yet. Only **125** (NR-1 … NR-125) have a row below. The other **65** predate this index and have never been backfilled, so the `[next release]` table below is a sample, not a complete inventory: *do not* plan an upgrade from it alone. Read `BREAKING.md` itself.
+> **This index is incomplete, and knowingly so.** Principle 2 is the target state, not the current state. `BREAKING.md` carries **194** `### ` headings — every one of them a `[next release]` entry, since no tagged release has shipped a breaking change yet. Only **129** (NR-1 … NR-129) have a row below. The other **65** predate this index and have never been backfilled, so the `[next release]` table below is a sample, not a complete inventory: *do not* plan an upgrade from it alone. Read `BREAKING.md` itself.
 >
 > The gap does not grow. `tests/test_removed_engine_repo_guard.py` (S52) pins exactly those 65 headings on an allowlist and fails the build on any **new** `BREAKING.md` heading that lands without a row here. That allowlist is also self-tightening: backfilling a heading requires striking it from the list, so the 65 can only shrink. Backfilling them is tracked work, not something to do opportunistically alongside an unrelated change.
 
@@ -29,7 +29,7 @@
 
 ### `[next release]` (queued on `main`, not yet tagged)
 
-125 of the 190 `[next release]` entries in `BREAKING.md` are indexed here — see the incompleteness note under [Principles](#principles).
+128 of the 193 `[next release]` entries in `BREAKING.md` are indexed here — see the incompleteness note under [Principles](#principles).
 
 | ID | Surface | What changed | Who is affected | One-line migration | Source |
 | --- | --- | --- | --- | --- | --- |
@@ -161,6 +161,7 @@
 | NR-126 | REST (`POST /ingest`, `PATCH /collections/{name}`); MCP (`update_collection`) | Behaviour change: a boolean `chunk_ttl_seconds` is `422` (`chunk_ttl_seconds must be an integer, not a boolean`; `true` stored chunks that expired after one second), and the unstorable-collection-name text also says that a new name has no `__` and no trailing `_`. An ingest job of a missing path fails as path-not-found even while the embedder is still loading. | Clients that send a boolean `chunk_ttl_seconds` or match the refusal text. | Send a number or omit the field; match on the code. | [BREAKING.md → "[next release] — `POST /ingest` refuses a boolean `chunk_ttl_seconds`, and the unstorable-collection-name text names the new-name rules (2027-01-01)"](../../BREAKING.md) |
 | NR-127 | MCP (new `ingest_documents` tool on `/mcp`) | Additive: prepared text is added without a server file; takes an ingest slot, records `ingested_by` `mcp`. The tool count is 30 (was 29) and 26 without a key store (was 25). | Clients that pin the tool list. | Accept the new name. | [BREAKING.md → "[next release] — MCP gains `ingest_documents` (2027-01-01)"](../../BREAKING.md) |
 | NR-128 | CLI (`archon-search ingest --wait` exit code, stderr) | A job that is `DONE` with items not added exits `3` and lists them on stderr (was exit `0` with the completion line). | Scripts that run `ingest --wait`. | Treat exit `3` as done with items not added. | [BREAKING.md → "[next release] — `archon-search ingest --wait` exits `3` when not everything was added (2027-01-01)"](../../BREAKING.md) |
+| NR-129 | MCP (`ingest_file`, `ingest_directory`, `add_collection`); Python (`create_app`, `create_mcp_http_app`) | Behaviour change: `collection` is required; refusals carry REST's texts; `path_not_found`, `validation_error` (wrong kind), `file_too_large` for a single file and `ingest_busy` are errors; a file with no text is an `error` result; `ingested_by` is `mcp`; a started ingest is not cancelled; `ingest_policy` argument removed. | MCP clients that omit `collection`, expect an empty list or an oversized-file result, cancel ingests or match refusal texts. | Send `collection` and match on `code`. | [BREAKING.md → "[next release] — MCP `ingest_file` and `ingest_directory` require `collection`, refuse by REST's rules, record `mcp` and are no longer cancelled (2027-01-01)"](../../BREAKING.md) |
 
 NR-1 is tracked as a paydown item in [`Architecture/530_technical_debt_refactoring_roadmap.md`](../Architecture/530_technical_debt_refactoring_roadmap.md) as **API-1** (MCP shape). The NR-2 debt, **API-2** (`top_k` accepted but ignored), is resolved: `top_k` is real on REST, MCP and the CLI.
 

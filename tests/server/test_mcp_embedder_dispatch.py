@@ -13,8 +13,10 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from archon_search._types import IngestResult
 from archon_search.config import SearchConfig
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 
 
 def _make_mcp_app(
@@ -22,11 +24,12 @@ def _make_mcp_app(
     *,
     config: Any = None,
     embedder_cache: Any = None,
+    app_state: Any = None,
 ) -> StubFastMCP:
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
         return mcp_module.create_app(
-            pipeline, "default", config=config, embedder_cache=embedder_cache
+            pipeline, "default", config=config, embedder_cache=embedder_cache, app_state=app_state
         )
 
 
@@ -248,25 +251,17 @@ async def test_mcp_explain_routing_uses_chosen_collection_model() -> None:
 @pytest.mark.asyncio
 async def test_mcp_ingest_file_calls_embedder_cache_get_or_load(tmp_path: Path) -> None:
     """ingest_file must resolve and pass the collection's embedder via embedder_cache."""
-    from dataclasses import dataclass
-
-    @dataclass
-    class _IngestResult:
-        chunks_indexed: int = 1
-        doc_id: str = "x" * 64
-        doc_ids: list = None
-        def __post_init__(self): self.doc_ids = [self.doc_id]
-
     test_file = tmp_path / "doc.md"
     test_file.write_text("hello")
 
     pipeline = MagicMock()
     meta = _make_collection_meta("model-X")
-    pipeline.get_collection_meta = AsyncMock(return_value=meta)
-    pipeline.ingest_file = AsyncMock(return_value=_IngestResult())
+    pipeline.ingest_file = AsyncMock(return_value=IngestResult(doc_id="x" * 64, chunks_created=1, status="ok"))
 
     cache, resolved = _make_embedder_cache("model-X")
-    app = _make_mcp_app(pipeline, embedder_cache=cache)
+    state = ingest_app_state(pipeline, embedder_cache=cache)
+    state.search_store.get_collection_meta = AsyncMock(return_value=meta)
+    app = _make_mcp_app(pipeline, app_state=state)
 
     await app.tools["ingest_file"](path=str(test_file), collection="col")
 
@@ -285,11 +280,12 @@ async def test_mcp_ingest_directory_calls_embedder_cache_get_or_load(tmp_path: P
     """ingest_directory must resolve and pass the collection's embedder via embedder_cache."""
     pipeline = MagicMock()
     meta = _make_collection_meta("model-X")
-    pipeline.get_collection_meta = AsyncMock(return_value=meta)
     pipeline.ingest_directory = AsyncMock(return_value=[])
 
     cache, resolved = _make_embedder_cache("model-X")
-    app = _make_mcp_app(pipeline, embedder_cache=cache)
+    state = ingest_app_state(pipeline, embedder_cache=cache)
+    state.search_store.get_collection_meta = AsyncMock(return_value=meta)
+    app = _make_mcp_app(pipeline, app_state=state)
 
     await app.tools["ingest_directory"](path=str(tmp_path), collection="col")
 

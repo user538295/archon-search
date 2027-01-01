@@ -14,6 +14,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search._path_safety import ALLOWED_ROOTS_REQUIRED_DETAIL
+from archon_search._types import IngestResult
 from archon_search.config import SearchConfig
 from archon_search.ingest_path_policy import log_if_non_admin_path_ingest_is_refused
 from archon_search.jobs.store import JobStore
@@ -23,6 +24,7 @@ from archon_search.services.authz import AuthIdentity
 from archon_search.store import SearchStore
 from tests._collection_access_stub import allow_collection_access_everywhere
 from tests._fastmcp_stub import StubFastMCP, stubbed_fastmcp
+from tests._mcp_ingest_state import ingest_app_state
 from tests.test_app import wait_for_models_check_to_settle, wait_for_warmup
 
 _TENANT_KEY = "7" * 64
@@ -133,12 +135,13 @@ def test_a_single_key_deployment_ingests_paths_as_before(
 def _mcp_app(allowed_roots: tuple[Path, ...] = ()) -> StubFastMCP:
     from archon_search._path_safety import IngestPathPolicy
 
+    pipeline = MagicMock()
+    pipeline.ingest_file = AsyncMock(return_value=IngestResult(doc_id="d", chunks_created=1, status="ok"))
+    state = ingest_app_state(pipeline, ingest_path_policy=IngestPathPolicy(allowed_roots=allowed_roots))
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
-        return mcp_module.create_app(
-            MagicMock(), "default", writer=None, ingest_policy=IngestPathPolicy(allowed_roots=allowed_roots)
-        )  # type: ignore[call-arg]
+        return mcp_module.create_app(pipeline, "default", writer=None, app_state=state)  # type: ignore[call-arg]
 
 
 def _as(namespace: str, *, admin: bool):
@@ -154,8 +157,8 @@ async def test_a_non_admin_mcp_caller_is_refused_a_path_without_allowed_roots(to
     app = _mcp_app()
     target = document if tool == "ingest_file" else document.parent
 
-    with _as("tenantA", admin=False), patch("archon_search.server.mcp._get_request_namespace", return_value="tenantA"):
-        result = await app.tools[tool](path=str(target), collection=None)
+    with _as("tenantA", admin=False):
+        result = await app.tools[tool](path=str(target), collection="col")
 
     assert result["code"] == "path_unsafe"
     assert _WARNING_MARKER in result["error"]
@@ -166,10 +169,10 @@ async def test_a_non_admin_mcp_caller_is_refused_a_path_without_allowed_roots(to
 async def test_a_non_admin_mcp_caller_may_ingest_a_path_inside_allowed_roots(document: Path) -> None:
     app = _mcp_app(allowed_roots=(document.parent,))
 
-    with _as("tenantA", admin=False), patch("archon_search.server.mcp._get_request_namespace", return_value="tenantA"):
-        result = await app.tools["ingest_file"](path=str(document), collection=None)
+    with _as("tenantA", admin=False):
+        result = await app.tools["ingest_file"](path=str(document), collection="col")
 
-    assert result.get("code") != "path_unsafe"
+    assert result["status"] == "ok"
 
 
 @pytest.mark.asyncio
@@ -177,9 +180,9 @@ async def test_an_admin_mcp_caller_may_ingest_a_path_without_allowed_roots(docum
     app = _mcp_app()
 
     with _as("default", admin=True):
-        result = await app.tools["ingest_file"](path=str(document), collection=None)
+        result = await app.tools["ingest_file"](path=str(document), collection="col")
 
-    assert result.get("code") != "path_unsafe"
+    assert result["status"] == "ok"
 
 
 # ---------------------------------------------------------------------------

@@ -99,7 +99,7 @@ def test_mcpAdd_sameRefusalTextsAsRest(tmp_path: Path, monkeypatch: pytest.Monke
         wait_for_job_done(client, running.json()["job_id"], what="gated ingest")
 
 
-def test_mcpAdd_callersNamespace_chunksRecordedHttp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_mcpAdd_callersNamespace_chunksRecordedMcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     folder = make_folder(tmp_path, "docs")
     with make_real_app(tmp_path, monkeypatch, mcp_enabled=True) as (client, _, key):
         persisting(client, tmp_path, key)
@@ -111,7 +111,7 @@ def test_mcpAdd_callersNamespace_chunksRecordedHttp(tmp_path: Path, monkeypatch:
         assert ticket["namespace"] == "tenant"
         wait_for_job_done(client, ticket["job_id"], what="collection add")
         hits = search(client, "docs", "docs document text", api_key=admin)
-        assert [hit["ingested_by"] for hit in hits] == ["http"]
+        assert [hit["ingested_by"] for hit in hits] == ["mcp"]
 
 
 def _await(predicate: Callable[[], bool], what: str) -> None:
