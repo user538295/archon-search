@@ -137,13 +137,15 @@ def _submit_and_follow(
     submitted: Callable[[dict], None],
     wait_flag: bool,
     as_json: bool,
+    failure_note: Callable[[dict], str | None] | None = None,
 ) -> tuple[dict, dict]:
     """POST a job-starting request and, with *wait_flag*, follow the job; return ``(ticket, finished job)``.
 
     The job is ``{}`` when not waiting and when polling stopped before the job ended. A refusal and a ticket without
     the string *ticket_keys* exit 1. ``submitted`` prints the ticket's lines without ``as_json``. With ``as_json``
     stdout holds only the finished job, or the ticket when there is none (also when polling fails); progress goes to
-    stderr. A job that ended other than DONE exits 1, after the JSON.
+    stderr. A job that ended other than DONE exits 1, after the JSON; without ``as_json`` what ``failure_note`` says
+    about that job follows its error.
     """
     resp = _send_or_exit(
         base_url,
@@ -170,7 +172,7 @@ def _submit_and_follow(
             raise
     if as_json:
         _echo_json(job or ticket)
-    _exit_unless_done(job)
+    _exit_unless_done(job, None if as_json else failure_note)
     return ticket, job
 
 
@@ -949,6 +951,15 @@ def _poll_migration_job(job_id: str, base_url: str, headers: dict) -> None:
     click.echo("Migration complete.")
 
 
+def _reindex_counts(job: dict) -> str | None:
+    """The counts of a finished reindex *job*, or ``None`` when its server reports no ``result``."""
+    result = job.get("result")
+    if not result:
+        return None
+    unit, succeeded, failed = (_shown(result.get(key)) for key in ("unit", "succeeded", "failed"))
+    return f"{succeeded} {unit} succeeded, {failed} failed."
+
+
 @collection.command("reindex")
 @click.argument("collection_name")
 @click.option("--wait", "wait_flag", is_flag=True, default=False, help="Poll until the reindex job completes")
@@ -987,6 +998,9 @@ def reindex(collection_name: str, wait_flag: bool, api_url: str, api_key: str | 
         submitted=submitted,
         wait_flag=wait_flag,
         as_json=as_json,
+        failure_note=_reindex_counts,
     )
     if job and not as_json:
-        click.echo(f"Reindex complete for '{_clean(collection_name)}'.")
+        counts = _reindex_counts(job)
+        done = f"Reindex complete for '{_clean(collection_name)}'"
+        click.echo(f"{done}: {counts}" if counts else f"{done}.")

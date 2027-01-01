@@ -154,3 +154,39 @@ def test_e2e_cliRefreshJson_successRefusalFailedJob(
                 assert failed.exit_code == 0, failed.output
                 assert ticket["status"] == "RUNNING"
             assert _updated_at(client, "docs") == {_STALE}
+
+
+def test_reindexCli_realApp_doneCounts_partialFailureExit1_refusalText(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(_helpers, "_POLL_INTERVAL_SECONDS", 0.05)
+    folder = make_folder(tmp_path, "docs")
+    (Path(folder) / "bad.txt").write_text("a document that will fail to be written.\n")
+    real_ingest = SearchStore.ingest_chunks
+
+    async def failing_for_bad(self: SearchStore, collection_name: str, chunks: list, **kwargs: Any) -> Any:
+        if any(chunk.source_path.endswith("bad.txt") for chunk in chunks):
+            raise OSError("injected: disk full")
+        return await real_ingest(self, collection_name, chunks, **kwargs)
+
+    with make_real_app(tmp_path, monkeypatch) as (client, _config, key):
+        persisting(client, tmp_path, key)
+        with cli_against_app(client, key, monkeypatch) as cli:
+            added = cli.invoke(collection, ["add", folder, "--wait"])
+            assert added.exit_code == 0, added.output
+
+            done = cli.invoke(collection, ["reindex", "docs", "--wait"])
+            with monkeypatch.context() as patched:
+                patched.setattr(SearchStore, "ingest_chunks", failing_for_bad)
+                failed = cli.invoke(collection, ["reindex", "docs", "--wait"])
+            refused = cli.invoke(collection, ["reindex", "nope", "--wait"])
+            detail = client.post("/collections/nope/reindex").json()["detail"]
+
+    assert done.exit_code == 0, done.output
+    assert "Reindex complete for 'docs': 2 files succeeded, 0 failed.\n" in done.stdout
+    assert failed.exit_code == 1, failed.output
+    assert "Reindex complete" not in failed.stdout
+    assert failed.stderr.endswith(
+        "Job FAILED: reindex failed for some files; see the server log for details\n1 files succeeded, 1 failed.\n"
+    ), failed.stderr
+    assert (refused.exit_code, refused.stdout, refused.stderr) == (1, "", f"Error: {detail}\n")

@@ -478,7 +478,7 @@ def test_e2e_graph_build_communities_wait_against_server(smoke_server_graph_enab
 def test_e2e_collection_reindex_wait_against_server(smoke_server) -> None:
     """``archon-search collection reindex smoke --wait`` against the smoke server
     must exit 0, print "Reindex job submitted:", and print the completion marker
-    "Reindex complete for 'smoke'." once the job reaches DONE (S4).
+    "Reindex complete for 'smoke': N files succeeded, 0 failed." once the job reaches DONE (S4).
 
     Modeled on ``test_e2e_graph_build_communities_wait_against_server``: a real
     ``uv run archon-search`` subprocess against the smoke server's
@@ -511,8 +511,8 @@ def test_e2e_collection_reindex_wait_against_server(smoke_server) -> None:
     assert "Reindex job submitted:" in result.stdout, (
         f"expected 'Reindex job submitted:' in stdout; got: {result.stdout!r}"
     )
-    assert "Reindex complete for 'smoke'." in result.stdout, (
-        f"expected completion marker in stdout; got: {result.stdout!r}"
+    assert re.search(r"Reindex complete for 'smoke': [1-9]\d* files succeeded, 0 failed\.", result.stdout), (
+        f"expected completion line with counts in stdout; got: {result.stdout!r}"
     )
 
 

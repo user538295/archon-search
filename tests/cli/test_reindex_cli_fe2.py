@@ -256,6 +256,36 @@ def test_reindexCli_json_matrix_exitCodes() -> None:
 
 
 # ---------------------------------------------------------------------------
+# test_reindexCli_countsPerStatusAndUnit_andWithoutResult
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("unit", ["files", "documents"])
+@pytest.mark.parametrize("status", ["DONE", "FAILED", "CANCELLED"])
+@pytest.mark.parametrize("has_result", [True, False], ids=["result", "noResult"])
+def test_reindexCli_countsPerStatusAndUnit_andWithoutResult(unit: str, status: str, has_result: bool) -> None:
+    """A finished job prints its counts in its unit; one without ``result`` prints none."""
+    body: dict = {"job_id": "job-abc-123", "status": status, "error": None if status == "DONE" else "boom"}
+    if has_result:
+        body["result"] = {"unit": unit, "succeeded": 12, "failed": 2}
+
+    with (
+        patch("archon_search.cli.collection.httpx.post", return_value=_mock_response(202, _TICKET)),
+        patch("archon_search.cli._helpers.httpx.get", side_effect=[_mock_response(200, body)]),
+    ):
+        result = CliRunner().invoke(collection, ["reindex", "docs", "--wait", "--api-key", "test-key"])
+
+    counts = f"12 {unit} succeeded, 2 failed."
+    submitted = "Reindex job submitted: job-abc-123\n"
+    if status == "DONE":
+        done = f"Reindex complete for 'docs': {counts}" if has_result else "Reindex complete for 'docs'."
+        assert (result.exit_code, result.stdout, result.stderr) == (0, f"{submitted}{done}\n", "")
+    else:
+        note = f"{counts}\n" if has_result else ""
+        assert (result.exit_code, result.stdout, result.stderr) == (1, submitted, f"Job {status}: boom\n{note}")
+
+
+# ---------------------------------------------------------------------------
 # test_reindex_wait_exits_1_on_failed
 # ---------------------------------------------------------------------------
 

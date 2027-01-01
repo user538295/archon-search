@@ -293,7 +293,7 @@ flowchart LR
         - #unit_test — `test_reindexCli_refusalsPrintServerText` — `422` nothing to reindex, `409`, `503` `store_busy`
         - #unit_test — `test_reindexCli_json_matrix_exitCodes`
 
-- [ ] **FE-4** — Print the counts of a finished reindex job #frontend-role
+- [x] **FE-4** — Print the counts of a finished reindex job #frontend-role
     - Presentation · 3.0h
     - needs FE-3, BE-8 · completes C6, S2, S45
     - `files` or `documents` from `result.unit`, also for `FAILED` and `CANCELLED`; a job without `result` prints no counts and a done one keeps today's line. The completion line changes: update its assertion in the smoke [test_cli.py](../../../tests/smoke/test_cli.py).

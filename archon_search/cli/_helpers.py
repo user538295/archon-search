@@ -395,11 +395,17 @@ def _poll_job(
     return job
 
 
-def _exit_unless_done(job: dict) -> None:
-    """Exit 1 with ``Job <status>: <error>`` for a terminal *job* that is not DONE; ``{}`` (polling stopped) passes."""
+def _exit_unless_done(job: dict, note: Callable[[dict], str | None] | None = None) -> None:
+    """Exit 1 with ``Job <status>: <error>`` for a terminal *job* that is not DONE; ``{}`` (polling stopped) passes.
+
+    What *note* says about such a job is printed after that line, also on stderr.
+    """
     if job and job.get("status") != JobStatus.DONE:
         error = job.get("error") or "unknown error"
         click.echo(f"Job {_clean(str(job.get('status')))}: {_clean(str(error))}", err=True)
+        text = note(job) if note else None
+        if text:
+            click.echo(text, err=True)
         raise SystemExit(1)
 
 
