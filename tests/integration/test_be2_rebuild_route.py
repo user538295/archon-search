@@ -576,7 +576,7 @@ def test_legacy_queued_rebuild_job_is_stale_and_cleared(
         assert resp.status_code == 202, resp.text
         assert resp.json()["job_id"] != legacy_job.job_id
         # The legacy row is marked FAILED so it does not stay non-terminal (never evicted) forever.
-        from archon_search.server.routes_jobs import JOB_SUPERSEDED_DETAIL
+        from archon_search.services.job_status import JOB_SUPERSEDED_DETAIL
 
         superseded = job_store.get(legacy_job.job_id)
         assert superseded.status is JobStatus.FAILED

@@ -1064,7 +1064,7 @@ async def test_background_ingest_job_missing_at_done_is_logged_not_raised(
         del real_store._jobs[job.job_id]
 
     body = IngestRequest(collection="docs")
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("ERROR", logger="archon_search.services.job_status"):
         if with_lock:
             held_lock = asyncio.Lock()
             await held_lock.acquire()
@@ -1276,7 +1276,7 @@ async def test_background_ingest_final_status_persist_failure_is_not_an_ingest_f
     body = IngestRequest(collection="docs")
     with (
         patch.object(real_store, "_write_atomic", side_effect=write_failing_on_final_status),
-        caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"),
+        caplog.at_level("ERROR", logger="archon_search.services.job_status"),
     ):
         if with_lock:
             held_lock = asyncio.Lock()
@@ -1927,7 +1927,7 @@ async def test_reindex_task_never_raises_when_job_update_fails(
     job_store, search_store, embedder_cache, pipeline = _reindex_scenario(scenario)
     job_store.update.side_effect = persist_error
 
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("ERROR", logger="archon_search.services.job_status"):
         await _reindex_task(
             job_id="job-reindex-1",
             store=search_store,
@@ -2757,7 +2757,7 @@ async def test_reindex_task_refused_claim_on_running_job_is_logged(
 
     embedder_cache.get_or_load = AsyncMock(side_effect=_load)
 
-    with caplog.at_level("WARNING", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("WARNING", logger="archon_search.services.job_status"):
         await _run_reindex(job_store, job.job_id, search_store, embedder_cache, pipeline, tmp_path)
 
     final = job_store.get(job.job_id)
@@ -2791,7 +2791,7 @@ async def test_reindex_task_refused_claim_on_missing_or_terminal_job_clears_poin
     embedder_cache = MagicMock()
     embedder_cache.get_or_load = AsyncMock(side_effect=_load)
 
-    with caplog.at_level("WARNING", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("WARNING", logger="archon_search.services.job_status"):
         await _run_reindex(job_store, job.job_id, search_store, embedder_cache, pipeline, tmp_path)
 
     final = job_store.get(job.job_id)
@@ -2888,7 +2888,7 @@ async def test_ingest_task_cancel_before_task_start_cancelled_write_failure_is_l
     monkeypatch.setattr(store, "_write_atomic", _write)
     pipeline_fn = AsyncMock(return_value=None)
 
-    with caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("ERROR", logger="archon_search.services.job_status"):
         await _run_ingest_task(store, job.job_id, pipeline_fn, with_lock=with_lock)
 
     pipeline_fn.assert_not_awaited()
@@ -2919,7 +2919,7 @@ async def test_ingest_task_refused_claim_is_logged(
     status_before = None if state == "missing" else store.get(job_id).status  # type: ignore[union-attr]
     pipeline_fn = AsyncMock(return_value=None)
 
-    with caplog.at_level("DEBUG", logger="archon_search.server.routes_jobs"):
+    with caplog.at_level("DEBUG", logger="archon_search.services.job_status"):
         await _run_ingest_task(store, job_id, pipeline_fn, with_lock=with_lock)
 
     pipeline_fn.assert_not_awaited()

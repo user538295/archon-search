@@ -43,7 +43,6 @@ from archon_search.jobs.export_archive import (
 )
 from archon_search.jobs.store import JobStore
 from archon_search.lance_session import list_all_table_names
-from archon_search.server import _job_warmup
 from archon_search.server.routes_export import (
     IMPORT_FAILED_DETAIL,
     IMPORT_OVERWRITE_LOCK_BUSY_DETAIL,
@@ -52,6 +51,7 @@ from archon_search.server.routes_export import (
     _export_task,
     _import_task,
 )
+from archon_search.services import job_warmup
 from archon_search.services.collection_registry_service import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
@@ -2667,13 +2667,13 @@ async def test_import_task_warmup_failure_does_not_fail_import(
     mock_pipeline.warmup_models.side_effect = RuntimeError("onnx build exploded")
     import_job = _running_import_job(tmp_path, "warm-fail-col", tmp_job_store)
 
-    with caplog.at_level(logging.WARNING, logger=_job_warmup.logger.name):
+    with caplog.at_level(logging.WARNING, logger=job_warmup.logger.name):
         await _import_task(
             import_job, tmp_job_store, tmp_search_store, mock_pipeline, mock_embedder_cache, search_config
         )
 
     mock_pipeline.warmup_models.assert_awaited_once()
-    warnings = [r for r in caplog.records if r.name == _job_warmup.logger.name]
+    warnings = [r for r in caplog.records if r.name == job_warmup.logger.name]
     assert len(warnings) == 1
     # A failure is not reported as a timeout, and keeps its traceback for diagnosis.
     assert "failed" in warnings[0].getMessage()
@@ -2697,7 +2697,7 @@ async def test_import_task_warmup_timeout_does_not_fail_import(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """A wedged warm-up is bounded like ingest's (S281), logged as a timeout, and never fails the import."""
-    monkeypatch.setattr(_job_warmup, "JOB_WARMUP_WAIT_SECONDS", _SHORT_WARMUP_WAIT_SECONDS)
+    monkeypatch.setattr(job_warmup, "JOB_WARMUP_WAIT_SECONDS", _SHORT_WARMUP_WAIT_SECONDS)
 
     async def _wedged(*_args: object, **_kwargs: object) -> bool:
         await asyncio.sleep(_WEDGED_WARMUP_SECONDS)
@@ -2708,14 +2708,14 @@ async def test_import_task_warmup_timeout_does_not_fail_import(
     loop = asyncio.get_running_loop()
     started = loop.time()
 
-    with caplog.at_level(logging.WARNING, logger=_job_warmup.logger.name):
+    with caplog.at_level(logging.WARNING, logger=job_warmup.logger.name):
         await _import_task(
             import_job, tmp_job_store, tmp_search_store, mock_pipeline, mock_embedder_cache, search_config
         )
 
     mock_pipeline.warmup_models.assert_awaited_once()
     assert loop.time() - started < _TIMEOUT_TEST_MAX_ELAPSED_SECONDS
-    warnings = [r.getMessage() for r in caplog.records if r.name == _job_warmup.logger.name]
+    warnings = [r.getMessage() for r in caplog.records if r.name == job_warmup.logger.name]
     assert len(warnings) == 1
     assert "did not finish within" in warnings[0]
     finished = tmp_job_store.get(import_job.job_id)

@@ -3892,7 +3892,7 @@ def test_reindex_meta_write_failure_keeps_500_when_marking_job_failed_raises(
 
     with (
         patch.object(tmp_store, "update", side_effect=update_error),
-        caplog.at_level("ERROR", logger="archon_search.server.routes_jobs"),
+        caplog.at_level("ERROR", logger="archon_search.services.job_status"),
     ):
         response = _authed_client(app).post(f"/collections/{name}/reindex")
 
@@ -7191,7 +7191,7 @@ def test_reindex_metadata_stale_job_id_clears_and_returns_202(
     assert new_job_id != done_job.job_id, "New job must have a fresh job_id"
     # A legacy QUEUED/PENDING row is marked FAILED so it does not stay non-terminal (never evicted) forever;
     # a terminal job is left untouched.
-    from archon_search.server.routes_jobs import JOB_SUPERSEDED_DETAIL
+    from archon_search.services.job_status import JOB_SUPERSEDED_DETAIL
 
     old_job = tmp_store.get(done_job.job_id)
     if stale_status is JobStatus.DONE:

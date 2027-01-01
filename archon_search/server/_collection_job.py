@@ -24,10 +24,7 @@ from typing import TYPE_CHECKING, Literal
 from fastapi.responses import JSONResponse
 
 from archon_search.server._ingest_lock import acquire_collection_lock_or_503
-from archon_search.server.routes_jobs import (
-    JOB_SUPERSEDED_DETAIL,
-    _persist_job_status,
-)
+from archon_search.services.job_status import JOB_SUPERSEDED_DETAIL, persist_job_status
 from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.store import CollectionLockNotHeldError
 from archon_search.types import IngestJob, JobStatus
@@ -75,7 +72,7 @@ def refuse_active_job_or_fail_legacy(
     if existing_job.status in active_statuses:
         return JSONResponse({"detail": conflict_detail}, status_code=409)
     if existing_job.status in _LEGACY_NEVER_RUN_STATUSES:
-        _persist_job_status(job_store, existing_job.job_id, JobStatus.FAILED, context=log_context, error=JOB_SUPERSEDED_DETAIL)
+        persist_job_status(job_store, existing_job.job_id, JobStatus.FAILED, context=log_context, error=JOB_SUPERSEDED_DETAIL)
     return None
 
 
@@ -152,7 +149,7 @@ async def create_collection_job[J: IngestJob](
                 await search_store.update_collection_meta(recorded, _locked_by_caller=True)
             except CollectionLockNotHeldError:
                 # A bug (the lock above is held), never a failed write to answer or log away; no task runs the job.
-                _persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=log_context, error=REST_INTERNAL_ERROR_DETAIL)
+                persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=log_context, error=REST_INTERNAL_ERROR_DETAIL)
                 raise
             except Exception as exc:
                 if on_pointer_write_failure is not None:

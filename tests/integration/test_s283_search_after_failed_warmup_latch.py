@@ -19,7 +19,7 @@ immediately forever. ``SearchPipeline.warmup_models`` swallows that failure with
 WARNING (in ``SearchPipeline.warmup_models``), so every gate built on it silently becomes a
 no-op:
 
-* S281's ingest gate ``await_models_warm`` (``server/_job_warmup.py``)
+* S281's ingest gate ``await_models_warm`` (``services/job_warmup.py``)
   returns at once, and the job still reports ``DONE`` — step 1 prints success.
 * ``server/routes_search.py`` ``search``'s ``await pipeline.warmup_models(embedder)``
   returns at once too, so the cold ONNX build is no longer pre-paid off the
@@ -210,7 +210,7 @@ def test_s283_search_answers_with_documented_fields_after_failed_warmup(tmp_path
         assert elapsed < _CLIENT_SEARCH_TIMEOUT_SECONDS, (
             f"first POST /search took {elapsed:.1f}s after `collection add --wait` reported the "
             f"ingest complete — a transient startup warm-up failure was latched, so both the "
-            f"S281 ingest gate (_job_warmup.await_models_warm) and "
+            f"S281 ingest gate (job_warmup.await_models_warm) and "
             f"the search route's own pre-pay (routes_search.search) silently no-opped and the "
             f"cold cross-encoder build ran inside the request. A real client times out and "
             f"records status=0 body=None (S283). One transient warm-up failure must not disarm "

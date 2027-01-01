@@ -68,11 +68,11 @@ from archon_search.jobs.store import JobStore
 from archon_search.paths import get_data_dir
 from archon_search.pipeline import SearchPipeline
 from archon_search.server._ingest_lock import acquire_collection_lock_or_503
-from archon_search.server._job_warmup import await_models_warm
 from archon_search.server.schemas import ErrorDetail, JobResponse
 from archon_search.services.collection_registry_service import (
     collection_job_in_progress_detail,
 )
+from archon_search.services.job_warmup import await_models_warm
 from archon_search.services.service_error import COLLECTION_BUSY_DETAIL
 from archon_search.store import (
     COLLECTION_UNAVAILABLE_DETAIL,

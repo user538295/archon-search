@@ -114,7 +114,7 @@ _MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list
 _STORE_CALL_MCP_TOOLS = ("resume_job", "cancel_job")
 _STORE_CALL_ROUTE_HANDLERS = ("resume_job", "delete_job")
 _STORE_NAMES = frozenset({"job_store", "_job_store", "JobStore"})
-_STORE_HELPERS = frozenset({"_persist_job_status", "_finish_requested_cancel", "_is_cancelling"})
+_STORE_HELPERS = frozenset({"persist_job_status", "finish_requested_cancel", "is_cancelling"})
 # Keys scope (S43): the four handlers and the four tool bodies named alike, none of which holds a key-store or a policy name.
 _ROUTES_KEYS = f"{_SERVER}/routes_keys.py"
 _KEYS_FUNCTIONS = ("create_key", "list_keys", "revoke_key", "rotate_key")
@@ -578,7 +578,7 @@ def _ingest_task(job_store, job_id):
 
 
 async def _reindex_task(job_store, job_id):
-    _persist_job_status(job_store, job_id, "DONE")
+    persist_job_status(job_store, job_id, "DONE")
 """
 
 
@@ -1172,8 +1172,8 @@ def test_thinness_scan_flags_a_forbidden_import_in_routes_jobs_or_in_a_tool_body
         ("request.app.state.job_store.get(job_id)", "job_store"),
         ("job_store.update(job_id, status='QUEUED')", "job_store"),
         ("self._job_store.transition(job_id)", "_job_store"),
-        ("_persist_job_status(job_store, job_id, 'QUEUED')", "_persist_job_status"),
-        ("_finish_requested_cancel(request.app.state.job_store, job_id)", "_finish_requested_cancel"),
+        ("persist_job_status(job_store, job_id, 'QUEUED')", "persist_job_status"),
+        ("finish_requested_cancel(request.app.state.job_store, job_id)", "finish_requested_cancel"),
     ],
 )
 def test_scan_flags_a_store_call_in_the_resume_or_delete_handler_body(

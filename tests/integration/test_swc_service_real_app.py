@@ -247,7 +247,7 @@ def test_swc_cold_cross_encoder_answers_unreranked_within_the_bound(
     import time
 
     monkeypatch.setattr(
-        "archon_search.server._job_warmup.JOB_WARMUP_WAIT_SECONDS", _REBOUND_INGEST_WARMUP_CEILING_SECONDS
+        "archon_search.services.job_warmup.JOB_WARMUP_WAIT_SECONDS", _REBOUND_INGEST_WARMUP_CEILING_SECONDS
     )
     install_cold_reranker_build(monkeypatch, _COLD_CROSS_ENCODER_LOAD_SECONDS)
     with make_real_app(tmp_path, monkeypatch, toml_content=_RERANKER_TOML) as (client, _cfg, api_key):

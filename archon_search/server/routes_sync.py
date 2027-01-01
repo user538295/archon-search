@@ -15,7 +15,7 @@ Mirrors ``routes_maintenance.py`` file structure. The route:
 
 Any exception (``Exception``) in step 3 or 4 releases the lock and answers the
 sanitized 500. A spawn failure first marks the already-saved job FAILED
-(best-effort, ``_persist_job_status``), so no RUNNING job is left without a task.
+(best-effort, ``persist_job_status``), so no RUNNING job is left without a task.
 
 Once the task is spawned, ``_sync_task`` releases the lock in a ``finally``
 block, so any sync() exception (``OSError``, ``KeyError``, or any other) always
@@ -48,11 +48,8 @@ if TYPE_CHECKING:
 
 from archon_search.jobs.model import job_to_dict
 from archon_search.server.authz import ADMIN_ONLY_RESPONSES, require_admin_dependency
-from archon_search.server.routes_jobs import (
-    JOB_SUPERSEDED_DETAIL,
-    _persist_job_status,
-)
 from archon_search.server.schemas import ErrorDetail, JobResponse, StartupSyncResult
+from archon_search.services.job_status import JOB_SUPERSEDED_DETAIL, persist_job_status
 from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.sync_suppression import clear_sync_suppressed_sentinel
 from archon_search.types import JobStatus, SyncJob
@@ -76,7 +73,7 @@ _SYNC_ERROR_RESPONSES = {
 # a wire-facing detail or job error field"). The logger.exception() call at each
 # failure site keeps the detail for operators.
 _SYNC_FAILED_DETAIL = "sync failed"
-#: Log-line prefixes naming the writer of a best-effort job status write (see ``_persist_job_status``).
+#: Log-line prefixes naming the writer of a best-effort job status write (see ``persist_job_status``).
 _SYNC_TASK_LOG_CONTEXT = "_sync_task"
 _TRIGGER_SYNC_LOG_CONTEXT = "trigger_sync"
 #: SyncJob statuses only an older server wrote (it created SyncJobs QUEUED first); nothing runs such a job.
@@ -115,7 +112,7 @@ def _supersede_legacy_sync_jobs(job_store: JobStore) -> None:
     """
     for job in job_store.list():
         if isinstance(job, SyncJob) and job.status in _LEGACY_SYNC_STATUSES:
-            _persist_job_status(
+            persist_job_status(
                 job_store, job.job_id, JobStatus.FAILED, context=_TRIGGER_SYNC_LOG_CONTEXT, error=JOB_SUPERSEDED_DETAIL
             )
 
@@ -182,7 +179,7 @@ async def _sync_task(
     See ``_clear_degraded_sync_state`` for the ``app_state`` write on a clean
     sync.
 
-    Every terminal status write is best-effort (``_persist_job_status``): a
+    Every terminal status write is best-effort (``persist_job_status``): a
     failed write is logged and suppressed, so it never escapes this
     fire-and-forget task, never replaces a ``CancelledError``, and a failed
     ``DONE`` write never turns a successful sync into ``FAILED``.
@@ -193,15 +190,15 @@ async def _sync_task(
         if not result.errors:
             _clear_degraded_sync_state(app_state)
     except asyncio.CancelledError:
-        _persist_job_status(job_store, job_id, JobStatus.CANCELLED, context=_SYNC_TASK_LOG_CONTEXT)
+        persist_job_status(job_store, job_id, JobStatus.CANCELLED, context=_SYNC_TASK_LOG_CONTEXT)
         raise
     except Exception:
         logger.exception("_sync_task: job %s failed", job_id)
-        _persist_job_status(
+        persist_job_status(
             job_store, job_id, JobStatus.FAILED, context=_SYNC_TASK_LOG_CONTEXT, error=_SYNC_FAILED_DETAIL
         )
     else:
-        _persist_job_status(
+        persist_job_status(
             job_store,
             job_id,
             JobStatus.DONE,
@@ -247,7 +244,7 @@ def _spawn_sync_task(
     except Exception:
         sync_coro.close()
         logger.exception("trigger_sync: failed to spawn _sync_task for job %s", job.job_id)
-        _persist_job_status(
+        persist_job_status(
             job_store, job.job_id, JobStatus.FAILED, context=_TRIGGER_SYNC_LOG_CONTEXT, error=_SYNC_FAILED_DETAIL
         )
         lock.release()

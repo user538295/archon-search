@@ -15,8 +15,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archon_search.server import routes_sync
-from archon_search.server.routes_jobs import JOB_SUPERSEDED_DETAIL
 from archon_search.server.routes_sync import _SYNC_FAILED_DETAIL
+from archon_search.services.job_status import JOB_SUPERSEDED_DETAIL
 from archon_search.services.service_error import (
     REST_INTERNAL_ERROR_DETAIL,
     SYNC_JOB_NOT_CANCELLABLE_DETAIL,
@@ -188,8 +188,8 @@ def test_post_sync_job_result_contains_all_sync_result_fields(tmp_path, monkeypa
 
 _SANITIZED_500 = {"detail": REST_INTERNAL_ERROR_DETAIL}
 _ROUTES_SYNC_LOGGER = "archon_search.server.routes_sync"
-#: ``_persist_job_status`` (the best-effort FAILED write) logs under ``routes_jobs``.
-_ROUTES_JOBS_LOGGER = "archon_search.server.routes_jobs"
+#: ``persist_job_status`` (the best-effort FAILED write) logs under ``services.job_status``.
+_JOB_STATUS_LOGGER = "archon_search.services.job_status"
 _SPAWN_FAILED_JOB = (JobStatus.FAILED.value, _SYNC_FAILED_DETAIL)
 
 
@@ -319,7 +319,7 @@ def test_post_sync_spawn_failure_with_failed_status_write_still_releases_lock(tm
         # The follow-up's first successful job write persists memory, this FAILED row included.
         assert persisted_statuses(tmp_path / JOBS_FILE_NAME)[failed_job_id] == JobStatus.FAILED.value
     assert_error_logged_with_traceback(caplog, _ROUTES_SYNC_LOGGER)
-    assert_error_logged_with_traceback(caplog, _ROUTES_JOBS_LOGGER)
+    assert_error_logged_with_traceback(caplog, _JOB_STATUS_LOGGER)
 
 
 # ---------------------------------------------------------------------------
@@ -461,7 +461,7 @@ def test_post_sync_failed_supersede_write_still_starts_the_sync(tmp_path, monkey
         assert _poll_job_until_terminal(client, resp.json()["job_id"], api_key)["status"] == JobStatus.DONE.value
         assert not client.app.state.sync_lock.locked(), "the finished sync task must release sync_lock"
         assert persisted_statuses(tmp_path / JOBS_FILE_NAME)[legacy_id] == JobStatus.FAILED.value
-    assert_error_logged_with_traceback(caplog, _ROUTES_JOBS_LOGGER)
+    assert_error_logged_with_traceback(caplog, _JOB_STATUS_LOGGER)
 
 
 # ---------------------------------------------------------------------------

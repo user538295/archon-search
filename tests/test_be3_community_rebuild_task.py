@@ -42,7 +42,7 @@ from tests._install_hint_leak import (
 pytestmark = pytest.mark.asyncio
 
 _ROUTES_GRAPH_LOGGER = "archon_search.server.routes_graph"
-_ROUTES_JOBS_LOGGER = "archon_search.server.routes_jobs"
+_JOB_STATUS_LOGGER = "archon_search.services.job_status"
 _SECRET_KEY_TEXT = "/secret/internal/key"
 
 
@@ -289,7 +289,7 @@ async def test_rebuild_task_done_write_failure_does_not_escape(tmp_path: Path, c
 
     job_store = JobStore(path=tmp_path / "jobs.json")
     job = job_store.create_community_rebuild(collection="col-a", namespace="ns1")
-    caplog.set_level(logging.ERROR, logger=_ROUTES_JOBS_LOGGER)
+    caplog.set_level(logging.ERROR, logger=_JOB_STATUS_LOGGER)
 
     with patch("archon_search.server.routes_graph.CommunityBuilder") as mock_builder_cls, \
          failing_job_writes(exc=TypeError("simulated serialization failure")) as writes:
@@ -303,7 +303,7 @@ async def test_rebuild_task_done_write_failure_does_not_escape(tmp_path: Path, c
         )
 
     assert writes.statuses_of(job.job_id)[0] == JobStatus.DONE.value  # the DONE write was attempted (and failed)
-    assert_error_logged_with_traceback(caplog, _ROUTES_JOBS_LOGGER)  # _persist_job_status logs it
+    assert_error_logged_with_traceback(caplog, _JOB_STATUS_LOGGER)  # persist_job_status logs it
 
 
 # ---------------------------------------------------------------------------

@@ -13,7 +13,7 @@ fails at step 2 with ``status=0 body=None`` — no HTTP response at all, i.e. th
 client's read timeout expired.
 
 Root cause. S281 made an ingest job absorb the model warm-up before reporting
-DONE (``server/_job_warmup.py`` ``await_models_warm``), but that absorption is
+DONE (``services/job_warmup.py`` ``await_models_warm``), but that absorption is
 *bounded* by ``JOB_WARMUP_WAIT_SECONDS`` (180 s) while the search side is
 **not** bounded at all: ``server/routes_search.py`` ``search`` awaits
 ``pipeline.warmup_models(embedder)`` outside the ``_SEARCH_TIMEOUT_SECONDS``
@@ -55,7 +55,7 @@ pytestmark = [pytest.mark.integration, pytest.mark.xdist_group("s286")]
 #: production 180 s one.
 _COLD_CROSS_ENCODER_LOAD_SECONDS = 4.0
 
-#: ``_job_warmup.JOB_WARMUP_WAIT_SECONDS`` rebound for the test, keeping the
+#: ``job_warmup.JOB_WARMUP_WAIT_SECONDS`` rebound for the test, keeping the
 #: production relationship (ceiling < build) at a scale a test suite can pay.
 _REBOUND_INGEST_WARMUP_CEILING_SECONDS = 0.5
 
@@ -115,7 +115,7 @@ def test_s286_search_answers_after_single_file_ingest_wait_reports_success(tmp_p
     data_dir.mkdir()
 
     monkeypatch.setattr(
-        "archon_search.server._job_warmup.JOB_WARMUP_WAIT_SECONDS",
+        "archon_search.services.job_warmup.JOB_WARMUP_WAIT_SECONDS",
         _REBOUND_INGEST_WARMUP_CEILING_SECONDS,
     )
     # Before the app starts: the warm-up that runs at startup is the one that must

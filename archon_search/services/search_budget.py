@@ -23,7 +23,7 @@ if TYPE_CHECKING:
 # its cold model build before answering without reranking (S286/S288).  Deliberately
 # short, not a client-read-timeout budget: a request already this deep into a cold
 # path means an ingest or import job upstream (bounded by
-# _job_warmup.JOB_WARMUP_WAIT_SECONDS) or the lifespan warm-up already spent up to
+# job_warmup.JOB_WARMUP_WAIT_SECONDS) or the lifespan warm-up already spent up to
 # their own ceilings on this same build and it is still not done, so a further
 # multi-second wait here buys little.  The build keeps running in its worker thread
 # regardless — this request degrades to the fused vector+FTS ranking and later

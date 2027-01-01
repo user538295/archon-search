@@ -1,7 +1,7 @@
 """Pre-DONE model warm-up shared by the job tasks whose DONE clients act on by searching.
 
-Factored out so the ingest tasks (``routes_jobs``) and the import task
-(``routes_export``) share one bounded, best-effort warm-up without one route module
+Factored out so the ingest tasks (``server.routes_jobs``) and the import task
+(``server.routes_export``) share one bounded, best-effort warm-up without one route module
 importing from the other.
 """
 from __future__ import annotations

@@ -44,7 +44,6 @@ from archon_search.server._ingest_lock import (
     acquire_collection_lock_or_503,
 )
 from archon_search.server._ingested_by import parse_ingested_by_header
-from archon_search.server._job_warmup import await_models_warm
 from archon_search.server.authz import caller_identity
 from archon_search.server.schemas import (
     CodedErrorDetail,
@@ -57,6 +56,14 @@ from archon_search.server.schemas import (
 )
 from archon_search.services.collection_runtime import IngestSlot
 from archon_search.services.container import build_jobs_service_from_state
+from archon_search.services.job_status import (
+    complete_refused_claim,
+    finish_requested_cancel,
+    is_cancelling,
+    log_refused_claim,
+    persist_job_status,
+)
+from archon_search.services.job_warmup import await_models_warm
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
     JobsGetCommand,
@@ -88,11 +95,7 @@ router = APIRouter()
 #: exception text can embed server paths and library internals, so it is logged only.
 INGEST_FAILED_DETAIL = "ingest failed; see the server log for details"
 REINDEX_FAILED_DETAIL = "reindex failed; see the server log for details"
-#: Wire-facing job ``error`` for a legacy QUEUED/PENDING community-rebuild / metadata-reindex / sync job (an older
-#: server created those QUEUED first; nothing schedules any of these kinds) that a newer request of its route
-#: supersedes (POST /graph/{collection}/rebuild-communities, POST /collections/{name}/reindex-metadata, POST /sync).
-JOB_SUPERSEDED_DETAIL = "never started; superseded by a newer request"
-#: Log-line prefixes naming the writer of a best-effort job status write (see ``_persist_job_status``).
+#: Log-line prefixes naming the writer of a best-effort job status write (see ``persist_job_status``).
 _INGEST_LOG_CONTEXT = "background ingest"
 _REINDEX_LOG_CONTEXT = "_reindex_task"
 _REINDEX_COLLECTION_LOG_CONTEXT = "reindex_collection"
@@ -322,55 +325,6 @@ async def _dispatch_ingest(
     return [], []
 
 
-def _persist_job_status(job_store: JobStore, job_id: str, status: JobStatus, *, context: str, **fields: object) -> None:
-    """Best-effort job status write: any failure is logged with its traceback, never raised.
-
-    That covers a persist failure (OSError, or a JSON-serialization TypeError/ValueError from
-    ``JobStore._write_atomic``) and, defensively, a KeyError for a job no longer in the store.
-    *context* names the writer in the log line (``_INGEST_LOG_CONTEXT``, ``_REINDEX_LOG_CONTEXT``, ...).
-    """
-    try:
-        job_store.update(job_id, status=status, **fields)
-    except Exception:
-        logger.exception("%s: could not persist %s status for job %s", context, status.value, job_id)
-
-
-def _is_cancelling(job_store: JobStore, job_id: str) -> bool:
-    """True when a DELETE /jobs/{id} has moved the job to CANCELLING and its task has not completed the cancel yet."""
-    job = job_store.get(job_id)
-    return job is not None and job.status == JobStatus.CANCELLING
-
-
-def _finish_requested_cancel(job_store: JobStore, job_id: str, *, context: str) -> bool:
-    """If a cancel is pending (CANCELLING), write CANCELLED and return True; else False.
-
-    A DELETE /jobs/{id} moves an active job to CANCELLING and leaves the rest to the job's task; a task that will
-    run no (further) work completes the cancel here. The write is best-effort (a failure is logged, and True is
-    still returned); any other status, or a missing job, is left untouched.
-    """
-    if not _is_cancelling(job_store, job_id):
-        return False
-    _persist_job_status(job_store, job_id, JobStatus.CANCELLED, context=context)
-    return True
-
-
-def _log_refused_claim(job_id: str, job: IngestJob | None, *, context: str) -> None:
-    """Log why a PENDING -> RUNNING claim refused for a reason other than a requested cancel runs nothing.
-
-    Already CANCELLED is where a cancel would leave the job anyway, so it is logged at DEBUG only; a missing job or
-    any other status (RUNNING from a second task for the same job, or terminal) is unexpected and logged as WARNING.
-    """
-    level = logging.DEBUG if job is not None and job.status == JobStatus.CANCELLED else logging.WARNING
-    status = "missing" if job is None else job.status.value
-    logger.log(level, "%s: job %s not claimed as RUNNING (status %s); nothing run", context, job_id, status)
-
-
-def _complete_refused_claim(job_store: JobStore, job_id: str, *, context: str) -> None:
-    """A task's PENDING -> RUNNING claim was refused, so it runs nothing: complete a requested cancel, else log why."""
-    if not _finish_requested_cancel(job_store, job_id, context=context):
-        _log_refused_claim(job_id, job_store.get(job_id), context=context)
-
-
 def _claim_ingest(store: JobStore, job_id: str) -> bool:
     """Claim an ingest job RUNNING by compare-and-set from PENDING; False (nothing to run) when the claim is refused.
 
@@ -379,7 +333,7 @@ def _claim_ingest(store: JobStore, job_id: str) -> bool:
     """
     if store.transition(job_id, {JobStatus.PENDING}, JobStatus.RUNNING) is not None:
         return True
-    _complete_refused_claim(store, job_id, context=_INGEST_LOG_CONTEXT)
+    complete_refused_claim(store, job_id, context=_INGEST_LOG_CONTEXT)
     return False
 
 
@@ -387,12 +341,12 @@ def _persist_final_ingest_status(
     store: JobStore, job_id: str, ingest_warnings: list[str], ingest_file_results: list[dict]
 ) -> None:
     """Write a successful ingest's terminal status: CANCELLED when cancellation was requested meanwhile, else DONE."""
-    if _finish_requested_cancel(store, job_id, context=_INGEST_LOG_CONTEXT):
+    if finish_requested_cancel(store, job_id, context=_INGEST_LOG_CONTEXT):
         return
     result_dict: dict = {"warnings": ingest_warnings}
     if ingest_file_results:
         result_dict["file_results"] = ingest_file_results
-    _persist_job_status(store, job_id, JobStatus.DONE, context=_INGEST_LOG_CONTEXT, result=result_dict)
+    persist_job_status(store, job_id, JobStatus.DONE, context=_INGEST_LOG_CONTEXT, result=result_dict)
 
 
 async def _default_ingest_task(
@@ -423,22 +377,22 @@ async def _default_ingest_task(
             await _run_pipeline(job_id, store, body, pipeline_fn, namespace=namespace)
         await await_models_warm(pipeline, job_id)
     except asyncio.CancelledError:
-        _persist_job_status(store, job_id, JobStatus.CANCELLED, context=_INGEST_LOG_CONTEXT)
+        persist_job_status(store, job_id, JobStatus.CANCELLED, context=_INGEST_LOG_CONTEXT)
         raise
     except EmbedderNotReadyError as exc:
         # Not a genuine failure: FAILED with a clean message. MaintenanceLoop._run_failed_ingest_retry re-enqueues a
         # FAILED POST /ingest path job (one with ingest_options) as a new PENDING job, run here via
         # make_retry_dispatcher; an inline or POST /collections/ ingest has no options and is never retried.
         logger.warning("Ingest task %s: embedder not ready — %s", job_id, exc)
-        _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
+        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
     except (IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError) as exc:
         # Curated text: the caller's own path, or the fixed COLLECTION_UNAVAILABLE_DETAIL (another namespace owns
         # the collection, or it is a configured folder's name with nothing stored; nothing was parsed, embedded or written). Safe as the job error.
         logger.warning("Ingest task %s failed: %s", job_id, exc)
-        _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
+        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
     except Exception:
         logger.exception("Ingest task %s failed", job_id)
-        _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=INGEST_FAILED_DETAIL)
+        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=INGEST_FAILED_DETAIL)
     else:
         # Outside the ``try``: failing to persist a successful ingest's terminal status is no ingest
         # failure — it is logged, never reported FAILED (which MaintenanceLoop would then retry).
@@ -489,20 +443,20 @@ async def _default_ingest_task_with_lock(
             )
         await await_models_warm(pipeline, job_id)
     except asyncio.CancelledError:
-        _persist_job_status(store, job_id, JobStatus.CANCELLED, context=_INGEST_LOG_CONTEXT)
+        persist_job_status(store, job_id, JobStatus.CANCELLED, context=_INGEST_LOG_CONTEXT)
         raise
     except EmbedderNotReadyError as exc:
         # Not a genuine failure — see the sibling handler in _default_ingest_task.
         logger.warning("Ingest task %s: embedder not ready — %s", job_id, exc)
-        _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
+        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=EMBEDDER_NOT_READY_DETAIL)
     except (IngestPathNotFoundError, CollectionOwnershipError, IngestTooManyFilesError) as exc:
         # Curated text (the caller's own path, or the fixed COLLECTION_UNAVAILABLE_DETAIL) — see the sibling handler
         # in _default_ingest_task.
         logger.warning("Ingest task %s failed: %s", job_id, exc)
-        _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
+        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=str(exc))
     except Exception:
         logger.exception("Ingest task %s failed", job_id)
-        _persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=INGEST_FAILED_DETAIL)
+        persist_job_status(store, job_id, JobStatus.FAILED, context=_INGEST_LOG_CONTEXT, error=INGEST_FAILED_DETAIL)
     else:
         # Outside the ``try`` — see the sibling ``else`` in _default_ingest_task.
         _persist_final_ingest_status(store, job_id, ingest_warnings, ingest_file_results)
@@ -540,9 +494,9 @@ async def _end_reindex_cancelled_or_failed(
     collection lock and writes it as read. Both steps are best-effort (failures are logged, never raised).
     """
     await _clear_reindex_job_id(search_store, collection, namespace, job_id)
-    if _finish_requested_cancel(job_store, job_id, context=_REINDEX_LOG_CONTEXT) or error is None:
+    if finish_requested_cancel(job_store, job_id, context=_REINDEX_LOG_CONTEXT) or error is None:
         return
-    _persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=error)
+    persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=error)
 
 
 async def _claim_reindex(
@@ -553,7 +507,7 @@ async def _claim_reindex(
     Unlike ``_claim_ingest``, a failed persist of the claim is handled here and never raised: it leaves the job
     PENDING, which nothing would ever run, so the job is ended FAILED — or CANCELLED, when a DELETE landed meanwhile
     (``_end_reindex_cancelled_or_failed``). A refused claim ends the same way with no FAILED write: a requested
-    cancel is completed, any other status is logged (``_log_refused_claim``). A RUNNING job is the exception — owned
+    cancel is completed, any other status is logged (``log_refused_claim``). A RUNNING job is the exception — owned
     by another task, so its pointer names a live job and still drives the reindex/PATCH 409 guards: it is only logged.
     """
     try:
@@ -567,7 +521,7 @@ async def _claim_reindex(
         return False
     job = job_store.get(job_id)
     if job is None or job.status != JobStatus.CANCELLING:
-        _log_refused_claim(job_id, job, context=_REINDEX_LOG_CONTEXT)
+        log_refused_claim(job_id, job, context=_REINDEX_LOG_CONTEXT)
     if job is None or job.status != JobStatus.RUNNING:
         await _end_reindex_cancelled_or_failed(search_store, job_store, collection, namespace, job_id)
     return False
@@ -587,7 +541,7 @@ async def _reindex_task(
     """Lifecycle wrapper for reindex: resolves embedder, ingests, promotes model on success.
 
     Embedder-resolution and ingest failures (a cancelled ingest included), collection-meta read/write
-    failures, and job-status write failures (see ``_persist_job_status``) are logged, never raised. Not
+    failures, and job-status write failures (see ``persist_job_status``) are logged, never raised. Not
     caught: ``asyncio.CancelledError`` outside the ingest step (e.g. while the embedder loads).
 
     RUNNING is claimed by compare-and-set from PENDING after the embedder loads: a job cancelled before
@@ -683,13 +637,13 @@ async def _reindex_task(
         # so this exit cannot use _end_reindex_cancelled_or_failed; same clear-first order.
         await _clear_reindex_job_id(store, collection, namespace, job_id)
         if cancelled:
-            _persist_job_status(job_store, job_id, JobStatus.CANCELLED, context=_REINDEX_LOG_CONTEXT)
+            persist_job_status(job_store, job_id, JobStatus.CANCELLED, context=_REINDEX_LOG_CONTEXT)
         else:
-            _persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
+            persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
         return
 
     # Check for cancellation between ingest and DONE (mirrors _persist_final_ingest_status): skip the promotion
-    if _is_cancelling(job_store, job_id):
+    if is_cancelling(job_store, job_id):
         await _end_reindex_cancelled_or_failed(store, job_store, collection, namespace, job_id)
         return
 
@@ -733,8 +687,8 @@ async def _reindex_task(
 
     # A DELETE may have landed during the promotion awaits: the model is promoted (the vectors were re-embedded with
     # it), so CANCELLED is truthful. No await between this check and the write, so no DELETE can slip in between.
-    if not _finish_requested_cancel(job_store, job_id, context=_REINDEX_LOG_CONTEXT):
-        _persist_job_status(job_store, job_id, JobStatus.DONE, context=_REINDEX_LOG_CONTEXT)
+    if not finish_requested_cancel(job_store, job_id, context=_REINDEX_LOG_CONTEXT):
+        persist_job_status(job_store, job_id, JobStatus.DONE, context=_REINDEX_LOG_CONTEXT)
 
 
 _ERROR_401 = {401: {"model": ErrorDetail}}
@@ -931,7 +885,7 @@ async def _run_maintenance_retry(app_state: State, job_id: str, body: IngestRequ
         try:
             await lock.acquire()
         except asyncio.CancelledError:
-            _finish_requested_cancel(app_state.job_store, job_id, context=_INGEST_LOG_CONTEXT)
+            finish_requested_cancel(app_state.job_store, job_id, context=_INGEST_LOG_CONTEXT)
             raise
     await _ingest_task(app_state, job_id, body, namespace, lock)
 

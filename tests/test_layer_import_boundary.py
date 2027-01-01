@@ -340,12 +340,9 @@ def violations(edges: set[Edge]) -> set[Edge]:
 _SERVER = f"{_PKG}/server"
 _ROUTES = f"{_PKG}.server.routes_"
 _ALLOWLIST: dict[Edge, str] = {
-    Edge(f"{_SERVER}/_collection_job.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes `JOB_SUPERSEDED_DETAIL` and `_persist_job_status` from the jobs route",
     Edge(f"{_SERVER}/mcp.py", f"{_ROUTES}export", Scope.MODULE_LEVEL): "takes `is_ingesting_cancel_leftover` from the export route",
     Edge(f"{_SERVER}/routes_collections.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes job helpers from the jobs route",
-    Edge(f"{_SERVER}/routes_graph.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes `_persist_job_status` from the jobs route",
-    Edge(f"{_SERVER}/routes_sync.py", f"{_ROUTES}jobs", Scope.MODULE_LEVEL): "takes `JOB_SUPERSEDED_DETAIL` and `_persist_job_status` from the jobs route",
-}  # the five rule 2 violations of the current tree (plan C1); the list only shrinks, each slice deletes what it resolves
+}  # the rule 2 violations left in the tree (plan C1); the list only shrinks, each slice deletes what it resolves
 
 
 def compare_to_allowlist(found: set[Edge], allowlist: dict[Edge, str]) -> tuple[set[Edge], set[Edge]]:

@@ -53,7 +53,6 @@ from archon_search.server.authz import (
 from archon_search.server.routes_jobs import (
     _REINDEX_COLLECTION_LOG_CONTEXT,
     REINDEX_FAILED_DETAIL,
-    _persist_job_status,
     _reindex_task,
 )
 from archon_search.server.schemas import (
@@ -97,6 +96,7 @@ from archon_search.services.documents_service import (
     DocumentsExpiringCommand,
     DocumentsListCommand,
 )
+from archon_search.services.job_status import persist_job_status
 from archon_search.services.service_error import (
     COLLECTION_DROP_FAILED_CODE,
     DOCUMENT_NOT_FOUND_DETAIL,
@@ -651,7 +651,7 @@ def _fail_describe_for_shutdown(job_store: JobStore, job_id: str) -> None:
     """End a describe job that is still ``RUNNING`` ``FAILED`` with the shutting-down text; any other state is left as it is."""
     job = job_store.get(job_id)
     if job is not None and job.status is JobStatus.RUNNING:
-        _persist_job_status(
+        persist_job_status(
             job_store, job_id, JobStatus.FAILED, context=_DESCRIBE_TASK_LOG_CONTEXT, error=DESCRIBE_SHUTTING_DOWN_DETAIL
         )
 
@@ -681,7 +681,7 @@ async def _describe_task(job: DescriptionJob, job_store: JobStore, lifecycle: De
     broken job). ``FAILED`` only when the job itself broke: an unexpected error, or the server shutting down, either as
     the cancellation of this task or as the lifecycle refusing or cancelling the run. The description job is not
     cancellable by its owner, so no ``CANCELLED`` state exists here. Terminal writes are best-effort
-    (``_persist_job_status``) and touch the job file only, never the closed store.
+    (``persist_job_status``) and touch the job file only, never the closed store.
     """
     try:
         settled = await lifecycle.generate_now(job.collection, job.namespace)
@@ -691,14 +691,14 @@ async def _describe_task(job: DescriptionJob, job_store: JobStore, lifecycle: De
     except Exception as failure:  # noqa: BLE001 — an exception escaping here would leave the job RUNNING forever
         # The type only: a raw message may echo document text (S76).
         logger.error("%s: job %s failed (%s)", _DESCRIBE_TASK_LOG_CONTEXT, job.job_id, type(failure).__name__)
-        _persist_job_status(
+        persist_job_status(
             job_store, job.job_id, JobStatus.FAILED, context=_DESCRIBE_TASK_LOG_CONTEXT, error=REST_INTERNAL_ERROR_DETAIL
         )
         return
     if settled.result is GenerationResult.SHUTTING_DOWN:
         _fail_describe_for_shutdown(job_store, job.job_id)
         return
-    _persist_job_status(
+    persist_job_status(
         job_store,
         job.job_id,
         JobStatus.DONE,
@@ -777,7 +777,7 @@ def _reindex_not_recorded_500(job_store: JobStore, job: ReindexJob, name: str, e
     """After the ``reindex_job_id`` write failed with *error*: log it, end *job* FAILED (best-effort, it never runs)
     and build the sanitized 500."""
     logger.error("Failed to record the reindex job %s on collection %s", job.job_id, name, exc_info=error)
-    _persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=_REINDEX_COLLECTION_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
+    persist_job_status(job_store, job.job_id, JobStatus.FAILED, context=_REINDEX_COLLECTION_LOG_CONTEXT, error=REINDEX_FAILED_DETAIL)
     return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
 
 
@@ -878,7 +878,7 @@ async def _migration_task(
 
     def _mark_failed(error: str) -> None:
         # Best-effort: any persist failure is logged with its traceback, never raised.
-        _persist_job_status(job_store, job_id, JobStatus.FAILED, context="_migration_task", error=error)
+        persist_job_status(job_store, job_id, JobStatus.FAILED, context="_migration_task", error=error)
 
     try:
         if spec is None:
@@ -1203,7 +1203,7 @@ async def _reindex_metadata_task(
 
     if result is not None and _record_metadata_reindex_done(job_store, job_id, result):
         return
-    _persist_job_status(
+    persist_job_status(
         job_store, job_id, JobStatus.FAILED, context="_reindex_metadata_task", error=METADATA_REINDEX_FAILED_DETAIL
     )
 
@@ -1240,7 +1240,7 @@ def _finished_empty_metadata_reindex(job_store: JobStore, name: str, ns: str, dr
         logger.exception("reindex_metadata: failed to create the job for collection %r", name)
         return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
     if not _record_metadata_reindex_done(job_store, job.job_id, ReindexResult()):
-        _persist_job_status(
+        persist_job_status(
             job_store, job.job_id, JobStatus.FAILED, context="reindex_metadata", error=METADATA_REINDEX_FAILED_DETAIL
         )
     return JSONResponse(job_to_dict(job_store.get(job.job_id)), status_code=202)

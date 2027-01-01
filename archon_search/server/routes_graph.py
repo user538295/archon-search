@@ -47,7 +47,6 @@ from archon_search.server._collection_job import (
 )
 from archon_search.server._ingest_lock import STORE_BUSY_503_DESCRIPTION
 from archon_search.server.graph_view_token import mint_view_token
-from archon_search.server.routes_jobs import _persist_job_status
 from archon_search.server.schemas import (
     CrossCollectionGraphInspectionResponse,
     ErrorDetail,
@@ -60,6 +59,7 @@ from archon_search.server.schemas import (
     ImpactGroupResponse,
     JobResponse,
 )
+from archon_search.services.job_status import persist_job_status
 from archon_search.services.service_error import REST_INTERNAL_ERROR_DETAIL
 from archon_search.types import JobStatus
 
@@ -102,7 +102,7 @@ _REBUILD_ERROR_RESPONSES = {
 # it QUEUED first) never runs — it is stale: lazily cleared and marked FAILED, not a 409.
 _REBUILD_ACTIVE_STATUSES = {JobStatus.RUNNING, JobStatus.CANCELLING}
 
-#: Log-line prefix for ``_community_rebuild_task``'s best-effort job status writes (``_persist_job_status``).
+#: Log-line prefix for ``_community_rebuild_task``'s best-effort job status writes (``persist_job_status``).
 _REBUILD_TASK_LOG_CONTEXT = "_community_rebuild_task"
 
 
@@ -175,9 +175,9 @@ async def _community_rebuild_task(
     # Both terminal writes are best-effort: a persist failure is logged and suppressed, never escaping this
     # fire-and-forget task.
     if failure_error is not None:
-        _persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REBUILD_TASK_LOG_CONTEXT, error=failure_error)
+        persist_job_status(job_store, job_id, JobStatus.FAILED, context=_REBUILD_TASK_LOG_CONTEXT, error=failure_error)
     else:
-        _persist_job_status(
+        persist_job_status(
             job_store,
             job_id,
             JobStatus.DONE,

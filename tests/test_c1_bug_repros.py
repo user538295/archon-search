@@ -3551,7 +3551,7 @@ async def test_sync_task_failed_terminal_write_keeps_outcome_and_releases_lock(
 
     assert job_store.get(running_job.job_id).status == expected_status
     assert not lock.locked(), "_sync_task must release the lock when its terminal write fails"
-    assert_error_logged_with_traceback(caplog, "archon_search.server.routes_jobs")
+    assert_error_logged_with_traceback(caplog, "archon_search.services.job_status")
 
 
 @pytest.mark.asyncio
@@ -3572,7 +3572,7 @@ async def test_sync_task_cancel_with_failed_cancelled_write_still_propagates_can
 
     assert job_store.get(running_job.job_id).status == JobStatus.CANCELLED
     assert not lock.locked(), "_sync_task must release the lock when its CANCELLED write fails"
-    assert_error_logged_with_traceback(caplog, "archon_search.server.routes_jobs")
+    assert_error_logged_with_traceback(caplog, "archon_search.services.job_status")
 
 
 @pytest.mark.asyncio

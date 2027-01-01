@@ -215,7 +215,7 @@ flowchart LR
 
 ### Phase 3 · A REST client loads by the same rules and narrows a folder by pattern *(REST, CLI path and MCP end in the same files)*
 
-- [ ] **BE-7** — Move the job status helpers and model warm-up to `services/` #backend-role
+- [x] **BE-7** — Move the job status helpers and model warm-up to `services/` #backend-role
     - Use Case · 3.0h
     - needs K1 · completes C2
     - New `job_status.py` (status helpers and `JOB_SUPERSEDED_DETAIL` from [routes_jobs.py](../../../archon_search/server/routes_jobs.py)) and `job_warmup.py` (replaces [_job_warmup.py](../../../archon_search/server/_job_warmup.py)) in [services](../../../archon_search/services).
