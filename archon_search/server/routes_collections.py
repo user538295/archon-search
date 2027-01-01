@@ -74,10 +74,7 @@ from archon_search.server.schemas import (
     render_documents_expiring_outcome,
     render_documents_list_outcome,
 )
-from archon_search.services.collection_job import (
-    create_collection_job,
-    refuse_active_job_or_fail_legacy,
-)
+from archon_search.services.collection_job import create_collection_job
 from archon_search.services.collection_registry_service import (
     CollectionAddCommand,
     CollectionDeleteCommand,
@@ -90,6 +87,7 @@ from archon_search.services.container import (
     build_collection_registry_service_from_state,
     build_collections_service_from_state,
     build_documents_service_from_state,
+    build_reindex_service_from_state,
 )
 from archon_search.services.documents_service import (
     DocumentsDeleteCommand,
@@ -97,6 +95,7 @@ from archon_search.services.documents_service import (
     DocumentsListCommand,
 )
 from archon_search.services.job_status import persist_job_status
+from archon_search.services.reindex_service import MetadataReindexCommand
 from archon_search.services.service_error import (
     COLLECTION_DROP_FAILED_CODE,
     DOCUMENT_NOT_FOUND_DETAIL,
@@ -106,7 +105,6 @@ from archon_search.services.service_error import (
     collection_not_found_detail,
 )
 from archon_search.store import (
-    ReindexResult,
     SearchStore,
     StoreBusyError,
     is_valid_collection_name,
@@ -115,7 +113,6 @@ from archon_search.sync import configured_collection_paths
 from archon_search.types import (
     DescriptionJob,
     JobStatus,
-    MetadataReindexJob,
     MigrationJob,
     MigrationKind,
     MigrationSpec,
@@ -129,7 +126,6 @@ router = APIRouter(prefix="/collections")
 # Job ``error`` text for background-task failures: the caught exception's message
 # may embed internals (LanceDB paths), so it goes to the server log only.
 MIGRATION_FAILED_DETAIL = "migration failed; see the server log for details"
-METADATA_REINDEX_FAILED_DETAIL = "metadata reindex failed; see the server log for details"
 
 
 class NoPendingRewriteMigrationError(RuntimeError):
@@ -180,8 +176,8 @@ def _error_response(error: ServiceError) -> JSONResponse:
     ``ADMIN_REQUIRED`` (``403``), ``COLLECTION_CONFLICT`` (``409``), ``COLLECTION_IN_USE`` (``503`` with
     ``Retry-After``) and ``CONFIG_PERSIST_FAILED`` and ``COLLECTION_DROP_FAILED`` (``500`` with their code); its
     ``add`` also ``INGEST_BUSY`` (``503`` ``ingest_busy``), ``PATH_UNSAFE`` (``400``) and ``ADD_FAILED`` (``500``).
-    The job creation of a reindex and a metadata reindex (``create_collection_job``) raises ``STORE_BUSY``,
-    ``COLLECTION_CONFLICT`` (``409``) and ``JOB_STORE_WRITE_FAILED`` (``500``).
+    The job creation of a reindex (``create_collection_job``) and the reindex service's metadata refresh raise
+    ``STORE_BUSY``, ``COLLECTION_CONFLICT`` (``409``) and ``JOB_STORE_WRITE_FAILED`` (``500``).
     Every other kind is an unreachable row that keeps the table exhaustive.
     """
     kind = error.kind
@@ -1126,21 +1122,16 @@ async def migrate_collection(
 # Metadata reindex endpoint (CSP120 BE-4)
 # ---------------------------------------------------------------------------
 
-# Active job statuses for the metadata_reindex_job_id 409 guard.
-# Mirrors _REBUILD_ACTIVE_STATUSES from routes_graph.py: the route creates the
-# job RUNNING and runs it itself; DELETE /jobs/{id} moves it to CANCELLING
-# without stopping the task, so that still counts. QUEUED/PENDING are absent:
-# nothing schedules a MetadataReindexJob, so such a row (written by an older
-# server) never runs — it is stale: lazily cleared and marked FAILED, not a 409.
-_REINDEX_METADATA_ACTIVE_STATUSES = {JobStatus.RUNNING, JobStatus.CANCELLING}
-
 _ERROR_REINDEX_METADATA = {
     401: {"model": ErrorDetail},
     404: {"model": ErrorDetail},
     409: {"model": ErrorDetail},
     500: {
         "model": ErrorDetail,
-        "description": f'Creating the metadata reindex job failed (body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})',
+        "description": (
+            "The job creation or the start of the metadata reindex task failed "
+            f'(body {{"detail": "{REST_INTERNAL_ERROR_DETAIL}"}})'
+        ),
     },
     503: {
         "model": ErrorDetail,
@@ -1150,105 +1141,6 @@ _ERROR_REINDEX_METADATA = {
         ),
     },
 }
-
-
-async def _reindex_metadata_task(
-    job: MetadataReindexJob,
-    job_store: JobStore,
-    search_store: object,
-    dry_run: bool,
-    normalize_timestamps: bool,
-) -> None:
-    """Coroutine that drives a MetadataReindexJob to completion.
-
-    The caller is responsible for ensuring the job is already in RUNNING state
-    before invoking this coroutine (the route creates the job RUNNING in one
-    write).
-
-    Lifecycle (caller sets RUNNING -> this task drives to terminal):
-      1. Call ``search_store.reindex_metadata(collection, dry_run=..., normalize_timestamps=...)``.
-      2. In finally (also on cancellation): clear ``CollectionMeta.metadata_reindex_job_id``.
-      3. Transition to DONE with all 5 ReindexResult fields on success.
-      4. Transition to FAILED with ``METADATA_REINDEX_FAILED_DETAIL`` on any exception (the DONE write's included).
-
-    The clear runs BEFORE the terminal write: DELETE /collections/{name} refuses only while this job is
-    RUNNING/CANCELLING, so a client that sees the terminal status must also see the pointer cleared. The clear reads
-    the meta row under the collection lock and upserts it as read, so a description write that landed meanwhile is
-    carried and a collection dropped meanwhile is not re-created.
-
-    Note: does NOT pre-acquire the per-collection lock — ``reindex_metadata``
-    already acquires ``lock_for(collection)`` internally (non-reentrant).
-    """
-    job_id = job.job_id
-
-    result: ReindexResult | None = None  # set only when the reindex succeeded
-    try:
-        result = await search_store.reindex_metadata(  # type: ignore[attr-defined]
-            job.collection,
-            dry_run=dry_run,
-            normalize_timestamps=normalize_timestamps,
-        )
-    except Exception:
-        logger.exception("_reindex_metadata_task: job %s failed", job_id)
-    finally:
-        try:
-            async with search_store.locked_collection_meta(  # type: ignore[attr-defined]
-                job.collection, job.namespace
-            ) as meta:
-                if meta is not None and meta.metadata_reindex_job_id == job_id:
-                    meta.metadata_reindex_job_id = None
-                    await search_store.update_collection_meta(  # type: ignore[attr-defined]
-                        meta, _locked_by_caller=True
-                    )
-        except Exception:  # noqa: BLE001 — best-effort pointer cleanup in a background task; failure is logged, never raised
-            logger.warning(
-                "_reindex_metadata_task: failed to clear metadata_reindex_job_id for job %s",
-                job_id,
-            )
-
-    if result is not None and _record_metadata_reindex_done(job_store, job_id, result):
-        return
-    persist_job_status(
-        job_store, job_id, JobStatus.FAILED, context="_reindex_metadata_task", error=METADATA_REINDEX_FAILED_DETAIL
-    )
-
-
-def _record_metadata_reindex_done(job_store: JobStore, job_id: str, result: ReindexResult) -> bool:
-    """Mark metadata reindex job *job_id* DONE with all 5 *result* fields; False (logged) when that write fails."""
-    try:
-        job_store.update(
-            job_id,
-            status=JobStatus.DONE,
-            result={
-                "processed": result.processed,
-                "updated": result.updated,
-                "skipped": result.skipped,
-                "ts_normalized": result.ts_normalized,
-                "warnings": result.warnings,
-            },
-        )
-    except Exception:
-        logger.exception("_reindex_metadata_task: could not record DONE for job %s", job_id)
-        return False
-    return True
-
-
-def _finished_empty_metadata_reindex(job_store: JobStore, name: str, ns: str, dry_run: bool) -> JSONResponse:
-    """The reindex-metadata answer for a visible collection without a record: its job, already DONE with zero counts.
-
-    No meta pointer, duplicate guard or store call: there is nothing to refresh. The job is created RUNNING, so when
-    the DONE write fails it is marked FAILED — left RUNNING it would block DELETE until a restart.
-    """
-    try:
-        job = job_store.create_metadata_reindex(collection=name, namespace=ns, dry_run=dry_run)
-    except Exception:
-        logger.exception("reindex_metadata: failed to create the job for collection %r", name)
-        return JSONResponse({"detail": REST_INTERNAL_ERROR_DETAIL}, status_code=500)
-    if not _record_metadata_reindex_done(job_store, job.job_id, ReindexResult()):
-        persist_job_status(
-            job_store, job.job_id, JobStatus.FAILED, context="reindex_metadata", error=METADATA_REINDEX_FAILED_DETAIL
-        )
-    return JSONResponse(job_to_dict(job_store.get(job.job_id)), status_code=202)
 
 
 @router.post(
@@ -1263,81 +1155,30 @@ async def reindex_metadata(
 ) -> JSONResponse:
     """Enqueue an async metadata reindex job for a collection — CSP120 BE-4.
 
-    Follows the rebuild_communities pattern (``routes_graph.py``):
-    validate -> create the job RUNNING in one write -> spawn task
-    -> return 202 with the full JobResponse body, so the response reports RUNNING.
+    The job is created RUNNING in one write, so the ``202`` body reports RUNNING.
 
     Returns:
     - 202: JobResponse-shaped body, status RUNNING. A visible collection without a record has nothing to refresh:
       its job is answered already DONE with all counts 0 (no record is written).
     - 404: The caller cannot see the collection (also when a DELETE dropped it meanwhile).
     - 409: A metadata reindex is already in progress for this collection.
-    - 500: The job could not be saved (sanitized ``{"detail": "internal error"}``).
+    - 500: The job could not be saved or its task could not be started (sanitized
+      ``{"detail": "internal error"}``).
     - 503: ``service not ready`` — no search store (checked before any 404); or ``store_busy`` — the
       collection lock was not acquired within ``INGEST_LOCK_TIMEOUT_S``.
     """
-    config: SearchConfig = request.app.state.config
-    search_store = request.app.state.search_store
-    job_store: JobStore = request.app.state.job_store
-    ns: str = request.state.namespace
-
+    # ``ReindexService.reindex_metadata`` holds the rules.
     # Readiness, before the first store access: the visibility rule reads the store.
-    if search_store is None:
+    if request.app.state.search_store is None:
         return JSONResponse({"detail": SERVICE_NOT_READY_DETAIL}, status_code=503)
 
-    # Guard 1: 404 for a collection the caller cannot see.
-    if await _visible_meta_or_404(search_store, name, ns, configured_collection_paths(config)) is None:
-        return _finished_empty_metadata_reindex(job_store, name, ns, body.dry_run)
-
-    # Guard 2 (404: the meta record was dropped meanwhile) and Guard 3 (409: metadata_reindex_job_id names an active job)
-    # run on the meta row read before the collection lock, then again under it; the job and its meta pointer are
-    # created under the same lock (create_collection_job). A pointer naming a missing, terminal or legacy
-    # QUEUED/PENDING job is stale and is overwritten by the new job's id (a dry-run leaves it).
-    # A dry-run is a read-only preview and must write NOTHING to the meta table:
-    # the non-atomic delete-then-add in update_collection_meta would otherwise open a
-    # window during which a lock-free get_collection_meta sees no rows and the
-    # collection becomes transiently unresolvable (S52).
-    # Consequence: a dry-run never registers metadata_reindex_job_id, so it never makes another
-    # submission's Guard 3 answer 409. A dry-run is still refused by Guard 3 (an instant 409) while a non-dry-run
-    # metadata reindex is active. Concurrent dry-runs are harmless (read-only) but serialise: each waits for the
-    # collection lock here (create_collection_job) — held for the whole run of an earlier dry-run's
-    # SearchStore.reindex_metadata — and answers 503 store_busy if that wait times out.
+    command = MetadataReindexCommand(name, body.dry_run, body.normalize_timestamps)
     try:
-        running_job = await create_collection_job(
-            search_store,
-            name,
-            ns,
-            job_store=job_store,
-            log_context="reindex_metadata",
-            refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
-                job_store,
-                meta.metadata_reindex_job_id,
-                active_statuses=_REINDEX_METADATA_ACTIVE_STATUSES,
-                conflict_detail="metadata reindex already in progress for this collection",
-                log_context="reindex_metadata",
-            ),
-            # Created RUNNING in one write: the route runs the task itself, so the response never
-            # reports QUEUED (mirrors rebuild_communities).
-            create_job=lambda _meta: job_store.create_metadata_reindex(
-                collection=name, namespace=ns, dry_run=body.dry_run
-            ),
-            pointer_field=None if body.dry_run else "metadata_reindex_job_id",
+        job = await build_reindex_service_from_state(request.app.state).reindex_metadata(
+            command, caller_identity(request)
         )
     except ServiceError as error:
         return _write_error_response(error)
-    if running_job is None:
+    if job is None:
         raise _collection_not_found(name)
-
-    task = asyncio.create_task(
-        _reindex_metadata_task(
-            job=running_job,
-            job_store=job_store,
-            search_store=search_store,
-            dry_run=body.dry_run,
-            normalize_timestamps=body.normalize_timestamps,
-        )
-    )
-    request.app.state._background_tasks.add(task)
-    task.add_done_callback(request.app.state._background_tasks.discard)
-
-    return JSONResponse(job_to_dict(running_job), status_code=202)
+    return JSONResponse(job_to_dict(job), status_code=202)

@@ -22,6 +22,7 @@ from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
 from archon_search.services.ingest_command import IngestCommand, ResolvedIngest
 from archon_search.services.ingest_service import IngestService
+from archon_search.services.reindex_service import ReindexService
 from archon_search.services.service_error import (
     INGEST_PATH_NOT_FOUND_PREFIX,
     ServiceError,
@@ -112,15 +113,14 @@ async def _reindex(
 
 
 async def _metadata_reindex_pointer(store: SearchStore, job_store: JobStore, tmp_path: Path) -> Prepared:
-    from archon_search.server.routes_collections import _reindex_metadata_task
-
     job = job_store.create_metadata_reindex(_NAME, _NAMESPACE)
     await _point_at(store, metadata_reindex_job_id=job.job_id)
+    service = ReindexService(store, SearchConfig(), job_store, MagicMock())
 
     async def run() -> None:
         # The reindex itself fails: the pointer is cleared in the task's ``finally`` either way.
         with patch.object(store, "reindex_metadata", AsyncMock(side_effect=RuntimeError("scan failed"))):
-            await _reindex_metadata_task(job, job_store, store, dry_run=False, normalize_timestamps=False)
+            await service._run_metadata_reindex(job, normalize_timestamps=False)
 
     return "metadata_reindex_job_id", run
 

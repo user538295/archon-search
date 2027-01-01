@@ -164,7 +164,7 @@ flowchart LR
         - #unit_test — `test_startTask_callbackOnce_doneRaisedCancelledUnstarted`
         - #unit_test — `test_startTask_startRaises_workNeverRuns`
 
-- [ ] **BE-4** — Create `ReindexService.reindex_metadata` and cut the REST refresh route over to it #backend-role
+- [x] **BE-4** — Create `ReindexService.reindex_metadata` and cut the REST refresh route over to it #backend-role
     - Use Case (with Interface Adapter) · 12.0h
     - needs BE-2, BE-3 · completes C1, C2, C4, S19, S21, S39, S40, S41, S42, S46, S48
     - Write characterization tests of the `202` body, statuses, texts and result keys first.

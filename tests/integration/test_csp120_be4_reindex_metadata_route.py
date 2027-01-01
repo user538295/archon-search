@@ -150,18 +150,18 @@ def test_reindex_metadata_job_write_failure_returns_sanitized_500_and_never_runs
 ) -> None:
     """A failed job persist answers the sanitized 500 envelope (never the raw exception), leaves no
     metadata-reindex job and no metadata_reindex_job_id on the collection, and never starts the reindex (the
-    route builds the task coroutine synchronously before returning, so a spy that was not called proves no
+    service builds the task coroutine before the request returns, so a spy that was not called proves no
     task exists)."""
     from unittest.mock import patch
 
-    import archon_search.server.routes_collections as routes_collections_mod
+    from archon_search.services.reindex_service import ReindexService
     from archon_search.types import MetadataReindexJob
     from tests._job_store_faults import failing_job_writes
 
     with _reindex_metadata_app(tmp_path, monkeypatch) as (client, col, headers):
         job_store = client.app.state.job_store
 
-        with patch.object(routes_collections_mod, "_reindex_metadata_task") as reindex_spy, \
+        with patch.object(ReindexService, "_run_metadata_reindex") as reindex_spy, \
              failing_job_writes(exc=write_error):
             resp = client.post(f"/collections/{col}/reindex-metadata", json={}, headers=headers)
 

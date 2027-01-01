@@ -39,10 +39,8 @@ from archon_search.jobs.model import job_to_dict
 from archon_search.jobs.scheduler import DISPATCH_FAILED_DETAIL, JobScheduler
 from archon_search.jobs.store import JobStore
 from archon_search.server.routes_collections import (
-    METADATA_REINDEX_FAILED_DETAIL,
     MIGRATION_FAILED_DETAIL,
     _migration_task,
-    _reindex_metadata_task,
 )
 from archon_search.server.routes_graph import (
     COMMUNITY_REBUILD_FAILED_DETAIL,
@@ -54,6 +52,10 @@ from archon_search.server.routes_jobs import (
     _reindex_task,
 )
 from archon_search.services.ingest_job import INGEST_FAILED_DETAIL
+from archon_search.services.reindex_service import (
+    METADATA_REINDEX_FAILED_DETAIL,
+    ReindexService,
+)
 from archon_search.services.service_error import INGEST_PATH_NOT_FOUND_PREFIX
 from archon_search.types import JobStatus, MigrationKind, MigrationSpec
 from tests._collection_lock_stub import with_locked_collection_meta
@@ -128,16 +130,15 @@ async def test_reindex_metadata_task_failure_does_not_echo_store_error(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     job_store = _job_store(tmp_path)
-    # The route creates these jobs RUNNING (no QUEUED -> RUNNING claim).
+    # The service creates these jobs RUNNING (no QUEUED -> RUNNING claim).
     running = queued = job_store.create_metadata_reindex(collection=_COLLECTION)
     assert running.status == JobStatus.RUNNING
     store = _search_store()
     store.reindex_metadata = AsyncMock(side_effect=OSError(LANCE_MSG))
 
+    service = ReindexService(store, SearchConfig(), job_store, MagicMock())
     with caplog.at_level(logging.ERROR):
-        await _reindex_metadata_task(
-            job=running, job_store=job_store, search_store=store, dry_run=False, normalize_timestamps=False
-        )
+        await service._run_metadata_reindex(running, normalize_timestamps=False)
 
     store.reindex_metadata.assert_awaited_once()
     _assert_failed_without_leak(job_store, queued.job_id, METADATA_REINDEX_FAILED_DETAIL)

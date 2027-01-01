@@ -108,7 +108,7 @@ _RUNNING_OR_CANCELLING = frozenset({JobStatus.RUNNING, JobStatus.CANCELLING})
 #:   ``schema_version`` on the row read again under that lock. QUEUED is excluded, and POST
 #:   /collections/{name}/migrate needs no lock to create its RUNNING job: the rewrite opens the table under the lock
 #:   first, so a dropped collection fails it cleanly before any meta write.
-#: - ``MetadataReindexJob``: created RUNNING (under the lock, by its route) before ``reindex_metadata`` takes the
+#: - ``MetadataReindexJob``: created RUNNING (under the lock, by ``ReindexService``) before ``reindex_metadata`` takes the
 #:   lock (and holds it for its whole run); once that call returns, the task clears its meta pointer in a separate
 #:   locked step. A ``dry_run`` one is exempt in every status (``may_write_collection``): it only reads the
 #:   table, records no meta pointer, and so has none to clear.
@@ -556,7 +556,8 @@ class JobStore:
     ) -> MetadataReindexJob:
         """Create a MetadataReindexJob directly RUNNING (one write) and persist it. *dry_run*: a read-only preview.
 
-        Its route runs the task itself and nothing schedules this kind, so a QUEUED one would never run.
+        ``ReindexService`` starts its task through ``CollectionRuntime.start_task`` and nothing schedules this kind,
+        so a QUEUED one would never run.
         """
         now = _now_iso()
         job = MetadataReindexJob(

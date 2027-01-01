@@ -1,11 +1,12 @@
-"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService`, a :class:`CollectionsService`, a :class:`DocumentsService`, a :class:`CollectionRegistryService` or an :class:`IngestService`.
+"""The services container: the one factory per service that builds a :class:`SearchService`, an :class:`ExplainService`, a :class:`RouteService`, a :class:`JobsService`, a :class:`KeysService`, a :class:`CollectionsService`, a :class:`DocumentsService`, a :class:`CollectionRegistryService`, an :class:`IngestService` or a :class:`ReindexService`.
 
 There is no lifespan instance.  REST and the OpenAI shim build the search service per request from ``request.app.state``
 (:func:`build_search_service_from_state`, so an object swapped on the state is seen by the next request); the explain,
-route, jobs, keys, collections, documents and collection registry services have the same per-request builders (:func:`build_explain_service_from_state`,
+route, jobs, keys, collections, documents, collection registry, ingest and reindex services have the same per-request builders (:func:`build_explain_service_from_state`,
 :func:`build_route_service_from_state`, :func:`build_jobs_service_from_state`, :func:`build_keys_service_from_state`,
 :func:`build_collections_service_from_state`, :func:`build_documents_service_from_state`,
-:func:`build_collection_registry_service_from_state`).  The MCP factory (lazy build on its first
+:func:`build_collection_registry_service_from_state`, :func:`build_ingest_service_from_state`,
+:func:`build_reindex_service_from_state`).  The MCP factory (lazy build on its first
 ``search`` call, BE-15) calls the same factory from its own arguments (:func:`build_search_service`);
 :func:`build_explain_service`, :func:`build_route_service`, :func:`build_jobs_service`, :func:`build_keys_service` and
 :func:`build_collections_service` and :func:`build_documents_service` are its explain, route, jobs, keys, collections
@@ -27,6 +28,7 @@ from archon_search.services.explain_service import ExplainService
 from archon_search.services.ingest_service import IngestService
 from archon_search.services.jobs_service import JobsService
 from archon_search.services.keys_service import KeysService
+from archon_search.services.reindex_service import ReindexService
 from archon_search.services.route_service import RouteService
 from archon_search.services.search_service import SearchService
 
@@ -217,6 +219,14 @@ def build_ingest_service_from_state(state: Any) -> IngestService:
         state.ingest_path_policy,
         getattr(state, "job_store", None),
     )
+
+
+def build_reindex_service_from_state(state: Any) -> ReindexService:
+    """Build a :class:`ReindexService` from an application state object (``request.app.state``), read afresh on every call.
+
+    ``search_store``, ``config``, ``job_store`` and ``collection_runtime`` are required.
+    """
+    return ReindexService(state.search_store, state.config, state.job_store, state.collection_runtime)
 
 
 def build_documents_service(

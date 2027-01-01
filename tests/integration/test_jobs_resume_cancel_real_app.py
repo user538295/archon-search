@@ -30,7 +30,8 @@ from fastapi.testclient import TestClient
 
 from archon_search.jobs.model import job_to_dict
 from archon_search.jobs.scheduler import JobScheduler
-from archon_search.server import routes_collections, routes_graph
+from archon_search.server import routes_graph
+from archon_search.services.reindex_service import ReindexService
 from archon_search.sync import path_to_collection_name
 from archon_search.types import (
     ExportJob,
@@ -407,7 +408,7 @@ def test_running_migration_and_unfinished_rebuild_and_reindex_are_refused_and_no
     """S25, S54: a ``RUNNING`` or ``CANCELLING`` migration, community rebuild and metadata reindex are refused on REST and MCP, one text per kind.
 
     The rebuild and the reindex job are each created by their route (``_community_rebuild_task`` and
-    ``_reindex_metadata_task`` are held, so the job stays ``RUNNING`` and its task is never touched); a ``QUEUED``
+    ``ReindexService._run_metadata_reindex`` are held, so the job stays ``RUNNING`` and its task is never touched); a ``QUEUED``
     migration, which no task has started, still cancels.
     """
     collection_dir = tmp_path / "collection_dir"
@@ -420,7 +421,7 @@ def test_running_migration_and_unfinished_rebuild_and_reindex_are_refused_and_no
         await asyncio.Event().wait()
 
     monkeypatch.setattr(routes_graph, "_community_rebuild_task", _held_task)
-    monkeypatch.setattr(routes_collections, "_reindex_metadata_task", _held_task)
+    monkeypatch.setattr(ReindexService, "_run_metadata_reindex", _held_task)
     toml_content = f"[collections]\ncollections=[{str(collection_dir)!r}]\n"
     with _paused_scheduler(), make_real_app(tmp_path, monkeypatch, mcp_enabled=True, graph_enabled=True, toml_content=toml_content) as (
         client,

@@ -57,8 +57,8 @@ def refuse_active_job_or_fail_legacy(
     *active_statuses*. Side effect: a legacy QUEUED/PENDING job it names is first marked FAILED
     ``JOB_SUPERSEDED_DETAIL``.
 
-    The duplicate guard of POST /collections/{name}/reindex-metadata and POST /graph/{collection}/rebuild-communities,
-    whose routes create their job RUNNING and run it themselves. A pointer naming a missing or terminal job is stale:
+    The duplicate guard of the metadata reindex (``ReindexService``) and of POST /graph/{collection}/rebuild-communities,
+    which both create their job RUNNING and run it themselves. A pointer naming a missing or terminal job is stale:
     it passes, and the new job's id overwrites it — this lazy clear unwedges a collection whose task never cleared it
     (a crash mid-run: ``JobStore._load`` fails the job but never touches ``CollectionMeta``). A legacy QUEUED/PENDING
     row is stale too; marking it FAILED (best-effort, logged under *log_context*) keeps it from staying non-terminal,

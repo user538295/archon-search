@@ -6,7 +6,7 @@ import dataclasses
 import json
 import math
 import os
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Coroutine, Iterable
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
@@ -29,6 +29,10 @@ from archon_search.services.collection_registry_service import (
     COLLECTION_JOB_IN_PROGRESS_DETAIL,
     COLLECTION_JOB_IN_PROGRESS_DETAIL_TEMPLATE,
     COLLECTION_WRITER_IN_PROGRESS_DETAIL,
+)
+from archon_search.services.reindex_service import (
+    METADATA_REINDEX_FAILED_DETAIL,
+    ReindexService,
 )
 from archon_search.services.service_error import (
     STORE_BUSY_CODE,
@@ -2361,7 +2365,7 @@ def _park_job_tasks(monkeypatch: pytest.MonkeyPatch) -> None:
     from archon_search.server import routes_collections, routes_graph
 
     monkeypatch.setattr(routes_collections, "_reindex_task", _never_finishing_job_task)
-    monkeypatch.setattr(routes_collections, "_reindex_metadata_task", _never_finishing_job_task)
+    monkeypatch.setattr(ReindexService, "_run_metadata_reindex", _never_finishing_job_task)
     monkeypatch.setattr(routes_graph, "_community_rebuild_task", _never_finishing_job_task)
 
 
@@ -6914,6 +6918,12 @@ def _poll_reindex_job_until_terminal(
     pytest.fail(f"Job {job_id!r} did not reach a terminal status within {timeout}s")
 
 
+def _run_refresh(job: MetadataReindexJob, job_store: JobStore, search_store: MagicMock) -> Coroutine[Any, Any, None]:
+    """The body of a metadata-reindex job, as the task of ``ReindexService`` runs it."""
+    service = ReindexService(search_store, SearchConfig(), job_store, MagicMock())
+    return service._run_metadata_reindex(job, normalize_timestamps=False)
+
+
 def test_reindex_metadata_task_done_path_and_flag_forwarding(
     tmp_path: Path, tmp_store: JobStore
 ) -> None:
@@ -6997,8 +7007,6 @@ def test_reindex_metadata_task_failed_path(
     terminal_job = _poll_reindex_job_until_terminal(tmp_store, job_id)
     assert terminal_job.status == JobStatus.FAILED
     # The store exception stays in the server log; the job carries the sanitized text.
-    from archon_search.server.routes_collections import METADATA_REINDEX_FAILED_DETAIL
-
     assert terminal_job.error == METADATA_REINDEX_FAILED_DETAIL
     assert "table dropped" not in terminal_job.error
 
@@ -7036,8 +7044,6 @@ def test_reindex_metadata_task_clears_job_id_before_terminal_status(
     DELETE /collections/{name} refuses only while the job is RUNNING/CANCELLING: a client that sees the terminal
     status must also see the pointer cleared.
     """
-    from archon_search.server.routes_collections import _reindex_metadata_task
-
     job = tmp_store.create_metadata_reindex(collection="col")
     meta = CollectionMeta(name="col", namespace="default", metadata_reindex_job_id=job.job_id)
     status_at_clear: list[JobStatus] = []
@@ -7049,7 +7055,7 @@ def test_reindex_metadata_task_clears_job_id_before_terminal_status(
         side_effect=lambda _meta, **_kwargs: status_at_clear.append(tmp_store.get(job.job_id).status)
     )
 
-    asyncio.run(_reindex_metadata_task(job, tmp_store, search_store, dry_run=False, normalize_timestamps=False))
+    asyncio.run(_run_refresh(job, tmp_store, search_store))
 
     assert status_at_clear == [JobStatus.RUNNING]
     assert meta.metadata_reindex_job_id is None
@@ -7061,11 +7067,6 @@ def test_reindex_metadata_task_done_write_failure_ends_failed_after_clearing_the
 ) -> None:
     """A failing DONE write leaves the job FAILED with the sanitized detail (not RUNNING forever), after the meta
     pointer was cleared; the log tells the failed DONE write apart from a failed reindex."""
-    from archon_search.server.routes_collections import (
-        METADATA_REINDEX_FAILED_DETAIL,
-        _reindex_metadata_task,
-    )
-
     job = tmp_store.create_metadata_reindex(collection="col")
     meta = CollectionMeta(name="col", namespace="default", metadata_reindex_job_id=job.job_id)
     search_store = _mock_store()
@@ -7083,7 +7084,7 @@ def test_reindex_metadata_task_done_write_failure_ends_failed_after_clearing_the
         real_update(job_id, **fields)
 
     with patch.object(tmp_store, "update", side_effect=update), caplog.at_level("ERROR"):
-        asyncio.run(_reindex_metadata_task(job, tmp_store, search_store, dry_run=False, normalize_timestamps=False))
+        asyncio.run(_run_refresh(job, tmp_store, search_store))
 
     final = tmp_store.get(job.job_id)
     assert final is not None
@@ -7091,8 +7092,8 @@ def test_reindex_metadata_task_done_write_failure_ends_failed_after_clearing_the
     assert meta.metadata_reindex_job_id is None
     search_store.update_collection_meta.assert_awaited_once()
     messages = [r.getMessage() for r in caplog.records]
-    assert f"_reindex_metadata_task: could not record DONE for job {job.job_id}" in messages, messages
-    assert f"_reindex_metadata_task: job {job.job_id} failed" not in messages, messages
+    assert f"reindex_metadata: could not record DONE for job {job.job_id}" in messages, messages
+    assert f"reindex_metadata: job {job.job_id} failed" not in messages, messages
 
 
 async def test_reindex_metadata_task_cancelled_clears_the_pointer_and_leaves_the_job_running(
@@ -7100,8 +7101,6 @@ async def test_reindex_metadata_task_cancelled_clears_the_pointer_and_leaves_the
 ) -> None:
     """A task cancelled mid-reindex (server shutdown) still clears its meta pointer, then re-raises the cancellation
     without writing a terminal status: the job stays RUNNING for the next start to fail as ``process_restart``."""
-    from archon_search.server.routes_collections import _reindex_metadata_task
-
     job = tmp_store.create_metadata_reindex(collection="col")
     meta = CollectionMeta(name="col", namespace="default", metadata_reindex_job_id=job.job_id)
     reindexing = asyncio.Event()
@@ -7115,9 +7114,7 @@ async def test_reindex_metadata_task_cancelled_clears_the_pointer_and_leaves_the
     search_store.get_collection_meta = AsyncMock(return_value=meta)
     with_locked_collection_meta(search_store)
     search_store.update_collection_meta = AsyncMock()
-    task = asyncio.create_task(
-        _reindex_metadata_task(job, tmp_store, search_store, dry_run=False, normalize_timestamps=False)
-    )
+    task = asyncio.create_task(_run_refresh(job, tmp_store, search_store))
     await asyncio.wait_for(reindexing.wait(), timeout=_ASYNC_STEP_TIMEOUT_S)
 
     task.cancel()
