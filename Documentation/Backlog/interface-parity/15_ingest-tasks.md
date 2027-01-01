@@ -307,7 +307,7 @@ flowchart LR
         - #unit_test — `test_wait_full_failed_ctrlC` — S27
         - #integration_test — `test_cliWait_againstApp_partialExit3` — a blank folder file alone exits 0 (S47)
 
-- [ ] **T-4** — e2e: nothing is silently missing #tester-role
+- [x] **T-4** — e2e: nothing is silently missing #tester-role
     - — · 3.0h
     - needs BE-5, FE-2 · completes S24, S26
     - New file `test_ingest_not_added_e2e.py` in [tests/integration](../../../tests/integration).
