@@ -177,6 +177,7 @@ METADATA_STORE_UNAVAILABLE_CODE: Final[str] = "metadata_store_error"
 # whose write found the collection busy. Neither names the file: ``IngestResult.source_path`` does.
 FILE_SIZE_UNKNOWN_DETAIL: Final[str] = "Cannot determine the file size"
 WRITE_BUSY_DETAIL: Final[str] = "the collection was busy with another write; retry later"
+FILE_INGEST_FAILED_DETAIL: Final[str] = "the file could not be ingested; see the server log"
 
 
 @dataclass
@@ -765,6 +766,7 @@ class SearchPipeline:
         _directory_cache: dict[Path, frozenset[tuple[int, int]] | None] | None = None,
         finalize: bool = True,
         reread: bool = False,
+        _write_collector: list[str] | None = None,
     ) -> IngestResult:
         """Ingest one file.
 
@@ -853,6 +855,7 @@ class SearchPipeline:
             chunk_ttl_seconds=chunk_ttl_seconds,
             chunk_scopes=chunk_scopes,
             reread=reread,
+            _write_collector=_write_collector,
         )
         if finalize and result.status == "ok" and self._description_lifecycle is not None:
             # With ``rebuild_fts`` the ingest already ran the recompute its chunk writes asked for.
@@ -923,6 +926,7 @@ class SearchPipeline:
         chunk_scopes: list[str] | None = None,
         disk_backed: bool = True,
         reread: bool = False,
+        _write_collector: list[str] | None = None,
     ) -> IngestResult:
         """Enrich, chunk, embed, persist and graph-index already-materialised text.
 
@@ -938,6 +942,9 @@ class SearchPipeline:
         client input there, so reading beside it would apply a stranger's ACL and
         leak whether an arbitrary server path exists — and marks the chunks so the
         maintenance orphan sweep does not read the missing file as a deleted one.
+
+        *_write_collector* receives *doc_id* once the stored chunks of the document may have changed, also when the
+        write then fails or is cancelled.
         """
         source_path = str(path)
 
@@ -1170,9 +1177,16 @@ class SearchPipeline:
                             )
                     written = False
                     try:
-                        await self.store.delete_document(
-                            collection, doc_id, namespace=namespace, skip_fts_optimize=True
-                        )
+                        if _write_collector is not None:
+                            _write_collector.append(doc_id)
+                        try:
+                            await self.store.delete_document(
+                                collection, doc_id, namespace=namespace, skip_fts_optimize=True
+                            )
+                        except StoreBusyError:
+                            if _write_collector is not None:
+                                _write_collector.pop()  # the lock was never taken: nothing was removed
+                            raise
                         for i in range(0, len(records), _INGEST_CHUNK_BATCH_SIZE):
                             batch = records[i : i + _INGEST_CHUNK_BATCH_SIZE]
                             if i == 0:
@@ -1402,8 +1416,22 @@ class SearchPipeline:
         chunk_ttl_seconds: int | None = None,
         chunk_scopes: list[str] | None = None,
         reread: bool = False,
+        isolate_failures: bool = False,
+        should_stop: Callable[[], bool] | None = None,
     ) -> list[IngestResult]:
-        """Ingest every file of *path* that matches *glob_pattern*; *reread* as for :meth:`ingest_file`."""
+        """Ingest every file of *path* that matches *glob_pattern*; *reread* as for :meth:`ingest_file`.
+
+        By default a file that raises aborts the run. With *isolate_failures* it becomes an ``error`` result and the
+        other files are still ingested; the batch is then finalized once any file was rewritten (old chunks deleted
+        included), also when the run itself fails or is cancelled. *should_stop* is asked before each file: ``True``
+        ends the run there.
+
+        Returns:
+            One result per file processed, so fewer than the files found when *should_stop* ended the run.
+
+        Raises:
+            IngestTooManyFilesError: more than ``max_discovered_files`` files qualify; nothing was read or written.
+        """
         # Ownership first (once for the whole directory): a foreign namespace, or a configured folder's name
         # with nothing stored, is refused before the tree is walked,
         # any file is parsed or embedded, or the owner's collection lock is touched.
@@ -1427,36 +1455,70 @@ class SearchPipeline:
         )
 
         directory_cache: dict[Path, frozenset[tuple[int, int]] | None] = {}
-        for done_count, file_path in enumerate(files, start=1):
-            result = await self.ingest_file(
-                file_path,
-                collection,
-                rebuild_fts=False,
-                embedder=embedder,
-                namespace=namespace,
-                collection_root=collection_root,
-                ingested_by=ingested_by,
-                chunk_ttl_seconds=effective_batch_ttl,
-                chunk_scopes=chunk_scopes,
-                _access_checked=True,
-                _directory_cache=directory_cache,
-                finalize=False,
-                reread=reread,
-            )
-            results.append(result)
-            if on_file_complete is not None and result.status == "ok":
-                on_file_complete(file_path)
-            if progress_cb is not None:
-                ret = progress_cb(done_count, total)
-                if inspect.isawaitable(ret):
-                    await ret
+        # Documents whose stored chunks may have changed; tracked only when a file's failure does not end the run.
+        write_started: list[str] | None = [] if isolate_failures else None
 
-        await self._finalize_batch_ingest(
-            collection,
-            results,
-            namespace=namespace,
-            rebuild_fts=rebuild_fts,
-        )
+        async def finalize() -> None:
+            ok_ids = {r.doc_id for r in results if r.status == "ok"} if write_started else set()
+            await self._finalize_batch_ingest(
+                collection,
+                results,
+                namespace=namespace,
+                rebuild_fts=rebuild_fts,
+                partial_write=not ok_ids.issuperset(write_started or ()),
+            )
+
+        try:
+            for done_count, file_path in enumerate(files, start=1):
+                if should_stop is not None and should_stop():
+                    break
+                try:
+                    result = await self.ingest_file(
+                        file_path,
+                        collection,
+                        rebuild_fts=False,
+                        embedder=embedder,
+                        namespace=namespace,
+                        collection_root=collection_root,
+                        ingested_by=ingested_by,
+                        chunk_ttl_seconds=effective_batch_ttl,
+                        chunk_scopes=chunk_scopes,
+                        _access_checked=True,
+                        _directory_cache=directory_cache,
+                        finalize=False,
+                        reread=reread,
+                        _write_collector=write_started,
+                    )
+                except Exception:
+                    if not isolate_failures:
+                        raise
+                    logger.warning("directory ingest: %s failed; continuing", file_path, exc_info=True)
+                    result = IngestResult(
+                        doc_id=doc_id_for_source_path(file_path), source_path=str(file_path), chunks_created=0,
+                        status="error", error=FILE_INGEST_FAILED_DETAIL,
+                    )
+                else:
+                    if isolate_failures and result.status != "ok":
+                        logger.warning("directory ingest: %s failed: %s", file_path, result.error)
+                results.append(result)
+                if on_file_complete is not None and result.status == "ok":
+                    on_file_complete(file_path)
+                if progress_cb is not None:
+                    ret = progress_cb(done_count, total)
+                    if inspect.isawaitable(ret):
+                        await ret
+        except BaseException:
+            if isolate_failures:
+                try:
+                    await finalize()
+                except Exception:  # the run's own failure or cancellation is the one to report
+                    logger.warning(
+                        "Could not finalize collection %r after an interrupted directory ingest", collection,
+                        exc_info=True,
+                    )
+            raise
+
+        await finalize()
 
         return results
 
@@ -1481,19 +1543,21 @@ class SearchPipeline:
         *,
         namespace: str,
         rebuild_fts: bool = True,
+        partial_write: bool = False,
     ) -> None:
         """Rebuild FTS once, then finalize the collection after a batch ingest.
 
         Shared by ``ingest_directory`` and ``ingest_documents`` so a batch pays the FTS optimize and the centroid
-        recompute once, not per document. No-op when no document in the batch was ingested successfully; the
-        finalizing itself is :meth:`finalize_collection_change`.
+        recompute once, not per document. No-op when no document in the batch was ingested successfully, unless
+        *partial_write* says a document without an ``ok`` result may have changed the stored chunks (its own recompute
+        signal is lost with it, so one is asked for); the finalizing itself is :meth:`finalize_collection_change`.
         """
-        if not any(r.status == "ok" for r in results):
+        if not partial_write and not any(r.status == "ok" for r in results):
             return
         if rebuild_fts:
             await refresh_fts(self.store, collection)
         await self.finalize_collection_change(
-            collection, namespace, recompute=any(r.needs_recompute for r in results)
+            collection, namespace, recompute=partial_write or any(r.needs_recompute for r in results)
         )
 
     async def finalize_collection_change(

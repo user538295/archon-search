@@ -236,7 +236,7 @@ flowchart LR
 
 ### Phase 3 · An agent reindexes a collection and can trust the result *(re-read of the folder, REST and MCP)*
 
-- [ ] **BE-6** — Let the folder ingest isolate a failing file and stop between files #backend-role
+- [x] **BE-6** — Let the folder ingest isolate a failing file and stop between files #backend-role
     - Use Case · 6.0h
     - needs K1 · completes C2, S14, S29
     - Starts only after [2026-12-31-020](../2026-12-31-020-reread-loses-scopes-and-expiry-brief.md) has shipped, as does BE-9.
