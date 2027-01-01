@@ -71,6 +71,7 @@ from archon_search.file_memory_store import (
 from archon_search.graph_store import graph_tables_of_collection
 from archon_search.keyed_locks import KeyedLocks
 from archon_search.lance_session import list_all_table_names, new_lance_session
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.observability import _stage_recorder, record_stage
 from archon_search.store_filters import (
     _sql_quote_str,
@@ -711,6 +712,8 @@ class SearchStore:
         self._db: lancedb.db.AsyncConnection | None = None
         # Tags and expiry dates of files that have no chunks (``remember_file``).
         self._file_memory = FileMemoryTable(self._require_connected)
+        # Switches a collection's vectors to another embedding model, all or nothing.
+        self.model_switch = ModelSwitchStore(self)
         # Per-collection ingest/reindex lock map. Reads do not acquire any
         # lock — LanceDB handles read concurrency. Independent from
         # ``SearchCollectionSync._collection_locks``, which is keyed by the exact name.

@@ -311,7 +311,7 @@ flowchart LR
 
 ### Phase 5 · A model change switches only when every document was rebuilt
 
-- [ ] **BE-9** — Add the store's model switch: saved texts, one vector commit behind a restore tag, promotion and settle #backend-role
+- [x] **BE-9** — Add the store's model switch: saved texts, one vector commit behind a restore tag, promotion and settle #backend-role
     - Frameworks & Drivers · 14.0h
     - needs K1 · completes C3, S5, S32, S50
     - A new module `model_switch_store.py` that `SearchStore` of [store.py](../../../archon_search/store.py) owns: `readChunkTexts`, `switchModel`, `settle`; BE-12, BE-14 and BE-15 put their state there too, not in `store.py`. Add it to `_GUARDED_FILES` of [test_no_fstring_sql.py](../../../tests/test_no_fstring_sql.py) and build predicates with the store's `_where_eq` and `_where_in`.
