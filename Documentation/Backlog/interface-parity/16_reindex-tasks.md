@@ -127,7 +127,7 @@ flowchart LR
 
 ### Phase 0 · Kickoff *(prerequisite; the one cross-cutting step)*
 
-- [ ] **K1** — Agree the contracts and scenarios #team
+- [x] **K1** — Agree the contracts and scenarios #team
     - — · 1.0h
     - completes C1, C2, C3, C4, C5, C6
     - Tests
