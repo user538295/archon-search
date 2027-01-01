@@ -583,6 +583,7 @@ def test_drop_collection_removes_table(tmp_path: Path) -> None:
     list_tables_resp.tables = ["my-col", "other"]
     mock_db.list_tables = AsyncMock(return_value=list_tables_resp)
     mock_db.drop_table = AsyncMock()
+    mock_db.open_table = AsyncMock(side_effect=ValueError)  # no remembered files
     store._db = mock_db
 
     asyncio.run(store.drop_collection("my-col", namespace="default"))

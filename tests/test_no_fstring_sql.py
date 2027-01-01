@@ -96,7 +96,7 @@ _PATTERNS: dict[str, re.Pattern[str]] = {
     "add_columns_sql": re.compile(r"\.add_columns\(" + _IN_CALL + _FS),
 }
 
-_GUARDED_FILES = ("store.py", "graph_store.py")
+_GUARDED_FILES = ("store.py", "graph_store.py", "file_memory_store.py")
 
 _FSTRING_PREFIXES = ("f", "F", "rf", "rF", "fr", "fR", "Rf", "RF", "Fr", "FR")
 

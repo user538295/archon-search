@@ -268,6 +268,8 @@ async def test_drop_collection_keeps_lock_entry_while_a_waiter_is_queued(tmp_pat
         waiters.append(await _start_waiter(store, "col", acquired))
 
     mock_db.drop_table = AsyncMock(side_effect=_drop_while_a_waiter_queues)
+
+    mock_db.open_table = AsyncMock(side_effect=ValueError)  # no remembered files
     store._db = mock_db
 
     await store.drop_collection("col", namespace=DEFAULT_NAMESPACE)
@@ -330,6 +332,8 @@ async def test_collection_mutation_holds_lock(
         observed.append(store.lock_for("old-name").locked())
 
     setattr(mock_db, mutator, AsyncMock(side_effect=record_lock_state))
+
+    mock_db.open_table = AsyncMock(side_effect=ValueError)  # no remembered files
     store._db = mock_db
 
     await call(store)

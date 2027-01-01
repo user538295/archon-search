@@ -62,11 +62,22 @@ from archon_search.description_write import (
     ExpectedState,
     WriteGuard,
 )
+from archon_search.file_memory_store import (
+    FILE_MEMORY_TABLE,
+    FileMemory,
+    FileMemoryTable,
+    memories_of_rows,
+)
 from archon_search.graph_store import graph_tables_of_collection
 from archon_search.keyed_locks import KeyedLocks
 from archon_search.lance_session import list_all_table_names, new_lance_session
 from archon_search.observability import _stage_recorder, record_stage
-from archon_search.store_filters import _sql_quote_str, build_where
+from archon_search.store_filters import (
+    _sql_quote_str,
+    _where_eq,
+    _where_in,
+    build_where,
+)
 from archon_search.types import MigrationKind, MigrationSpec
 
 # Fixed-width UTC timestamp regex: YYYY-MM-DDTHH:MM:SS.ffffffZ
@@ -364,17 +375,6 @@ _EXPIRING_SCAN_CEILING: int = 10_000
 # LanceDB 0.30.2 async delete()/count_rows() accept only str (no bind params),
 # so we build safe fragments via _sql_quote_str from store_filters.
 # ---------------------------------------------------------------------------
-
-
-def _where_eq(col: str, value: str) -> str:
-    """Return e.g. "name = 'O''Brien'". Callers compose with literal ' AND '."""
-    return f"{col} = {_sql_quote_str(value)}"
-
-
-def _where_in(col: str, values: Iterable[str]) -> str:
-    """Return e.g. "chunk_id IN ('a', 'b')". Empty values yield "1=0" (always-false)."""
-    items = ", ".join(_sql_quote_str(v) for v in values)
-    return f"{col} IN ({items})" if items else "1=0"
 
 
 def _rrf_score(rank: int) -> float:
@@ -709,6 +709,8 @@ class SearchStore:
     def __init__(self, db_path: str | Path, config: SearchConfig | None = None) -> None:
         self._db_path = Path(db_path).expanduser()
         self._db: lancedb.db.AsyncConnection | None = None
+        # Tags and expiry dates of files that have no chunks (``remember_file``).
+        self._file_memory = FileMemoryTable(self._require_connected)
         # Per-collection ingest/reindex lock map. Reads do not acquire any
         # lock — LanceDB handles read concurrency. Independent from
         # ``SearchCollectionSync._collection_locks``, which is keyed by the exact name.
@@ -1230,6 +1232,7 @@ class SearchStore:
             if name not in names:
                 raise KeyError(name)
             await db.drop_table(name)
+            await self._file_memory.forget_collection(name)
         finally:
             if lock is not None:
                 lock.release()
@@ -2991,7 +2994,7 @@ class SearchStore:
                 await self._build_fts_index(collection, await self.get_dominant_language(collection))
 
     async def prune_versions(self, retention: timedelta) -> None:
-        """Compact and delete the table versions older than *retention* — the collection-meta table and every collection.
+        """Compact and delete the table versions older than *retention* — the internal tables and every collection.
 
         ``table.optimize(cleanup_older_than=retention)`` merges small fragments and deletes the manifest,
         transaction and data files of every version older than the window; the newest version is never
@@ -3005,7 +3008,7 @@ class SearchStore:
         """
         db = self._require_connected()
         for name in await list_all_table_names(db):
-            if name == _META_TABLE:
+            if name in (_META_TABLE, FILE_MEMORY_TABLE):
                 await self._prune_table_logged(name, retention)
             elif _COLLECTION_RE.fullmatch(name):
                 async with self.index_maintenance(name):
@@ -3389,6 +3392,8 @@ class SearchStore:
             del_vectors = await self._do_fetch_doc_vectors_unlocked(db, collection, doc_id)
             # doc_id validated above by is_valid_doc_id; _where_eq is defense-in-depth
             count = await table.count_rows(_where_eq("doc_id", doc_id))
+            # Also without chunks: a file that cleanup removed has only its remembered row.
+            await self._file_memory.forget(collection, doc_id)
             if count == 0:
                 return 0
             # doc_id validated above by is_valid_doc_id; _where_eq is defense-in-depth
@@ -3531,9 +3536,14 @@ class SearchStore:
 
         Implementation:
         1. SELECT bounded snapshots of expired rows and collect deduplicated ``doc_ids``.
-        2. DELETE expired rows for each selected doc-id batch.
-        3. Return only doc IDs with no remaining chunks after that delete.
-        4. Repeat until no expired rows remain.
+        2. Remember each document's tags, expiry date and file time (:meth:`remember_file`), so that a later
+           re-read does not add a removed file back.
+        3. DELETE expired rows for each selected doc-id batch.
+        4. Return only doc IDs with no remaining chunks after that delete.
+        5. Repeat until no expired rows remain.
+
+        Each batch runs under ``lock_for(collection)`` (:meth:`locked_collection`), so no write of the collection
+        lands between what is remembered and what is deleted; the caller holds no lock of the collection.
 
         Maintenance uses the returned IDs for best-effort doc-scoped graph cleanup, so
         this method returns the complete set of fully-pruned doc IDs. The scan is
@@ -3544,6 +3554,9 @@ class SearchStore:
 
         Pre-migration guard: if the ``expires_at`` column is absent, returns ``[]``
         immediately without touching the table.
+
+        Raises:
+            StoreBusyError: if the collection lock was not acquired in time; earlier batches stay pruned.
 
         The ``namespace`` parameter is accepted for API symmetry only.  The delete
         operates on the entire collection table — it is NOT scoped to a single
@@ -3567,31 +3580,76 @@ class SearchStore:
         expired_pred = "expires_at IS NOT NULL AND expires_at < " + _sql_quote_str(now_utc_iso)
         fully_pruned_doc_ids: dict[str, None] = {}
 
-        while True:
-            raw_rows = (
-                await table.query()
-                .where(expired_pred)
-                .select(["doc_id"])
-                .limit(_EXPIRING_SCAN_CEILING)
-                .to_list()
-            )
-            batch_doc_ids = list(dict.fromkeys(r["doc_id"] for r in raw_rows))
-            if not batch_doc_ids:
-                break
+        # The expired rows alone give what is remembered: they hold a document's earliest date.
+        columns = ["doc_id", *(c for c in ("expires_at", "scopes", "updated_at") if c in schema.names)]
 
-            await table.delete("(" + expired_pred + ") AND " + _where_in("doc_id", batch_doc_ids))
-            for doc_id in batch_doc_ids:
-                remaining_rows = (
+        while True:
+            async with self.locked_collection(collection):
+                raw_rows = (
                     await table.query()
-                    .where(_where_eq("doc_id", doc_id))
-                    .select(["doc_id"])
-                    .limit(1)
+                    .where(expired_pred)
+                    .select(columns)
+                    .limit(_EXPIRING_SCAN_CEILING)
                     .to_list()
                 )
-                if not remaining_rows:
-                    fully_pruned_doc_ids[doc_id] = None
+                memories = memories_of_rows(raw_rows)
+                if not memories:
+                    break
+
+                await self._file_memory.remember(collection, memories)
+                await table.delete("(" + expired_pred + ") AND " + _where_in("doc_id", list(memories)))
+                for doc_id in memories:
+                    remaining_rows = (
+                        await table.query()
+                        .where(_where_eq("doc_id", doc_id))
+                        .select(["doc_id"])
+                        .limit(1)
+                        .to_list()
+                    )
+                    if not remaining_rows:
+                        fully_pruned_doc_ids[doc_id] = None
 
         return list(fully_pruned_doc_ids)
+
+    # ------------------------------------------------------------------
+    # Tags and expiry date of a file
+    # ------------------------------------------------------------------
+
+    def _validate_document(self, collection: str, doc_id: str) -> None:
+        self._validate_collection(collection)
+        if not is_valid_doc_id(doc_id):
+            raise ValueError(f"Invalid doc_id: {doc_id!r} — must be 64 hex chars")
+
+    async def document_retention(self, collection: str, doc_id: str) -> FileMemory | None:
+        """The tags, expiry date and file time the stored chunks of *doc_id* carry; None without chunks.
+
+        A table without the tag and expiry columns answers None for both. The caller has checked the collection's
+        ownership.
+        """
+        self._validate_document(collection, doc_id)
+        try:
+            table = await self._require_connected().open_table(collection)
+        except ValueError:
+            return None
+        names = (await table.schema()).names
+        columns = ["doc_id", *(c for c in ("expires_at", "scopes", "updated_at") if c in names)]
+        rows = await table.query().where(_where_eq("doc_id", doc_id)).select(columns).to_list()
+        return memories_of_rows(rows).get(doc_id)
+
+    async def remember_file(self, collection: str, doc_id: str, memory: FileMemory) -> None:
+        """Keep *memory* for a document, replacing what was kept."""
+        self._validate_document(collection, doc_id)
+        await self._file_memory.remember(collection, {doc_id: memory})
+
+    async def recall_file(self, collection: str, doc_id: str) -> FileMemory | None:
+        """What is kept for a document, or None."""
+        self._validate_document(collection, doc_id)
+        return await self._file_memory.recall(collection, doc_id)
+
+    async def forget_file(self, collection: str, doc_id: str) -> None:
+        """Drop what is kept for a document, if anything."""
+        self._validate_document(collection, doc_id)
+        await self._file_memory.forget(collection, doc_id)
 
     async def count_expired_chunks(self, collection: str, namespace: str) -> int:
         """Return the live count of chunks where ``expires_at IS NOT NULL AND expires_at < now``.

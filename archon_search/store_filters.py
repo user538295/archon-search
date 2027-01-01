@@ -6,6 +6,7 @@ No f-string SQL anywhere else in the codebase — all SQL literals go through
 """
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -21,6 +22,17 @@ def _sql_quote_str(s: str) -> str:
     Example: ``"O'Reilly"`` → ``"'O''Reilly'"``.
     """
     return "'" + s.replace("'", "''") + "'"
+
+
+def _where_eq(col: str, value: str) -> str:
+    """Return e.g. "name = 'O''Brien'". Callers compose with literal ' AND '."""
+    return f"{col} = {_sql_quote_str(value)}"
+
+
+def _where_in(col: str, values: Iterable[str]) -> str:
+    """Return e.g. "chunk_id IN ('a', 'b')". Empty values yield "1=0" (always-false)."""
+    items = ", ".join(_sql_quote_str(v) for v in values)
+    return f"{col} IN ({items})" if items else "1=0"
 
 
 def escape_like(s: str) -> str:
