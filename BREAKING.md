@@ -8,6 +8,20 @@
 
 ## Changelog
 
+### [next release] — MCP gains `ingest_documents` (2027-01-01)
+
+**Surface**: MCP (new tool `ingest_documents` on `/mcp`).
+
+**What changed:**
+
+- **A new tool adds prepared text**: `documents` (each `text` and `source_path`) and `collection`, optionally `chunk_ttl_seconds` and `chunk_scopes`. It takes an ingest slot, waits for the ingest, creates no job and records `ingested_by` `mcp`. The tool count is 30 (was 29) and 26 without a key store (was 25).
+
+**Migration**: none; additive. A client that pins the tool list must accept the new name.
+
+**Announced in**: this release.
+
+---
+
 ### [next release] — `POST /ingest` refuses a boolean `chunk_ttl_seconds`, and the unstorable-collection-name text names the new-name rules (2027-01-01)
 
 **Surface**: REST `POST /ingest` (`chunk_ttl_seconds`); REST `PATCH /collections/{name}` and the MCP tool `update_collection` (the refusal of a name nothing can be stored under).

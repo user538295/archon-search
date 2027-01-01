@@ -211,7 +211,7 @@ Breaking changes to REST or MCP land in [`BREAKING.md`](BREAKING.md), not buried
 
 ## MCP tools
 
-Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 25 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 29 total (`archon_search/server/mcp.py`):
+Your MCP client gets the same server your HTTP client does — same auth, same data, no separate integration to build. 26 tools always register; the 4 key-management tools join whenever `mcp.create_app` gets a key store, which the shipped server always passes — 30 total (`archon_search/server/mcp.py`):
 
 - `search` — hybrid vector + FTS search; returns `{"results": [...], "acl_filtered": bool}`
 - `search_with_context` — hybrid search over one collection, each hit with its adjacent chunks (mirrors `POST /search-with-context` and `archon-search search-with-context`)
@@ -219,6 +219,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `route` — pick the collections to search for a query: pinned names, routable names and a `pre_context` block for a decomposing model (mirrors `POST /route` and `archon-search route`)
 - `ingest_file` — index a single file into a collection
 - `ingest_directory` — recursively index a directory
+- `ingest_documents` — add prepared text (`text` and `source_path` per document) to a collection, with no file behind it on the server (mirrors the `documents` input of `POST /ingest`)
 - `list_collections` — the collections of your namespace with path, status, counts and whether each is searchable (mirrors `GET /collections/`)
 - `get_collection_meta` — every detail of one collection, the same fields as `GET /collections/{name}`
 - `list_documents` — the documents of one collection, ordered by path, with the total and a next-page marker (mirrors `GET /collections/{name}/documents` and `archon-search document list`)
@@ -236,7 +237,7 @@ Your MCP client gets the same server your HTTP client does — same auth, same d
 - `graph_impact` — blast-radius caller/callee analysis for a code symbol
 - `create_key` / `list_keys` / `revoke_key` / `rotate_key` — API key lifecycle, mirroring the REST `/keys` endpoints (always registered on the shipped server)
 
-A session (`Mcp-Session-Id`) is bound to the credential that created it: another key, the admin key or a rotated key gets `404` for it. `ingest_directory` and `list_collections` return a list on success and an `{"error", "code"}` object on failure, and their advertised `outputSchema` says so (a union of the two; see [`BREAKING.md`](BREAKING.md)). A client that drops a `search`, `search_with_context` or `explain` call cancels the provider call behind it.
+A session (`Mcp-Session-Id`) is bound to the credential that created it: another key, the admin key or a rotated key gets `404` for it. `ingest_directory`, `ingest_documents` and `list_collections` return a list on success and an `{"error", "code"}` object on failure, and their advertised `outputSchema` says so (a union of the two; see [`BREAKING.md`](BREAKING.md)). A client that drops a `search`, `search_with_context` or `explain` call cancels the provider call behind it.
 
 ## Telemetry (opt-in)
 

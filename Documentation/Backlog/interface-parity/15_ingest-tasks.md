@@ -149,7 +149,7 @@ flowchart LR
         - #integration_test — `test_overlappingLoadsOfOneDocument_storeOneCopy` — two file loads and two text loads held at the write, then released (S48)
         - #unit_test — `test_documentLock_otherDocumentsNotBlocked_entryDroppedWhenIdle`
 
-- [ ] **BE-3** — Add the MCP `ingest_documents` tool and claim it in the S16 parity row #backend-role
+- [x] **BE-3** — Add the MCP `ingest_documents` tool and claim it in the S16 parity row #backend-role
     - Interface Adapter · 6.0h
     - needs BE-2, BE-14 · completes C4, S1, S11, S17, S30, S31, S32, S44
     - In [mcp.py](../../../archon_search/server/mcp.py): required `collection`, `chunk_ttl_seconds` and `chunk_scopes`, the C4 annotations, identity that fails closed, `"mcp"`, the whole call inside `_run_to_completion`.

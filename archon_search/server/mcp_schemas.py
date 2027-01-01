@@ -22,6 +22,7 @@ if TYPE_CHECKING:
         IngestResult,
         SearchResult,
     )
+    from archon_search.services.ingest_command import ItemResult
 
 
 # ---------------------------------------------------------------------------
@@ -167,7 +168,7 @@ class IngestResultSchema(BaseModel):
     code: IngestErrorCode | None = None
 
     @classmethod
-    def from_result(cls, r: IngestResult) -> IngestResultSchema:
+    def from_result(cls, r: IngestResult | ItemResult) -> IngestResultSchema:
         return cls(
             doc_id=r.doc_id,
             source_path=r.source_path,

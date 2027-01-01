@@ -434,18 +434,14 @@ REGISTRY = [
                 "waiver": None,
             },
             {
-                "surface": "cli",
-                "identifier": "ingest",
+                "surface": "mcp",
+                "identifier": "ingest_documents",
                 "waiver": None,
             },
             {
-                "surface": "mcp",
-                "identifier": None,
-                "waiver": {
-                    "kind": "pending",
-                    "reason": "REST `documents` input has no MCP equivalent yet; S16 adds one or records a waiver",
-                    "pending_slice": "S16",
-                },
+                "surface": "cli",
+                "identifier": "ingest",
+                "waiver": None,
             },
             {
                 "surface": "cli",

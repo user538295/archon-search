@@ -13,7 +13,13 @@ from typing import TYPE_CHECKING, Annotated, Any, Final, Literal, TypedDict
 from fastmcp import Context, FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_request
-from pydantic import BeforeValidator, Field, ValidationError
+from pydantic import (
+    BeforeValidator,
+    Field,
+    ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
+)
 from starlette.applications import Starlette
 from starlette.datastructures import State
 from starlette.requests import Request
@@ -120,6 +126,7 @@ from archon_search.services.container import (
     build_collections_service,
     build_documents_service,
     build_explain_service,
+    build_ingest_service_from_state,
     build_jobs_service,
     build_keys_service_from_state,
     build_route_service,
@@ -131,6 +138,7 @@ from archon_search.services.documents_service import (
     DocumentsListCommand,
 )
 from archon_search.services.explain_command import EXPLAIN_TOP_K_DEFAULT, ExplainCommand
+from archon_search.services.ingest_command import IngestCommand, IngestDocument
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
     JobsGetCommand,
@@ -441,6 +449,15 @@ def _bool_as_zero(value: object) -> object:
     return 0 if isinstance(value, bool) else value
 
 
+def _keep_bool(value: object, handler: ValidatorFunctionWrapHandler) -> object:
+    """Hand a boolean to the service untouched, which refuses it by name: FastMCP would read ``true`` as 1."""
+    return value if isinstance(value, bool) else handler(value)
+
+
+# The advertised schema stays an integer.
+_ChunkTtlArg = Annotated[int | None, WrapValidator(_keep_bool)]
+
+
 NO_AUTH_CONTEXT_DETAIL = "unauthenticated: this tool call carries no authenticated namespace"
 
 
@@ -557,7 +574,7 @@ def create_app(
     description_writer: DescriptionWriter | None = None,
     state_store: IndexingStateStore | None = None,
 ) -> FastMCP:
-    """Create a FastMCP app with 25 RAG tools + up to 4 optional key-management tools.
+    """Create a FastMCP app with 26 RAG tools + up to 4 optional key-management tools.
 
     ``config`` is required by the ``search``, ``search_with_context``, ``explain`` and ``route`` tools (without one they
     answer ``search failed`` / ``explain failed`` / ``route failed`` with ``internal_error`` and log
@@ -1086,6 +1103,42 @@ def create_app(
             return McpErrorResponse(error=EMBEDDER_NOT_READY_DETAIL, code=EMBEDDER_NOT_READY_CODE)
         except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
             return _internal_error("ingest_directory failed")
+
+    @app.tool(
+        annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False, "openWorldHint": False}
+    )
+    async def ingest_documents(
+        documents: list[IngestDocument],
+        collection: str,
+        chunk_ttl_seconds: _ChunkTtlArg = None,
+        chunk_scopes: list[str] | None = None,
+    ) -> list[dict[str, Any]] | McpErrorResponse:
+        """Add prepared text to a collection: the server stores what you send and needs no file behind it.
+
+        Each document is ``text`` plus ``source_path``, its identity: an absolute path without ``..`` that need not
+        exist. A ``source_path`` already in the collection is replaced. Waits for the ingest to end and answers one
+        result per document, in list order; check each ``status``. On ``ingest_busy`` or ``store_busy``, retry later.
+        """
+        identity = _get_request_identity()
+        try:
+            service = build_ingest_service_from_state(app_state)
+            command = IngestCommand(
+                collection=collection,
+                ingested_by="mcp",
+                path_kind="any",
+                documents=documents,
+                chunk_ttl_seconds=chunk_ttl_seconds,
+                chunk_scopes=chunk_scopes,
+            )
+            results = await _run_to_completion(app_state, service.ingest(command, identity))
+            try:
+                return [IngestResultSchema.from_result(r).model_dump(mode="json") for r in results]
+            except ValidationError:
+                return _schema_error("ingest_documents")
+        except ServiceError as error:
+            return McpErrorResponse(error=error.detail, code=error.code)
+        except Exception:  # noqa: BLE001 — MCP tool boundary: any failure becomes a sanitized internal-error response
+            return _internal_error("ingest_documents failed")
 
     @app.tool()
     async def list_collections() -> list[dict[str, Any]] | McpErrorResponse:

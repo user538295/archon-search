@@ -48,14 +48,14 @@ async def _update(client: Client, name: str = "docs", **arguments: Any) -> dict[
     return result.structured_content
 
 
-def test_mcp_tool_count_is_25_without_key_store() -> None:
-    """create_app must register exactly 25 tools without a key store."""
+def test_mcp_tool_count_is_26_without_key_store() -> None:
+    """create_app must register exactly 26 tools without a key store."""
     with stubbed_fastmcp():
         from archon_search.server import mcp as mcp_module
 
         app = mcp_module.create_app(MagicMock(), "default", job_store=MagicMock())
 
-    assert len(app.tools) == 25, f"Expected 25 tools, got {len(app.tools)}: {list(app.tools)}"
+    assert len(app.tools) == 26, f"Expected 26 tools, got {len(app.tools)}: {list(app.tools)}"
 
 
 async def test_mcpUpdate_schemaAndOmittedVersusNull(tmp_path: Path) -> None:
