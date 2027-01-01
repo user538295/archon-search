@@ -395,7 +395,7 @@ flowchart LR
         - #integration_test — `test_searchWithContextMultiAndExplain_acrossSwitch_oneModel` — S7
         - #integration_test — `test_export_overlappingSwitch_vectorsMatchManifestModel` — S26
 
-- [ ] **T-7** — e2e: search and writes while a model change rebuilds #tester-role
+- [x] **T-7** — e2e: search and writes while a model change rebuilds #tester-role
     - — · 6.0h
     - needs BE-13, BE-14 · completes S6, S23
     - Hold the rebuild inside the gated embed and assert every answer arrives while it is still held.
