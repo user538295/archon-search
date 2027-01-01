@@ -1,12 +1,7 @@
 """Tests for brief-260: friendly "server not running" messages across CLI commands.
 
-Covers commands that previously surfaced raw ConnectError text to the user:
-- key create, key list, key revoke, key rotate
-- backup --now
-- collection migrate (both --apply and dry-run GET paths)
-
-Also verifies that the shared _SERVER_NOT_RUNNING_MSG constant is used by every
-affected module so the wording stays consistent.
+Commands must report an unreachable server in plain words, not as raw ConnectError text, and share one wording
+for it through ``cli/_helpers.py``.
 """
 from __future__ import annotations
 
@@ -292,13 +287,12 @@ def test_message_consistent_across_modules() -> None:
     import archon_search.cli.collection as cm
     import archon_search.cli.export_cmd as em
     import archon_search.cli.graph_cmd as gm
-    import archon_search.cli.ingest as im
     import archon_search.cli.maintenance_cmd as mm
     import archon_search.cli.sync as sm
     from archon_search.cli._helpers import _server_connect_fail_msg
 
-    # key_cmd is not listed: it reaches the function through ``_helpers._send_or_exit`` and does not import it.
-    for mod in (bm, mm, sm, im, gm, cm, em):
+    # key_cmd and ingest are not listed: they reach the function through ``_helpers._send_or_exit`` and do not import it.
+    for mod in (bm, mm, sm, gm, cm, em):
         assert hasattr(mod, "_server_connect_fail_msg"), (
             f"{mod.__name__} must import _server_connect_fail_msg from _helpers"
         )

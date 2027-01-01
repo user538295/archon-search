@@ -1,10 +1,4 @@
 """Unit tests for ``archon-search ingest`` CLI proxy (FE-5).
-
-Tests:
-- test_ingest_submits_job_with_explicit_collection: --collection explicit → correct collection in request body, job_id printed, exit 0
-- test_ingest_derives_collection_name_from_path_when_omitted: omitting --collection → path_to_collection_name used; derived name sent in request body
-- test_ingest_wait_polls_to_done: mocked poll → completion marker, exit 0
-- test_ingest_server_not_running: ConnectError → "archon-search serve is not running. Start it first.", exit 1
 """
 from __future__ import annotations
 
@@ -163,7 +157,7 @@ def test_ingest_server_not_running(tmp_path: Path) -> None:
 
     with server_reported_stopped(), patch(
         "archon_search.cli.ingest.httpx.post",
-        side_effect=httpx.ConnectError("Connection refused"),
+        side_effect=httpx.ConnectError("[Errno 61] Connection refused"),
     ):
         result = runner.invoke(
             ingest,
@@ -177,6 +171,7 @@ def test_ingest_server_not_running(tmp_path: Path) -> None:
     assert result.exit_code == 1
     assert "not running" in result.output.lower()
     assert "start it first" in result.output.lower()
+    assert "Errno 61" not in result.output
 
 
 # ---------------------------------------------------------------------------
@@ -211,32 +206,74 @@ def test_ingest_resolves_relative_path_to_absolute() -> None:
 
 
 # ---------------------------------------------------------------------------
-# test_ingest_non202_prints_status_and_body
+# test_ingest_refusalPrintsServerText
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("status_code", [409, 503, 413])
-def test_ingest_non202_prints_status_and_body(tmp_path: Path, status_code: int) -> None:
-    """Non-202 response → status code and error text in output, exit 1."""
-    runner = CliRunner()
+@pytest.mark.parametrize(
+    ("response", "expected"),
+    [
+        (httpx.Response(400, json={"detail": "path not found"}), "Error: path not found"),
+        (httpx.Response(413, json={"detail": "file exceeds the size limit"}), "Error: file exceeds the size limit"),
+        (
+            httpx.Response(422, json={"detail": [{"loc": ["body", "collection"], "msg": "Value error, bad name"}]}),
+            "Error: bad name",
+        ),
+        (
+            httpx.Response(503, json={"detail": "server busy"}, headers={"Retry-After": "30"}),
+            "Error: server busy (retry after 30s)",
+        ),
+        (httpx.Response(502, text="Bad Gateway"), "Error: Bad Gateway"),
+    ],
+    ids=["400", "413", "422", "503", "plain-text"],
+)
+def test_ingest_refusalPrintsServerText(tmp_path: Path, response: httpx.Response, expected: str) -> None:
+    """A refusal prints the server's own text as one ``Error:`` line, exit 1."""
     test_file = tmp_path / "docs.md"
     test_file.write_text("some content")
-    error_text = f"error-body-{status_code}"
-    error_resp = _mock_response(status_code, text=error_text)
 
-    with patch("archon_search.cli.ingest.httpx.post", return_value=error_resp):
-        result = runner.invoke(
-            ingest,
-            [
-                "--path", str(test_file),
-                "--collection", "mycol",
-                "--api-key", "test-key",
-            ],
+    with patch("archon_search.cli.ingest.httpx.post", return_value=response):
+        result = CliRunner().invoke(
+            ingest, ["--path", str(test_file), "--collection", "mycol", "--api-key", "test-key"]
         )
 
     assert result.exit_code == 1
-    assert str(status_code) in result.output
-    assert error_text in result.output
+    assert result.stderr == f"{expected}\n"
+    assert result.stdout == ""
+
+
+# ---------------------------------------------------------------------------
+# test_ingest_unexpectedTicketShape_exit1
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "response",
+    [
+        httpx.Response(202, json={"status": "QUEUED"}),
+        httpx.Response(202, json={"job_id": 7}),
+        httpx.Response(202, json=["job-1"]),
+        httpx.Response(202, text="<html>proxy page</html>"),
+    ],
+    ids=["no-job-id", "non-text-job-id", "not-an-object", "not-json"],
+)
+def test_ingest_unexpectedTicketShape_exit1(tmp_path: Path, response: httpx.Response) -> None:
+    """A 202 without a usable ticket exits 1 with one error line and submits nothing to poll."""
+    test_file = tmp_path / "docs.md"
+    test_file.write_text("some content")
+
+    with (
+        patch("archon_search.cli.ingest.httpx.post", return_value=response),
+        patch("archon_search.cli._helpers.httpx.get") as mock_get,
+    ):
+        result = CliRunner().invoke(
+            ingest, ["--path", str(test_file), "--collection", "mycol", "--wait", "--api-key", "test-key"]
+        )
+
+    assert result.exit_code == 1
+    assert result.stderr.startswith("Error: server returned unexpected response: ")
+    assert result.stdout == ""
+    mock_get.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

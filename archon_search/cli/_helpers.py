@@ -139,15 +139,11 @@ def _clean(value: str) -> str:
 
     Applied to stdout; the ``err=True`` error paths are each followed by
     ``SystemExit(1)``, so no row can follow them, and an operator debugging a
-    failure wants the server's bytes verbatim. The exceptions are the server's words on stderr:
-    the error text of ``collection list``, ``collection info``, ``collection update``, ``collection set-description`` /
-    ``clear-description`` / ``describe`` (their not-found lines clean the name too), of ``document list`` (its not-found and
-    name-refusal lines too), of ``document delete``, of ``document expiring`` (its not-found and name-refusal lines
-    too), the transport error of
-    ``_send_or_exit``, and of ``search`` and ``search-with-context`` (a detail, an unexpected body, a 409 message,
-    the notes after the results), the unexpected-body error of ``explain`` and of ``route`` (whose own sections of
-    server strings are printed on stdout, cleaned), and the job-polling errors of ``_poll_job_to_end``
-    (its progress and interrupt lines are not errors: they go to stdout, or to its ``echo`` callable).
+    failure wants the server's bytes verbatim. The exception is the server's words
+    on stderr that a command prints as its own ``Error:`` or note line (a detail,
+    an unexpected body, a not-found name, a transport or job-polling error): those
+    are cleaned too, as every line built by ``_error_message`` and
+    ``_send_or_exit`` is.
     """
     return "".join(ch if ch.isprintable() else " " for ch in value)
 

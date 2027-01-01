@@ -7,12 +7,15 @@ import click
 import httpx
 
 from archon_search.cli._helpers import (
-    _CONNECT_FAIL,
     _DEFAULT_API_URL,
     _LOCK_WAITING_REQUEST_TIMEOUT_S,
+    _clean,
+    _error_message,
+    _object_body_or_exit,
     _poll_job,
     _resolve_api_key,
-    _server_connect_fail_msg,
+    _send_or_exit,
+    _unexpected_shape_exit,
 )
 from archon_search.sync import path_to_collection_name
 
@@ -47,25 +50,21 @@ def ingest(ingest_path: Path | None, collection: str | None, wait_flag: bool, ap
 
     body: dict = {"collection": collection_name, "path": str(Path(ingest_path).expanduser().resolve())}
 
-    try:
-        resp = httpx.post(post_url, json=body, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S)
-    except _CONNECT_FAIL:
-        click.echo(_server_connect_fail_msg(base_url), err=True)
-        raise SystemExit(1)
-    except httpx.HTTPError as exc:
-        click.echo(f"Error contacting server: {exc}", err=True)
-        raise SystemExit(1)
-
+    resp = _send_or_exit(
+        base_url,
+        lambda: httpx.post(post_url, json=body, headers=headers, timeout=_LOCK_WAITING_REQUEST_TIMEOUT_S),
+    )
     if resp.status_code != 202:
-        click.echo(f"Error: server returned {resp.status_code}: {resp.text}", err=True)
+        click.echo(_error_message(resp), err=True)
         raise SystemExit(1)
 
-    job_data = resp.json()
-    job_id: str = job_data["job_id"]
-    click.echo(f"Ingest job submitted: {job_id}. Collection: '{collection_name}'")
-    click.echo(f"Track progress with: archon-search jobs show {job_id}")
+    job_id = _object_body_or_exit(resp).get("job_id")
+    if not isinstance(job_id, str):
+        _unexpected_shape_exit("a job_id")
+    click.echo(f"Ingest job submitted: {_clean(job_id)}. Collection: '{_clean(collection_name)}'")
+    click.echo(f"Track progress with: archon-search jobs show {_clean(job_id)}")
 
     if wait_flag:
         job = _poll_job(job_id, base_url, headers)
         if job:
-            click.echo(f"Ingest complete for '{collection_name}'.")
+            click.echo(f"Ingest complete for '{_clean(collection_name)}'.")

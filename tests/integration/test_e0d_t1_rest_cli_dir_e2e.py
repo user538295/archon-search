@@ -100,8 +100,6 @@ def test_e2e_cli_single_file_over_limit_exits_nonzero(
 
     Completes: S3
     """
-    from unittest.mock import MagicMock
-
     import httpx
     from click.testing import CliRunner
 
@@ -112,22 +110,20 @@ def test_e2e_cli_single_file_over_limit_exits_nonzero(
     oversized.write_bytes(b"x")  # real file so is_file() passes
 
     err = IngestError(file_size_mb=5, limit_mb=1)
-    mock_resp = MagicMock(spec=httpx.Response)
-    mock_resp.status_code = 413
-    mock_resp.text = f'{{"detail": {{"code": "{err.code}", "message": "{err.message}"}}}}'
+    response = httpx.Response(413, json={"detail": {"code": err.code, "message": err.message}})
 
     monkeypatch.setenv("ARCHON_SEARCH_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("ARCHON_SEARCH_API_KEY", "a" * 64)  # must be valid 64-char lowercase hex
 
     runner = CliRunner()
-    with patch("archon_search.cli.ingest.httpx.post", return_value=mock_resp):
+    with patch("archon_search.cli.ingest.httpx.post", return_value=response):
         result = runner.invoke(
             ingest,
             ["--path", str(oversized)],
         )
 
-    assert result.exit_code != 0, (
-        f"Expected non-zero exit for oversized single file, got {result.exit_code}. "
+    assert result.exit_code == 1, (
+        f"Expected exit 1 for oversized single file, got {result.exit_code}. "
         f"stdout={result.output!r} stderr={result.stderr!r}"
     )
     assert "5 MB" in result.stderr, (

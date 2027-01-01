@@ -289,7 +289,7 @@ flowchart LR
         - #integration_test — `test_folderJob_oversizedUnparsableBusy_listedWithReason` — S24, S25
         - #integration_test — `test_folderJob_blankFileNotListed_textlessListed` — S16, S47
 
-- [ ] **FE-1** — Move `ingest` to the shared CLI helpers, so a refusal prints the server's own text #frontend-role
+- [x] **FE-1** — Move `ingest` to the shared CLI helpers, so a refusal prints the server's own text #frontend-role
     - Presentation · 3.0h
     - needs K1 · completes C5
     - In [ingest.py](../../../archon_search/cli/ingest.py) use `_send_or_exit` with the lock-wait timeout, `_error_message` and `_object_body_or_exit` of [_helpers.py](../../../archon_search/cli/_helpers.py), as `collection add` does; keep the ticket and completion lines.
