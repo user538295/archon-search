@@ -1,0 +1,234 @@
+{
+  "version": 1,
+  "id": "16-REINDEX",
+  "name": "S17 Reindex and S18 Reindex metadata on MCP",
+  "description": "Agents reindex a collection and refresh its file details over MCP. One service serves REST, MCP and CLI, job results report real counts and failures, and a model change is rebuilt from saved text and switched all or nothing, with crash recovery.",
+  "effort": "Two operations move from route code into a shared service with new MCP tools and CLI output. A new in-place vector switch with restore, quarantine, write blocking, reader consistency, cancel, shutdown and restart cases carries most risk, plus changed refusals and results and many docs.",
+  "status": "estimated",
+  "storyPoints": 40,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2027-01-01",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": 9,
+    "tasks": 32,
+    "estimatedHours": 209.0
+  },
+  "git": {
+    "commits": 0,
+    "linesAdded": 0,
+    "linesRemoved": 0
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 3,
+    "agentTimeMinutes": 80,
+    "tokens": {
+      "input": 49372,
+      "output": 1075599,
+      "reasoning": 603574,
+      "cacheRead": 178757980,
+      "cacheWrite": 5408037,
+      "total": 185290988
+    },
+    "costUsd": 74.79
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/16_reindex-brief.md",
+      "Documentation/Backlog/interface-parity/16_reindex-team-plan.md",
+      "Documentation/Backlog/interface-parity/16_reindex-tasks.md"
+    ],
+    "files": [
+      "archon_search/server/routes_jobs.py",
+      "archon_search/server/routes_collections.py",
+      "archon_search/server/routes_graph.py",
+      "archon_search/server/routes_sync.py",
+      "archon_search/server/_collection_job.py",
+      "tests/test_layer_import_boundary.py",
+      "tests/test_be3_community_rebuild_task.py",
+      "tests/server/test_csp120_be3_sync_route.py",
+      "tests/test_c1_bug_repros.py",
+      "tests/test_routes_jobs.py",
+      "tests/test_routes_collections.py",
+      "tests/integration/test_be2_rebuild_route.py",
+      "archon_search/server/_ingest_lock.py",
+      "archon_search/services/collection_runtime.py",
+      "archon_search/server/_collection_runtime.py",
+      "tests/services/test_collection_registry_service.py",
+      "archon_search/services/container.py",
+      "tests/test_no_internal_error_leak_jobs.py",
+      "tests/integration/test_be20_whole_row_writers.py",
+      "tests/integration/test_csp120_be4_reindex_metadata_route.py",
+      "tests/integration/test_jobs_resume_cancel_real_app.py",
+      "tests/integration/test_rest_patch_collection.py",
+      "archon_search/server/mcp.py",
+      "tests/parity/registry.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/test_field_parity.py",
+      "tests/test_adapter_thinness.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "tests/test_readme_contract.py",
+      "tests/test_mcp_export.py",
+      "tests/server/test_mcp_explain.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/integration/test_mcp_slice1_be3.py",
+      "tests/integration/test_collection_info_e2e.py",
+      "tests/smoke/test_job_resume_cancel.py",
+      "archon_search/cli/collection.py",
+      "archon_search/cli/_helpers.py",
+      "tests/test_cli_collection.py",
+      "tests/cli/test_reindex_metadata_cli.py",
+      "tests/integration/test_patch_collection_e2e.py",
+      "tests/_cli_testclient_bridge.py",
+      "archon_search/pipeline.py",
+      "tests/server/openapi_snapshot.json",
+      "tests/contract/openapi_snapshot.json",
+      "tests/integration/test_s22_single_file_ingest_reindexable.py",
+      "tests/integration/test_s22_reindex_preserves_collection.py",
+      "tests/integration/test_http_per_collection_model.py",
+      "tests/cli/test_reindex_cli_fe2.py",
+      "tests/smoke/test_cli.py",
+      "archon_search/store.py",
+      "tests/test_no_fstring_sql.py",
+      "archon_search/description_writer.py",
+      "tests/_description_stubs.py",
+      "archon_search/jobs/maintenance_loop.py",
+      "archon_search/services/search_service.py",
+      "archon_search/services/explain_service.py",
+      "archon_search/server/routes_export.py",
+      "archon_search/server/routes_search.py",
+      "archon_search/server/routes_search_with_context.py",
+      "archon_search/server/routes_explain.py",
+      "archon_search/server/routes_openai_shim.py",
+      "archon_search/server/app.py",
+      "archon_search/jobs/store.py",
+      "tests/test_job_store.py",
+      "archon_search/_types.py",
+      "archon_search/types.py",
+      "archon_search/sync.py",
+      "tsp_contract/16_reindex-c1-reindex-service.tsp",
+      "tsp_contract/16_reindex-c2-reindex-job-runtime.tsp",
+      "tsp_contract/16_reindex-c3-model-switch-store.tsp",
+      "tsp_contract/16_reindex-c4-rest-reindex.tsp",
+      "tsp_contract/16_reindex-c4-rest-reindex.openapi.yaml",
+      "tsp_contract/16_reindex-c5-mcp-reindex-tools.tsp",
+      "tsp_contract/16_reindex-c6-cli-reindex.tsp"
+    ],
+    "commits": [],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2d025-94a7-76e5-aebb-1a31292cfbe6",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T07-27-33-543Z_01a2d025-94a7-76e5-aebb-1a31292cfbe6.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_07-27-33_01a2d025-94a7-76e5-aebb-1a31292cfbe6.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T07:43:17+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2027-01-01T07:55:46+00:00",
+            "text": "agree with all",
+            "reason": "before prompt 3",
+            "share": 1.0
+          },
+          {
+            "number": 3,
+            "at": "2027-01-01T07:57:52+00:00",
+            "text": "agree with all",
+            "reason": "writes Documentation/Backlog/interface-parity/16_reindex-brief.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 6,
+        "tokens": {
+          "input": 16262,
+          "output": 72843,
+          "reasoning": 23843,
+          "cacheRead": 5818251,
+          "cacheWrite": 317249,
+          "total": 6224605
+        },
+        "costUsd": 1.2
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2d044-2243-7354-930f-caa3ce91dd1d",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T08-00-55-875Z_01a2d044-2243-7354-930f-caa3ce91dd1d.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_08-00-55_01a2d044-2243-7354-930f-caa3ce91dd1d.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T08:00:58+00:00",
+            "text": "/plan-maker-for-team Documentation/Backlog/interface-parity/",
+            "reason": "names Documentation/Backlog/interface-parity/16_reindex-brief.md; writes Documentation/Backlog/interface-parity/16_reindex-team-plan.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 53,
+        "tokens": {
+          "input": 23972,
+          "output": 748042,
+          "reasoning": 432941,
+          "cacheRead": 138659839,
+          "cacheWrite": 3794712,
+          "total": 143226565
+        },
+        "costUsd": 57.03
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2d080-e93a-7652-a83d-16f407e063fe",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T09-07-18-970Z_01a2d080-e93a-7652-a83d-16f407e063fe.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_09-07-18_01a2d080-e93a-7652-a83d-16f407e063fe.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T09:07:21+00:00",
+            "text": "/create-tasks Documentation/Backlog/interface-parity/16_rein",
+            "reason": "names Documentation/Backlog/interface-parity/16_reindex-team-plan.md; writes Documentation/Backlog/interface-parity/16_reindex-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 21,
+        "tokens": {
+          "input": 9138,
+          "output": 254714,
+          "reasoning": 146790,
+          "cacheRead": 34279890,
+          "cacheWrite": 1296076,
+          "total": 35839818
+        },
+        "costUsd": 16.56
+      }
+    ]
+  }
+}
