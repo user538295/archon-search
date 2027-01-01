@@ -4,9 +4,9 @@
   "name": "S14 and S15 delete and add collection",
   "description": "Delete and add a collection by one set of rules on REST, MCP and CLI: a shared service, new MCP tools, admin-only delete of listed folders, graph data removed with the collection, run-time folder watching, sync skipping job-held collections, and reserved configured folder names.",
   "effort": "Add and delete move from a large route into a shared service with a runtime port, locks and an ingest cap. Run-time watcher changes, an indexing baseline, graph table removal with task cancelling, ownership checks on every creating path, CLI changes and pinned tests. No migration. Risk: races.",
-  "status": "in-progress",
+  "status": "delivered",
   "storyPoints": 20,
-  "updatedStoryPoints": null,
+  "updatedStoryPoints": 20,
   "estimatedAt": "2026-12-31",
   "estimatedBy": {
     "harness": "omp",
@@ -15,30 +15,35 @@
       "openai-codex/gpt-5.6-luna"
     ]
   },
-  "updatedBy": null,
+  "updatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6"
+    ]
+  },
   "plan": {
     "phases": 8,
     "tasks": 25,
     "estimatedHours": 135.0
   },
   "git": {
-    "commits": 1,
-    "linesAdded": 364,
-    "linesRemoved": 0
+    "commits": 26,
+    "linesAdded": 10926,
+    "linesRemoved": 1708
   },
   "usage": {
     "matchedBy": "prompt",
-    "sessions": 4,
-    "agentTimeMinutes": 95,
+    "sessions": 5,
+    "agentTimeMinutes": 309,
     "tokens": {
-      "input": 74292,
-      "output": 945653,
-      "reasoning": 495294,
-      "cacheRead": 128554513,
-      "cacheWrite": 5853221,
-      "total": 135427679
+      "input": 602863,
+      "output": 2495193,
+      "reasoning": 1216764,
+      "cacheRead": 401121942,
+      "cacheWrite": 13634642,
+      "total": 417854640
     },
-    "costUsd": 60.78
+    "costUsd": 163.67
   },
   "sources": {
     "docs": [
@@ -112,7 +117,32 @@
       "archon-search.toml.example"
     ],
     "commits": [
-      "75d64a4b06f0314baed45af4783cce51459310b1"
+      "75d64a4b06f0314baed45af4783cce51459310b1",
+      "422cc82b0b2c70ac500ac456cbe7112766f53e6b",
+      "f3f3d1cb1a30746a445f99dbc46285a2d0d70e5f",
+      "2659904dae8c28aa9be3c3c7280fb012466bf3f6",
+      "833418b3212c3d7b072f37e68f71e71f795a5757",
+      "c52bb85cc8762c752fe4f91369e3ad3cc588318f",
+      "76dbde804025351bd79475284b515db26d102d51",
+      "e951e4edf9b1edc93c26b0b3701b65a5c530f0b8",
+      "2fd264713ed5ceb6799dd72151cb9bfd438a9117",
+      "fe9b4e1eb4797a480faa705e44c7bdb6870df931",
+      "56e590bfaf016e734fa3ac8885a95b4136e410af",
+      "2d9c62d7b23628e041b25611a98b5d491d0135f2",
+      "8e760fc6855692a563577fbf517834734a70a1d5",
+      "1fb2d6a85c2ad4a7db71c2cecfb45e5e262cb3d9",
+      "01ade7a19610fdc18f74481bff012c82edab29f2",
+      "cd0e25240eec1e5a4917238b75abfa864939e4c0",
+      "4a5ead8da1d79114703646a27b9ea49865c9cd7f",
+      "31d4a0f053357735d0e0ffb4bca0b9060166b12d",
+      "0dbfa723072bc96946444b1a6d75a00448a9423a",
+      "7e53db8ca17c9a62e767846df176c064dc517002",
+      "c84a38a4fffeb23a1c72d2989a93b17d139d8ea5",
+      "e2d73282e70c4ed3ff0c24c7df3ddc908cce403f",
+      "753def1a20d818f5281f4412915088702bfa2375",
+      "aaddfd1d72812efe2abff7365ee805a237ef0aa8",
+      "31abd7222c5042a8928026ca8efe8cbd4e3003af",
+      "7ff5d56d63deca02bf3a4ce9f0fb2b4945e6d605"
     ],
     "sessions": [
       {
@@ -240,16 +270,44 @@
             "share": 1.0
           }
         ],
-        "agentTimeMinutes": 2,
+        "agentTimeMinutes": 216,
         "tokens": {
-          "input": 5033,
-          "output": 26989,
-          "reasoning": 8583,
-          "cacheRead": 3167211,
-          "cacheWrite": 725643,
-          "total": 3924876
+          "input": 533464,
+          "output": 1574276,
+          "reasoning": 729114,
+          "cacheRead": 275312200,
+          "cacheWrite": 8466002,
+          "total": 285885942
         },
-        "costUsd": 3.93
+        "costUsd": 106.59
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-6"
+        ],
+        "id": "01a2cc55-4711-7518-91fd-416609161084",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T13-41-10-545Z_01a2cc55-4711-7518-91fd-416609161084.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_13-41-10_01a2cc55-4711-7518-91fd-416609161084.md",
+        "prompts": [
+          {
+            "number": 3,
+            "at": "2026-12-31T19:13:34+00:00",
+            "text": "## Commit Request The user ran `/commit` with: all Commit th",
+            "reason": "names Documentation/Backlog/interface-parity/14_delete_add_collection-brief.md, Documentation/Backlog/interface-parity/14_delete_add_collection-team-plan.md",
+            "share": 0.3333
+          }
+        ],
+        "agentTimeMinutes": 0,
+        "tokens": {
+          "input": 140,
+          "output": 2253,
+          "reasoning": 939,
+          "cacheRead": 422440,
+          "cacheWrite": 41062,
+          "total": 465895
+        },
+        "costUsd": 0.23
       }
     ]
   }
