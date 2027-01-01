@@ -280,7 +280,7 @@ flowchart LR
 
 ### Phase 4 · A caller sees every file or document that was not added *(results, job, CLI exit code)*
 
-- [ ] **BE-12** — List every item not added in the job result, with path and reason #backend-role
+- [x] **BE-12** — List every item not added in the job result, with path and reason #backend-role
     - Use Case · 4.0h
     - needs BE-9 · completes C2, S16, S24, S25, S47
     - In `ingest_job.py`: every non-`ok` result, not only coded ones, with `source_path` and `error`; never capped. [test_e0d_t1_rest_cli_dir_e2e.py](../../../tests/integration/test_e0d_t1_rest_cli_dir_e2e.py) reads the list by `doc_id` and stays green.

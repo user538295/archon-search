@@ -123,8 +123,17 @@ def _finish(job_store: JobStore, job_id: str, results: Sequence[ItemResult]) -> 
     if finish_requested_cancel(job_store, job_id, context=INGEST_LOG_CONTEXT):
         return
     result: dict = {"warnings": [warning for item in results for warning in item.warnings]}
+    # Every item not added, never capped.
     file_results = [
-        {"doc_id": item.doc_id, "status": item.status, "code": item.code} for item in results if item.code is not None
+        {
+            "doc_id": item.doc_id,
+            "source_path": item.source_path,
+            "status": item.status,
+            "code": item.code,
+            "error": item.error,
+        }
+        for item in results
+        if item.status != "ok"
     ]
     if file_results:
         result["file_results"] = file_results

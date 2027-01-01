@@ -127,19 +127,26 @@ async def test_runIngestJob_errorTextPerRefusal(tmp_path: Path, raised: Exceptio
     assert (job.status, job.error) == (JobStatus.FAILED, error)
 
 
-async def test_runIngestJob_doneResult_listsWarningsAndCodedItemsOnly(tmp_path: Path) -> None:
-    store, ingest = _job(tmp_path)
+async def test_jobResult_listsEveryNotOkItem_absentWhenAllAdded(tmp_path: Path) -> None:
+    async def result_of(items: list[ItemResult]) -> dict:
+        store, ingest = _job(tmp_path)
 
-    async def execute(run: JobIngest) -> Sequence[ItemResult]:
-        return [
-            ItemResult("a", "/a", "ok", 1, warnings=["w"]),
-            ItemResult("b", "/b", "error", 0, error="no text to index"),
-            ItemResult("c", "/c", "error", 0, code=FILE_TOO_LARGE_CODE, error="too large"),
-        ]
+        async def execute(run: JobIngest) -> Sequence[ItemResult]:
+            return items
 
-    await _run(store, ingest, None, execute)
+        await _run(store, ingest, None, execute)
+        return store.get(ingest.job_id).result
 
-    assert store.get(ingest.job_id).result == {
+    added = ItemResult("a", "/a", "ok", 1, warnings=["w"])
+    not_added = [
+        ItemResult(f"d{n}", f"/d{n}", "error", 0, error="no text to index") for n in range(200)
+    ] + [ItemResult("", "/c", "error", 0, code=FILE_TOO_LARGE_CODE, error="too large")]
+
+    assert await result_of([added, *not_added]) == {
         "warnings": ["w"],
-        "file_results": [{"doc_id": "c", "status": "error", "code": FILE_TOO_LARGE_CODE}],
+        "file_results": [
+            {"doc_id": i.doc_id, "source_path": i.source_path, "status": "error", "code": i.code, "error": i.error}
+            for i in not_added
+        ],
     }
+    assert await result_of([added]) == {"warnings": ["w"]}
