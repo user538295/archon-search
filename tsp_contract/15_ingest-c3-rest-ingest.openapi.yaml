@@ -1,0 +1,268 @@
+openapi: 3.0.0
+info:
+  title: Archon Search REST ingest (S16)
+  version: 0.0.0
+tags: []
+paths:
+  /ingest:
+    post:
+      operationId: ingest_ingest_post
+      summary: Ingest
+      parameters:
+        - name: X-Ingested-By
+          in: header
+          required: false
+          schema:
+            type: string
+      responses:
+        '202':
+          description: The request has been accepted for processing, but processing has not yet completed.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SharedJobRenderContract.JobResponse'
+        '400':
+          description: The server could not understand the request due to invalid syntax.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '401':
+          description: Access is unauthorized.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '413':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/CodedErrorDetail'
+                  - $ref: '#/components/schemas/ErrorDetail'
+        '422':
+          description: Client error
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - $ref: '#/components/schemas/HTTPValidationError'
+                  - $ref: '#/components/schemas/ErrorDetail'
+        '500':
+          description: Server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+        '503':
+          description: Service unavailable.
+          headers:
+            Retry-After:
+              required: false
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorDetail'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IngestRequest'
+components:
+  schemas:
+    CodedError:
+      type: object
+      required:
+        - code
+        - message
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+    CodedErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          $ref: '#/components/schemas/CodedError'
+    ErrorDetail:
+      type: object
+      required:
+        - detail
+      properties:
+        detail:
+          type: string
+        code:
+          type: string
+          nullable: true
+    HTTPValidationError:
+      type: object
+      properties:
+        detail:
+          type: array
+          items:
+            $ref: '#/components/schemas/ValidationError'
+    IngestDocument:
+      type: object
+      required:
+        - text
+        - source_path
+      properties:
+        text:
+          type: string
+        source_path:
+          type: string
+    IngestJobResult:
+      type: object
+      required:
+        - warnings
+      properties:
+        warnings:
+          type: array
+          items:
+            type: string
+        file_results:
+          type: array
+          items:
+            $ref: '#/components/schemas/JobFileResult'
+    IngestRequest:
+      type: object
+      required:
+        - collection
+      properties:
+        collection:
+          type: string
+        path:
+          type: string
+          nullable: true
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/IngestDocument'
+          nullable: true
+        glob_pattern:
+          type: string
+          nullable: true
+        ingested_by:
+          type: string
+          default: http
+        chunk_ttl_seconds:
+          type: integer
+          format: int32
+          nullable: true
+        chunk_scopes:
+          type: array
+          items:
+            type: string
+          nullable: true
+    JobFileResult:
+      type: object
+      required:
+        - doc_id
+        - source_path
+        - status
+        - error
+      properties:
+        doc_id:
+          type: string
+        source_path:
+          type: string
+        status:
+          type: string
+          enum:
+            - error
+        code:
+          type: string
+          nullable: true
+        error:
+          type: string
+    SharedJobRenderContract.JobResponse:
+      type: object
+      required:
+        - job_id
+        - status
+        - created_at
+        - updated_at
+        - namespace
+      properties:
+        job_id:
+          type: string
+        status:
+          type: string
+        created_at:
+          type: string
+        updated_at:
+          type: string
+        result:
+          anyOf:
+            - type: string
+            - type: object
+              additionalProperties: {}
+          nullable: true
+        error:
+          type: string
+          nullable: true
+        namespace:
+          type: string
+        progress:
+          type: object
+          additionalProperties: {}
+          nullable: true
+        source:
+          type: string
+          default: user
+        source_path:
+          type: string
+          default: ''
+        collection:
+          type: string
+          default: ''
+        retry_count:
+          type: integer
+          default: 0
+        output_path:
+          type: string
+          nullable: true
+        archive_path:
+          type: string
+          nullable: true
+        kind:
+          type: string
+          nullable: true
+        migrations_applied:
+          type: array
+          items:
+            type: string
+          nullable: true
+        backup_confirmed:
+          type: boolean
+          nullable: true
+        job_type:
+          type: string
+          default: ingest
+    ValidationError:
+      type: object
+      required:
+        - loc
+        - msg
+        - type
+      properties:
+        loc:
+          type: array
+          items:
+            anyOf:
+              - type: string
+              - type: integer
+        msg:
+          type: string
+        type:
+          type: string
+        input: {}
+        ctx:
+          type: object
