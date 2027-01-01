@@ -272,7 +272,7 @@ flowchart LR
         - #integration_test — `test_restAndMcpReindex_sameRefusalsAndVisibility` — S18, S19
         - #integration_test — `test_mcpReindex_jobFollowedByGetJob_disconnectCompletes` — S1, S47
 
-- [ ] **T-4** — e2e: an agent and a REST client reindex, cancel and are refused #tester-role
+- [x] **T-4** — e2e: an agent and a REST client reindex, cancel and are refused #tester-role
     - — · 8.0h
     - needs BE-8 · completes S1, S13, S14, S16, S17, S18, S19, S20, S29
     - New file `test_reindex_e2e.py` in [tests/integration](../../../tests/integration). Break files after the first ingest; an unparsable text file cannot be made with bad bytes, use an unreadable file. Gate a running job inside the patched `ModelEmbedder.encode` on a text marker.
