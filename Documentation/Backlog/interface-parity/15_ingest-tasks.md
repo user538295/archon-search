@@ -270,7 +270,7 @@ flowchart LR
         - #integration_test — `test_restPattern_folderOnly_refusedWithFileOrDocuments` — S6, S8, S9
         - #integration_test — `test_maintenanceRetry_replaysPattern_neverRetriesText` — S40, S42
 
-- [ ] **T-3** — e2e: one folder, three interfaces; manual upgrade #tester-role
+- [x] **T-3** — e2e: one folder, three interfaces; manual upgrade #tester-role
     - — · 4.0h
     - needs BE-5, BE-11 · completes S3, S41
     - Manual results go into a new `test_ingest_manual_checklist.md` in [tests/integration](../../../tests/integration).
