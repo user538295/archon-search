@@ -7,8 +7,8 @@ validators, the request-scoped HyDE, the search budget or the telemetry entry fa
 
 The scope differs per adapter. ``routes_search.py``, ``routes_search_with_context.py``, ``routes_explain.py`` and the OpenAI
 shim's ``routes_openai_shim.py`` are scanned whole-module: no import of a forbidden module anywhere in the file. ``mcp.py``
-keeps its forbidden imports for the other tools (ingest and the rest), so only the ``search``, ``search_with_context`` and
-``explain`` tool bodies are scanned: the names one uses that resolve to a forbidden module (and any forbidden import written
+keeps its forbidden imports for the other tools, so only the ``search``, ``search_with_context``,
+``explain`` and ingest tool bodies (and those named below) are scanned: the names one uses that resolve to a forbidden module (and any forbidden import written
 inside it). The boundary allowlist of ``tests/test_layer_import_boundary.py`` is not touched; this is a separate test.
 
 ``routes_jobs.py`` (the jobs REST adapter) joins the whole-module set and the ``list_jobs``, ``get_job``, ``resume_job`` and
@@ -62,6 +62,12 @@ The collection add bodies (roadmap S15), ``add_collection`` of ``routes_collecti
 for the delete names plus the ingest slot and task, the path and model checks, the row write, the name record and the job
 store (:data:`_ADD_BANNED_NAMES`).
 
+The ingest bodies (roadmap S16), ``ingest`` of ``routes_jobs.py`` and the ``ingest_file``, ``ingest_directory`` and
+``ingest_documents`` tools of ``mcp.py``, are scanned for the path, pattern, field, kind and size checks, the slot, lock and
+job store, the pipeline, embedder and collection row, and the core exceptions (:data:`_INGEST_BANNED_NAMES`):
+``IngestService`` owns them. A tool is named like a pipeline method and passes that name to ``_ingest``; that one string is
+allowed. REST's field validators live on ``IngestRequest``, outside the handler body.
+
 The expiring list body (S12), ``list_expiring_documents`` of ``routes_collections.py``, is scanned for the document names
 plus the two expiring store method names, ``datetime``, ``timedelta``, ``normalize_iso_utc`` and the default window
 (:data:`_EXPIRING_BANNED_NAMES`): the window and the clock are the service's.
@@ -108,9 +114,12 @@ _ROUTES_EXPLAIN = f"{_SERVER}/routes_explain.py"
 _ROUTES_ROUTE = f"{_SERVER}/routes_route.py"
 _ROUTES_JOBS = f"{_SERVER}/routes_jobs.py"
 _ROUTES_COLLECTIONS = f"{_SERVER}/routes_collections.py"
-_MCP_SCANNED_TOOLS = ("search", "search_with_context", "explain", "route", "list_jobs", "get_job", "resume_job", "cancel_job")
+_MCP_SCANNED_TOOLS = (
+    "search", "search_with_context", "explain", "route", "list_jobs", "get_job", "resume_job", "cancel_job",
+    "ingest_file", "ingest_directory", "ingest_documents",
+)
 # Store-call scope: only these four bodies hold no ``JobStore`` use (the route module keeps ``_reindex_task``,
-# and the MCP module keeps ``ingest_file``, which write the store).
+# and the MCP module keeps the export and import tools, which write the store).
 _STORE_CALL_MCP_TOOLS = ("resume_job", "cancel_job")
 _STORE_CALL_ROUTE_HANDLERS = ("resume_job", "delete_job")
 _STORE_NAMES = frozenset({"job_store", "_job_store", "JobStore"})
@@ -196,6 +205,55 @@ _ADD_BANNED_NAMES = _REMOVE_BANNED_NAMES | {
     "record_folder_names",
     "job_store",
 }
+# Ingest scope (roadmap S16): the route and the three tool bodies build a command and render the outcome: no path, pattern or
+# field check, no slot, lock or job, no pipeline, embedder or size rule and no core exception; ``IngestService`` owns them.
+# Each tool is named like the pipeline method it must not call and passes that name to ``_ingest``: that one string is allowed.
+_INGEST_ROUTE_HANDLER = "ingest"
+_INGEST_MCP_TOOLS = ("ingest_file", "ingest_directory", "ingest_documents")
+_INGEST_OWN_NAME_CALLS = frozenset({"_ingest"})
+_INGEST_BANNED_NAMES = frozenset(
+    {
+        *_INGEST_MCP_TOOLS,
+        "validate_ingest_source",
+        "validate_ingest_path",
+        "validate_glob_pattern",
+        "unsafe_path_detail",
+        "unsafe_glob_detail",
+        "resolve",
+        "is_file",
+        "is_dir",
+        "getsize",
+        "max_file_mb",
+        "collection_problem",
+        "chunk_ttl_problem",
+        "chunk_scopes_problem",
+        "is_valid_collection_name",
+        "_validate_segment_safe",
+        "reserve_ingest_slot",
+        "run_ingest",
+        "start_tracked",
+        "acquire_collection_lock",
+        "acquire_collection_lock_or_503",
+        "collection_writer",
+        "locked_collection_meta",
+        "lock_for",
+        "job_store",
+        "persist_job_status",
+        "pipeline",
+        "search_store",
+        "embedder_cache",
+        "get_or_load",
+        "resolve_active_model",
+        "get_collection_meta",
+        "update_collection_meta",
+        "assert_collection_creatable",
+        "CollectionOwnershipError",
+        "StoreBusyError",
+        "EmbedderNotReadyError",
+        "IngestTooManyFilesError",
+        "PathUnsafeError",
+    }
+)
 # Expiring scope: the expiring list body also holds no expiring store read and no clock or date arithmetic. The handler
 # is itself named like the new store method; a function's own definition name is not a use.
 _EXPIRING_ROUTE_HANDLER = "list_expiring_documents"
@@ -486,7 +544,7 @@ def service_name_violations(
     aliases = _module_aliases(tree, file, banned)
 
     def offends(helper: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
-        used = _banned_in(helper, aliases, banned, _own_name_strings(helper, _OWN_NAME_CALLS))
+        used = _banned_in(helper, aliases, banned, _own_name_strings(helper, _OWN_NAME_CALLS | own_name_calls))
         return bool(used - _SERVICE_HELPER_ALLOWED.get(helper.name, frozenset()))
 
     helpers = _tainted_helpers(tree, target, offends) & _used_names(target)
@@ -547,6 +605,13 @@ def scan_adapters(root: Path = _REPO_ROOT) -> set[ThinnessViolation]:
         (collections_route_source, _ROUTES_COLLECTIONS, _REMOVE_ROUTE_HANDLER),
     ):
         found |= service_name_violations(source, file, function, _REMOVE_BANNED_NAMES, "remove")
+    for source, file, function in (
+        *((mcp_source, _MCP, tool) for tool in _INGEST_MCP_TOOLS),
+        (routes_source, _ROUTES_JOBS, _INGEST_ROUTE_HANDLER),
+    ):
+        found |= service_name_violations(
+            source, file, function, _INGEST_BANNED_NAMES, "ingest", own_name_calls=_INGEST_OWN_NAME_CALLS
+        )
     for source, file, function in (
         (mcp_source, _MCP, _ADD_MCP_TOOL),
         (collections_route_source, _ROUTES_COLLECTIONS, _ADD_ROUTE_HANDLER),
@@ -817,10 +882,30 @@ async def list_expiring_documents(collection):
 """
 
 
+_CLEAN_INGEST_TOOLS = """\
+async def _ingest(tool, command):
+    return await build_ingest_service_from_state(app_state).ingest(command)
+
+async def ingest_file(path):
+    return await _ingest("ingest_file", path)
+
+async def ingest_directory(path):
+    return await _ingest("ingest_directory", path)
+
+async def ingest_documents(documents):
+    return await _ingest("ingest_documents", documents)
+"""
+
+_CLEAN_INGEST_ROUTE = """\
+async def ingest(body, request):
+    return await build_ingest_service_from_state(request.app.state).submit(body)
+"""
+
+
 def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
     """A tree of the scanned adapters; the jobs route, the key route and tools, the two list bodies, the two detail
-    bodies, the patch body, the two document list, two document delete and two expiring list bodies get their clean
-    handlers unless the given source defines its own."""
+    bodies, the patch body, the two document list, two document delete and two expiring list bodies, the two collection
+    delete and two collection add bodies, and the ingest route and three ingest tools get their clean handlers unless the given source defines its own."""
     root = Path(tempfile.mkdtemp(dir=tmp_path))
     for relative in (*_WHOLE_MODULE_ADAPTERS, _MCP, _ROUTES_KEYS, _ROUTES_COLLECTIONS):
         path = root / relative
@@ -828,6 +913,10 @@ def _make_tree(tmp_path: Path, files: dict[str, str]) -> Path:
         source = files.get(relative, "")
         if relative == _ROUTES_JOBS and not any(f"def {handler}" in source for handler in _STORE_CALL_ROUTE_HANDLERS):
             source += _ROUTES_JOBS_HANDLERS
+        if relative == _ROUTES_JOBS and "def ingest(" not in source:
+            source += f"\n\n{_CLEAN_INGEST_ROUTE}"
+        if relative == _MCP and "def ingest_documents(" not in source:
+            source += f"\n\n{_CLEAN_INGEST_TOOLS}"
         if relative == _MCP and not any(f"def {tool}" in source for tool in _KEYS_FUNCTIONS):
             source += f"\n\n{_keys_tools_source()}"
         if relative == _ROUTES_KEYS and not source:
@@ -909,7 +998,7 @@ def create_app():
         return await service.cancel(query)
 
     @app.tool()
-    async def ingest_file(query):
+    async def import_collection(query):
         job_store.create_import(query)
         hyde = RequestHyDE()
         budget = SearchBudget()
@@ -1646,3 +1735,96 @@ def test_collectionAddAdapters_areThin(tmp_path: Path, file: str, clean: str, fu
     found = scan_adapters(_list_tree(tmp_path, file, source))
 
     assert ThinnessViolation(file, f"add {name}", f"function {function}") in found
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "validate_ingest_source",
+        "validate_glob_pattern",
+        "collection_problem",
+        "reserve_ingest_slot",
+        "collection_writer",
+        "job_store",
+        "pipeline",
+        "embedder_cache",
+        "max_file_mb",
+        "is_dir",
+        "StoreBusyError",
+        "PathUnsafeError",
+    ],
+)
+@pytest.mark.parametrize(
+    ("file", "clean", "function"),
+    [
+        (_ROUTES_JOBS, _CLEAN_INGEST_ROUTE, _INGEST_ROUTE_HANDLER),
+        *((_MCP, _CLEAN_INGEST_TOOLS, tool) for tool in _INGEST_MCP_TOOLS),
+    ],
+    ids=["route", *_INGEST_MCP_TOOLS],
+)
+def test_ingestAdapters_holdNoIngestRule(tmp_path: Path, file: str, clean: str, function: str, name: str) -> None:
+    """The real adapters pass; the same rule written into a fake route or tool body is reported."""
+    assert scan_adapters(_list_tree(tmp_path, file, clean)) == set()
+    source = _inject(clean, function, f"x = reader.{name}")
+
+    found = scan_adapters(_list_tree(tmp_path, file, source))
+
+    assert ThinnessViolation(file, f"ingest {name}", f"function {function}") in found
+
+
+_INGEST_SITES = (
+    (_ROUTES_JOBS, _CLEAN_INGEST_ROUTE, _INGEST_ROUTE_HANDLER),
+    *((_MCP, _CLEAN_INGEST_TOOLS, tool) for tool in _INGEST_MCP_TOOLS),
+)
+_INGEST_SITE_IDS = ("route", *_INGEST_MCP_TOOLS)
+
+
+@pytest.mark.parametrize("form", ["direct", "alias", "helper"])
+@pytest.mark.parametrize("name", [*_INGEST_MCP_TOOLS, "validate_ingest_path"])
+@pytest.mark.parametrize(("file", "clean", "function"), _INGEST_SITES, ids=_INGEST_SITE_IDS)
+def test_ingestAdapters_flagPipelineMethodsAliasesAndHelpers(
+    tmp_path: Path, file: str, clean: str, function: str, name: str, form: str
+) -> None:
+    """A pipeline method named like a tool, or a rule, is reported: directly, through an alias or a chain of helpers."""
+    preamble, statement, reported = "", f"x = reader.{name}", f"ingest {name}"
+    if form == "alias":
+        preamble, statement = f"from archon_search.anywhere import {name} as _alias\n", "x = _alias"
+    elif form == "helper":
+        preamble = f"def _inner():\n    return reader.{name}\n\n\ndef _outer():\n    return _inner()\n\n\n"
+        statement, reported = "_outer()", "ingest helper _outer"
+
+    found = scan_adapters(_list_tree(tmp_path, file, preamble + _inject(clean, function, statement)))
+
+    assert found == {ThinnessViolation(file, reported, f"function {function}")}
+
+
+@pytest.mark.parametrize(
+    ("site", "statement", "name"),
+    [
+        (1, 'x = "ingest_file"', "ingest_file"),
+        (1, 'x = _other("ingest_file")', "ingest_file"),
+        (1, "x = _ingest(reader.ingest_file)", "ingest_file"),
+        (1, 'x = _ingest("ingest_directory")', "ingest_directory"),
+        (0, 'x = _ingest("ingest_file")', "ingest_file"),
+    ],
+    ids=["bare-string", "other-call", "method-in-own-call", "other-tools-name", "in-the-route"],
+)
+def test_ingestAdapters_ownNameAllowance_isOnlyTheToolsOwnString(
+    tmp_path: Path, site: int, statement: str, name: str
+) -> None:
+    """Only a tool's own name, as the string argument of ``_ingest``, is allowed (each clean tool holds one)."""
+    file, clean, function = _INGEST_SITES[site]
+
+    found = scan_adapters(_list_tree(tmp_path, file, _inject(clean, function, statement)))
+
+    assert found == {ThinnessViolation(file, f"ingest {name}", f"function {function}")}
+
+
+@pytest.mark.parametrize("tool", _INGEST_MCP_TOOLS)
+def test_thinness_scan_flags_a_forbidden_import_in_an_ingest_tool_body(tmp_path: Path, tool: str) -> None:
+    preamble = "from archon_search.services.validators import validate_top_k\n"
+    source = preamble + _inject(_CLEAN_INGEST_TOOLS, tool, "validate_top_k(1)")
+
+    found = scan_adapters(_list_tree(tmp_path, _MCP, source))
+
+    assert found == {ThinnessViolation(_MCP, f"{_PKG}.services.validators", f"function {tool}")}

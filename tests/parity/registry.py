@@ -416,7 +416,7 @@ REGISTRY = [
     },
     {
         "name": "S16 Ingest",
-        "service_method": None,
+        "service_method": "IngestService.submit, IngestService.ingest",
         "claims": [
             {
                 "surface": "rest",

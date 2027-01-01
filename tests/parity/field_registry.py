@@ -1,4 +1,4 @@
-"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list, collection-update, collection-delete and collection-add command field and result field, and where each lives.
+"""The field-level parity mapping (plan C9 and C10, brief Q3): every search, search-with-context, explain, route, jobs, document-list, document-delete, expiring-list, collection-update, collection-delete, collection-add and ingest command field and result field, and where each lives.
 
 Plain data like ``registry.py``: lists, dicts and string constants, no imports and no behaviour, so a test can deep-copy and
 mutate it. The shape, the field naming and the failure kinds are documented in ``tests/parity/field_parity.py``; the checker
@@ -864,8 +864,84 @@ COLLECTION_ADD_REQUEST_FIELD_MAPPINGS = [
     {
         "command_field": "ingested_by",
         "waived_surfaces": ["rest", "mcp", "cli"],
-        "waiver_reason": "set by the adapter, not the caller: REST reads the X-Ingested-By header, MCP records http",
+        "waiver_reason": "set by the adapter, not the caller: REST reads the X-Ingested-By header, MCP records mcp",
     },
 ]
 
 COLLECTION_ADD_RESPONSE_FIELD_MAPPINGS = JOBS_GET_RESPONSE_FIELD_MAPPINGS
+
+
+# ---------------------------------------------------------------------------
+# Ingest (roadmap S16): one command behind POST /ingest, the CLI ``ingest`` and three MCP tools, whose fields are joined here;
+# ``INGEST_MCP_TOOL_OMISSIONS`` says what each tool alone does not take. The CLI's ``--documents`` names a file that holds the
+# documents and is sent as it is, so it carries both document fields. The result rows compare the per-item report: REST
+# answers the job ticket and the job's result lists the items, MCP answers them itself.
+# ---------------------------------------------------------------------------
+
+INGEST_CLI_OPTION_EXEMPTION_REASONS = {
+    "--wait": "a CLI loop over GET /jobs/{id} after the call; the MCP tools wait by themselves",
+    "--api-url": "where the CLI sends the request; transport",
+    "--api-key": "how the CLI authenticates; transport",
+}
+INGEST_TRANSPORT_EXEMPTIONS = {"cli_options": list(INGEST_CLI_OPTION_EXEMPTION_REASONS)}
+
+INGEST_REQUEST_FIELD_MAPPINGS = [
+    {"command_field": "collection", "rest_field": "collection", "mcp_param": "collection", "cli_option": "--collection"},
+    {"command_field": "path", "rest_field": "path", "mcp_param": "path", "cli_option": "--path"},
+    {
+        "command_field": "documents[].text",
+        "rest_field": "documents[].text",
+        "mcp_param": "documents[].text",
+        "cli_option": "--documents",
+    },
+    {
+        "command_field": "documents[].source_path",
+        "rest_field": "documents[].source_path",
+        "mcp_param": "documents[].source_path",
+        "cli_option": "--documents",
+    },
+    {"command_field": "glob_pattern", "rest_field": "glob_pattern", "mcp_param": "glob_pattern", "cli_option": "--glob-pattern"},
+    {"command_field": "chunk_ttl_seconds", "rest_field": "chunk_ttl_seconds", "mcp_param": "chunk_ttl_seconds", "cli_option": "--ttl"},
+    {"command_field": "chunk_scopes", "rest_field": "chunk_scopes", "mcp_param": "chunk_scopes", "cli_option": "--scope"},
+    {
+        "command_field": "ingested_by",
+        "rest_field": "ingested_by",
+        "waived_surfaces": ["mcp", "cli"],
+        "waiver_reason": (
+            "set by the adapter, not the caller: REST overwrites its body field with the X-Ingested-By header, which the "
+            "CLI sends as cli; MCP records mcp"
+        ),
+    },
+    {
+        "command_field": "path_kind",
+        "waived_surfaces": ["rest", "mcp", "cli"],
+        "waiver_reason": "set by the adapter: REST (and so the CLI) any, ingest_file file, ingest_directory directory",
+    },
+]
+
+# Per tool, the prefixes of the MCP parameter names above that it does not take.
+INGEST_MCP_TOOL_OMISSIONS = {
+    "ingest_file": ("documents[]", "glob_pattern"),
+    "ingest_directory": ("documents[]",),
+    "ingest_documents": ("path", "glob_pattern"),
+}
+
+INGEST_RESPONSE_FIELD_MAPPINGS = [
+    {"result_field": "doc_id", "rest_field": "doc_id", "mcp_field": "doc_id"},
+    {"result_field": "source_path", "rest_field": "source_path", "mcp_field": "source_path"},
+    {"result_field": "status", "rest_field": "status", "mcp_field": "status"},
+    {"result_field": "code", "rest_field": "code", "mcp_field": "code"},
+    {"result_field": "error", "rest_field": "error", "mcp_field": "error"},
+    {
+        "result_field": "warnings",
+        "mcp_field": "warnings",
+        "waived_surfaces": ["rest"],
+        "waiver_reason": "the job result carries one job-wide warnings list, so a warning is not tied to its item",
+    },
+    {
+        "result_field": "chunks_created",
+        "mcp_field": "chunks_created",
+        "waived_surfaces": ["rest"],
+        "waiver_reason": "the job result lists only the items that were not added, which have no chunk count to report",
+    },
+]

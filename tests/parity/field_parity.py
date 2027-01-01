@@ -16,7 +16,8 @@ only: :class:`CollectionFieldSurfaces` with :func:`collect_collections_list_resp
 (roadmap S9) too, with :func:`collect_collection_detail_response_fields`. The collection update (roadmap S13,
 ``tsp_contract/13_patch_collection-c2-rest-patch-collection.tsp``, ``-c4-mcp-update-collection-tool.tsp`` and
 ``-c5-cli-collection-update.tsp``) has request and response fields: :class:`CollectionUpdateSurfaces` with
-:func:`collect_collection_update_request_fields` and :func:`collect_collection_update_response_fields`. The document list (roadmap S10) has request and response
+:func:`collect_collection_update_request_fields` and :func:`collect_collection_update_response_fields`. Ingest (roadmap S16) has request and response fields over three MCP tools: :class:`IngestSurfaces` with
+:func:`collect_ingest_request_fields` and :func:`collect_ingest_response_fields`. The document list (roadmap S10) has request and response
 fields: :class:`DocumentsFieldParitySurfaces` with :func:`collect_documents_request_fields` and
 :func:`collect_documents_response_fields`; the document delete (roadmap S11,
 ``tsp_contract/11_delete_document-c3-rest-delete-document.tsp``, ``-c4-mcp-delete-document.tsp`` and
@@ -78,10 +79,12 @@ from archon_search.key_manager import KeyStore
 from archon_search.server import mcp as mcp_module
 from archon_search.server.app import create_app
 from archon_search.server.mcp_schemas import (
+    IngestResultSchema,
     McpSearchResponse,
     McpSearchWithContextResponse,
 )
 from archon_search.server.routes_collections import AddCollectionRequest
+from archon_search.server.routes_jobs import IngestRequest
 from archon_search.server.routes_search import SearchRequest, SearchResponse
 from archon_search.server.routes_search_with_context import (
     SearchWithContextRequest,
@@ -108,12 +111,14 @@ from archon_search.server.schemas import (
     RouteRequest,
     RouteResponse,
 )
+from archon_search.services import ingest_job
 from archon_search.services.authz import AuthIdentity
 from archon_search.services.collection_registry_service import (
     CollectionAddCommand,
     CollectionDeleteCommand,
     CollectionDeleteOutcome,
 )
+from archon_search.services.collection_runtime import JobIngest
 from archon_search.services.collections_service import (
     CollectionCounts,
     CollectionDetailRecord,
@@ -132,6 +137,12 @@ from archon_search.services.documents_service import (
 )
 from archon_search.services.explain_command import ExplainCommand
 from archon_search.services.explain_service import ExplainOutcome
+from archon_search.services.ingest_command import (
+    IngestCommand,
+    IngestDocument,
+    ItemResult,
+    ResolvedIngest,
+)
 from archon_search.services.jobs_command import (
     JobsCancelCommand,
     JobsGetCommand,
@@ -1040,4 +1051,92 @@ def collect_documents_response_fields(surfaces: DocumentsFieldParitySurfaces) ->
         Surface.COMMAND: leaf_names(surfaces.outcome),
         Surface.REST: leaf_names(surfaces.rest_response),
         Surface.MCP: surfaces.mcp_response_fields(surfaces.mcp_tool),
+    }
+
+
+# ---------------------------------------------------------------------------
+# Ingest (roadmap S16): REST takes a body model and answers the job ticket, so its item fields are read from what the job
+# task writes into the job's ``file_results``; the three MCP tools share one command and answer IngestResultSchema items.
+# ---------------------------------------------------------------------------
+
+_DOCUMENTS_FIELD = "documents"
+_DOCUMENTS_PREFIX = f"{_DOCUMENTS_FIELD}{_SEQUENCE_PATH_MARK}."
+
+
+@dataclass(frozen=True)
+class IngestSurfaces:
+    """The live types and names of the ingest."""
+
+    command: type
+    document: type
+    result: type
+    rest_request: type
+    mcp_tools: tuple[str, ...]
+    mcp_response: type
+    cli_command: str
+
+
+INGEST_SURFACES = IngestSurfaces(
+    command=IngestCommand,
+    document=IngestDocument,
+    result=ItemResult,
+    rest_request=IngestRequest,
+    mcp_tools=("ingest_file", "ingest_directory", "ingest_documents"),
+    mcp_response=IngestResultSchema,
+    cli_command="ingest",
+)
+
+
+def collect_ingest_mcp_tool_fields(surfaces: IngestSurfaces, tool_name: str) -> frozenset[str]:
+    """The input properties of one ingest tool, ``documents`` opened into the properties of its items."""
+    if tool_name not in surfaces.mcp_tools:
+        raise LookupError(f"{tool_name!r} is not an ingest tool")
+    schema = registered_tools(MagicMock(spec=KeyStore))[tool_name].to_mcp_tool().input_schema
+    names: set[str] = set()
+    for name, prop in schema["properties"].items():
+        if name != _DOCUMENTS_FIELD:
+            names.add(name)
+            continue
+        items = prop["items"]
+        if "$ref" in items:
+            items = schema["$defs"][items["$ref"].rpartition("/")[2]]
+        names |= {f"{_DOCUMENTS_PREFIX}{item_name}" for item_name in items["properties"]}
+    return frozenset(names)
+
+
+def collect_ingest_request_fields(surfaces: IngestSurfaces) -> LiveFields:
+    """The live request fields: the command, REST's body model, the inputs of all three MCP tools and the Click parameters.
+
+    The command names types imported for type checking only, so its field names are read unresolved.
+    """
+    command = {field.name for field in fields(surfaces.command)} - {_DOCUMENTS_FIELD}
+    command |= {f"{_DOCUMENTS_PREFIX}{field.name}" for field in fields(surfaces.document)}
+    return {
+        Surface.COMMAND: frozenset(command),
+        Surface.REST: leaf_names(surfaces.rest_request),
+        Surface.MCP: frozenset().union(*(collect_ingest_mcp_tool_fields(surfaces, tool) for tool in surfaces.mcp_tools)),
+        Surface.CLI: _cli_command_fields(surfaces.cli_command),
+    }
+
+
+def _job_result_item_fields(result_type: type) -> frozenset[str]:
+    """The keys of one ``file_results`` entry the real ingest job task writes for an item that was not added."""
+    item = result_type(doc_id="d", source_path="p", status="error", chunks_created=0, error="e")
+    executor = ingest_job.IngestExecutor(locks_per_write=False, execute=AsyncMock(return_value=[item]))
+    command = IngestCommand(collection="c", ingested_by="http", path_kind="any", path="/p")
+    with tempfile.TemporaryDirectory() as directory:
+        store = JobStore(path=Path(directory) / "jobs.json")
+        job_id = store.create(namespace="default", collection="c", path="/p").job_id
+        ingest = JobIngest(job_id, "default", ResolvedIngest(command, "/p"), cancel_if_unstarted=False)
+        asyncio.run(ingest_job.run_ingest_job(ingest, None, executor, job_store=store, pipeline=None))
+        (entry,) = store.get(job_id).result["file_results"]
+    return frozenset(entry)
+
+
+def collect_ingest_response_fields(surfaces: IngestSurfaces) -> LiveFields:
+    """The live item fields: the service's ``ItemResult``, what the job result lists and the MCP tools' response model."""
+    return {
+        Surface.COMMAND: frozenset(field.name for field in fields(surfaces.result)),
+        Surface.REST: _job_result_item_fields(surfaces.result),
+        Surface.MCP: leaf_names(surfaces.mcp_response),
     }

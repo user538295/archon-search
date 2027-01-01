@@ -337,7 +337,7 @@ flowchart LR
         - #integration_test — `test_cliOptions_reachRecords` — S6, S11
         - #integration_test — `test_cliRefusals_sameTextAsRest` — S8, S9, S10, S12, S20
 
-- [ ] **BE-13** — Close the S16 parity row and guard the adapters #backend-role
+- [x] **BE-13** — Close the S16 parity row and guard the adapters #backend-role
     - Interface Adapter · 4.0h
     - needs BE-5, FE-3, FE-4 · completes C1
     - Name the service methods in [registry.py](../../../tests/parity/registry.py); add ingest request and result tables to [field_registry.py](../../../tests/parity/field_registry.py) (`--wait` is a transport exemption; the add-collection waiver no longer says MCP records `http`), with their collectors in [field_parity.py](../../../tests/parity/field_parity.py) and live test in [test_field_parity.py](../../../tests/parity/test_field_parity.py); scan the three MCP tools and the route in [test_adapter_thinness.py](../../../tests/test_adapter_thinness.py).

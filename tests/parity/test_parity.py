@@ -79,6 +79,7 @@ from archon_search.key_manager import KeyStore
 from archon_search.server.app import create_app
 from archon_search.services.collections_service import CollectionsService
 from archon_search.services.documents_service import DocumentsService
+from archon_search.services.ingest_service import IngestService
 from archon_search.services.keys_service import KeysService
 from tests._mcp_tools import registered_tools
 from tests.parity.registry import REGISTRY
@@ -721,6 +722,23 @@ def test_patchRow_namesCollectionsService() -> None:
         ("cli", "collection update"),
     }
     assert [claim["waiver"] for claim in row["claims"]] == [None, None, None]
+
+
+def test_registry_s16Row_namesIngestService_noWaiver() -> None:
+    """The S16 row names the two entry points of the ingest service, and its five claims carry no waiver."""
+    row = next(row for row in REGISTRY if row["name"].startswith("S16 "))
+
+    assert row["service_method"] == "IngestService.submit, IngestService.ingest"
+    for method in row["service_method"].split(", "):
+        assert callable(getattr(IngestService, method.partition(".")[2], None))
+    assert {(claim["surface"], claim["identifier"]) for claim in row["claims"]} == {
+        ("rest", "POST /ingest"),
+        ("mcp", "ingest_file"),
+        ("mcp", "ingest_directory"),
+        ("mcp", "ingest_documents"),
+        ("cli", "ingest"),
+    }
+    assert [claim["waiver"] for claim in row["claims"]] == [None] * 5
 
 
 def test_documentsRow_namesDocumentsService() -> None:

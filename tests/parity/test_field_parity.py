@@ -29,6 +29,7 @@ from tests.parity.field_parity import (
     DOCUMENTS_EXPIRING_SURFACES,
     DOCUMENTS_LIST_SURFACES,
     EXPLAIN_SURFACES,
+    INGEST_SURFACES,
     JOBS_CANCEL_SURFACES,
     JOBS_GET_SURFACES,
     JOBS_LIST_SURFACES,
@@ -57,6 +58,9 @@ from tests.parity.field_parity import (
     collect_collections_list_response_fields,
     collect_documents_request_fields,
     collect_documents_response_fields,
+    collect_ingest_mcp_tool_fields,
+    collect_ingest_request_fields,
+    collect_ingest_response_fields,
     collect_jobs_request_fields,
     collect_jobs_response_fields,
     collect_keys_request_fields,
@@ -92,6 +96,10 @@ from tests.parity.field_registry import (
     DOCUMENTS_LIST_TRANSPORT_EXEMPTIONS,
     EXPLAIN_REQUEST_FIELD_MAPPINGS,
     EXPLAIN_RESPONSE_FIELD_MAPPINGS,
+    INGEST_MCP_TOOL_OMISSIONS,
+    INGEST_REQUEST_FIELD_MAPPINGS,
+    INGEST_RESPONSE_FIELD_MAPPINGS,
+    INGEST_TRANSPORT_EXEMPTIONS,
     JOBS_CANCEL_CLI_OPTION_EXEMPTION_REASONS,
     JOBS_CANCEL_REQUEST_FIELD_MAPPINGS,
     JOBS_CANCEL_RESPONSE_FIELD_MAPPINGS,
@@ -1684,6 +1692,28 @@ def test_collectionUpdateFields_matchAcrossInterfaces() -> None:
         assert verify_request(rows, _without(request, Surface.CLI, option), COLLECTION_UPDATE_TRANSPORT_EXEMPTIONS) == [
             FieldParityFinding(_MISSING, Surface.CLI, "default_ttl_seconds")
         ]
+
+
+def test_ingestFields_matchAcrossInterfaces() -> None:
+    """C1: REST, the three MCP tools and the CLI carry the ingest command; REST and MCP report the same items."""
+    rows = INGEST_REQUEST_FIELD_MAPPINGS
+    request = collect_ingest_request_fields(INGEST_SURFACES)
+    response = collect_ingest_response_fields(INGEST_SURFACES)
+
+    assert verify_request(rows, request, INGEST_TRANSPORT_EXEMPTIONS) == []
+    assert verify_response(INGEST_RESPONSE_FIELD_MAPPINGS, response) == []
+    exempt = set(INGEST_TRANSPORT_EXEMPTIONS["cli_options"])
+    assert exempt == {"--wait", "--api-url", "--api-key"}
+    assert exempt <= request[Surface.CLI]
+    # The union above would hide a field one tool lost, so each tool is held to its own set.
+    every_mcp_field = {row["mcp_param"] for row in rows if "mcp_param" in row}
+    for tool in INGEST_SURFACES.mcp_tools:
+        assert collect_ingest_mcp_tool_fields(INGEST_SURFACES, tool) == every_mcp_field - {
+            name for name in every_mcp_field if name.startswith(INGEST_MCP_TOOL_OMISSIONS[tool])
+        }
+    assert verify_request(rows, _without(request, Surface.CLI, "--scope"), INGEST_TRANSPORT_EXEMPTIONS) == [
+        FieldParityFinding(_MISSING, Surface.CLI, "chunk_scopes")
+    ]
 
 
 def test_documentsListFields_matchAcrossInterfaces() -> None:
