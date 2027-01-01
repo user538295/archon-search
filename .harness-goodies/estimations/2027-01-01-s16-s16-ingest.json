@@ -1,0 +1,323 @@
+{
+  "version": 1,
+  "id": "S16",
+  "name": "S16 Ingest",
+  "description": "Ingest moves onto one service behind a REST job and a waiting MCP call: prepared text on MCP and CLI, folder patterns and expiry and tag options everywhere, shared limits, a required MCP collection, each skipped item with its reason, and an mcp origin mark.",
+  "effort": "A new service with two entry points, a moved job task and wider server port, a new MCP tool, CLI options and exit codes, new error kinds, pipeline result changes, retry options, cancellation and slot risks, many existing tests to update, parity guards and wide docs. No migration.",
+  "status": "in-progress",
+  "storyPoints": 20,
+  "updatedStoryPoints": null,
+  "estimatedAt": "2027-01-01",
+  "estimatedBy": {
+    "harness": "omp",
+    "models": [
+      "anthropic/claude-sonnet-5-6",
+      "openai-codex/gpt-5.6-luna"
+    ]
+  },
+  "updatedBy": null,
+  "plan": {
+    "phases": 7,
+    "tasks": 26,
+    "estimatedHours": 138.0
+  },
+  "git": {
+    "commits": 8,
+    "linesAdded": 3738,
+    "linesRemoved": 576
+  },
+  "usage": {
+    "matchedBy": "prompt",
+    "sessions": 5,
+    "agentTimeMinutes": 199,
+    "tokens": {
+      "input": 315581,
+      "output": 1712287,
+      "reasoning": 924052,
+      "cacheRead": 296873383,
+      "cacheWrite": 9459571,
+      "total": 308360822
+    },
+    "costUsd": 128.37
+  },
+  "sources": {
+    "docs": [
+      "Documentation/Backlog/interface-parity/15_ingest-brief.md",
+      "Documentation/Backlog/interface-parity/15_ingest-team-plan.md",
+      "Documentation/Backlog/interface-parity/15_ingest-tasks.md"
+    ],
+    "files": [
+      "tests/services/test_service_error.py",
+      "tests/test_sanitized_wire_text_docs.py",
+      "archon_search/_types.py",
+      "archon_search/constants.py",
+      "archon_search/pipeline.py",
+      "archon_search/server/mcp_schemas.py",
+      "tests/server/openapi_snapshot.json",
+      "tests/contract/openapi_snapshot.json",
+      "tests/test_types_ingested_by.py",
+      "tests/pipeline/test_pipeline_ingest.py",
+      "tests/pipeline/test_pipeline_size_guard_be3.py",
+      "tests/test_mcp_schemas.py",
+      "tests/server/test_mcp_error_responses.py",
+      "tests/server/test_mcp_ingest_file_too_large_be5.py",
+      "tests/server/test_no_internal_error_leak_mcp.py",
+      "archon_search/services/container.py",
+      "archon_search/services/validators.py",
+      "tests/test_adapter_thinness.py",
+      "archon_search/server/routes_jobs.py",
+      "archon_search/services/collections_service.py",
+      "tests/services/test_collections_service_update.py",
+      "archon_search/services/service_error.py",
+      "archon_search/server/mcp.py",
+      "archon_search/store.py",
+      "tests/parity/registry.py",
+      "tests/test_mcp_tool_count_docs.py",
+      "tests/test_readme_contract.py",
+      "tests/test_mcp_export.py",
+      "tests/server/test_mcp_explain.py",
+      "tests/server/test_mcp_update_collection.py",
+      "tests/integration/test_mcp_slice1_be3.py",
+      "tests/integration/test_collection_info_e2e.py",
+      "tests/smoke/test_job_resume_cancel.py",
+      "archon_search/_path_safety.py",
+      "archon_search/server/mcp_disconnect.py",
+      "tests/server/test_mcp_ingest_503.py",
+      "tests/server/test_mcp_ingest_stage_timings.py",
+      "tests/server/test_mcp_embedder_dispatch.py",
+      "tests/test_no_wire_str_exc.py",
+      "tests/test_mcp.py",
+      "tests/server/test_ingest_non_admin_paths.py",
+      "tests/server/test_ingest_path_scope.py",
+      "tests/integration/test_reserved_folder_names.py",
+      "tests/server/test_ingest_too_many_files.py",
+      "tests/test_e2a_be5_mcp_ingest_ttl.py",
+      "tests/integration/test_mcp_error_result_schema.py",
+      "tests/integration/test_mcp_add_collection.py",
+      "archon_search/server/app.py",
+      "archon_search/sync.py",
+      "tests/_fastmcp_stub.py",
+      "tests/_mcp_tools.py",
+      "tests/test_sync.py",
+      "tests/_uvicorn_server.py",
+      "archon_search/server/routes_collections.py",
+      "archon_search/server/routes_graph.py",
+      "archon_search/server/routes_sync.py",
+      "archon_search/server/_collection_job.py",
+      "archon_search/server/routes_export.py",
+      "tests/test_layer_import_boundary.py",
+      "tests/server/test_csp120_be3_sync_route.py",
+      "tests/integration/test_be2_rebuild_route.py",
+      "tests/test_routes_collections.py",
+      "archon_search/server/_ingest_lock.py",
+      "archon_search/services/collection_registry_service.py",
+      "tests/test_routes_ingest_503.py",
+      "archon_search/services/collection_runtime.py",
+      "archon_search/server/_collection_runtime.py",
+      "tests/services/test_collection_registry_service.py",
+      "tests/integration/test_rest_add_collection.py",
+      "tests/test_routes_jobs.py",
+      "tests/server/test_collection_runtime.py",
+      "tests/server/test_ingest_concurrency_cap.py",
+      "tests/test_no_internal_error_leak_jobs.py",
+      "tests/integration/test_be20_whole_row_writers.py",
+      "tests/test_routes_e2e.py",
+      "tests/test_store_lock.py",
+      "tests/server/test_openapi_schema.py",
+      "archon_search/types.py",
+      "archon_search/jobs/store.py",
+      "archon_search/jobs/maintenance_loop.py",
+      "tsp_contract/15_ingest-c3-rest-ingest.openapi.yaml",
+      "tests/integration/test_e0d_t1_rest_cli_dir_e2e.py",
+      "archon_search/cli/ingest.py",
+      "archon_search/cli/_helpers.py",
+      "tests/cli/test_ingest_fe5.py",
+      "tests/test_cli_260_connection_refused_ux.py",
+      "tests/cli/test_config_cmd.py",
+      "tests/parity/field_registry.py",
+      "tests/parity/field_parity.py",
+      "tests/parity/test_field_parity.py",
+      "tsp_contract/15_ingest-c1-ingest-service.tsp",
+      "tsp_contract/15_ingest-c2-ingest-job-runtime.tsp",
+      "tsp_contract/15_ingest-c3-rest-ingest.tsp",
+      "tsp_contract/15_ingest-c4-mcp-ingest-tools.tsp",
+      "tsp_contract/15_ingest-c5-cli-ingest.tsp",
+      "archon-search.toml.example"
+    ],
+    "commits": [
+      "dcefc8da02c029467b2e857420e7804db50083de",
+      "b312475e44bf11c6341009fbc1c2041774a39367",
+      "9fe9a00b68b6f88fd0d3841f7ad80496c1eb9c2b",
+      "f841de4a14435ee8e28294d2c7be9bf11b0e9d4a",
+      "b5014139ee502e763503e7ad05cdefe91b955c06",
+      "6f175984755023a0103386712ab39058becff022",
+      "ab3617b43377155354ada7cbed67105b33e56464",
+      "cfcb7b53074b0f8b9b3c45ac417e1703be375797"
+    ],
+    "sessions": [
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2cd88-0f62-7511-baa2-ab279bc3482b",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2026-12-31T19-16-15-842Z_01a2cd88-0f62-7511-baa2-ab279bc3482b.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2026-12-31_19-16-15_01a2cd88-0f62-7511-baa2-ab279bc3482b.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T07:27:55+00:00",
+            "text": "[IMPORTANT: User invoked the \"feature-refinement\" skill; fol",
+            "reason": "before prompt 2",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2027-01-01T07:32:32+00:00",
+            "text": "1A, 2A, 3A",
+            "reason": "writes Documentation/Backlog/interface-parity/15_ingest-brief.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 5,
+        "tokens": {
+          "input": 10409,
+          "output": 60363,
+          "reasoning": 25529,
+          "cacheRead": 3468936,
+          "cacheWrite": 338976,
+          "total": 3878684
+        },
+        "costUsd": 1.05
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2d031-6a4c-7715-9ef7-35c6d0b3522d",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T07-40-29-132Z_01a2d031-6a4c-7715-9ef7-35c6d0b3522d.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_07-40-29_01a2d031-6a4c-7715-9ef7-35c6d0b3522d.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T07:40:47+00:00",
+            "text": "[IMPORTANT: User invoked the \"plan-maker-for-team\" skill; fo",
+            "reason": "writes Documentation/Backlog/interface-parity/15_ingest-team-plan.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 47,
+        "tokens": {
+          "input": 42119,
+          "output": 715154,
+          "reasoning": 418065,
+          "cacheRead": 119268418,
+          "cacheWrite": 4099216,
+          "total": 124124907
+        },
+        "costUsd": 54.32
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-haiku-5-5",
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2d060-f3b9-70c0-bc72-12f0681d320a",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T08-32-24-505Z_01a2d060-f3b9-70c0-bc72-12f0681d320a.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_08-32-24_01a2d060-f3b9-70c0-bc72-12f0681d320a.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T08:32:32+00:00",
+            "text": "/create-tasks Documentation/Backlog/interface-parity/15_inge",
+            "reason": "names Documentation/Backlog/interface-parity/15_ingest-team-plan.md; writes Documentation/Backlog/interface-parity/15_ingest-tasks.md",
+            "share": 1.0
+          },
+          {
+            "number": 2,
+            "at": "2027-01-01T09:06:41+00:00",
+            "text": "A",
+            "reason": "follows prompt 1",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 22,
+        "tokens": {
+          "input": 15740,
+          "output": 276306,
+          "reasoning": 161322,
+          "cacheRead": 56690256,
+          "cacheWrite": 1703361,
+          "total": 58685663
+        },
+        "costUsd": 23.57
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-opus-5-5",
+          "anthropic/claude-sonnet-5-6",
+          "openai-codex/gpt-5.6-luna"
+        ],
+        "id": "01a2d085-1c50-7206-be51-f504a9cb89f9",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T09-11-54-192Z_01a2d085-1c50-7206-be51-f504a9cb89f9.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_09-11-54_01a2d085-1c50-7206-be51-f504a9cb89f9.md",
+        "prompts": [
+          {
+            "number": 1,
+            "at": "2027-01-01T09:11:56+00:00",
+            "text": "/implement all Documentation/Backlog/interface-parity/15_ing",
+            "reason": "names Documentation/Backlog/interface-parity/15_ingest-tasks.md",
+            "share": 1.0
+          }
+        ],
+        "agentTimeMinutes": 125,
+        "tokens": {
+          "input": 246876,
+          "output": 658425,
+          "reasoning": 317850,
+          "cacheRead": 117177806,
+          "cacheWrite": 3259763,
+          "total": 121342870
+        },
+        "costUsd": 49.15
+      },
+      {
+        "harness": "omp",
+        "models": [
+          "anthropic/claude-sonnet-5-6"
+        ],
+        "id": "01a2d080-e93a-7652-a83d-16f407e063fe",
+        "path": "/Users/manczg/.omp/agent/sessions/-Documents-development-archon-search/2027-01-01T09-07-18-970Z_01a2d080-e93a-7652-a83d-16f407e063fe.jsonl",
+        "log": "/Users/manczg/.omp/agent/prompt-logs/archon-search-8daeee78061f/session_2027-01-01_09-07-18_01a2d080-e93a-7652-a83d-16f407e063fe.md",
+        "prompts": [
+          {
+            "number": 2,
+            "at": "2027-01-01T11:01:21+00:00",
+            "text": "## Commit Request The user ran `/commit` with: this feature",
+            "reason": "names Documentation/Backlog/interface-parity/15_ingest-brief.md, Documentation/Backlog/interface-parity/15_ingest-team-plan.md",
+            "share": 0.5
+          }
+        ],
+        "agentTimeMinutes": 0,
+        "tokens": {
+          "input": 437,
+          "output": 2039,
+          "reasoning": 1286,
+          "cacheRead": 267967,
+          "cacheWrite": 58255,
+          "total": 328698
+        },
+        "costUsd": 0.28
+      }
+    ]
+  }
+}
