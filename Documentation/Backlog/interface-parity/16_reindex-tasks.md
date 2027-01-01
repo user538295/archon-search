@@ -155,7 +155,7 @@ flowchart LR
         - #unit_test — `test_createUnderLock_refusalOrder_busyAndNotVisible`
         - #unit_test — `test_createUnderLock_pointerWriteFailure_bestEffortAndFatal`
 
-- [ ] **BE-3** — Add `start_task` to the `CollectionRuntime` port and its server side #backend-role
+- [x] **BE-3** — Add `start_task` to the `CollectionRuntime` port and its server side #backend-role
     - Use Case (with Interface Adapter) · 3.0h
     - needs K1 · completes C2
     - [collection_runtime.py](../../../archon_search/services/collection_runtime.py) and [_collection_runtime.py](../../../archon_search/server/_collection_runtime.py); the `slot` of `TrackTask` becomes optional. The end callback is attached to the task, so it also runs when the task is cancelled before its first step.

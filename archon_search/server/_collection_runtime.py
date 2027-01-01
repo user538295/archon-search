@@ -1,4 +1,4 @@
-"""The server's implementation of the port through which ingests and collection deletes reach this process
+"""The server's implementation of the port through which ingests, collection deletes and job tasks reach this process
 (:class:`~archon_search.services.collection_runtime.CollectionRuntime`).
 
 The task tracking lives in the jobs route module, which this module may not import: the composition root (``app.py``)
@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Coroutine, Generator, Sequence
+from collections.abc import Callable, Coroutine, Generator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -41,8 +41,8 @@ _INGEST_SERVICE_STATE = (
 
 
 class TrackTask(Protocol):
-    def __call__[T](self, work: Coroutine[Any, Any, T], *, slot: IngestSlot) -> asyncio.Task[T]:
-        """Run *work* as a tracked task that owns *slot* until it ends; return the task."""
+    def __call__[T](self, work: Coroutine[Any, Any, T], *, slot: IngestSlot | None = None) -> asyncio.Task[T]:
+        """Run *work* as a tracked task that owns *slot*, if given, until it ends; return the task."""
 
 
 @dataclass
@@ -141,6 +141,11 @@ class ServerCollectionRuntime:
     ) -> None:
         task = self._track(work, slot=slot)
         task.add_done_callback(lambda _task: ingest.release_unstarted())
+
+    def start_task(self, job_id: str, work: Coroutine[Any, Any, object], *, on_end: Callable[[], None]) -> None:
+        task = self._track(work)
+        task.set_name(f"job-{job_id}")  # what asyncio's own error logs show
+        task.add_done_callback(lambda _task: on_end())
 
     def watch(self, collection: str, resolved_path: str) -> bool:
         manager = self._app_state.watcher_manager

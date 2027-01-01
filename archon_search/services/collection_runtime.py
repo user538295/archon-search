@@ -1,12 +1,12 @@
-"""The port through which ingest jobs and collection deletes reach the server process: ingest slots, the ingest job
-task, task tracking and the filesystem watcher.
+"""The port through which ingest jobs, collection deletes and job tasks reach the server process: ingest slots, the
+ingest job task, task tracking and the filesystem watcher.
 
 ``services/`` imports nothing from ``server/``, so the application layer declares what it needs here and the server
 package implements it.
 """
 from __future__ import annotations
 
-from collections.abc import Coroutine, Generator
+from collections.abc import Callable, Coroutine, Generator
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -67,7 +67,7 @@ class PendingIngest(Protocol):
 
 
 class CollectionRuntime(Protocol):
-    """What an ingest job, an add and a delete need from the server process."""
+    """What an ingest job, an add, a delete and a job task need from the server process."""
 
     def reserve_ingest_slot(self) -> IngestSlot | None:
         """A slot, or ``None`` while ``[ingest].max_concurrent_tasks`` ingest jobs run."""
@@ -81,6 +81,15 @@ class CollectionRuntime(Protocol):
         ``release_unstarted`` is called.
 
         If it raises, *work* never runs: the caller closes it and releases *slot*.
+        """
+
+    def start_task(self, job_id: str, work: Coroutine[Any, Any, object], *, on_end: Callable[[], None]) -> None:
+        """Run *work*, the body of job *job_id*, as a tracked task.
+
+        *on_end* is called once when the task has ended, however it ended: also when it was cancelled before its first
+        step, so that *work* never ran.
+
+        If it raises, *work* never runs and *on_end* is not called: the caller closes *work* and fails the job.
         """
 
     def run_ingest(

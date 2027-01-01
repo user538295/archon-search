@@ -1,8 +1,10 @@
-"""The server's collection runtime port: the held lock, the job and the slot when the ingest never starts."""
+"""The server's collection runtime port: the held lock, the job and the slot when the ingest never starts, and the end
+callback of a job task."""
 from __future__ import annotations
 
 import asyncio
 import functools
+import inspect
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -20,6 +22,67 @@ from archon_search.services.collection_runtime import (
 )
 from archon_search.services.ingest_command import IngestCommand, ResolvedIngest
 from archon_search.types import JobStatus
+
+
+def _tracking_runtime() -> tuple[ServerCollectionRuntime, State]:
+    state = State()
+    state._background_tasks = set()
+    return ServerCollectionRuntime(state, track=functools.partial(_track_background_task, state)), state
+
+
+@pytest.mark.parametrize("ending", ["done", "raised", "cancelled", "unstarted"])
+async def test_startTask_callbackOnce_doneRaisedCancelledUnstarted(ending: str) -> None:
+    runtime, state = _tracking_runtime()
+    waiting = asyncio.Event()
+    ran: list[str] = []
+    ended: list[str] = []
+
+    async def _work() -> None:
+        ran.append("ran")
+        if ending == "raised":
+            raise RuntimeError("boom")
+        if ending == "cancelled":
+            waiting.set()
+            await asyncio.Event().wait()
+
+    runtime.start_task("job-1", _work(), on_end=lambda: ended.append("ended"))
+    (task,) = state._background_tasks
+    if ending == "cancelled":
+        await waiting.wait()
+    assert ended == []
+    if ending in ("cancelled", "unstarted"):
+        task.cancel()
+    await asyncio.wait([task])
+    await asyncio.sleep(0)
+
+    assert ran == ([] if ending == "unstarted" else ["ran"])
+    assert ended == ["ended"]
+    assert not state._background_tasks
+    if ending == "raised":
+        assert isinstance(task.exception(), RuntimeError)
+    else:
+        assert task.cancelled() == (ending != "done")
+
+
+async def test_startTask_startRaises_workNeverRuns() -> None:
+    def _track(*_args: Any, **_kwargs: Any) -> Any:
+        raise RuntimeError("no task")
+
+    runtime = ServerCollectionRuntime(State(), track=_track)
+    ran: list[str] = []
+    ended: list[str] = []
+
+    async def _work() -> None:
+        ran.append("ran")
+
+    work = _work()
+    with pytest.raises(RuntimeError, match="no task"):
+        runtime.start_task("job-1", work, on_end=lambda: ended.append("ended"))
+    await asyncio.sleep(0)
+
+    assert inspect.getcoroutinestate(work) == inspect.CORO_CREATED  # still the caller's to close
+    work.close()
+    assert ran == ended == []
 
 
 async def _awaiting(pending: PendingIngest) -> IngestOutcome:

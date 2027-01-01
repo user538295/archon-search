@@ -523,6 +523,9 @@ class _Runtime:
         task.add_done_callback(lambda _: slot.release())
         self.tasks.append(task)
 
+    def start_task(self, job_id: str, work: Coroutine[Any, Any, object], *, on_end: Callable[[], None]) -> None:
+        raise AssertionError("an add and a delete start no job task")
+
     def run_ingest(self, ingest: JobIngest, lock: asyncio.Lock, *, collect_files: bool = False) -> PendingIngest:
         assert collect_files, "an add records the files its ingest read"
         return _Pending(functools.partial(self._ingest, ingest, lock))
