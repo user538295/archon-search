@@ -124,7 +124,7 @@ Rows of one document that disagree keep the earliest expiry date.
 > **Releasable**: after this phase.
 
 #### Task 2.1 — End to end and manual check
-- [ ] **File**: [tests/integration/test_reread_retention_e2e.py](../../tests/integration/test_reread_retention_e2e.py), [tests/integration/test_reread_retention_manual_checklist.md](../../tests/integration/test_reread_retention_manual_checklist.md)
+- [x] **File**: [tests/integration/test_reread_retention_e2e.py](../../tests/integration/test_reread_retention_e2e.py), [tests/integration/test_reread_retention_manual_checklist.md](../../tests/integration/test_reread_retention_manual_checklist.md)
 - **Estimate** · 4.0h
 - **Depends on**: Task 1.3
 - **Description**:
