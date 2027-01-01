@@ -368,6 +368,21 @@ def _seed_corpus(
     assert doc_count > 0, "corpus pre-seed produced doc_count == 0 — fixture misconfiguration"
 
 
+def _wait_for_job(server: SmokeServer, job_id: str) -> dict:
+    """Poll ``GET /jobs/{job_id}`` until the job reaches a terminal status; return its body."""
+    deadline = time.monotonic() + _JOB_POLL_TIMEOUT_S
+    while True:
+        response = httpx.get(
+            f"{server.base_url}/jobs/{job_id}", headers={"Authorization": f"Bearer {server.api_key}"}, timeout=5
+        )
+        assert response.status_code == 200, response.text
+        job = response.json()
+        if job["status"] in _TERMINAL_JOB_STATUSES:
+            return job
+        assert time.monotonic() < deadline, job
+        time.sleep(_POLL_INTERVAL_S)
+
+
 @pytest.fixture(scope="session")
 def smoke_server(tmp_path_factory, smoke_fake_llm) -> Iterator[SmokeServer]:
     """Start a real ``archon-search serve`` subprocess, seed it, yield a handle.

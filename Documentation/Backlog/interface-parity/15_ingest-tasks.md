@@ -357,7 +357,7 @@ flowchart LR
         - #e2e_test — `test_e2e_preparedText_noFileOnServer_searchable` — CLI and MCP (S44)
         - #manual_test — Container without a mount — CLI `--documents` and MCP `ingest_documents` load and are searchable; `--path` of a host file fails
 
-- [ ] **T-6** — Real-server smoke, and a manual pass with a real agent and terminal #tester-role
+- [x] **T-6** — Real-server smoke, and a manual pass with a real agent and terminal #tester-role
     - — · 4.0h
     - needs T-5 · completes S1, S2, S3
     - New `test_ingest.py` in [tests/smoke](../../../tests/smoke), with its own collection names; add it to the smoke list in [CLAUDE.md](../../../tests/CLAUDE.md) and [200_testing_strategy.md](../../Architecture/200_testing_strategy.md).
