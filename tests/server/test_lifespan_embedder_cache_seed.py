@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from archon_search.config import SearchConfig
 from archon_search.embedder import Embedder
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.model_validation import ModelValidationResult
 from archon_search.server import app as app_module
 from archon_search.server.app import create_app
@@ -29,6 +30,7 @@ def _offline_store_and_validation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(app_module, "validate_models_async", AsyncMock(return_value=validation_ok))
     monkeypatch.setattr(SearchStore, "connect", AsyncMock())
     monkeypatch.setattr(SearchStore, "_run_startup_migrations", AsyncMock())
+    monkeypatch.setattr(ModelSwitchStore, "settle_interrupted_switches", AsyncMock(return_value=[]))
     monkeypatch.setattr(SearchStore, "disconnect", AsyncMock())
     monkeypatch.setattr(SearchStore, "ping", AsyncMock(return_value=True))
 

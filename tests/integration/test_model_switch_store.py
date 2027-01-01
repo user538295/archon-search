@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pyarrow as pa
 import pytest
-from lancedb.table import AsyncTags
+from lancedb.table import AsyncTable, AsyncTags
 
 from archon_search.collection_meta import CollectionMeta
 from archon_search.model_switch_store import SWITCH_TAG_PREFIX, Promotion
@@ -417,3 +417,52 @@ async def test_readChunkTexts_closedEarly_dropsItsTag(store: SearchStore) -> Non
         assert len(await _tags(store)) == 1
 
     assert await _tags(store) == []
+
+
+async def test_settleInterruptedSwitches_pointerRowsOnly_oneFailureDoesNotStopTheOthers(
+    store: SearchStore, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A row with a reindex pointer is settled: a stale tag of a landed switch is reported, an unfinished switch is
+    restored, and a restore that fails quarantines only its own collection. A row without a pointer is not opened."""
+
+    async def killed(*_args: object) -> None:
+        raise KeyboardInterrupt
+
+    names = ["broken", "landed", "unfinished", "nopointer"]
+    for name in names:
+        await store.ensure_collection(name, embedding_dim=4)
+        await (await store._require_connected().open_table(name)).add([_row("a-0", "alpha first")])
+        await store.update_collection_meta(CollectionMeta(name=name, reindex_job_id=_JOB, chunk_count=1))
+    for name in ["broken", "unfinished", "nopointer"]:
+        with monkeypatch.context() as patched:
+            patched.setattr(store.model_switch, "_write_promoted_row", killed)
+            with pytest.raises(KeyboardInterrupt):
+                await store.model_switch.switch_model(name, *_vectors("a-0"), _promotion())
+    # "landed": a switch whose tag was never dropped, and a later job's pointer on the row.
+    table = await store._require_connected().open_table("landed")
+    await table.tags.create(SWITCH_TAG_PREFIX + "earlier-job", await table.version())
+    await table.add([_row("b-0", "bravo second")])
+    await store.update_collection_meta(CollectionMeta(name="nopointer", chunk_count=1))
+
+    restore = AsyncTable.restore
+
+    async def fail_broken(self: AsyncTable, *args: object) -> None:
+        if self.name == "broken":
+            raise OSError("disk full")
+        await restore(self, *args)
+
+    monkeypatch.setattr(AsyncTable, "restore", fail_broken)
+
+    caplog.clear()
+
+    assert await store.model_switch.settle_interrupted_switches() == ["landed"]
+
+    assert len([r for r in caplog.records if r.exc_info and "'broken'" in r.getMessage()]) == 1  # one traceback
+
+    async def vectors(name: str) -> list[list[float]]:
+        opened = await store._require_connected().open_table(name)
+        return [row["vector"] for row in (await opened.query().to_arrow()).to_pylist()]
+
+    assert [store.model_switch.is_quarantined(name) for name in names] == [True, False, False, False]
+    assert await vectors("unfinished") == [_OLD]
+    assert await vectors("nopointer") == [_NEW]

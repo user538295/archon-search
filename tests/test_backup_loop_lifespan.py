@@ -10,6 +10,7 @@ from archon_search.config import SearchConfig
 from archon_search.jobs.backup_loop import BackupLoop
 from archon_search.jobs.scheduler import JobScheduler
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 from archon_search.store import SearchStore
 from archon_search.types import ExportJob, ImportJob
@@ -41,6 +42,7 @@ def test_backup_loop_stored_on_app_state(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -59,6 +61,7 @@ def test_backup_loop_is_running_as_background_task(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -80,6 +83,7 @@ def test_backup_loop_cancelled_on_shutdown(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -99,6 +103,7 @@ def test_backup_loop_disabled_when_interval_zero(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)

@@ -58,7 +58,8 @@ _DESCRIPTION_JOB_TYPE = "description"
 _INGEST_FAMILY_JOB_TYPES = {_INGEST_JOB_TYPE, JobKind.sync.value}
 #: Wire-facing ``error`` (served by GET /jobs) of a job loaded ``RUNNING`` / ``CANCELLING``: the previous process died
 #: while it ran — except a ``CANCELLING`` job whose cancel landed while it was still ``PENDING``
-#: (``IngestJob.cancelled_before_start``), which never ran and loads ``CANCELLED``. For an ingest-family job it arms
+#: (``IngestJob.cancelled_before_start``), which never ran and loads ``CANCELLED``, and a model-change reindex job, which
+#: the server startup ends (``JobStore.interrupted_model_changes``). For an ingest-family job it arms
 #: the crash-loop guard, and ``MaintenanceLoop`` never retries such an ingest — re-running it could re-enter the
 #: workload that killed the process.
 PROCESS_RESTART_ERROR = "process_restart"
@@ -210,6 +211,7 @@ class JobStore:
         self._lock = threading.Lock()
         self._jobs: dict[str, IngestJob] = {}
         self._crashed_ingest_on_load = False
+        self._interrupted_model_changes: set[str] = set()
         changed = self._load()
         if changed:
             self._write_atomic()
@@ -229,6 +231,16 @@ class JobStore:
         that killed the process.
         """
         return self._crashed_ingest_on_load
+
+    @property
+    def interrupted_model_changes(self) -> frozenset[str]:
+        """The ids of the model-change reindex jobs that loading this store found ``RUNNING`` or ``CANCELLING``.
+
+        Only the collection's row tells whether such a job's switch landed, so the load leaves them as they are: the
+        server startup ends each one (``ReindexService.reconcile_interrupted``). A start that dies before that finds
+        them again.
+        """
+        return frozenset(self._interrupted_model_changes)
 
     def create(
         self,
@@ -663,6 +675,8 @@ class JobStore:
                     # task would have — no crash marker, no guard (a job still PENDING at load arms none either).
                     job = dataclasses.replace(job, status=JobStatus.CANCELLED, updated_at=_now_iso())
                     modified = True
+                elif isinstance(job, ReindexJob) and job.target_embedding_model and job.status in _CRASH_STATUSES:
+                    self._interrupted_model_changes.add(job.job_id)
                 elif job.status in _CRASH_STATUSES:
                     job = dataclasses.replace(
                         job,
@@ -704,6 +718,7 @@ class JobStore:
             logger.error("JobStore: corrupt jobs file %s — resetting (%s)", self._path, exc)
             self._jobs = {}
             self._crashed_ingest_on_load = False
+            self._interrupted_model_changes.clear()
             return False
 
     def _write_atomic(self) -> None:

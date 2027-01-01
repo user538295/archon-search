@@ -26,7 +26,7 @@ from archon_search.embedder_cache import (
     EMBEDDER_NOT_READY_DETAIL,
     EmbedderNotReadyError,
 )
-from archon_search.jobs.store import may_write_collection
+from archon_search.jobs.store import PROCESS_RESTART_ERROR, may_write_collection
 from archon_search.model_switch_store import Promotion
 from archon_search.services.collection_job import (
     MetaJobPointer,
@@ -47,7 +47,7 @@ from archon_search.services.service_error import (
 )
 from archon_search.store import ReindexResult, StoreQuarantinedError
 from archon_search.sync import configured_collection_paths
-from archon_search.types import JobStatus, is_base_ingest
+from archon_search.types import JobStatus, ReindexJob, is_base_ingest
 
 if TYPE_CHECKING:
     import numpy as np
@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from archon_search.services.authz import AuthIdentity
     from archon_search.services.collection_runtime import CollectionRuntime
     from archon_search.store import SearchStore
-    from archon_search.types import IngestJob, MetadataReindexJob, ReindexJob
+    from archon_search.types import IngestJob, MetadataReindexJob
 
 logger = logging.getLogger(__name__)
 
@@ -451,6 +451,37 @@ class ReindexService:
                 asyncio.current_task().uncancel()
         landed = switch.result()
         tally.switch_open = False
+        return landed
+
+    async def reconcile_interrupted(self) -> list[str]:
+        """End every model-change job that this start found interrupted: ``DONE`` when its switch had landed (its target
+        model is in use and nothing is pending), else ``FAILED`` with ``process_restart``, also when the collection is
+        quarantined or gone or cannot be read. Returns the collections of the landed ones: their full-text index may not
+        cover the switched rows.
+
+        Server startup only, after ``ModelSwitchStore.settle_interrupted_switches`` and before the watcher and the
+        startup sync, which would read a folder again for a model the indexing state does not name.
+        """
+        landed: list[str] = []
+        for job_id in self._job_store.interrupted_model_changes:
+            job = self._job_store.get(job_id)
+            assert isinstance(job, ReindexJob)
+            try:
+                if not self._search_store.model_switch.is_quarantined(job.collection):
+                    meta = await self._search_store.get_collection_meta(job.collection, job.namespace)
+                    if (
+                        meta is not None
+                        and meta.pending_embedding_model is None
+                        and meta.active_embedding_model == job.target_embedding_model
+                    ):
+                        self._record_switched(job, meta.doc_count)
+                        landed.append(job.collection)
+                        continue
+            except Exception:
+                logger.exception("%s: could not reconcile job %s", _REINDEX_LOG_CONTEXT, job_id)
+            persist_job_status(
+                self._job_store, job_id, JobStatus.FAILED, context=_REINDEX_LOG_CONTEXT, error=PROCESS_RESTART_ERROR
+            )
         return landed
 
     def _record_switched(self, job: ReindexJob, documents: int) -> None:

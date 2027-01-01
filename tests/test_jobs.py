@@ -69,13 +69,12 @@ def test_job_store_crash_recovery_preserves_reindex_job_subclass(tmp_path):
     path = tmp_path / "jobs.json"
     store1 = JobStore(path)
     kwargs = {**_base_kwargs(), "status": JobStatus.RUNNING}
-    job = ReindexJob(**kwargs, target_embedding_model="model-X")
+    job = ReindexJob(**kwargs)  # a re-read: a model change waits for the server startup instead
     store1.create_job(job)
     # Simulate crash: create new store from same file
     store2 = JobStore(path)
     loaded = store2.get(job.job_id)
     assert isinstance(loaded, ReindexJob)
-    assert loaded.target_embedding_model == "model-X"
     assert loaded.status == JobStatus.FAILED  # crash recovery applied
 
 

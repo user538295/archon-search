@@ -31,6 +31,7 @@ from archon_search.jobs.maintenance_loop import (
     RebuildState,
     _SourcePathDocIds,
 )
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.store import FTSIndexNotFoundError
 
 
@@ -549,6 +550,7 @@ def test_maintenance_loop_lifespan(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)

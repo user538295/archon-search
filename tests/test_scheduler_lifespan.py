@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 from archon_search.config import SearchConfig
 from archon_search.jobs.scheduler import JobScheduler
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 from archon_search.store import SearchStore
 from archon_search.types import ExportJob, ImportJob
@@ -32,6 +33,7 @@ def _store_patches():
     return (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     )
 
@@ -55,6 +57,7 @@ def test_scheduler_starts_with_app(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -83,6 +86,7 @@ def test_scheduler_cancelled_on_shutdown(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -104,6 +108,7 @@ def test_create_app_without_scheduler_sets_none(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)

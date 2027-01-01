@@ -8,6 +8,7 @@ from fastapi import FastAPI
 
 from archon_search.config import SearchConfig
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 from archon_search.sync import path_to_collection_name
 
@@ -214,12 +215,17 @@ async def test_lifespan_calls_startup_migrations(config: SearchConfig, job_store
     async def fake_run_startup_migrations(self: SearchStore) -> None:  # type: ignore[override]
         call_order.append("_run_startup_migrations")
 
+    async def fake_settle(self: ModelSwitchStore) -> list[str]:
+        call_order.append("settle")
+        return []
+
     async def fake_disconnect(self: SearchStore) -> None:  # type: ignore[override]
         call_order.append("disconnect")
 
     with (
         patch.object(SearchStore, "connect", new=fake_connect),
         patch.object(SearchStore, "_run_startup_migrations", new=fake_run_startup_migrations),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=fake_settle),
         patch.object(SearchStore, "disconnect", new=fake_disconnect),
     ):
         app = create_app(config, job_store)
@@ -230,7 +236,8 @@ async def test_lifespan_calls_startup_migrations(config: SearchConfig, job_store
 
         assert "connect" in call_order
         assert "_run_startup_migrations" in call_order
-        assert call_order.index("connect") < call_order.index("_run_startup_migrations")
+        # A switch is settled before the migrations: a restore after them would drop the columns they added.
+        assert call_order.index("connect") < call_order.index("settle") < call_order.index("_run_startup_migrations")
 
 
 # ---------------------------------------------------------------------------
@@ -276,6 +283,7 @@ def test_create_app_empty_namespaces_no_error(tmp_path: Path, job_store: JobStor
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)
@@ -303,6 +311,7 @@ def test_health_endpoint_unauthenticated_200(tmp_path: Path, job_store: JobStore
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)
@@ -334,6 +343,7 @@ def _make_test_client(tmp_path: Path, job_store: JobStore):  # type: ignore[no-u
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)
@@ -352,6 +362,7 @@ def test_health_has_request_id(tmp_path: Path, job_store: JobStore) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)
@@ -372,6 +383,7 @@ def test_401_has_request_id(tmp_path: Path, job_store: JobStore) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)
@@ -393,6 +405,7 @@ def test_options_preflight_has_request_id(tmp_path: Path, job_store: JobStore) -
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)
@@ -441,6 +454,7 @@ async def test_embedder_cache_in_app_state(config: SearchConfig, job_store: JobS
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[])),
     ):
@@ -478,6 +492,7 @@ async def test_eager_load_embedders_false_preloads_only_the_default_model(
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[pinned_meta])),
     ):
@@ -519,6 +534,7 @@ async def test_eager_load_embedders_true_preloads_collection_models(tmp_path: Pa
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[fake_meta])),
         patch.object(EmbedderCache, "preload", new=fake_preload),
@@ -561,6 +577,7 @@ async def test_eager_load_embedders_preloads_default_model(tmp_path: Path, job_s
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(
             SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[default_model_meta])
@@ -602,6 +619,7 @@ async def test_eager_load_warns_when_models_exceed_cache_size(
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[fake_meta, other_meta])),
         patch.object(EmbedderCache, "preload", new=AsyncMock(return_value=[])),
@@ -639,6 +657,7 @@ async def test_eager_load_does_not_warn_when_models_exactly_fill_cache(
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[fake_meta])),
         patch.object(EmbedderCache, "preload", new=AsyncMock(return_value=[])),
@@ -693,6 +712,7 @@ async def test_warmup_does_not_block_lifespan_startup(tmp_path: Path, job_store:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[])),
         patch.object(EmbedderCache, "preload", new=parked_preload),
@@ -759,6 +779,7 @@ def test_eager_warmup_failure_is_contained_and_logged(
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[])),
         patch.object(
@@ -809,6 +830,7 @@ async def test_eager_warmup_cancelled_on_shutdown_is_logged(
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(SearchStore, "get_all_collections_meta", new=AsyncMock(return_value=[])),
         patch.object(EmbedderCache, "preload", new=never_finishes),
@@ -872,6 +894,7 @@ def test_embedder_cache_receives_configured_device(tmp_path: Path, job_store: Jo
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
         patch.object(
             SearchStore,
@@ -911,6 +934,7 @@ def test_inbound_id_echoed(tmp_path: Path, job_store: JobStore) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store)

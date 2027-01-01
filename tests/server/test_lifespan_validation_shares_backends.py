@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from archon_search.config import SearchConfig
 from archon_search.embedder import ModelEmbedder
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.model_validation import ModelValidationResult
 from archon_search.reranker import ModelReranker
 from archon_search.server import app as app_module
@@ -28,6 +29,7 @@ from tests.test_app import wait_for_models_check_to_settle, wait_for_warmup
 def _offline_store(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(SearchStore, "connect", AsyncMock())
     monkeypatch.setattr(SearchStore, "_run_startup_migrations", AsyncMock())
+    monkeypatch.setattr(ModelSwitchStore, "settle_interrupted_switches", AsyncMock(return_value=[]))
     monkeypatch.setattr(SearchStore, "disconnect", AsyncMock())
     monkeypatch.setattr(SearchStore, "ping", AsyncMock(return_value=True))
 

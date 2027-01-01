@@ -418,7 +418,7 @@ flowchart LR
         - #integration_test — `test_quarantined_listAndSyncStillWork_ingestAndMigrateRefused`
         - #unit_test — `test_prune_dropsOnlyLeftoverSwitchTags`
 
-- [ ] **BE-16** — Settle an interrupted switch at startup and record the job it left behind #backend-role
+- [x] **BE-16** — Settle an interrupted switch at startup and record the job it left behind #backend-role
     - Frameworks & Drivers (with Use Case) · 8.0h
     - needs BE-10, BE-15 · completes C1, C3, S33, S34, S35, S36, S37
     - [app.py](../../../archon_search/server/app.py): `settleInterruptedSwitches` between `connect()` and `_run_startup_migrations` (not inside `connect()`, which installer and eval use); `reconcileInterrupted` before the watcher and the startup sync, writing the job through BE-10's finalization function with result `{documents, n, 0}`. The job store of [store.py](../../../archon_search/jobs/store.py) records which jobs its load marked interrupted.

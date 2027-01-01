@@ -225,6 +225,7 @@ def test_get_status_graph_subobject(
     mock_store.pending_migrations = AsyncMock(return_value=[])
     mock_store.count_untagged_language_chunks = AsyncMock(return_value=0)
     mock_store._run_startup_migrations = AsyncMock()
+    mock_store.model_switch.settle_interrupted_switches = AsyncMock(return_value=[])
     app.state.search_store = mock_store
 
     # Stub the graph_store so node/edge count calls don't require a real LanceDB DB
@@ -297,6 +298,7 @@ def test_get_status_graph_null_when_disabled(
     mock_store.pending_migrations = AsyncMock(return_value=[])
     mock_store.count_untagged_language_chunks = AsyncMock(return_value=0)
     mock_store._run_startup_migrations = AsyncMock()
+    mock_store.model_switch.settle_interrupted_switches = AsyncMock(return_value=[])
     app.state.search_store = mock_store
 
     from fastapi.testclient import TestClient

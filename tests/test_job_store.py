@@ -1519,3 +1519,35 @@ def test_store_load_and_save_chains_recognise_the_table_strings(tmp_path: Path) 
         store_module._NEVER_SCHEDULED_ON_LOAD_JOB_TYPES,
     ):
         assert set(keyed) <= table_kinds
+
+
+def test_jobStoreLoad_leavesInterruptedModelChangesForReconciliation(tmp_path: Path) -> None:
+    """A model change cut off mid-run keeps its status until the server has looked at the row, so a start that dies
+    before that finds it again. Every other cut-off job is failed by the load."""
+    path = tmp_path / "jobs.json"
+    store = JobStore(path=path)
+    ids = {}
+    for label, model, fields in [
+        ("running", "new-model", {"status": JobStatus.RUNNING}),
+        ("cancelling", "new-model", {"status": JobStatus.CANCELLING}),
+        ("cancelled_before_start", "new-model", {"status": JobStatus.CANCELLING, "cancelled_before_start": True}),
+        ("pending", "new-model", {"status": JobStatus.PENDING}),
+        ("done", "new-model", {"status": JobStatus.DONE}),
+        ("reread", None, {"status": JobStatus.RUNNING}),
+    ]:
+        ids[label] = store.create_reindex("col", target_embedding_model=model).job_id
+        store.update(ids[label], **fields)
+    assert store.interrupted_model_changes == frozenset()
+
+    for _start in range(2):
+        reloaded = JobStore(path=path)
+
+        assert reloaded.interrupted_model_changes == {ids["running"], ids["cancelling"]}
+        assert {label: reloaded.get(job_id).status for label, job_id in ids.items()} == {
+            "running": JobStatus.RUNNING,
+            "cancelling": JobStatus.CANCELLING,
+            "cancelled_before_start": JobStatus.CANCELLED,
+            "pending": JobStatus.FAILED,
+            "done": JobStatus.DONE,
+            "reread": JobStatus.FAILED,
+        }

@@ -21,6 +21,7 @@ def _make_mock_search_store(collections: list[CollectionInfo] | None = None) -> 
     mock.connect = AsyncMock()
     mock.disconnect = AsyncMock()
     mock._run_startup_migrations = AsyncMock()
+    mock.model_switch.settle_interrupted_switches = AsyncMock(return_value=[])
     mock.ping = AsyncMock(return_value=True)
     cols = collections or []
     mock.get_all_collections_meta = AsyncMock(

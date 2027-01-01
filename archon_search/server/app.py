@@ -102,7 +102,8 @@ from archon_search.server.middleware_context import RequestContextMiddleware
 from archon_search.server.provider_dependency import check_provider_package
 from archon_search.server.schemas import StartupSyncResult, WarmupResult
 from archon_search.server.warmup import run_model_warmup, run_warmup_recovery
-from archon_search.store import SearchStore
+from archon_search.services.container import build_reindex_service_from_state
+from archon_search.store import SearchStore, refresh_fts
 from archon_search.sync import reserve_configured_names
 from archon_search.sync_suppression import (
     get_sync_suppressed_file,
@@ -633,6 +634,16 @@ def _spawn_background(state: Any, coroutine: Coroutine[Any, Any, None]) -> async
     return task
 
 
+async def _refresh_switched_fts(store: SearchStore, collections: list[str]) -> None:
+    """Refresh the full-text index of each collection whose model switch the start found landed (best-effort: search
+    scans the rows the index does not cover)."""
+    for collection in collections:
+        try:
+            await refresh_fts(store, collection)
+        except Exception:
+            logger.warning("Full-text refresh after the model switch of %r failed", collection, exc_info=True)
+
+
 def _start_description_startup_tasks(app: FastAPI, description: DescriptionConfig) -> None:
     """Start the reachability probe and, with ``backfill_on_startup``, the backfill as background tasks (C5).
 
@@ -698,7 +709,15 @@ def create_app(
         await app.state.search_store.connect()
         # Before any request is served: a configured folder's name is kept from other namespaces.
         await asyncio.to_thread(reserve_configured_names, app.state.search_store, config)
+        # A model switch the previous process did not finish is undone or kept before any request is served, and before
+        # the migrations: a restore must not drop columns they added.
+        kept_switches = await app.state.search_store.model_switch.settle_interrupted_switches()
         await app.state.search_store._run_startup_migrations()
+        # Before the watcher and the startup sync, which would read a switched folder again.
+        landed_switches = await build_reindex_service_from_state(app.state).reconcile_interrupted()
+        # A switch cut off before its full-text refresh leaves no trace of that, so each one found landed is refreshed.
+        if switched := list(dict.fromkeys(kept_switches + landed_switches)):
+            _spawn_background(app.state, _refresh_switched_fts(app.state.search_store, switched))
 
         # Startup: warn when gc_rebuild_cpu_priority is non-normal on non-Linux platforms
         # (CPU priority reduction via os.nice() is Linux-only).

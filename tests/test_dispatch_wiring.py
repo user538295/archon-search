@@ -21,6 +21,7 @@ from starlette.testclient import TestClient
 from archon_search.config import SearchConfig
 from archon_search.jobs.scheduler import JobScheduler
 from archon_search.jobs.store import JobStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 from archon_search.store import SearchStore
 from archon_search.types import ExportJob, ImportJob, JobStatus
@@ -40,6 +41,7 @@ def _store_patches():
     return (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     )
 
@@ -110,6 +112,7 @@ def test_scheduler_dispatch_fn_is_real_after_lifespan(tmp_path: Path) -> None:
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -147,6 +150,7 @@ def test_real_dispatch_invokes_export_task_for_export_job(tmp_path: Path) -> Non
         patch("archon_search.server.routes_export._import_task", new=fake_import_task),
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -199,6 +203,7 @@ def test_real_dispatch_invokes_import_task_for_import_job(tmp_path: Path) -> Non
         patch("archon_search.server.routes_export._import_task", new=fake_import_task),
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -255,6 +260,7 @@ def test_real_dispatch_registers_task_with_scheduler(tmp_path: Path) -> None:
         patch("archon_search.server.routes_export._import_task", new=fake_import_task),
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -293,6 +299,7 @@ def test_real_dispatch_raises_typeerror_for_unsupported_job_type(tmp_path: Path)
     with (
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)
@@ -337,6 +344,7 @@ def test_workers_not_deployed_error_is_gone(tmp_path: Path) -> None:
         patch("archon_search.server.routes_export._import_task", new=fake_import_task),
         patch.object(SearchStore, "connect", new=AsyncMock()),
         patch.object(SearchStore, "_run_startup_migrations", new=AsyncMock()),
+        patch.object(ModelSwitchStore, "settle_interrupted_switches", new=AsyncMock(return_value=[])),
         patch.object(SearchStore, "disconnect", new=AsyncMock()),
     ):
         app = create_app(cfg, job_store, scheduler=scheduler)

@@ -370,6 +370,23 @@ class ModelSwitchStore:
         async with self._exclusive(collection):
             return await self._settle_locked(db, collection)
 
+    async def settle_interrupted_switches(self) -> list[str]:
+        """:meth:`settle` every collection whose row has a reindex pointer, and return those that kept a landed switch.
+
+        Server startup only (never the installer or eval), right after ``connect()`` and before the startup migrations
+        and any request: a restore after a migration would drop the columns it added. A collection that cannot be
+        settled stays quarantined and does not stop the others.
+        """
+        rows = await self._store.get_all_collections_meta()
+        kept: list[str] = []
+        for name in dict.fromkeys(row.name for row in rows if row.reindex_job_id is not None):
+            try:
+                if await self.settle(name):
+                    kept.append(name)
+            except Exception as exc:  # noqa: BLE001 — ``settle`` logged the traceback of a quarantine
+                logger.warning("Could not settle the model switch of %r at startup: %s", name, type(exc).__name__)
+        return kept
+
     async def _settle_locked(self, db: lancedb.AsyncConnection, collection: str) -> bool:
         try:
             if collection not in await list_all_table_names(db):

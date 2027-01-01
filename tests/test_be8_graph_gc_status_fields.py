@@ -467,6 +467,7 @@ async def test_get_status_graph_fields_after_gc(
     mock_store.pending_migrations = AsyncMock(return_value=[])
     mock_store.count_untagged_language_chunks = AsyncMock(return_value=0)
     mock_store._run_startup_migrations = AsyncMock()
+    mock_store.model_switch.settle_interrupted_switches = AsyncMock(return_value=[])
     mock_store.count_expired_chunks = AsyncMock(return_value=0)
     app.state.search_store = mock_store
 

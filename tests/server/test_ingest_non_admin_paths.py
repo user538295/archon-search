@@ -19,6 +19,7 @@ from archon_search.config import SearchConfig
 from archon_search.ingest_path_policy import log_if_non_admin_path_ingest_is_refused
 from archon_search.jobs.store import JobStore
 from archon_search.key_manager import KeyStore
+from archon_search.model_switch_store import ModelSwitchStore
 from archon_search.server.app import create_app
 from archon_search.services.authz import AuthIdentity
 from archon_search.store import SearchStore
@@ -36,6 +37,7 @@ def _offline(monkeypatch: pytest.MonkeyPatch) -> None:
     allow_collection_access_everywhere(monkeypatch)
     monkeypatch.setattr(SearchStore, "connect", AsyncMock())
     monkeypatch.setattr(SearchStore, "_run_startup_migrations", AsyncMock())
+    monkeypatch.setattr(ModelSwitchStore, "settle_interrupted_switches", AsyncMock(return_value=[]))
     monkeypatch.setattr(SearchStore, "disconnect", AsyncMock())
     monkeypatch.setattr(SearchStore, "ping", AsyncMock(return_value=True))
 
