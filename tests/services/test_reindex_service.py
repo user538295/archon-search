@@ -109,6 +109,26 @@ async def test_refresh_refusals_alreadyRunningBusyNotRecorded_nothingChanged(
     )
 
 
+@pytest.mark.parametrize("status", [JobStatus.PENDING, JobStatus.RUNNING, JobStatus.CANCELLING])
+async def test_writingRefresh_besideActiveReindex_storeBusy_previewAccepted(env: _Env, status: JobStatus) -> None:
+    reindex = env.job_store.create_reindex(_NAME, namespace="default")
+    env.job_store.update(reindex.job_id, status=status)
+    row = await env.row()
+    row.reindex_job_id = reindex.job_id
+    await env.store.update_collection_meta(row)
+
+    assert (await env.refused()).kind is ServiceErrorKind.STORE_BUSY
+
+    preview = await env.service.reindex_metadata(MetadataReindexCommand(_NAME, True, True), _CALLER)
+    assert preview is not None and preview.status is JobStatus.RUNNING
+
+    env.job_store.update(reindex.job_id, status=JobStatus.DONE)
+    job = await env.service.reindex_metadata(_COMMAND, _CALLER)
+    assert job is not None and job.status is JobStatus.RUNNING
+    for _job_id, work, _on_end in env.runtime.started:
+        work.close()
+
+
 async def test_refresh_taskNotStarted_workClosed_jobFailed_pointerCleared(env: _Env) -> None:
     env.runtime.error = RuntimeError("no loop")
 

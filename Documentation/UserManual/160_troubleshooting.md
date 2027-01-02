@@ -1,7 +1,7 @@
 **Purpose**: Diagnose common runtime failures.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-23 / **Next review**: 2027-11-23
+**Last reviewed**: 2027-01-02 / **Next review**: 2028-01-02
 
 # Troubleshooting
 
@@ -71,7 +71,7 @@ Symptoms: `archon-search collection list` shows no growth in `chunks=`, `GET /st
 
 A message that starts `store busy: a collection is unavailable because its embedding model change could not be undone` means the collection is quarantined: a switch to another embedding model was interrupted and the old vectors could not be put back. The log names the collection. Restart the server (the restore is tried again only at start; check disk space first), or delete the collection and add it again. Other collections keep working.
 
-A plain `store_busy` on ingest, document delete or a metadata refresh while a model change runs is expected: retry once the reindex job has ended.
+A plain `store_busy` on ingest or document delete while a model change runs, or on a writing metadata refresh while any reindex of the collection runs, is expected: retry once the reindex job has ended.
 
 ## Symptom: 503 from `/search`
 

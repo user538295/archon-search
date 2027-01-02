@@ -1293,7 +1293,7 @@ def create_app(
         ``dry_run`` previews without writing and always reports ``updated`` 0, so it does not say what would change;
         ``normalize_timestamps`` rewrites stored dates into one fixed format. The job cannot be cancelled.
         A collection you cannot see is ``not_found``; ``conflict`` means a refresh of it is already running,
-        ``store_busy`` that you retry later.
+        ``store_busy`` that you retry later (also while a reindex of it runs, unless ``dry_run``).
         """
         identity = _get_request_identity()
         try:

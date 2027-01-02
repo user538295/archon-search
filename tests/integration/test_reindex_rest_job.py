@@ -191,6 +191,40 @@ def test_reindex_besideWritingRefresh_storeBusy(tmp_path: Path, monkeypatch: pyt
         assert app.finish(app.reindex())["status"] == "DONE"
 
 
+def test_writingRefresh_duringReread_storeBusy_everyFileRead(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with _app(tmp_path, monkeypatch) as app:
+        app.index("a.md", "b.md", "c.md")
+        pipeline = app.client.app.state.pipeline
+        entered, release = threading.Event(), threading.Event()
+        real_ingest = pipeline.ingest_file
+
+        async def held_ingest(path: Path, *args: Any, **kwargs: Any) -> Any:
+            if path.name == "b.md":  # a.md is read: the row was written since the job took its pointer
+                entered.set()
+                await asyncio.to_thread(release.wait, 30)
+            return await real_ingest(path, *args, **kwargs)
+
+        def refresh(**body: bool) -> Any:
+            return app.client.post(f"/collections/{app.name}/reindex-metadata", json=body, headers=app.headers)
+
+        monkeypatch.setattr(pipeline, "ingest_file", held_ingest)
+        reindex = app.reindex()
+        try:
+            assert entered.wait(10)
+            jobs = app.jobs.list()
+            response = refresh()
+            assert (response.status_code, response.json()["code"]) == (503, "store_busy"), response.text
+            assert response.headers["Retry-After"]
+            assert app.jobs.list() == jobs
+            preview = refresh(dry_run=True)
+            assert app.finish(preview)["status"] == "DONE"
+        finally:
+            release.set()
+        job = app.finish(reindex)
+        assert (job["status"], job["result"]) == ("DONE", _counts(3, 0))
+        assert app.finish(refresh())["status"] == "DONE"
+
+
 @pytest.mark.parametrize("failure", ["pointer", "start"])
 def test_reindex_jobPointerOrStartFailure_nextAccepted(
     failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

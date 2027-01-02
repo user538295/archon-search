@@ -1,7 +1,7 @@
 **Purpose**: Explain what metadata every chunk carries, where it comes from, how you see it, and how you use it.
 **Audience**: End users / operators
 **Status**: Stable
-**Last reviewed**: 2026-11-09 / **Next review**: 2027-11-09
+**Last reviewed**: 2027-01-02 / **Next review**: 2028-01-02
 
 # Chunk metadata and enrichment
 
@@ -167,7 +167,7 @@ The route runs asynchronously as a `MetadataReindexJob` and returns `202` with a
 
 An MCP client uses the `reindex_metadata` tool (`collection`, `dry_run`, `normalize_timestamps`), with the same rules: it returns the job, which `get_job` follows and which cannot be cancelled. A preview and a real run count in chunks.
 
-To rebuild the search data itself use [`collection reindex`](50_ingestion_and_collections.md#archon-search-collection-reindex-name) (`--json` works there too; MCP tool `reindex_collection`). A reindex is refused (`store_busy`) while a writing refresh runs, and a writing refresh is refused during a model change. But a writing refresh **is accepted** while a reindex re-reads a folder: do not start one on a large collection until the reindex has ended. The refresh holds the collection lock for minutes and cannot be cancelled, the reindex counts files it cannot write as failed (busy with another write), and a new reindex answers `store_busy` until the refresh ends. A `--dry-run` preview writes nothing.
+To rebuild the search data itself use [`collection reindex`](50_ingestion_and_collections.md#archon-search-collection-reindex-name) (`--json` works there too; MCP tool `reindex_collection`). The two do not run beside each other on one collection: a reindex is refused (`store_busy`) while a writing refresh runs, and a writing refresh is refused (`store_busy`) while a reindex runs. A `--dry-run` preview writes nothing and is still accepted.
 
 Note: `reindex-metadata` backfills the **core** fields only. The structural / page / code enrichment fields (`_heading`, `_page_start`, `_symbol_type`, …) are computed at chunk time — the only way to add them to an already-ingested collection is to re-ingest.
 

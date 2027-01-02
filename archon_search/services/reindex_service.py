@@ -249,15 +249,33 @@ class ReindexService:
         """Refuse a reindex that the collection's row *meta* does not allow."""
         if folder is None and meta.pending_embedding_model is None:
             raise ServiceError(ServiceErrorKind.VALIDATION, REINDEX_NOTHING_TO_READ_DETAIL)
-        if meta.reindex_job_id is not None:
-            job = self._job_store.get(meta.reindex_job_id)
-            if job is not None and job.status in _REINDEX_ACTIVE_STATUSES:
-                raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, REINDEX_ALREADY_RUNNING_DETAIL)
+        if self._has_active_reindex(meta):
+            raise ServiceError(ServiceErrorKind.COLLECTION_CONFLICT, REINDEX_ALREADY_RUNNING_DETAIL)
         # Checked before the lock wait too: a writing refresh holds the collection lock for its whole run.
         if meta.metadata_reindex_job_id is not None:
             job = self._job_store.get(meta.metadata_reindex_job_id)
             if job is not None and may_write_collection(job):
                 raise ServiceError(ServiceErrorKind.STORE_BUSY)
+
+    def _refuse_refresh(self, dry_run: bool, meta: CollectionMeta) -> None:
+        """Refuse a file-details refresh that the collection's row *meta* does not allow."""
+        refuse_active_job_or_fail_legacy(
+            self._job_store,
+            meta.metadata_reindex_job_id,
+            active_statuses=_REFRESH_ACTIVE_STATUSES,
+            conflict_detail=METADATA_REINDEX_IN_PROGRESS_DETAIL,
+            log_context=_LOG_CONTEXT,
+        )
+        # A writing refresh holds the collection lock for its whole run, so the reindex's files would fail as busy.
+        if not dry_run and self._has_active_reindex(meta):
+            raise ServiceError(ServiceErrorKind.STORE_BUSY)
+
+    def _has_active_reindex(self, meta: CollectionMeta) -> bool:
+        """Whether the reindex job *meta* points at may still write."""
+        if meta.reindex_job_id is None:
+            return False
+        job = self._job_store.get(meta.reindex_job_id)
+        return job is not None and job.status in _REINDEX_ACTIVE_STATUSES
 
     def _refuse_quarantined(self, name: str) -> None:
         try:
@@ -546,9 +564,9 @@ class ReindexService:
         progress"; it is still refused while a writing refresh runs.
 
         Any key may refresh the collections it sees. Raises ``ServiceError``: ``COLLECTION_CONFLICT`` (a writing
-        refresh is running), ``STORE_BUSY`` (the collection lock was not free in time; a writing refresh of a collection
-        that is rebuilding or quarantined, a preview of a quarantined one) or ``JOB_STORE_WRITE_FAILED`` (the job could not be saved, or its task could
-        not be started; no job stays running).
+        refresh is running), ``STORE_BUSY`` (a writing refresh of a collection that a reindex job may still write or
+        that is rebuilding or quarantined; the collection lock was not free in time; a preview of a quarantined one) or
+        ``JOB_STORE_WRITE_FAILED`` (the job could not be saved, or its task could not be started; no job stays running).
         """
         name, namespace = command.collection, caller.namespace
         configured = name in configured_collection_paths(self._config)
@@ -563,13 +581,7 @@ class ReindexService:
             namespace,
             job_store=self._job_store,
             log_context=_LOG_CONTEXT,
-            refuse_duplicate=lambda meta: refuse_active_job_or_fail_legacy(
-                self._job_store,
-                meta.metadata_reindex_job_id,
-                active_statuses=_REFRESH_ACTIVE_STATUSES,
-                conflict_detail=METADATA_REINDEX_IN_PROGRESS_DETAIL,
-                log_context=_LOG_CONTEXT,
-            ),
+            refuse_duplicate=partial(self._refuse_refresh, command.dry_run),
             create_job=lambda _meta: self._job_store.create_metadata_reindex(
                 collection=name, namespace=namespace, dry_run=command.dry_run
             ),

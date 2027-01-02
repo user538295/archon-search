@@ -1,8 +1,8 @@
 **Purpose**: Triage steps for the failures that actually occur in production `archon-search` deployments, using only the existing endpoints, logs, and CLI.
 **Audience**: SREs and sysadmins responding to an `archon-search` incident.
 **Status**: Draft
-**Last reviewed**: 2026-12-17
-**Next review**: 2027-12-17
+**Last reviewed**: 2027-01-02
+**Next review**: 2028-01-02
 
 # Incident Runbook
 
@@ -49,14 +49,6 @@ If `/health` is up and `/status` shows no rising `error_count`, look at telemetr
 4. Re-issue the ingest. Terminal jobs are evicted after 7 days by the job store. A `FAILED` export, import or migration job is not re-issued: restart it with `POST /jobs/{job_id}/resume` (CLI `archon-search jobs resume <job_id>`, MCP `resume_job`). An export and a migration start over; an import continues after the lines it had consumed and needs its archive still on disk (`422` `source archive not found; cannot resume` otherwise).
 5. A process restart marks any job left in flight (`RUNNING`/`CANCELLING`) as failed via the crash-recovery path (`FAILED` `process_restart`) — after a `SIGTERM` stop that is only an export, import or migration (ingest, reindex and sync jobs are written `CANCELLED` by the shutdown and stay `CANCELLED`; a model-change reindex writing its switch is waited for and ends `DONE`), after a `SIGKILL` or crash it is every kind (but a model change whose switch had landed is ended `DONE` at the next start) — except a job cancelled before it started (`status: PENDING` when the `DELETE` landed), which never ran and is completed as `CANCELLED` instead (no `process_restart`, no crash-loop guard). Use this if the asyncio task itself is unresponsive — `DELETE` only flips the stored status, so an unresponsive task will not honour cancellation and a restart is the actual recovery.
 6. **Stuck sync** (`kind: "sync"`): `DELETE` answers `409`, so restart the server. A graceful stop (SIGTERM) cancels the sync and records it `CANCELLED`, and the next boot runs the startup sync again (unless it is already suppressed). If the process has to be killed instead (`kill -9`, OOM, a supervisor's SIGKILL), the `RUNNING` sync row reloads as `FAILED` `"process_restart"` — an ingest-family crash marker that **suppresses the startup sync on every boot** (`checks.sync: "warn"`, `sync_result: "suppressed"`) until a clean `POST /sync` / `archon-search sync`. See [140 — JobStore persist failures and `POST /sync`](../Architecture/140_error_handling_strategy.md#jobstore-persist-failures-and-post-sync) and the `checks.sync: "warn"` alert in [20_monitoring_and_alerts.md](20_monitoring_and_alerts.md#suggested-alert-rules).
-
-### Reindex fails files as busy
-
-**Symptoms**: a reindex ends `FAILED` (or shows failed files after a cancel), the log says `the collection was busy with another write`, and a new reindex answers `store_busy`.
-
-**Cause**: a writing `reindex-metadata` was started while the reindex re-read the folder. The server accepts it, and it holds the collection lock for minutes on a large collection; it cannot be cancelled.
-
-**Triage**: wait for the metadata reindex job to end (`GET /jobs?kind=metadata_reindex`), then run the reindex again. Do not start a writing refresh while a reindex of a large collection runs.
 
 ### Quarantined collection (`store_busy` that never ends)
 

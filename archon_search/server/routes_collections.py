@@ -1131,7 +1131,8 @@ async def reindex_metadata(
     - 500: The job could not be saved or its task could not be started (sanitized
       ``{"detail": "internal error"}``).
     - 503: ``service not ready`` — no search store (checked before any 404); or ``store_busy`` — the
-      collection lock was not acquired within ``INGEST_LOCK_TIMEOUT_S``.
+      collection lock was not acquired within ``INGEST_LOCK_TIMEOUT_S``, or, for a run that is not a dry run, a
+      reindex of the collection is running.
     """
     # ``ReindexService.reindex_metadata`` holds the rules.
     # Readiness, before the first store access: the visibility rule reads the store.
